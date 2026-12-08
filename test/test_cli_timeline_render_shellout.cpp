@@ -74,10 +74,33 @@ TEST_CASE("pulp render still refuses an unknown option next to a valid tail",
           "[cli][render][tail]") {
     if (!binary_exists()) { SUCCEED("skipped: pulp not built"); return; }
 
-    auto r = run_pulp({"render", "project.json", "--out", "out.wav", "--tail-frames", "512",
-                       "--tail"});
+    auto r = run_pulp(
+        {"render", "project.json", "--out", "out.wav", "--tail-frames", "512", "--unknown"});
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 2);
-    REQUIRE(contains(r.stderr_output, "unknown option: --tail"));
+    REQUIRE(contains(r.stderr_output, "unknown option: --unknown"));
+}
+
+TEST_CASE("pulp seq render refuses invalid bounce arguments before opening a project",
+          "[cli][render][stems]") {
+#ifdef PULP_CLI_BINARY
+    REQUIRE(binary_exists());
+    const auto missing = run_pulp({"seq", "render", "absent.json", "--stems", "--tail", "8"});
+    REQUIRE_FALSE(missing.timed_out);
+    REQUIRE(missing.exit_code == 2);
+    REQUIRE(contains(missing.stderr_output, "--stems requires a path"));
+
+    const auto reversed = run_pulp({"seq", "render", "absent.json", "--stems", "stems",
+                                    "--start-tick", "200", "--end-tick", "100"});
+    REQUIRE_FALSE(reversed.timed_out);
+    REQUIRE(reversed.exit_code == 2);
+    REQUIRE(contains(reversed.stderr_output, "--end-tick must be greater than --start-tick"));
+
+    const auto bad_tail =
+        run_pulp({"seq", "render", "absent.json", "--stems", "stems", "--tail", "-1"});
+    REQUIRE_FALSE(bad_tail.timed_out);
+    REQUIRE(bad_tail.exit_code == 2);
+    REQUIRE(contains(bad_tail.stderr_output, "--tail must be between 0 and 4294967295"));
+#endif
 }

@@ -65,16 +65,21 @@ Apply edits as one expected-revision transaction, validate the result, use
 `explain` to inspect playback lowering/PDC, then render only when an audio
 artifact is needed. Never modify canonical project JSON text directly.
 
-A render ends at the sequence end unless you ask for more. `pulp render`'s
-`--tail-frames <n>` and `pulp_timeline_render`'s `tail_frames` render n frames
-after the transport stops; both default to zero, which is the length every
-render produced before the option existed. The default is the trap, not the
-option: a program whose last event feeds a delay, reverb, or release envelope
-renders with that tail cut at the last note, and nothing reports it — the file
-is well-formed and the JSON says `ok`. If a bounce sounds like it ends abruptly,
-suspect the missing tail before suspecting the DSP. The tail is charged against
-the same in-memory render budget as the sequence and is refused with its own
-message when it does not fit, so a tail is never silently truncated to make one.
+Use `pulp seq render <project.json> --out <file.wav>` for a master WAV, or
+`--stems <new-directory>` to publish `master.wav` and one `track-<id>.wav`
+per track as a set. The Float32 files share the same channels, start, and
+length. Each stem contains the post-mixer contribution to the master after
+graph latency compensation. The destination directory must be absent.
+
+Use `--start-tick` and `--end-tick` for a half-open region, with tick zero
+and the sequence end as defaults. `--tail <n>` (also `--tail-frames <n>`)
+continues processing for exactly n frames after the region ends. The MCP
+master render, `pulp_timeline_render`, uses `start_tick`, `end_tick`, and
+`tail_frames`. Tail defaults to zero. The PCM budget covers all requested
+files and includes the tail.
+
+The offline graph uses the built-in device catalog. A non-built-in placement
+is refused with `unsupported_offline_device` and the placement item ID.
 
 `command_apply` carries both halves of that sentence as optional arguments,
 and both are session-only — a stateless apply opens its own document and

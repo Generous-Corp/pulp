@@ -322,6 +322,11 @@ if(PULP_ENABLE_PROJECT_PACKAGE)
         SOURCES test_timeline_cli_offline_render.cpp
         LIBRARIES pulp::tool-timeline pulp::host pulp::playback pulp::audio pulp::timeline
             pulp::runtime)
+    if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+        pulp_bind_cli_shellout_target(pulp-test-timeline-cli-offline-render)
+        target_link_libraries(pulp-test-timeline-cli-offline-render PRIVATE pulp::platform)
+        pulp_test_spawns(pulp-test-timeline-cli-offline-render pulp-cli)
+    endif()
     if(PULP_ENABLE_INSPECTOR)
         # The live mutable-document control surface driven end to end over a real
         # DocumentSession. It links the offline writer-profile library as well as

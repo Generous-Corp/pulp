@@ -87,6 +87,13 @@ std::string offline_render_message(const host::TimelineOfflineRenderResult& resu
     case host::TimelineOfflineRenderCode::ProcessFailed:
         return "render graph process error " +
                std::to_string(static_cast<unsigned>(result.process.code));
+    case host::TimelineOfflineRenderCode::UnsupportedOfflineDevice:
+        return "offline bounce requires built-in devices; unsupported device at item " +
+               std::to_string(result.device_id.value);
+    case host::TimelineOfflineRenderCode::TopologyRejected:
+        return "could not construct the offline bounce graph";
+    case host::TimelineOfflineRenderCode::OutputTooLong:
+        return "render exceeds the output-frame ceiling";
     }
     return "render failed for an unrecognized reason";
 }

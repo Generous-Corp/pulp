@@ -72,9 +72,9 @@ def _tail_frames_property() -> dict:
         "minimum": 0,
         "maximum": MAX_TAIL_FRAMES,
         "description": (
-            "Extra frames rendered after the sequence ends, capturing a ringing "
+            "Extra frames rendered after the region ends, capturing a ringing "
             "delay, reverb, or release instead of cutting it. Defaults to 0, "
-            "which ends the file exactly at the sequence end."
+            "which ends the file exactly at the region end."
         ),
     }
 
@@ -284,6 +284,16 @@ def generate(manifest: dict) -> str:
                     },
                     "sample_rate": _sample_rate_property(),
                     "tail_frames": _tail_frames_property(),
+                    "start_tick": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Inclusive region start in ticks. Defaults to 0.",
+                    },
+                    "end_tick": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Exclusive region end in ticks. Defaults to the sequence end.",
+                    },
                 },
                 ["output", "project"],
             ),

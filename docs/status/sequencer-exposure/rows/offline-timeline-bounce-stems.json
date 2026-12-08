@@ -1,0 +1,129 @@
+{
+  "id": "offline-timeline-bounce-stems",
+  "title": "Offline timeline bounce renders aligned track stems and a master over a tick region",
+  "classification": "offline_cli_mcp",
+  "delivery_state": "pending",
+  "claim_id": "3157467e-bb7a-4569-b69a-da6f12601a28",
+  "owned_paths": [
+    ".agents/skills/timeline/SKILL.md",
+    "core/host/include/pulp/host/timeline_offline_renderer.hpp",
+    "core/host/src/timeline_offline_renderer.cpp",
+    "core/timeline/tools/schema_mcp_emit.py",
+    "core/timeline/tools/test_schema_mcp_emit.py",
+    "docs/status/sequencer-exposure/rows/offline-timeline-bounce-stems.json",
+    "test/cmake/timeline_tests.cmake",
+    "test/test_cli_timeline_render_shellout.cpp",
+    "test/test_mcp_timeline_tools.cpp",
+    "test/test_timeline_cli_offline_render.cpp",
+    "tools/cli/cmd_seq.cpp",
+    "tools/mcp/mcp_timeline_tools.cpp",
+    "tools/timeline/include/pulp/tools/timeline/agent.hpp",
+    "tools/timeline/src/timeline_playback.cpp",
+    "tools/timeline/src/timeline_render.cpp",
+    "core/timeline/schema/timeline_mcp_tools.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_timeline_cli_offline_render.cpp",
+      "needles": [
+        "bounce stems align to the independently rendered master",
+        "unsupported device at item 9"
+      ]
+    },
+    {
+      "path": "test/test_mcp_timeline_tools.cpp",
+      "needles": [
+        "\"start_tick\":294",
+        "end_tick must be greater than start_tick"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "The host bounce entry point produces master audio and latency-compensated stem contributions in one render.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/timeline_offline_renderer.hpp",
+          "needles": [
+            "bool capture_stems",
+            "TimelineOfflineStem"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "exposed",
+      "rationale": "The render verb accepts a tick region and exact tail and can publish a new directory containing the master and track stems.",
+      "evidence": [
+        {
+          "kind": "cli_definition",
+          "path": "tools/cli/cmd_seq.cpp",
+          "needles": [
+            "--stems <new-directory>",
+            "--start-tick <tick>",
+            "--tail <n>"
+          ]
+        },
+        {
+          "kind": "cli_handler",
+          "path": "tools/cli/cmd_seq.cpp",
+          "needles": [
+            "options.stems = option == \"--stems\"",
+            "options.end_tick = *parsed"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "read_only",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_mcp": {
+      "disposition": "exposed",
+      "rationale": "The master render accepts tick bounds and an exact tail in frames.",
+      "evidence": [
+        {
+          "kind": "mcp_definition",
+          "path": "core/timeline/tools/schema_mcp_emit.py",
+          "needles": [
+            "\"name\": \"pulp_timeline_render\"",
+            "\"start_tick\"",
+            "\"end_tick\""
+          ]
+        },
+        {
+          "kind": "mcp_handler",
+          "path": "tools/mcp/mcp_timeline_tools.cpp",
+          "needles": [
+            "options.end_tick = tick",
+            "handle_timeline_render"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "read_only",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "The bounce opens a saved document and writes WAV artifacts through offline tools."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The change projects offline render behavior through the Timeline MCP schema."
+    }
+  }
+}

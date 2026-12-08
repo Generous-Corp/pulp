@@ -33,6 +33,7 @@ void print_seq_usage() {
                  "  schema\n"
                  "  validate <project.json>\n"
                  "  explain <project.json> [--sample-rate <hz>]\n"
+                 "  render <project.json> (--out <file.wav> | --stems <new-directory>)\n"
                  "  apply <project.json> <commands.json> [--out <project.json>]\n"
                  "        [--writer-profile <proposal|editor|trusted>]\n"
                  "  capabilities [--writer-profile <proposal|editor|trusted>]\n"
@@ -48,10 +49,11 @@ void print_seq_usage() {
 }
 
 void print_render_usage() {
-    std::cout << "Usage: pulp render <project.json> --out <file.wav> "
-                 "[--sample-rate <hz>] [--tail-frames <n>]\n"
-                 "       --tail-frames renders n extra frames after the sequence ends so a\n"
-                 "       ringing delay, reverb, or release is captured instead of cut.\n";
+    std::cout
+        << "Usage: pulp seq render <project.json> (--out <file.wav> | --stems <new-directory>)\n"
+           "       [--sample-rate <hz>] [--start-tick <tick>] [--end-tick <tick>] [--tail <n>]\n"
+           "       --tail (also --tail-frames) renders n extra frames after the region ends so a\n"
+           "       ringing delay, reverb, or release is captured instead of cut.\n";
 }
 
 int emit(OperationResult result) {
@@ -242,6 +244,8 @@ int cmd_seq(const std::vector<std::string>& args) {
     }
 
     const auto& subcommand = args[0];
+    if (subcommand == "render")
+        return cmd_render({args.begin() + 1, args.end()});
     if (subcommand == "schema") {
         if (args.size() != 1)
             return bad_seq_usage("schema accepts no arguments");
@@ -536,15 +540,20 @@ int cmd_render(const std::vector<std::string>& args) {
 
     fs::path project;
     fs::path output;
-    std::uint32_t sample_rate = 48'000;
-    std::uint32_t tail_frames = 0;
+    pulp::tools::timeline::BounceOptions options;
     for (std::size_t index = 0; index < args.size(); ++index) {
-        if (args[index] == "--out") {
-            if (++index == args.size()) {
-                std::cerr << "pulp render: --out requires a path\n";
+        const auto& option = args[index];
+        if (option == "--out" || option == "--stems") {
+            if (!output.empty()) {
+                std::cerr << "pulp render: specify exactly one of --out or --stems\n";
+                return 2;
+            }
+            if (++index == args.size() || args[index].empty() || args[index].starts_with("--")) {
+                std::cerr << "pulp render: " << option << " requires a path\n";
                 return 2;
             }
             output = pulp::tools::timeline::filesystem_path_from_utf8(args[index]);
+            options.stems = option == "--stems";
         } else if (args[index] == "--sample-rate") {
             if (++index == args.size()) {
                 std::cerr << "pulp render: --sample-rate requires a value\n";
@@ -555,18 +564,29 @@ int cmd_render(const std::vector<std::string>& args) {
                 std::cerr << "pulp render: --sample-rate must be between 1 and 768000\n";
                 return 2;
             }
-            sample_rate = *parsed;
-        } else if (args[index] == "--tail-frames") {
+            options.sample_rate = *parsed;
+        } else if (option == "--start-tick" || option == "--end-tick") {
+            const auto parsed = ++index < args.size() ? parse_tick(args[index]) : std::nullopt;
+            if (!parsed || *parsed < 0) {
+                std::cerr << "pulp render: " << option << " requires a non-negative integer tick\n";
+                return 2;
+            }
+            if (option == "--start-tick")
+                options.start_tick = *parsed;
+            else
+                options.end_tick = *parsed;
+        } else if (option == "--tail" || option == "--tail-frames") {
             if (++index == args.size()) {
-                std::cerr << "pulp render: --tail-frames requires a value\n";
+                std::cerr << (option == "--tail" ? "pulp render: --tail requires a value\n"
+                                                 : "pulp render: --tail-frames requires a value\n");
                 return 2;
             }
             const auto parsed = parse_tail_frames(args[index]);
             if (!parsed) {
-                std::cerr << "pulp render: --tail-frames must be between 0 and 4294967295\n";
+                std::cerr << "pulp render: " << option << " must be between 0 and 4294967295\n";
                 return 2;
             }
-            tail_frames = *parsed;
+            options.tail_frames = *parsed;
         } else if (args[index].starts_with("-")) {
             std::cerr << "pulp render: unknown option: " << args[index] << "\n";
             return 2;
@@ -581,6 +601,9 @@ int cmd_render(const std::vector<std::string>& args) {
         print_render_usage();
         return 2;
     }
-    return emit(pulp::tools::timeline::render(ProjectSource::file(project), output, sample_rate,
-                                             tail_frames));
+    if (options.end_tick && *options.end_tick <= options.start_tick) {
+        std::cerr << "pulp render: --end-tick must be greater than --start-tick\n";
+        return 2;
+    }
+    return emit(pulp::tools::timeline::render(ProjectSource::file(project), output, options));
 }

@@ -1,9 +1,12 @@
 #include <pulp/host/timeline_offline_renderer.hpp>
 
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/host/timeline_offline_graph.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <memory>
 #include <vector>
 
 namespace pulp::host {
@@ -35,20 +38,21 @@ bool sample_for_tick(const timebase::CompiledTempoMap& map, timebase::TickPositi
     return true;
 }
 
-} // namespace
+using StemBlock = std::vector<std::vector<float>>;
 
-TimelineOfflineRenderResult render_timeline_offline(
-    SignalGraph& graph, TimelineGraphPlaybackBinding& binding,
-    const playback::PlaybackProgram& program,
-    std::span<const TimelineTrackGraphRoute> routes,
-    const TimelineOfflineRenderConfig& config,
-    const TimelineOfflineRenderOptions& options) {
+TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlaybackBinding& binding,
+                                         const playback::PlaybackProgram& program,
+                                         std::span<const TimelineTrackGraphRoute> routes,
+                                         const TimelineOfflineRenderConfig& config,
+                                         const TimelineOfflineRenderOptions& options,
+                                         const StemBlock& stem_block, bool allow_empty) {
 
     // ---- Limits and program validity, before any allocation or graph work ----
-    if (config.block_frames <= 0 || config.output_channels <= 0 ||
-        config.max_output_frames == 0 || config.sample_rate <= 0.0)
+    if (config.block_frames <= 0 || config.output_channels <= 0 || config.max_output_frames == 0 ||
+        !std::isfinite(config.sample_rate) || config.sample_rate <= 0.0 ||
+        config.sample_rate > timebase::kMaximumCompiledSampleRate)
         return fail(Code::InvalidLimits);
-    if (program.tracks().empty() || routes.empty())
+    if (routes.empty() != program.tracks().empty() || (routes.empty() && !allow_empty))
         return fail(Code::InvalidProgram);
 
     const auto& tempo_map = program.tempo_map();
@@ -73,8 +77,24 @@ TimelineOfflineRenderResult render_timeline_offline(
     const auto total_frames = region_frames + options.tail_frames;
     if (total_frames < region_frames) // overflow
         return fail(Code::InvalidRange);
-    if (total_frames > config.max_output_frames)
-        return fail(Code::InvalidLimits);
+    if (total_frames > config.max_output_frames ||
+        total_frames > std::numeric_limits<std::size_t>::max()) {
+        auto result = fail(Code::OutputTooLong);
+        result.region_frames = region_frames;
+        return result;
+    }
+
+    TimelineOfflineRenderResult result;
+    result.region_frames = region_frames;
+    result.tail_frames = options.tail_frames;
+    result.audio.sample_rate = static_cast<std::uint32_t>(config.sample_rate);
+    const auto channels = static_cast<std::size_t>(config.output_channels);
+    result.audio.channels.resize(channels);
+    if (routes.empty()) {
+        for (auto& channel : result.audio.channels)
+            channel.resize(static_cast<std::size_t>(total_frames));
+        return result;
+    }
 
     // ---- Hosted plugins render in the bounce's process mode ----
     // Applied when the binding prepares the graph below; the caller's setting
@@ -128,7 +148,6 @@ TimelineOfflineRenderResult render_timeline_offline(
     }
 
     // ---- Buffers ----
-    const auto channels = static_cast<std::size_t>(config.output_channels);
     const auto block = static_cast<std::size_t>(config.block_frames);
     std::vector<std::vector<float>> block_storage(channels, std::vector<float>(block, 0.0f));
     std::vector<float*> block_ptrs(channels);
@@ -139,11 +158,19 @@ TimelineOfflineRenderResult render_timeline_offline(
     for (std::size_t c = 0; c < channels; ++c)
         input_ptrs[c] = silence.data();
 
-    TimelineOfflineRenderResult result;
-    result.audio.sample_rate = static_cast<std::uint32_t>(config.sample_rate);
-    result.audio.channels.assign(channels, std::vector<float>());
     for (auto& channel : result.audio.channels)
         channel.reserve(static_cast<std::size_t>(total_frames));
+    if (!stem_block.empty()) {
+        result.stems.reserve(routes.size());
+        for (const auto& route : routes) {
+            auto& stem = result.stems.emplace_back();
+            stem.track_id = route.track_id;
+            stem.audio.sample_rate = result.audio.sample_rate;
+            stem.audio.channels.resize(channels);
+            for (auto& channel : stem.audio.channels)
+                channel.reserve(static_cast<std::size_t>(total_frames));
+        }
+    }
 
     playback::TransportSnapshot snapshot;
     // MasterTransport exposes no public playing() query, so the renderer tracks
@@ -207,25 +234,114 @@ TimelineOfflineRenderResult render_timeline_offline(
             const std::size_t offset =
                 in_pad ? 0
                        : static_cast<std::size_t>(std::max<std::int64_t>(0, start_sample - rendered));
-            for (std::size_t c = 0; c < channels; ++c) {
-                const float* src = block_storage[c].data() + offset;
-                const std::size_t count = frames - offset;
-                auto& dst = result.audio.channels[c];
-                const std::size_t room =
-                    static_cast<std::size_t>(total_frames) - dst.size();
-                dst.insert(dst.end(), src, src + std::min(count, room));
-            }
+            const auto append = [offset, frames](auto& dst, const auto& src) {
+                dst.insert(dst.end(), src.data() + offset, src.data() + frames);
+            };
+            for (std::size_t c = 0; c < channels; ++c)
+                append(result.audio.channels[c], block_storage[c]);
+            for (std::size_t track = 0; track < result.stems.size(); ++track)
+                for (std::size_t c = 0; c < channels; ++c)
+                    append(result.stems[track].audio.channels[c], stem_block[track * channels + c]);
         }
 
-        rendered += static_cast<std::int64_t>(frames);
+        if (!in_pad)
+            rendered += static_cast<std::int64_t>(frames);
         if (result.audio.channels[0].size() >= total_frames)
             break;
     }
 
-    result.code = Code::Ok;
-    result.region_frames = region_frames;
-    result.tail_frames = options.tail_frames;
     return result;
+}
+
+// One common fan-in makes the graph compensate latency across the track inputs.
+// Capture those inputs at the summing point, after track mixing and before the
+// one master output. Only this node writes the preallocated block buffer.
+bool route_stems(SignalGraph& graph, TimelineDeviceFreeGraph& topology,
+                 const TimelineOfflineRenderConfig& config,
+                 const std::shared_ptr<StemBlock>& samples) {
+    const auto channels = static_cast<std::size_t>(config.output_channels);
+    if (topology.routes.size() >
+        static_cast<std::size_t>(std::numeric_limits<int>::max()) / channels)
+        return false;
+    const auto inputs = topology.routes.size() * channels;
+    samples->assign(inputs, std::vector<float>(static_cast<std::size_t>(config.block_frames)));
+    std::sort(topology.routes.begin(), topology.routes.end(),
+              [](const auto& a, const auto& b) { return a.track_id < b.track_id; });
+
+    CustomNodeType sum;
+    sum.type_id = "pulp.timeline.offline-stems";
+    sum.num_input_ports = static_cast<int>(inputs);
+    sum.num_output_ports = config.output_channels;
+    sum.process = [samples, channels](audio::BufferView<float>& output,
+                                      const audio::BufferView<const float>& input, int frames) {
+        output.clear();
+        for (std::size_t port = 0; port < samples->size(); ++port) {
+            const float* source = input.channel_ptr(port);
+            std::copy_n(source, frames, (*samples)[port].data());
+            float* master = output.channel_ptr(port % channels);
+            for (int frame = 0; frame < frames; ++frame)
+                master[frame] += source[frame];
+        }
+    };
+    if (!graph.register_custom_node_type(std::move(sum)))
+        return false;
+    const auto node = graph.add_custom_node("pulp.timeline.offline-stems");
+    if (node == 0)
+        return false;
+    for (PortIndex c = 0; c < static_cast<PortIndex>(channels); ++c)
+        if (!graph.connect(node, c, topology.output_node, c))
+            return false;
+    for (std::size_t track = 0; track < topology.routes.size(); ++track) {
+        auto& route = topology.routes[track];
+        route.audio_destination = node;
+        route.audio_destination_first_port = static_cast<PortIndex>(track * channels);
+    }
+    return true;
+}
+
+} // namespace
+
+TimelineOfflineRenderResult render_timeline_offline(SignalGraph& graph,
+                                                    TimelineGraphPlaybackBinding& binding,
+                                                    const playback::PlaybackProgram& program,
+                                                    std::span<const TimelineTrackGraphRoute> routes,
+                                                    const TimelineOfflineRenderConfig& config,
+                                                    const TimelineOfflineRenderOptions& options) {
+    auto result = render_graph(graph, binding, program, routes, config, options, {}, false);
+    if (result.code == Code::OutputTooLong)
+        return fail(Code::InvalidLimits);
+    return result;
+}
+
+TimelineOfflineRenderResult
+render_timeline_offline(SignalGraph& graph, TimelineGraphPlaybackBinding& binding,
+                        const playback::PlaybackProgram& program, TimelineDeviceFreeGraph topology,
+                        const TimelineOfflineRenderConfig& config,
+                        const TimelineOfflineRenderOptions& options, bool capture_stems) {
+    if (config.output_channels <= 0 || config.block_frames <= 0)
+        return fail(Code::InvalidLimits);
+    const auto& project = program.project_owner();
+    const auto* sequence = project ? project->find_sequence(program.sequence_id()) : nullptr;
+    if (!sequence)
+        return fail(Code::InvalidProgram);
+    for (const auto& track : sequence->tracks()) {
+        for (const auto& device : track.device_chain()) {
+            if (device.configuration.device_kind != timeline::DeviceKind::BuiltIn) {
+                auto result = fail(Code::UnsupportedOfflineDevice);
+                result.device_id = device.id;
+                return result;
+            }
+        }
+    }
+    if (!topology)
+        return fail(Code::TopologyRejected);
+    if (!capture_stems || topology.routes.empty())
+        return render_graph(graph, binding, program, topology.routes, config, options, {}, true);
+    auto stem_block = std::make_shared<StemBlock>();
+    if (!route_stems(graph, topology, config, stem_block))
+        return fail(Code::TopologyRejected);
+    return render_graph(graph, binding, program, topology.routes, config, options, *stem_block,
+                        true);
 }
 
 } // namespace pulp::host

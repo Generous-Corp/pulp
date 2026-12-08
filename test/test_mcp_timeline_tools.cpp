@@ -357,6 +357,22 @@ TEST_CASE("timeline MCP operations edit and render inline projects", "[mcp][tool
     REQUIRE_THAT(original_audio->channels[0][0], WithinAbs(0.8f, 1e-7f));
     REQUIRE_THAT(changed_audio->channels[0][0], WithinAbs(0.4f, 1e-7f));
 
+    const auto region_path = temp.path / "region.wav";
+    auto region_request = render_arguments(project, region_path);
+    region_request.pop_back();
+    const auto region = handle_timeline_render(
+        region_request + R"(,"start_tick":294,"end_tick":588,"tail_frames":7})");
+    require_contains(region, R"JSON("frames":"17")JSON");
+    const auto region_audio = pulp::audio::read_audio_file(region_path.string());
+    REQUIRE(region_audio);
+    REQUIRE(region_audio->num_frames() == 17);
+    REQUIRE_THAT(region_audio->channels[0][0], WithinAbs(0.8f, 1e-7f));
+
+    const auto invalid_range =
+        handle_timeline_render(region_request + R"(,"start_tick":588,"end_tick":294})");
+    require_contains(invalid_range, R"JSON("isError":true)JSON");
+    require_contains(invalid_range, "end_tick must be greater than start_tick");
+
     const auto invalid_rate = handle_timeline_render(
         "{\"output\":\"ignored.wav\",\"project\":" + project_argument + ",\"sample_rate\":0}");
     require_contains(invalid_rate, R"JSON("isError":true)JSON");

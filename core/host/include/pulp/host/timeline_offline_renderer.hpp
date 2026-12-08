@@ -34,8 +34,11 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace pulp::host {
+
+struct TimelineDeviceFreeGraph;
 
 /// Why a render did not produce audio. Ok is the only success value.
 enum class TimelineOfflineRenderCode : std::uint8_t {
@@ -56,6 +59,12 @@ enum class TimelineOfflineRenderCode : std::uint8_t {
     TransportRejected,
     /// A block failed mid-render; see `process`. The partial buffer is discarded.
     ProcessFailed,
+    /// The bounce cannot instantiate a non-built-in device.
+    UnsupportedOfflineDevice,
+    /// The bounce graph could not be constructed.
+    TopologyRejected,
+    /// The region or region plus tail exceeds the output-frame ceiling.
+    OutputTooLong,
 };
 
 /// Prepare-time limits. All are required; none has a silent default that would
@@ -86,11 +95,16 @@ struct TimelineOfflineRenderOptions {
     std::uint32_t tail_frames = 0;
 };
 
+struct TimelineOfflineStem {
+    timeline::ItemId track_id;
+    audio::AudioFileData audio;
+};
+
 /// Result of a one-shot render. `audio` is populated only when `code == Ok`.
 struct TimelineOfflineRenderResult {
     TimelineOfflineRenderCode code = TimelineOfflineRenderCode::Ok;
     audio::AudioFileData audio;
-    /// Frames of `audio` that precede the tail pad. Equals the region length.
+    /// Region length in frames, populated on success or OutputTooLong.
     std::uint64_t region_frames = 0;
     /// Frames of tail pad actually rendered. Equals options.tail_frames on Ok.
     std::uint64_t tail_frames = 0;
@@ -100,6 +114,10 @@ struct TimelineOfflineRenderResult {
     TimelineGraphProcessResult process{};
     /// Populated when code == TransportRejected.
     playback::TransportError transport_error = playback::TransportError::None;
+    /// Post-mixer, latency-aligned track contributions, in track-ID order.
+    std::vector<TimelineOfflineStem> stems;
+    /// Populated when code == UnsupportedOfflineDevice.
+    timeline::ItemId device_id{};
 
     constexpr explicit operator bool() const noexcept {
         return code == TimelineOfflineRenderCode::Ok;
@@ -125,5 +143,16 @@ TimelineOfflineRenderResult render_timeline_offline(
     std::span<const TimelineTrackGraphRoute> routes,
     const TimelineOfflineRenderConfig& config,
     const TimelineOfflineRenderOptions& options);
+
+/// Runs a fresh bounce graph created by build_device_free_timeline_graph(),
+/// using the built-in device resolver. The graph is used for one bounce.
+/// If requested, captures each latency-compensated mixer contribution while
+/// producing the master in the same pass. The frame ceiling applies to every
+/// output, so callers should divide their PCM budget by the number of files.
+TimelineOfflineRenderResult
+render_timeline_offline(SignalGraph& graph, TimelineGraphPlaybackBinding& binding,
+                        const playback::PlaybackProgram& program, TimelineDeviceFreeGraph topology,
+                        const TimelineOfflineRenderConfig& config,
+                        const TimelineOfflineRenderOptions& options, bool capture_stems);
 
 } // namespace pulp::host

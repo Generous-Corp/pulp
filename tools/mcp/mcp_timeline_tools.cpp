@@ -24,6 +24,21 @@
 namespace pulp_mcp {
 namespace {
 
+/// Parses a JSON integer field into `out`, refusing any non-integer spelling.
+///
+/// A window bound arrives as a JSON number, but a number that carries a
+/// fraction or an exponent is not a tick position; accepting one would silently
+/// truncate a caller's request rather than tell them it was malformed.
+template <typename T> bool parse_timeline_integer(const pulp::timeline::JsonValue& value, T& out) {
+    if (value.kind != pulp::timeline::JsonValue::Kind::Number || value.scalar.empty() ||
+        value.scalar.find_first_of(".eE") != std::string::npos)
+        return false;
+    const auto* first = value.scalar.data();
+    const auto* last = first + value.scalar.size();
+    const auto parsed = std::from_chars(first, last, out);
+    return parsed.ec == std::errc{} && parsed.ptr == last;
+}
+
 struct TimelineArguments {
     std::shared_ptr<const pulp::timeline::ParsedJson> parsed;
     const pulp::timeline::JsonValue* project = nullptr;
@@ -32,6 +47,8 @@ struct TimelineArguments {
     const pulp::timeline::JsonValue* output = nullptr;
     const pulp::timeline::JsonValue* sample_rate = nullptr;
     const pulp::timeline::JsonValue* tail_frames = nullptr;
+    const pulp::timeline::JsonValue* start_tick = nullptr;
+    const pulp::timeline::JsonValue* end_tick = nullptr;
     const pulp::timeline::JsonValue* input = nullptr;
     const pulp::timeline::JsonValue* format = nullptr;
     const pulp::timeline::JsonValue* accept_losses = nullptr;
@@ -63,6 +80,8 @@ parse_timeline_arguments(const std::string& params_json) {
     result.output = root.find("output");
     result.sample_rate = root.find("sample_rate");
     result.tail_frames = root.find("tail_frames");
+    result.start_tick = root.find("start_tick");
+    result.end_tick = root.find("end_tick");
     result.input = root.find("input");
     result.format = root.find("format");
     result.accept_losses = root.find("accept_losses");
@@ -323,10 +342,23 @@ std::string handle_timeline_render(const std::string& params_json) {
     auto tail_frames = timeline_tail_frames(arguments.value().tail_frames);
     if (!tail_frames)
         return timeline_argument_error(tail_frames.error());
+    pulp::tools::timeline::BounceOptions options{.sample_rate = sample_rate.value(),
+                                                 .tail_frames = tail_frames.value()};
+    if (const auto* start = arguments.value().start_tick) {
+        if (!parse_timeline_integer(*start, options.start_tick) || options.start_tick < 0)
+            return timeline_argument_error("Error: start_tick must be a non-negative integer tick");
+    }
+    if (const auto* end = arguments.value().end_tick) {
+        std::int64_t tick = 0;
+        if (!parse_timeline_integer(*end, tick) || tick < 0)
+            return timeline_argument_error("Error: end_tick must be a non-negative integer tick");
+        if (tick <= options.start_tick)
+            return timeline_argument_error("Error: end_tick must be greater than start_tick");
+        options.end_tick = tick;
+    }
     return timeline_result(pulp::tools::timeline::render(
         timeline_project_source(*project),
-        pulp::tools::timeline::filesystem_path_from_utf8(*output), sample_rate.value(),
-        tail_frames.value()));
+        pulp::tools::timeline::filesystem_path_from_utf8(*output), options));
 }
 
 std::string handle_timeline_export(const std::string& params_json) {
@@ -388,37 +420,21 @@ std::string handle_timeline_import(const std::string& params_json) {
 
 namespace {
 
-/// Parses a JSON integer field into `out`, refusing any non-integer spelling.
-///
-/// A window bound arrives as a JSON number, but a number that carries a
-/// fraction or an exponent is not a tick position; accepting one would silently
-/// truncate a caller's request rather than tell them it was malformed.
-template <typename T>
-bool parse_view_integer(const pulp::timeline::JsonValue& value, T& out) {
-    if (value.kind != pulp::timeline::JsonValue::Kind::Number || value.scalar.empty() ||
-        value.scalar.find_first_of(".eE") != std::string::npos)
-        return false;
-    const auto* first = value.scalar.data();
-    const auto* last = first + value.scalar.size();
-    const auto parsed = std::from_chars(first, last, out);
-    return parsed.ec == std::errc{} && parsed.ptr == last;
-}
-
 /// Reads the bounded-window arguments a `view_region` call carries.
 pulp::runtime::Result<pulp::tools::timeline::RegionViewOptions, std::string>
 timeline_region_options(const TimelineArguments& arguments) {
     pulp::tools::timeline::RegionViewOptions options;
     if (arguments.sequence_id == nullptr ||
-        !parse_view_integer(*arguments.sequence_id, options.sequence_id) ||
+        !parse_timeline_integer(*arguments.sequence_id, options.sequence_id) ||
         options.sequence_id == 0)
         return pulp::runtime::Err(
             std::string("Error: sequence_id must be a positive integer naming a sequence"));
-    if (arguments.start == nullptr || !parse_view_integer(*arguments.start, options.start))
+    if (arguments.start == nullptr || !parse_timeline_integer(*arguments.start, options.start))
         return pulp::runtime::Err(std::string("Error: start must be a whole number of ticks"));
-    if (arguments.end == nullptr || !parse_view_integer(*arguments.end, options.end))
+    if (arguments.end == nullptr || !parse_timeline_integer(*arguments.end, options.end))
         return pulp::runtime::Err(std::string("Error: end must be a whole number of ticks"));
     if (const auto* limit = arguments.limit) {
-        if (!parse_view_integer(*limit, options.limit) || options.limit == 0)
+        if (!parse_timeline_integer(*limit, options.limit) || options.limit == 0)
             return pulp::runtime::Err(std::string("Error: limit must be a positive integer"));
     }
     if (const auto* absolute = arguments.absolute) {

@@ -1,5 +1,9 @@
 #include "../tools/timeline/src/timeline_agent_internal.hpp"
 
+#ifdef PULP_CLI_BINARY
+#include "test_cli_shellout_helpers.hpp"
+#endif
+
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/host/signal_graph_runtime.hpp>
 #include <pulp/host/timeline_graph_binding.hpp>
@@ -13,7 +17,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -190,6 +196,9 @@ TEST_CASE("every offline render outcome carries its own render failure message",
         host::TimelineOfflineRenderCode::BindingRejected,
         host::TimelineOfflineRenderCode::TransportRejected,
         host::TimelineOfflineRenderCode::ProcessFailed,
+        host::TimelineOfflineRenderCode::UnsupportedOfflineDevice,
+        host::TimelineOfflineRenderCode::TopologyRejected,
+        host::TimelineOfflineRenderCode::OutputTooLong,
     };
 
     std::set<std::string> messages;
@@ -344,3 +353,151 @@ TEST_CASE("a tail that overruns the in-memory render budget is refused, not trun
             std::string::npos);
     REQUIRE_FALSE(std::filesystem::exists(output_path));
 }
+
+namespace {
+
+std::string bounce_project_json(const std::filesystem::path& source, DeviceKind instrument_kind) {
+    auto clip = take(Clip::create_absolute({4}, {0}, kFrameCount, {kSampleRate, 1},
+                                           MediaRef{{5}, {0}, kFrameCount}, {}));
+    auto audio_track = take(Track::create({3}, "audio", {std::move(clip)}));
+
+    auto notes = take(MidiContent::create({NoteEvent{{8}, {0}, {13'230}, 0xffff, 60, 0}}));
+    auto midi = take(Clip::create({7}, {0}, {18'816}, std::move(notes)));
+    auto instrument_track = take(Track::create(TrackInput{
+        .id = {6},
+        .name = "instrument",
+        .clips = {std::move(midi)},
+        .device_chain = {{
+            {9},
+            {.position = DeviceChainPosition::PreFader,
+             .slot_kind = DeviceSlotKind::EventToAudio,
+             .device_kind = instrument_kind,
+             .binding_key = std::string(host::kBasicInstrumentBindingKey)},
+            std::nullopt,
+        }},
+    }));
+    auto silent_track = take(Track::create({10}, "silence", {}));
+    auto sequence = take(Sequence::create(
+        {2}, "root", std::nullopt, AbsoluteTimelineDuration{kFrameCount, {kSampleRate, 1}},
+        {std::move(instrument_track), std::move(silent_track), std::move(audio_track)}));
+
+    MediaAsset asset{
+        {5},
+        "source.wav",
+        kFrameCount,
+        {kSampleRate, 1},
+        file_hash(source),
+        AssetStoragePolicy::External,
+        {{AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(source)}},
+        {},
+        {}};
+    auto project = take(Project::create(ProjectInput{{1}, "bounce", 11, {2}, {asset}, {sequence}}));
+    auto registry = take(make_builtin_timeline_registry());
+    return take(serialize_project(project, registry)).json;
+}
+
+audio::AudioFileData read_bounce_wav(const std::filesystem::path& path) {
+    auto wav = audio::read_audio_file(tools::timeline::filesystem_path_to_utf8(path));
+    REQUIRE(wav);
+    return std::move(*wav);
+}
+
+} // namespace
+
+TEST_CASE("bounce stems align to the independently rendered master and preserve the exact tail",
+          "[timeline][render][stems]") {
+    TempDirectory temp;
+    const auto json = bounce_project_json(write_source_wav(temp.path()), DeviceKind::BuiltIn);
+    const auto project = tools::timeline::ProjectSource::inline_json(json);
+    const auto full = temp.path() / "full.wav";
+    const auto directory = temp.path() / "stems";
+
+    REQUIRE(tools::timeline::render(project, full));
+    const tools::timeline::BounceOptions options{
+        .tail_frames = 73, .start_tick = 2'940, .end_tick = 17'640, .stems = true};
+    REQUIRE(tools::timeline::render(project, directory, options));
+
+    // At the default 120 BPM and 48 kHz, the chosen ticks map to samples 100 and 600.
+    constexpr std::size_t start = 100;
+    constexpr std::size_t region = 500;
+    constexpr std::size_t length = region + 73;
+    const auto reference = read_bounce_wav(full);
+    const auto master = read_bounce_wav(directory / "master.wav");
+    const auto media = read_bounce_wav(directory / "track-3.wav");
+    const auto instrument = read_bounce_wav(directory / "track-6.wav");
+    const auto silence = read_bounce_wav(directory / "track-10.wav");
+
+    REQUIRE(std::distance(std::filesystem::directory_iterator(directory),
+                          std::filesystem::directory_iterator()) == 4);
+    for (const auto* wav : {&master, &media, &instrument, &silence}) {
+        REQUIRE(wav->sample_rate == kSampleRate);
+        REQUIRE(wav->channels.size() == 2);
+        for (const auto& channel : wav->channels)
+            REQUIRE(channel.size() == length);
+    }
+    REQUIRE(reference.channels.size() == 2);
+    REQUIRE(reference.channels.front().size() >= start + region);
+    REQUIRE(std::any_of(instrument.channels[0].begin(), instrument.channels[0].begin() + region,
+                        [](float sample) { return std::abs(sample) > 0.001f; }));
+
+    constexpr double kNullFloor = 1e-6; // -120 dBFS peak
+    double residual = 0;
+    double region_residual = 0;
+    for (std::size_t channel = 0; channel < 2; ++channel) {
+        for (std::size_t frame = 0; frame < length; ++frame) {
+            const auto mixed = static_cast<double>(media.channels[channel][frame]) +
+                               instrument.channels[channel][frame] +
+                               silence.channels[channel][frame];
+            REQUIRE(std::isfinite(mixed));
+            REQUIRE(std::isfinite(master.channels[channel][frame]));
+            residual = std::max(residual, std::abs(master.channels[channel][frame] - mixed));
+            if (frame < region)
+                region_residual = std::max(
+                    region_residual,
+                    std::abs(static_cast<double>(reference.channels[channel][start + frame]) -
+                             master.channels[channel][frame]));
+        }
+    }
+    REQUIRE(residual <= kNullFloor);
+    REQUIRE(region_residual <= kNullFloor);
+    // Plant a small error in one contributor to prove the floor detects it.
+    const double planted = static_cast<double>(media.channels[0][0]) + 1e-4 +
+                           instrument.channels[0][0] + silence.channels[0][0];
+    REQUIRE(std::abs(master.channels[0][0] - planted) > kNullFloor);
+
+    const auto existing = tools::timeline::render(project, directory, options);
+    REQUIRE_FALSE(existing);
+    REQUIRE(read_bounce_wav(directory / "master.wav").channels == master.channels);
+}
+
+#ifdef PULP_CLI_BINARY
+TEST_CASE("pulp seq render publishes a stem set and rejects external devices on stderr",
+          "[cli][render][stems]") {
+    using pulp_test_cli::run_pulp;
+    TempDirectory temp;
+    const auto source = write_source_wav(temp.path());
+    const auto project = temp.path() / "project.json";
+    const auto directory = temp.path() / "stems";
+    std::ofstream(project) << bounce_project_json(source, DeviceKind::BuiltIn);
+
+    const auto result = run_pulp({"seq", "render", project.string(), "--stems", directory.string(),
+                                  "--start-tick", "2940", "--end-tick", "17640", "--tail", "73"});
+    INFO(result.stderr_output);
+    REQUIRE_FALSE(result.timed_out);
+    REQUIRE(result.exit_code == 0);
+    REQUIRE(result.stderr_output.empty());
+    REQUIRE(read_bounce_wav(directory / "master.wav").num_frames() == 573);
+    REQUIRE(read_bounce_wav(directory / "track-6.wav").num_frames() == 573);
+
+    std::ofstream(project) << bounce_project_json(source, DeviceKind::External);
+    const auto refused_dir = temp.path() / "external";
+    const auto refused =
+        run_pulp({"seq", "render", project.string(), "--stems", refused_dir.string()});
+    INFO(refused.stderr_output);
+    REQUIRE_FALSE(refused.timed_out);
+    REQUIRE(refused.exit_code == 1);
+    REQUIRE(refused.stderr_output.find("unsupported_offline_device") != std::string::npos);
+    REQUIRE(refused.stderr_output.find("unsupported device at item 9") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(refused_dir));
+}
+#endif
