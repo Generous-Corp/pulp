@@ -13,7 +13,8 @@
     {
       "path": "test/test_timeline_agent.cpp",
       "needles": [
-        "pulp::test::make_unique_temp_dir(\"pulp-timeline-agent\")",
+        "pulp::test::make_unique_temp_dir(\"pulp-timeline-agent\" + std::string(tick))",
+        "timeline agent temp directories made in the same clock tick are not shared",
         "timeline agent temp directories are never shared between concurrent callers"
       ]
     },
