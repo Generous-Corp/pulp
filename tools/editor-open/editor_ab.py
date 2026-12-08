@@ -772,10 +772,24 @@ def gates(a_runs, b_runs):
           f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB; layers alive 400 ms after close ({layer_note}) "
           f"growth B {lb_:.1f} vs A {la_:.1f}")
 
+    # The bus layout the probe negotiated. A MIDI-only plug-in (no audio output, note ports) is
+    # known from this record, never from measured silence: a synth that goes silent must still
+    # fail the audio gates. A and B must negotiate the same layout.
+    layouts = [bus_layout(r) for r in a_runs + b_runs]
+    if any(layouts):
+        same = all(lay == layouts[0] for lay in layouts)
+        g("bus-layout", "pass" if same else "FAIL",
+          f"A {bus_layout(a_runs[0])}, B {bus_layout(b_runs[0])}"
+          + ("" if same else "; the runs did not all negotiate the same buses"))
+    midi_only = bool(layouts) and all(lay is not None and lay.get("audio_out") == 0 for lay in layouts)
+    if midi_only:
+        for name in ("audio-with-editor", "audio-level-spectrum"):
+            g(name, "n/a", "MIDI-only plug-in: no audio output on either side (recorded bus layout)")
+
     # Audio with the editor in use, aligned on the first input event and judged on steady audio
     # only (no parameter change in that step or the one before, on either side): B against A must
     # null as deeply as A's own runs null against each other (within 3 dB).
-    if all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
+    if not midi_only and all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
         scripted = scripted_audio_steps(a_runs)
         aa_full = [steady_null_db(a_runs[0], r, scripted) for r in a_runs[1:]]
         ab = [steady_null_db(a_runs[0], r, scripted) for r in b_runs]
@@ -830,9 +844,15 @@ def gates(a_runs, b_runs):
           f"runs whose editor never reported first content: A {len(miss_a)} of {len(a_runs)}, "
           f"B {len(miss_b)} of {len(b_runs)}")
 
+    # MIDI the plug-in emitted, per step: the functional equivalent of the audio null for a plug-in
+    # whose output is MIDI.
+    if any("midi_out" in s for r in a_runs + b_runs for s in r["steps"]):
+        verdict, evidence = midi_output_verdict(a_runs, b_runs)
+        g("midi-output", verdict, evidence)
+
     # Audio level and spectrum per step, which judges what a null cannot (a synth that does not null
     # against itself still has a stable level and spectrum): B inside A's run-to-run range.
-    if all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
+    if not midi_only and all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
         probs, judged, floor, unstable = level_spectrum_problems(a_runs, b_runs)
         if render_errors(a_runs + b_runs):
             g("audio-level-spectrum", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
@@ -1126,6 +1146,88 @@ def unsteady_spans(run, scripted):
 
 
 STEADY_LAG_REFINE_SAMPLES = 2
+
+
+def bus_layout(run):
+    """The buses the probe negotiated ({audio_in, audio_out, note_in, note_out} channel and port
+    counts), or None for a run that did not record them."""
+    lay = run.get("bus_layout")
+    return dict(lay) if isinstance(lay, dict) else None
+
+
+def midi_events(step):
+    """A step's emitted MIDI as [(frame, status, data1, data2)]: frame counts from the step's first
+    audio block."""
+    return [tuple(int(x) for x in ev[:4]) for ev in step.get("midi_out", [])]
+
+
+def midi_output_verdict(a_runs, b_runs):
+    """B's emitted MIDI against A's, step by step.
+
+    Where A's own runs agree (the same status and data bytes in the same order, each event within
+    one audio block of A's first run), B must match exactly: the same bytes in order, each event
+    within one block of A's. A step whose content A itself does not reproduce falls back to A's
+    range: B's event count, and the count of each (status, data1, data2), within A's run-to-run
+    range. Returns (verdict, evidence)."""
+    from collections import Counter
+
+    block = int(a_runs[0].get("audio_block") or 0)
+    tol = max(block, 1)
+    probs, exact, ranged = [], 0, []
+
+    def bytes_of(evs):
+        return [e[1:] for e in evs]
+
+    def timed_match(ref, got):
+        return bytes_of(ref) == bytes_of(got) and all(abs(r[0] - g[0]) <= tol for r, g in zip(ref, got))
+
+    a0 = {s["name"]: s for s in a_runs[0]["steps"]}
+    for name, step in a0.items():
+        a_lists = []
+        for r in a_runs:
+            st = next((s for s in r["steps"] if s["name"] == name), None)
+            if st is not None:
+                a_lists.append(midi_events(st))
+        ref = midi_events(step)
+        b_lists = []
+        for i, r in enumerate(b_runs):
+            st = next((s for s in r["steps"] if s["name"] == name), None)
+            if st is None:
+                probs.append(f"{name}: B run {i} has no such step")
+                continue
+            b_lists.append((i, midi_events(st)))
+        if all(timed_match(ref, other) for other in a_lists):
+            exact += 1
+            for i, got in b_lists:
+                if not timed_match(ref, got):
+                    if bytes_of(ref) != bytes_of(got):
+                        n = next((k for k, (x, y) in enumerate(zip(bytes_of(ref), bytes_of(got))) if x != y),
+                                 min(len(ref), len(got)))
+                        probs.append(f"{name}: B run {i} event {n} differs (A {len(ref)} events, B {len(got)}; "
+                                     f"A {list(bytes_of(ref)[n]) if n < len(ref) else 'none'}, "
+                                     f"B {list(bytes_of(got)[n]) if n < len(got) else 'none'})")
+                    else:
+                        probs.append(f"{name}: B run {i} events land more than one block ({tol} frames) off A's")
+            continue
+        ranged.append(name)
+        counts = [len(x) for x in a_lists]
+        per_key = [Counter(bytes_of(x)) for x in a_lists]
+        keys = set().union(*per_key) if per_key else set()
+        for i, got in b_lists:
+            c = Counter(bytes_of(got))
+            if not min(counts) <= len(got) <= max(counts):
+                probs.append(f"{name}: B run {i} emitted {len(got)} events, A {min(counts)}-{max(counts)}")
+            for key in keys | set(c):
+                lo, hi = min(pc[key] for pc in per_key), max(pc[key] for pc in per_key)
+                if not lo <= c[key] <= hi:
+                    probs.append(f"{name}: B run {i} sent {list(key)} {c[key]} times, A {lo}-{hi}")
+                    break
+    evidence = (f"{exact} steps matched exactly (bytes, order, timing within {tol} frames), "
+                f"{len(ranged)} within A's range because A's own runs vary there"
+                + (f" ({', '.join(ranged[:6])})" if ranged else ""))
+    if probs:
+        return "FAIL", evidence + "; " + "; ".join(probs[:6])
+    return "pass", evidence
 # A first input event further than this from A's, on the output timeline, means the probe stalled
 # or recorded the wrong event; either way the alignment is not evidence.
 EVENT_LAG_BOUND_MS = 500.0

@@ -1604,5 +1604,69 @@ class CutoverMetrics(unittest.TestCase):
         self.assertEqual(self.rows(a, a)["main_ms_per_event"], "pass")
 
 
+
+MIDI_LAYOUT = {"audio_in": 0, "audio_out": 0, "note_in": 1, "note_out": 1}
+
+
+def midi_run(events=None, layout=MIDI_LAYOUT, **over):
+    """A MIDI-only run: no audio output, one note port each way, and the notes it emitted in the
+    knob step as [frame, status, data1, data2]."""
+    r = run(**over)
+    r["bus_layout"] = dict(layout)
+    r["audio_block"] = 64
+    for s in r["steps"]:
+        s["midi_out"] = []
+    knob = next(s for s in r["steps"] if s["name"] == "knob")
+    knob["midi_out"] = [list(e) for e in (events if events is not None else
+                                          [[10, 0x90, 60, 100], [500, 0x80, 60, 0], [700, 0x90, 64, 90]])]
+    return r
+
+
+class MidiOutput(unittest.TestCase):
+    def test_the_same_notes_pass(self):
+        self.assertEqual(gate([midi_run() for _ in range(5)], [midi_run() for _ in range(5)], "midi-output"), "pass")
+
+    def test_a_dropped_note_fails(self):
+        b = [midi_run([[10, 0x90, 60, 100], [500, 0x80, 60, 0]]) for _ in range(5)]
+        self.assertEqual(gate([midi_run() for _ in range(5)], b, "midi-output"), "FAIL")
+
+    def test_a_changed_velocity_fails(self):
+        b = [midi_run([[10, 0x90, 60, 101], [500, 0x80, 60, 0], [700, 0x90, 64, 90]]) for _ in range(5)]
+        self.assertEqual(gate([midi_run() for _ in range(5)], b, "midi-output"), "FAIL")
+
+    def test_timing_within_one_block_passes(self):
+        b = [midi_run([[60, 0x90, 60, 100], [470, 0x80, 60, 0], [764, 0x90, 64, 90]]) for _ in range(5)]
+        self.assertEqual(gate([midi_run() for _ in range(5)], b, "midi-output"), "pass")
+
+    def test_timing_beyond_one_block_fails(self):
+        b = [midi_run([[10, 0x90, 60, 100], [500, 0x80, 60, 0], [765, 0x90, 64, 90]]) for _ in range(5)]
+        self.assertEqual(gate([midi_run() for _ in range(5)], b, "midi-output"), "FAIL")
+
+    def test_a_step_a_does_not_reproduce_is_judged_against_a_range(self):
+        # A's own runs emit two or three notes in the step, so exact matching cannot apply there.
+        a = [midi_run() for _ in range(3)] + [midi_run([[10, 0x90, 60, 100], [500, 0x80, 60, 0]]) for _ in range(2)]
+        b_ok = [midi_run([[10, 0x90, 60, 100], [500, 0x80, 60, 0]]) for _ in range(5)]
+        b_bad = [midi_run([[10, 0x90, 61, 100], [500, 0x80, 61, 0]]) for _ in range(5)]
+        self.assertEqual(gate(a, b_ok, "midi-output"), "pass")
+        self.assertEqual(gate(a, b_bad, "midi-output"), "FAIL")
+        row = next(g for g in editor_ab.gates(a, b_ok) if g["gate"] == "midi-output")
+        self.assertIn("1 within A's range", row["evidence"])
+
+    def test_a_different_bus_layout_fails(self):
+        b = [midi_run(layout={"audio_in": 0, "audio_out": 2, "note_in": 1, "note_out": 1}) for _ in range(5)]
+        self.assertEqual(gate([midi_run() for _ in range(5)], b, "bus-layout"), "FAIL")
+
+    def test_midi_only_runs_skip_the_audio_gates(self):
+        rows = {g["gate"]: g["verdict"] for g in editor_ab.gates([midi_run() for _ in range(5)],
+                                                                 [midi_run() for _ in range(5)])}
+        self.assertEqual(rows["audio-with-editor"], "n/a")
+        self.assertEqual(rows["audio-level-spectrum"], "n/a")
+        self.assertEqual(rows["bus-layout"], "pass")
+
+    def test_silence_without_a_midi_only_layout_is_not_n_a(self):
+        # Runs that recorded no layout are audio plug-ins: silence never earns n/a.
+        rows = {g["gate"] for g in editor_ab.gates(runs(), runs()) if g["verdict"] == "n/a"}
+        self.assertNotIn("audio-with-editor", rows)
+
 if __name__ == "__main__":
     unittest.main()
