@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,34 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class AndroidSkiaBuilderPinTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cmake"), "CMake required")
+    def test_findskia_accepts_the_published_x86_64_layout(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-skia-") as temporary:
+            source = Path(temporary)
+            release = source / "skia/build/android-gpu-x86_64/lib/Release"
+            release.mkdir(parents=True)
+            (release / "libskia.a").touch()
+            (release / "libdawn_combined.a").touch()
+            (source / "skia/build/include").mkdir()
+            (source / "CMakeLists.txt").write_text(
+                'cmake_minimum_required(VERSION 3.20)\n'
+                'project(android_skia NONE)\n'
+                'set(APPLE FALSE)\n'
+                'set(ANDROID TRUE)\n'
+                'set(CMAKE_ANDROID_ARCH_ABI x86_64)\n'
+                'set(SKIA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/skia")\n'
+                f'include("{ROOT}/tools/cmake/FindSkia.cmake")\n'
+                f'if(NOT SKIA_FOUND OR NOT SKIA_LIBRARY STREQUAL "{release}/libskia.a")\n'
+                '    message(FATAL_ERROR "The published x86_64 Skia archive was not selected")\n'
+                'endif()\n',
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                ["cmake", "-S", str(source), "-B", str(source / "build")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_builder_defaults_to_manifest_provider_pair(self) -> None:
         script = (ROOT / "tools/build-skia-android.sh").read_text(encoding="utf-8")
         manifest = json.loads((ROOT / "tools/deps/manifest.json").read_text(encoding="utf-8"))

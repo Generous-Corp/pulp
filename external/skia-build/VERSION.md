@@ -13,23 +13,14 @@ publishes iOS device, iOS simulator, visionOS device, visionOS simulator,
 mac-x86_64, and `Skia.xcframework` slices that upstream does not. While
 upstream stays on m144, this fork is the active dependency.
 
-The chrome/m158 release ships all platform slices, including `linux-arm64`,
-Windows x64, and native Windows ARM64. Its Skia branch tip is
-`be7d7c3e996e567eda7dc9774274f7a0103cdb8c` at the start of the publishing
-workflow (`build-skia.yml` run `40626447857`, attempt 1). Every slice except
-Linux, including Windows ARM64 (built natively on `windows-11-arm`), comes from
-that one run and revision. The two Linux archives were re-cut from the same
-revision by run `41466672481` (skia-builder `a43f061b`) with
-`skia_use_partition_alloc = false`, because the first Linux archives referenced
-PartitionAlloc's `RawPtrBackupRefImpl` with no definition; the release notes'
-replacement ledger records both digests. The re-cut changed no shipped header.
-Across all of them, the shipped headers of every archive are identical once
-line endings are normalised, except that both Windows archives carry
-skia-builder's ARM64EC guard in `include/private/SkFeatures.h`
-(`&& !defined(_M_ARM64EC)` on the x86 CPU test, from
-`patches/fix_windows_arm64ec_archive_flags.patch`), which changes nothing for
-an x64 or ARM64 consumer. Neither Windows archive ships an `arm64ec/` or
-`arm64x/` library slice, so ARM64EC/ARM64X consumers stay fail-closed.
+The Skia branch tip is
+`be7d7c3e996e567eda7dc9774274f7a0103cdb8c`. The Vellum renderer lock selects
+`chrome/m158-attested.2` for Linux, Windows, Android and macOS. The selected
+archives were published by [Build Skia](https://github.com/danielraffel/skia-builder/actions/runs/44466524149)
+with skia-builder commit `a9c9f37255121d4b3d0fe8931fdd81c9eca97da2`. The iOS
+and Wasm selectors use `chrome/m158` archives from the same Skia and Dawn
+source revisions. Both selected Windows archives ship pure target-architecture
+libraries. ARM64EC and ARM64X consumers require dedicated slices.
 The bundled build reports Dawn SHA1
 `1716e88cc9e58398fab5d4473f7f2e858667b677` (`include/dawn/dawn_version.h`).
 
@@ -57,9 +48,8 @@ and is the ref a source build uses; it contains every patch the earlier
 from the m151 re-cut, whose original zips accidentally leaked the CI runner's
 macOS 15 SDK through Dawn's separate CMake sub-build. These 13.0 stamps are
 recorded in `tools/deps/min_os.json`; Pulp's own floor lands slightly higher
-(macOS 13.4) because Apple's libc++ gates `std::to_chars(float)` — reached via
-`std::format` in the logging path — at 13.3. The non-macOS slices remain the
-`chrome/m158` assets.
+(macOS 13.4) because Apple's libc++ gates `std::to_chars(float)` at 13.3.
+The logging path reaches it through `std::format`.
 
 ## Bundled Text and GPU Pins
 
@@ -200,16 +190,18 @@ Or run: `./tools/build-skia.sh <platform>` to build from source.
 
 | Asset | SHA-256 |
 |-------|---------|
+| `skia-build-android-arm64-v8a-gpu-release.zip` | `d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734` |
+| `skia-build-android-x86_64-gpu-release.zip` | `17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1` |
 | `skia-build-ios-device-arm64-gpu-release.zip` | `56a76f22b30a2a045e7dc72bf645221b403408a2d8aaf01081ffe05937e052ca` |
 | `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip` | `e446cbfa3302026ce055dd9eae980f466cac89f8f9ad50b07e5b2aa4989d1488` |
-| `skia-build-linux-arm64-gpu-release.zip` | `053833562a4ec4eeb97d71515fdf437cad7b6e8d668ca7e7d8b486f65528aaf9` |
-| `skia-build-linux-x64-gpu-release.zip` | `74c31d020cd18f1f9e544b1d8440bcc293e82982e50a9777a3940d84e2ccd666` |
+| `skia-build-linux-arm64-gpu-release.zip` | `368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349` |
+| `skia-build-linux-x64-gpu-release.zip` | `ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc` |
 | `manifest-key-mac-arm64--skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
 | `skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
 | `manifest-key-mac-x86_64--skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
 | `skia-build-wasm-wasm32-gpu-release.zip` | `a3382b3a53d13780667f7db9d9969c42d531451e55de35faaadf4e62f64ce357` |
-| `skia-build-win-arm64-gpu-release.zip` | `d2586d3ae1d3a1103aa87dda5afecfed2ced7be82d0276f6b9a15fd034d9a5c7` |
-| `skia-build-win-x64-gpu-release.zip` | `a23b3fc4f75eda3420ec7de70cbc68307be6f4fed37d004f43e9bb1ea81e5854` |
+| `skia-build-win-arm64-gpu-release.zip` | `b66098dddaebf1185b7b6778709b02eccfeaad6774836f63bd36c7cf46b6d248` |
+| `skia-build-win-x64-gpu-release.zip` | `6ce4bc023a4d3254301598eb351e13c1f1cef82fd284daa7f7a9fb637aec50d0` |
 
 The manifest's `mac-arm64` and `mac-x86_64` selectors both use the universal
 archive, so their cache oracle rows above intentionally carry the universal
@@ -241,24 +233,19 @@ receipt of the static `/MT` MSVC runtime ABI they were built against:
 
 | Slice | Runner | MSVC toolset | Windows SDK | Consumer requirement |
 |-------|--------|--------------|-------------|----------------------|
-| `win-x64` | `windows-2022` | `14.44.35207` (cl 19.44.35229) | `10.0.26100.0` | MSVC STL/CRT toolset >= 14.44.35207 |
-| `win-arm64` | `windows-11-arm` (native ARM64 host) | `14.51.36231` (cl 19.51.36260, VS 18) | `10.0.26100.0` | MSVC STL/CRT toolset >= 14.51.36231 |
+| `win-x64` | `windows-2022` | `14.44.35207` (cl 19.44.35230) | `10.0.26100.0` | MSVC STL/CRT toolset >= 14.44.35207 |
+| `win-arm64` | `windows-11-arm` (native ARM64 host) | `14.52.37025` (cl 19.52.37029, VS 18) | `10.0.26100.0` | MSVC STL/CRT toolset >= 14.52.37025 |
 
 The static libraries intentionally leave MSVC STL `__std_*` helpers
 unresolved for the consumer's own runtime to supply, so a Windows ARM64
-consumer must link with MSVC 14.51 or newer (Visual Studio 18). A VS 2022
-(14.44) ARM64 toolchain fails at link with unresolved `__std_*` symbols.
+consumer must link with MSVC toolset 14.52.37025 or newer (Visual Studio 18).
 `fetch_skia_for_release.py windows-arm64` checks this receipt before the
 archive enters a cache, on cold fetches and warm hits alike. It refuses an
 archive whose receipt is missing, does not name native ARM64, or leaves the
 toolset, SDK or compiler fields empty or reading "unknown".
 
-The m153 Windows ARM64 archive was re-published in place from a later Skia
-revision and its receipt read "unknown"; m158 has neither problem, because
-every slice was built in the one publishing run named above. The m158 Windows
-receipts name the same toolsets as m157. GitHub release
-tags are mutable, so any future change to an asset digest under the same tag
-needs the same content comparison before the pin moves.
+The release is mutable. Match its published digest and the Vellum renderer
+lock before reusing an asset under the same tag.
 
 ## Libraries Per Platform
 
