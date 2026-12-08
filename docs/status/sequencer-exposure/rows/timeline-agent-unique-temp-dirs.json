@@ -1,0 +1,49 @@
+{
+  "id": "timeline-agent-unique-temp-dirs",
+  "title": "Timeline agent tests take temp directories that concurrent test processes never share",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "2a2dec7a-a5d9-4b21-a48e-09deffeec04a",
+  "owned_paths": [
+    "test/test_timeline_agent.cpp",
+    ".agents/skills/timeline/SKILL.md",
+    "docs/status/sequencer-exposure/rows/timeline-agent-unique-temp-dirs.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_timeline_agent.cpp",
+      "needles": [
+        "pulp::test::make_unique_temp_dir(\"pulp-timeline-agent\")",
+        "timeline agent temp directories are never shared between concurrent callers"
+      ]
+    },
+    {
+      "path": ".agents/skills/timeline/SKILL.md",
+      "needles": [
+        "Timeline test temp directories come from the shared helper"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "Only the timeline agent test's temp directory naming changes; no installed SDK surface changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI behaviour changes; the agent is exercised exactly as before."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation or timeline authority changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live product control or capability is added."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Test infrastructure only; no agent capability is advertised."
+    }
+  }
+}

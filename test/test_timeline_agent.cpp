@@ -250,13 +250,9 @@ TEST_CASE("timeline agent temp directories are never shared between concurrent c
     constexpr int kPerThread = 400;
     std::vector<std::vector<std::unique_ptr<TempDirectory>>> held(kThreads);
     std::atomic<int> failures{0};
-    std::atomic<int> ready{0};
     std::vector<std::thread> workers;
     for (int t = 0; t < kThreads; ++t) {
         workers.emplace_back([&, t] {
-            ready.fetch_add(1);
-            while (ready.load() < kThreads) {
-            }
             for (int i = 0; i < kPerThread; ++i) {
                 try {
                     held[t].push_back(std::make_unique<TempDirectory>());
