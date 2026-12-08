@@ -102,7 +102,7 @@ def test_renderer_archive_selection_matches_vellum_mirror(monkeypatch) -> None:
         ),
     ],
 )
-def test_closure_renderer_assets_match_vellum_lock(monkeypatch, platform, archive, sha256):
+def test_renderer_archive_selection_matches_pinned_urls_and_digests(monkeypatch, platform, archive, sha256):
     from tools.scripts.fetch_skia_for_release import manifest_asset
 
     monkeypatch.chdir(REPO_ROOT)

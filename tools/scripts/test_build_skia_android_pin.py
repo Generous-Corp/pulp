@@ -16,24 +16,47 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class AndroidSkiaBuilderPinTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cmake"), "CMake required")
-    def test_findskia_accepts_the_published_x86_64_layout(self) -> None:
+    def test_findskia_accepts_both_published_archive_roots(self) -> None:
+        for abi, platform_dir in (
+            ("arm64-v8a", "android-gpu"),
+            ("x86_64", "android-gpu-x86_64"),
+        ):
+            for root in ("skia", "skia/build"):
+                with self.subTest(abi=abi, root=root):
+                    self._assert_findskia_paths(abi, root, "skia/build", platform_dir)
+
+    @unittest.skipUnless(shutil.which("cmake"), "CMake required")
+    def test_findskia_retains_legacy_x86_64_layout(self) -> None:
+        self._assert_findskia_paths("x86_64", "skia", "skia", "android-x86_64-gpu")
+
+    def _assert_findskia_paths(
+        self, abi: str, root: str, staging_root: str, platform_dir: str,
+    ) -> None:
         with tempfile.TemporaryDirectory(prefix="android-skia-") as temporary:
-            source = Path(temporary)
-            release = source / "skia/build/android-gpu-x86_64/lib/Release"
+            source = Path(temporary).resolve()
+            release = source / staging_root / platform_dir / "lib/Release"
             release.mkdir(parents=True)
             (release / "libskia.a").touch()
             (release / "libdawn_combined.a").touch()
-            (source / "skia/build/include").mkdir()
+            includes = source / staging_root / "include"
+            includes.mkdir()
             (source / "CMakeLists.txt").write_text(
                 'cmake_minimum_required(VERSION 3.20)\n'
                 'project(android_skia NONE)\n'
                 'set(APPLE FALSE)\n'
+                'set(WIN32 FALSE)\n'
                 'set(ANDROID TRUE)\n'
-                'set(CMAKE_ANDROID_ARCH_ABI x86_64)\n'
-                'set(SKIA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/skia")\n'
-                f'include("{ROOT}/tools/cmake/FindSkia.cmake")\n'
-                f'if(NOT SKIA_FOUND OR NOT SKIA_LIBRARY STREQUAL "{release}/libskia.a")\n'
-                '    message(FATAL_ERROR "The published x86_64 Skia archive was not selected")\n'
+                f'set(CMAKE_ANDROID_ARCH_ABI "{abi}")\n'
+                f'set(SKIA_DIR "${{CMAKE_CURRENT_SOURCE_DIR}}/{root}")\n'
+                f'include("{ROOT.as_posix()}/tools/cmake/FindSkia.cmake")\n'
+                f'if(NOT SKIA_FOUND OR NOT SKIA_LIBRARY STREQUAL "{release.as_posix()}/libskia.a")\n'
+                '    message(FATAL_ERROR "Unexpected Skia library: ${SKIA_LIBRARY}")\n'
+                'endif()\n'
+                f'if(NOT DAWN_LIBRARY STREQUAL "{release.as_posix()}/libdawn_combined.a")\n'
+                '    message(FATAL_ERROR "Unexpected Dawn library: ${DAWN_LIBRARY}")\n'
+                'endif()\n'
+                f'if(NOT "{includes.as_posix()}" IN_LIST SKIA_INCLUDE_DIRS)\n'
+                '    message(FATAL_ERROR "Unexpected Skia include directories: ${SKIA_INCLUDE_DIRS}")\n'
                 'endif()\n',
                 encoding="utf-8",
             )

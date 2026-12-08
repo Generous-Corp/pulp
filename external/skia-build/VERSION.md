@@ -158,7 +158,9 @@ The **`wasm-gpu`** slice is the exception, and the difference is load-bearing:
 |-----------|----------|--------------|-------|
 | `mac-gpu/` | macOS | arm64, x86_64, universal | mac-x86_64 only in the fork |
 | `win-gpu/` | Windows | x64, arm64 | release assets consumed by the CLI/SDK release matrix |
-| `linux-gpu/` | Linux | x64, arm64 | both slices published on the chrome/m158 release |
+| `linux-gpu/` | Linux | x64, arm64 | both slices selected from the `chrome/m158-attested.2` release |
+| `android-gpu/lib/Release/` | Android | arm64-v8a | `chrome/m158-attested.2` |
+| `android-gpu-x86_64/lib/Release/` | Android | x86_64 | `chrome/m158-attested.2` |
 | `ios-gpu/` | iOS device + simulator | arm64, arm64+x86_64 | fork-only slices |
 | `visionos-gpu/` | visionOS device + simulator | arm64 | fork-only slices |
 | `wasm-gpu/` | WebAssembly | wasm32 | |
