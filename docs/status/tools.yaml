@@ -798,6 +798,16 @@ tools:
   availability: always
   skill: ci
   docs: guides/local-ci.md
+- name: pulp-ui-deletion-inventory
+  path: tools/scripts/pulp_ui_deletion_inventory.py
+  category: build
+  use_when: Before removing a legacy Pulp UI subsystem, regenerate its consumer inventory.
+  invocation: python3 tools/scripts/pulp_ui_deletion_inventory.py --write
+  inputs: Tracked CMake, sources, test manifests, tools and platform hosts in the checkout.
+  outputs: A JSON inventory of references and cutover dispositions.
+  caveat: Static references require configured build and link verification.
+  availability: always
+  docs: status/pulp-ui-deletion-inventory.json
 - name: dawn-binding-census
   path: tools/scripts/dawn_binding_census.py
   category: artifact-census
