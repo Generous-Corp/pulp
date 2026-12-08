@@ -7,6 +7,7 @@
 #include <pulp/timeline/document_session.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@ namespace pulp::playback {
 
 enum class RecordingMonitorMode : std::uint8_t { Off, Direct, Software, Auto };
 enum class RecordingMonitorPath : std::uint8_t { Off, Direct, Software };
+enum class RecordingPlacementReference : std::uint8_t { RoundTrip, InputOnly };
 
 struct RecordingSource {
     std::string id;
@@ -31,6 +33,9 @@ struct RecordingTrackConfig {
     bool capture_midi = false;
     RecordingMonitorMode monitoring = RecordingMonitorMode::Auto;
     bool direct_monitoring_available = false;
+    /// Explicit DAW monitor policy selects the software route and controls its
+    /// audibility in the callback. When omitted, use the configured legacy route.
+    std::optional<TrackMonitorMode> monitor_mode;
 };
 
 struct RecordingCoordinatorConfig {
@@ -43,6 +48,8 @@ struct RecordingCoordinatorConfig {
     audio::LatencySnapshot latency;
     audio::AudioIoTiming current_audio_timing;
     std::vector<RecordingTrackConfig> tracks;
+    /// Use InputOnly for sources timestamped against input presentation alone.
+    RecordingPlacementReference placement_reference = RecordingPlacementReference::RoundTrip;
 };
 
 /// Package-neutral durability boundary used before a Timeline transaction is
@@ -87,8 +94,11 @@ class RecordingCoordinator {
                                  const midi::MidiBuffer& midi_input,
                                  const TransportSnapshot& transport) noexcept;
 
+    /// Prepared route. The track monitor policy may gate its audible input.
     RecordingMonitorPath monitoring_path(std::size_t track_index) const noexcept;
 
+    /// Loop completions require create_take_lane and a fresh destination lane
+    /// ID per pass. The event's lane ID still identifies the prepared track.
     runtime::Result<CommittedRecordingTake, RecordingCoordinatorError>
     commit_take(const CaptureEvent& completed, RecordingTakeCommitRequest request,
                 const audio::AudioIoTiming& current_audio_timing,
@@ -103,6 +113,7 @@ class RecordingCoordinator {
     std::vector<CaptureEvent> completed_events_;
     std::vector<std::uint32_t> committed_generations_;
     std::vector<std::uint32_t> pending_release_generations_;
+    std::uint64_t placement_offset_frames_ = 0;
     bool prepared_ = false;
 
     void flush_pending_releases() noexcept;

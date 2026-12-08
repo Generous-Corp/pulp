@@ -1,0 +1,67 @@
+{
+  "id": "loop-recording-takes",
+  "title": "Loop recording take lanes, track monitoring and round-trip placement",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "loop-recording-takes",
+  "owned_paths": [
+    ".agents/skills/playback/SKILL.md",
+    "core/playback/include/pulp/playback/capture_engine.hpp",
+    "core/playback/include/pulp/playback/recording_coordinator.hpp",
+    "core/playback/src/capture_engine.cpp",
+    "core/playback/src/recording_coordinator.cpp",
+    "docs/guides/g11-recording-publication.md",
+    "docs/status/sequencer-exposure/rows/loop-recording-takes.json",
+    "test/test_playback_recording_coordinator.cpp"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_playback_recording_coordinator.cpp",
+      "needles": [
+        "recording coordinator publishes three loop passes into separate lanes",
+        "recording coordinator aligns a delayed impulse using device round trip",
+        "track monitor modes gate software input by arm and transport state"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "Playback consumers can commit each loop completion to a new take lane, configure software-input monitoring, and place audio against calibrated device timing.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/playback/include/pulp/playback/recording_coordinator.hpp",
+          "needles": ["commit_take", "RecordingPlacementReference"]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/playback/include/pulp/playback/capture_engine.hpp",
+          "needles": ["TrackMonitorMode", "monitor_track_input"]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "Pass capture and software monitoring operate on a prepared live recording session."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "Pass capture and software monitoring operate on a prepared live recording session."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "This change exposes in-process playback APIs. A host owns the monitor routing and live control entry points."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The change describes runtime behavior of an existing recording API."
+    }
+  }
+}

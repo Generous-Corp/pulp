@@ -14,6 +14,11 @@ failure(RecordingCoordinatorError error) {
 
 RecordingMonitorPath resolve_monitoring(const RecordingTrackConfig& track,
                                         const audio::LatencySnapshot& latency) noexcept {
+    if (track.monitor_mode) {
+        return monitor_track_input(*track.monitor_mode, track.armed, false, false)
+                   ? RecordingMonitorPath::Software
+                   : RecordingMonitorPath::Off;
+    }
     switch (track.monitoring) {
     case RecordingMonitorMode::Off:
         return RecordingMonitorPath::Off;
@@ -30,23 +35,13 @@ RecordingMonitorPath resolve_monitoring(const RecordingTrackConfig& track,
     return RecordingMonitorPath::Off;
 }
 
-timebase::SamplePosition subtract_frames(timebase::SamplePosition position,
-                                         std::uint64_t frames) noexcept {
-    constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
-    if (frames > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-        return {minimum};
-    const auto signed_frames = static_cast<std::int64_t>(frames);
-    if (position.value < minimum + signed_frames)
-        return {minimum};
-    return {position.value - signed_frames};
-}
-
 bool same_completion(const CaptureEvent& left, const CaptureEvent& right) noexcept {
     return left.type == right.type && left.sequence == right.sequence &&
            left.track_id == right.track_id && left.take_lane_id == right.take_lane_id &&
            left.take == right.take && left.placement_start == right.placement_start &&
            left.frame_count == right.frame_count && left.channel_count == right.channel_count &&
-           left.midi_event_count == right.midi_event_count;
+           left.midi_event_count == right.midi_event_count &&
+           left.loop_recording == right.loop_recording;
 }
 
 timeline::Transaction make_transaction(timeline::WriterToken& writer,
@@ -74,6 +69,17 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
                 static_cast<double>(config.sample_rate.normalized().denominator))
         return false;
 
+    auto placement_offset = config.latency.input_placement_offset_frames;
+    if (config.placement_reference == RecordingPlacementReference::RoundTrip) {
+        // A loopback spans both device paths. A graph's processing delay is
+        // independent of the hardware round trip.
+        const auto device_latency = audio::make_latency_snapshot(
+            config.current_audio_timing, 0, config.latency.sample_rate_hz);
+        if (!device_latency || !device_latency->monitoring_latency_frames)
+            return false;
+        placement_offset = device_latency->monitoring_latency_frames;
+    }
+
     CaptureEngineConfig capture;
     capture.sample_rate = config.sample_rate;
     capture.maximum_block_size = config.maximum_block_size;
@@ -89,9 +95,9 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
     for (const auto& track : config.tracks) {
         if (!track.track_id.valid() || !track.take_lane_id.valid() || track.source.id.empty() ||
             track.source.channel_count == 0 ||
-            (track.monitoring == RecordingMonitorMode::Direct &&
+            (!track.monitor_mode && track.monitoring == RecordingMonitorMode::Direct &&
              !track.direct_monitoring_available) ||
-            (track.monitoring == RecordingMonitorMode::Software &&
+            (!track.monitor_mode && track.monitoring == RecordingMonitorMode::Software &&
              !config.latency.monitoring_latency_frames))
             return false;
         const auto path = resolve_monitoring(track, config.latency);
@@ -108,6 +114,7 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
             .armed = track.armed,
             .monitor = path == RecordingMonitorPath::Software,
             .capture_midi = track.capture_midi,
+            .monitor_mode = track.monitor_mode,
         });
     }
     if (monitor_channels > std::numeric_limits<std::size_t>::max() /
@@ -134,6 +141,7 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
     completed_events_ = std::move(completed_events);
     committed_generations_ = std::move(committed_generations);
     pending_release_generations_ = std::move(pending_release_generations);
+    placement_offset_frames_ = *placement_offset;
     prepared_ = true;
     return true;
 }
@@ -240,7 +248,9 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
     const auto& track = config_.tracks[track_index];
     if (track.track_id != completed.track_id || track.take_lane_id != completed.take_lane_id ||
         track.source.channel_count != completed.channel_count ||
-        request.track_id != completed.track_id || request.take_lane_id != completed.take_lane_id ||
+        request.track_id != completed.track_id ||
+        (completed.loop_recording ? !request.create_take_lane
+                                  : request.take_lane_id != completed.take_lane_id) ||
         committed_generations_[completed.take.slot] == completed.take.generation)
         return failure(RecordingCoordinatorError::InvalidTake);
     if (!config_.latency.is_current_for(current_audio_timing))
@@ -249,15 +259,14 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
     audio::Buffer<float> captured(completed.channel_count, completed.frame_count);
     if (!capture_.copy_audio(completed.take, captured.view()))
         return failure(RecordingCoordinatorError::CaptureCopyFailed);
-    const auto offset = *config_.latency.input_placement_offset_frames;
+    const auto offset = placement_offset_frames_;
     if (completed.placement_start.value < 0)
         return failure(RecordingCoordinatorError::InvalidTake);
     const auto placement = static_cast<std::uint64_t>(completed.placement_start.value);
     const auto leading_trim = offset > placement ? offset - placement : 0;
     if (leading_trim >= completed.frame_count)
         return failure(RecordingCoordinatorError::InvalidTake);
-    request.placement_start = subtract_frames(completed.placement_start,
-                                              std::min(offset, placement));
+    request.placement_start = {static_cast<std::int64_t>(placement - std::min(offset, placement))};
     request.sample_rate = config_.sample_rate;
     auto captured_view = static_cast<const audio::Buffer<float>&>(captured).view().slice(
         static_cast<std::size_t>(leading_trim),

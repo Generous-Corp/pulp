@@ -445,6 +445,19 @@ the format-layer projection from playback snapshots to `ProcessContext`.
   output, multichannel-to-mono averages, wider sources map by channel, and the
   engine does not clip or normalize deterministic float sums.
 
+### Timeline recording
+
+- Keep loop splitting in `CaptureEngine`. Drain completions on the control
+  thread and give `RecordingCoordinator::commit_take()` a fresh destination
+  take lane, take and asset ID for each pass, with `create_take_lane` set.
+  The event's lane ID identifies the prepared capture route.
+- Use `TrackMonitorMode` for the software-input policy. Auto passes an armed
+  input while stopped or while the capture session is active. The host owns
+  device direct monitoring and playback routing.
+- Use the current route's calibrated input plus output device delay for
+  loopback placement, excluding graph latency. Select `InputOnly` for an
+  input-aligned timestamp source.
+
 ### A per-pass decision splits across compile and render — put each half where its inputs are
 
 Per-note playback modifiers (probability, pass condition, ratchet) are the

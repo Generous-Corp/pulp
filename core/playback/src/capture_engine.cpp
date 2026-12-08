@@ -312,16 +312,21 @@ void CaptureEngine::release_take(CaptureTakeHandle take) noexcept {
 
 void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
                                    audio::BufferView<float>& output,
-                                   std::uint32_t frames) noexcept {
+                                   const TransportSnapshot& transport) noexcept {
+    const auto frames = transport.frame_count;
     for (std::size_t track_index = 0; track_index < config_.tracks.size(); ++track_index) {
         const auto& track = config_.tracks[track_index];
+        const bool monitor = track.monitor &&
+                             (!track.monitor_mode ||
+                              monitor_track_input(*track.monitor_mode, track.armed,
+                                                  transport.is_playing, recording_));
         float peak = 0.0f;
         for (std::uint32_t channel = 0; channel < track.channel_count; ++channel) {
             const auto source =
                 input.channel(static_cast<std::size_t>(track.input_channel) + channel);
             for (std::uint32_t frame = 0; frame < frames; ++frame)
                 peak = std::max(peak, std::abs(source[frame]));
-            if (!track.monitor)
+            if (!monitor)
                 continue;
             auto destination =
                 output.channel(static_cast<std::size_t>(track.output_channel) + channel);
@@ -556,6 +561,7 @@ void CaptureEngine::finalize_active_takes() noexcept {
         event.frame_count = slot.frame_count;
         event.channel_count = config_.tracks[track_index].channel_count;
         event.midi_event_count = slot.midi_event_count;
+        event.loop_recording = session_.loop_enabled;
         if (events_.try_push(event)) {
             completed_takes_.fetch_add(1, std::memory_order_relaxed);
         } else {
@@ -614,7 +620,7 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
         return CaptureProcessResult::InvalidTransport;
 
     apply_commands();
-    monitor_inputs(input, monitor_output, transport.frame_count);
+    monitor_inputs(input, monitor_output, transport);
     render_metronome(monitor_output, transport);
     if (!recording_ || !transport.is_playing)
         return CaptureProcessResult::Ok;

@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -55,6 +56,7 @@ RecordingCoordinatorConfig coordinator_config() {
     config.midi_events_per_take = 8;
     config.latency = latency_snapshot();
     config.current_audio_timing = config.latency.audio_io;
+    config.placement_reference = RecordingPlacementReference::InputOnly;
     config.tracks.push_back({
         .track_id = {10},
         .take_lane_id = {101},
@@ -383,4 +385,222 @@ TEST_CASE("recording coordinator selects Off Direct Software and Auto monitoring
     REQUIRE(coordinator.monitoring_path(2) == RecordingMonitorPath::Software);
     REQUIRE(coordinator.monitoring_path(3) == RecordingMonitorPath::Direct);
     REQUIRE(coordinator.monitoring_path(4) == RecordingMonitorPath::Software);
+}
+
+TEST_CASE("recording coordinator publishes three loop passes into separate lanes",
+          "[recording-loop-lanes]") {
+    auto config = coordinator_config();
+    config.take_slots_per_track = 3;
+    config.latency.input_placement_offset_frames = 0;
+    config.tracks[0].monitor_mode = TrackMonitorMode::Off;
+    RecordingCoordinator coordinator;
+    REQUIRE(coordinator.prepare(config));
+
+    const auto map = tempo_map();
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 8,
+                                    .loop = {true, {}, map.samples_to_ticks({16})},
+                                    .initially_playing = true}) == TransportError::None);
+    CaptureCommand start;
+    start.type = CaptureCommandType::Start;
+    start.sequence = 13;
+    start.session.loop_enabled = true;
+    start.session.loop_end = {16};
+    REQUIRE(coordinator.enqueue_command(start));
+
+    audio::Buffer<float> input(2, 8);
+    audio::BufferView<float> no_monitor;
+    midi::MidiBuffer midi;
+    const auto process = [&](std::uint32_t frames) {
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(frames, snapshot) == TransportError::None);
+        REQUIRE(coordinator.process(static_cast<const audio::Buffer<float>&>(input).view(),
+                                    no_monitor, midi, snapshot) == CaptureProcessResult::Ok);
+    };
+    // The first two wraps fall inside a block. The stop command seals the
+    // third full pass before any fourth-pass samples can enter the recorder.
+    std::uint32_t absolute_frame = 0;
+    for (const auto frames : {7u, 7u, 7u, 7u, 7u, 7u, 6u}) {
+        for (std::uint32_t frame = 0; frame < frames; ++frame)
+            input.channel(1)[frame] = static_cast<float>(absolute_frame++);
+        process(frames);
+    }
+    REQUIRE(absolute_frame == 48);
+    REQUIRE(coordinator.enqueue_command({.type = CaptureCommandType::Stop, .sequence = 13}));
+    process(1);
+
+    auto session = std::move(DocumentSession::create(recording_project())).value();
+    auto writer = std::move(session->register_writer()).value();
+    TemporaryPackage package;
+    auto registry = make_builtin_timeline_registry();
+    REQUIRE(registry);
+    auto package_writer = PackageWriter::create(package.path, std::move(registry).value());
+    REQUIRE(package_writer);
+    PackageMediaStager stager(*package_writer);
+
+    CaptureEvent event;
+    std::uint32_t pass = 0;
+    while (coordinator.pop_event(event)) {
+        if (event.type != CaptureEventType::TakeCompleted)
+            continue;
+        REQUIRE(pass < 3);
+        REQUIRE(event.placement_start == SamplePosition{0});
+        REQUIRE(event.frame_count == 16);
+        auto request = commit_request();
+        request.asset_id = {100 + 3 * pass};
+        request.take_id = {102 + 3 * pass};
+        request.take_lane_id = {101 + 3 * pass};
+        auto append = request;
+        append.take_lane_id = {101};
+        append.create_take_lane = false;
+        auto refused = coordinator.commit_take(event, append, config.current_audio_timing,
+                                               stager, *session, writer);
+        REQUIRE_FALSE(refused);
+        REQUIRE(refused.error() == RecordingCoordinatorError::InvalidTake);
+        if (pass != 0) {
+            auto reused = request;
+            reused.take_lane_id = {101};
+            const auto revision = session->revision();
+            const auto duplicate_lane = coordinator.commit_take(
+                event, reused, config.current_audio_timing, stager, *session, writer);
+            REQUIRE_FALSE(duplicate_lane);
+            REQUIRE(duplicate_lane.error() == RecordingCoordinatorError::DocumentCommitFailed);
+            REQUIRE(session->revision() == revision);
+            REQUIRE(session->snapshot()->find_asset(request.asset_id) == nullptr);
+        }
+        auto committed = coordinator.commit_take(event, request, config.current_audio_timing,
+                                                 stager, *session, writer);
+        REQUIRE(committed);
+        auto media = read_blob(package.path, {BlobStore::Media, committed->asset.content_hash},
+                               4096);
+        REQUIRE(media);
+        for (std::uint32_t frame = 0; frame < 16; ++frame)
+            REQUIRE(wave_sample(*media, frame) == static_cast<float>(16 * pass + frame));
+        ++pass;
+    }
+    REQUIRE(pass == 3);
+    const auto project = session->snapshot();
+    const auto* track = project->find_sequence({3})->find_track({10});
+    REQUIRE(track->take_lanes().size() == 3);
+    for (std::uint64_t index = 0; index < 3; ++index) {
+        const auto* lane = track->find_take_lane({101 + 3 * index});
+        REQUIRE(lane != nullptr);
+        REQUIRE(lane->takes().size() == 1);
+        const auto& take = lane->takes().front();
+        REQUIRE(take.id() == ItemId{102 + 3 * index});
+        REQUIRE(take.placement_start() == SamplePosition{0});
+        REQUIRE(take.media().frame_count == 16);
+    }
+}
+
+TEST_CASE("recording coordinator aligns a delayed impulse using device round trip",
+          "[recording-round-trip]") {
+    auto config = coordinator_config();
+    config.tracks[0].monitor_mode = TrackMonitorMode::Off;
+    constexpr std::int64_t impulse_position = 40;
+    // Input: 3 + 1 + 2 frames. Output: 4 + 1 + 2 frames. The fixture's
+    // additional five frames of graph latency are outside this loopback.
+    constexpr std::int64_t injected_delay = 13;
+    auto expected_error = std::int64_t{0};
+    SECTION("round-trip placement has zero sample error") {
+        config.placement_reference = RecordingPlacementReference::RoundTrip;
+    }
+    SECTION("input-only placement leaves the injected output delay") {
+        expected_error = 7;
+    }
+    RecordingCoordinator coordinator;
+    REQUIRE(coordinator.prepare(config));
+
+    const auto map = tempo_map();
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 8, .initially_playing = true}) ==
+            TransportError::None);
+    CaptureCommand start;
+    start.session.punch_in = {48};
+    start.session.has_punch_out = true;
+    start.session.punch_out = {56};
+    REQUIRE(coordinator.enqueue_command(start));
+    audio::Buffer<float> input(2, 8);
+    audio::BufferView<float> no_monitor;
+    midi::MidiBuffer midi;
+    for (std::int64_t block_start = 0; block_start < 56; block_start += 8) {
+        for (std::int64_t frame = 0; frame < 8; ++frame) {
+            const auto emitted_at = block_start + frame - injected_delay;
+            input.channel(1)[static_cast<std::size_t>(frame)] =
+                emitted_at == impulse_position ? 1.0f : 0.0f;
+        }
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(8, snapshot) == TransportError::None);
+        REQUIRE(coordinator.process(static_cast<const audio::Buffer<float>&>(input).view(),
+                                    no_monitor, midi, snapshot) == CaptureProcessResult::Ok);
+    }
+
+    CaptureEvent event;
+    REQUIRE(coordinator.pop_event(event));
+    REQUIRE(event.type == CaptureEventType::Started);
+    REQUIRE(coordinator.pop_event(event));
+    REQUIRE(event.type == CaptureEventType::TakeCompleted);
+    auto session = std::move(DocumentSession::create(recording_project())).value();
+    auto writer = std::move(session->register_writer()).value();
+    TemporaryPackage package;
+    auto registry = make_builtin_timeline_registry();
+    REQUIRE(registry);
+    auto package_writer = PackageWriter::create(package.path, std::move(registry).value());
+    REQUIRE(package_writer);
+    PackageMediaStager stager(*package_writer);
+    const auto committed = coordinator.commit_take(event, commit_request(),
+                                                    config.current_audio_timing, stager,
+                                                    *session, writer);
+    REQUIRE(committed);
+    const auto media = read_blob(package.path, {BlobStore::Media, committed->asset.content_hash},
+                                 4096);
+    REQUIRE(media);
+    REQUIRE(committed->take.media().frame_count == 8);
+    for (std::size_t frame = 0; frame < 8; ++frame)
+        REQUIRE(wave_sample(*media, frame) == (frame == 5 ? 1.0f : 0.0f));
+    const auto actual_position = committed->take.placement_start().value + 5;
+    REQUIRE(actual_position - impulse_position == expected_error);
+}
+
+TEST_CASE("track monitor modes gate software input by arm and transport state",
+          "[recording-monitor-policy]") {
+    for (const bool playing : {false, true}) {
+        for (const bool recording : {false, true}) {
+            REQUIRE_FALSE(monitor_track_input(TrackMonitorMode::Off, true, playing, recording));
+            REQUIRE(monitor_track_input(TrackMonitorMode::Input, false, playing, recording));
+            REQUIRE_FALSE(monitor_track_input(TrackMonitorMode::Auto, false, playing, recording));
+        }
+    }
+    REQUIRE(monitor_track_input(TrackMonitorMode::Auto, true, false, false));
+    REQUIRE_FALSE(monitor_track_input(TrackMonitorMode::Auto, true, true, false));
+    REQUIRE(monitor_track_input(TrackMonitorMode::Auto, true, true, true));
+
+    auto config = coordinator_config();
+    config.tracks[0].monitor_mode = TrackMonitorMode::Auto;
+    RecordingCoordinator coordinator;
+    REQUIRE(coordinator.prepare(config));
+    const auto map = tempo_map();
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 8}) == TransportError::None);
+    audio::Buffer<float> input(2, 8);
+    std::fill(input.channel(1).begin(), input.channel(1).end(), 0.5f);
+    audio::Buffer<float> output(1, 8);
+    midi::MidiBuffer midi;
+    const auto check_monitor = [&](float expected) {
+        output.clear();
+        auto output_view = output.view();
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(8, snapshot) == TransportError::None);
+        REQUIRE(coordinator.process(static_cast<const audio::Buffer<float>&>(input).view(),
+                                    output_view, midi, snapshot) == CaptureProcessResult::Ok);
+        for (const float sample : output.channel(0))
+            REQUIRE(sample == expected);
+    };
+    check_monitor(0.5f);
+    REQUIRE(transport.set_playing(true) == TransportError::None);
+    check_monitor(0.0f);
+    REQUIRE(coordinator.enqueue_command({.type = CaptureCommandType::Start}));
+    check_monitor(0.5f);
+    REQUIRE(coordinator.enqueue_command({.type = CaptureCommandType::Stop}));
+    check_monitor(0.0f);
 }

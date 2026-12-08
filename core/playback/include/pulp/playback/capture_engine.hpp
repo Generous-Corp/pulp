@@ -11,10 +11,21 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace pulp::playback {
+
+enum class TrackMonitorMode : std::uint8_t { Off, Input, Auto };
+
+/// Input is always live. Auto monitors an armed track while stopped or
+/// recording and leaves ordinary playback to the recorded material.
+constexpr bool monitor_track_input(TrackMonitorMode mode, bool armed, bool playing,
+                                   bool recording) noexcept {
+    return mode == TrackMonitorMode::Input ||
+           (mode == TrackMonitorMode::Auto && armed && (!playing || recording));
+}
 
 struct CaptureTrackConfig {
     timeline::ItemId track_id;
@@ -25,6 +36,8 @@ struct CaptureTrackConfig {
     bool armed = false;
     bool monitor = false;
     bool capture_midi = false;
+    /// When present, gates the configured software monitor route.
+    std::optional<TrackMonitorMode> monitor_mode;
 };
 
 struct CaptureEngineConfig {
@@ -100,6 +113,7 @@ struct CaptureEvent {
     std::uint64_t frame_count = 0;
     std::uint32_t channel_count = 0;
     std::uint32_t midi_event_count = 0;
+    bool loop_recording = false;
 };
 
 enum class CaptureProcessResult : std::uint8_t {
@@ -181,7 +195,8 @@ class CaptureEngine {
     void push_event(const CaptureEvent& event) noexcept;
     void push_session_event(CaptureEventType type, std::uint64_t sequence) noexcept;
     void monitor_inputs(const audio::BufferView<const float>& input,
-                        audio::BufferView<float>& output, std::uint32_t frames) noexcept;
+                        audio::BufferView<float>& output,
+                        const TransportSnapshot& transport) noexcept;
     void render_metronome(audio::BufferView<float>& output,
                           const TransportSnapshot& transport) noexcept;
     void process_range(const audio::BufferView<const float>& input,

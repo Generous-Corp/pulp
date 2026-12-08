@@ -54,6 +54,30 @@ The focused CMake registration is isolated in
 `test/cmake/g11_recording_publication_tests.cmake`; the static sample-region
 cookbook remains a separate recipe and is not reused as recording evidence.
 
+## Record passes into Timeline take lanes
+
+For an editable Timeline session, prepare a `pulp::playback::RecordingCoordinator`
+with enough capture slots for the passes awaiting commit. Start a loop-enabled
+capture session against the matching transport loop. Each wrap seals the current
+pass, and stopping seals any remaining audio. Drain the completion events on
+the control thread. For each loop completion, call `commit_take()` with a new
+lane ID, take ID and asset ID and set `create_take_lane`. The media is staged
+before the asset and its one-take lane are added in a single document
+transaction.
+
+Set a track's optional `monitor_mode` to `Off`, `Input` or `Auto`. Input
+always feeds the software monitor, Off disables it, and Auto feeds it on an
+armed track when stopped or while the recording session is active. The pure
+`monitor_track_input()` function is available to host code. The host owns
+hardware direct monitoring and playback routing.
+
+By default, the coordinator subtracts the sum of the calibrated input and
+output device paths from the captured position. These paths include reported
+safety offsets and I/O buffers. Graph processing latency is excluded.
+Input-aligned timestamp sources can select `InputOnly`. When compensation
+crosses timeline zero, the coordinator trims the leading audio by the amount
+that would fall before zero.
+
 ## Boundary
 
 This fixture proves deterministic offline graph capture, stopped control-side
