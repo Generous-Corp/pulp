@@ -147,7 +147,8 @@ CLI_UI_MODE_SCHEMA = "pulp.cli-ui-mode.v1"
 
 
 def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple[str, ...], ...]:
-    """The capability sets a host may declare, given where the SDK's UI comes from.
+    """The capability sets a host may declare, given the UI mode resolved for the
+    archive being checked (the SDK's own for the SDK, the CLI's for the CLI).
 
     The contract composition exists only where the UI comes from Vellum, and the
     full composition (with GPU health) only where it does not; either SDK may
@@ -1236,8 +1237,10 @@ def verify_control_standalone_host(
     # more than one set is legitimate: a GPU-disabled build declares the base
     # operations; a GPU-enabled build declares those plus the GPU health probe,
     # or, where the UI comes from Vellum, plus session control and a parameter
-    # gesture. Which of the last two is accepted follows the SDK, so a contract
-    # host cannot ship in an SDK with Pulp's own UI or the reverse.
+    # gesture. Which of the last two is accepted follows the UI mode the caller
+    # resolved for this archive: the SDK's own mode for the SDK's host, and for
+    # the CLI's host the CLI's record (or Pulp's own UI below the floor). So a
+    # contract host cannot ship in a build with Pulp's own UI or the reverse.
     accepted = control_standalone_host_capability_sets(ui_from_vellum)
     capabilities = document.get("capabilities")
     if not isinstance(capabilities, list) or tuple(capabilities) not in accepted:
@@ -1625,11 +1628,12 @@ def verify_platform(
         if not path.is_file():
             raise ContentError(f"missing release archive: {path.name}")
     # The CLI and the SDK are separate builds (release-cli builds the CLI in
-    # build/ and the SDK in build-sdk/), so they can differ in UI mode. A CLI
-    # archive at or past cli_ui_mode_floor records its own mode and is judged by
-    # it; an older one predates the Vellum UI mode, and the SDK's mode stands in.
-    with Archive(sdk) as sdk_archive:
-        ui_from_vellum = sdk_ui_from_vellum(sdk_archive)
+    # build/ and the SDK in build-sdk/), so they can differ in UI mode, and the
+    # SDK's mode says nothing about the CLI's. A CLI archive at or past
+    # cli_ui_mode_floor records its own mode and is judged by it. Below the
+    # floor the CLI is judged as a build with Pulp's own UI: release-cli
+    # configures build/ without the Vellum UI mode, so its Standalone host holds
+    # the full composition even beside a Vellum-mode SDK.
     verify_cli_archive(
         cli,
         platform,
@@ -1637,7 +1641,7 @@ def verify_platform(
         matrix,
         expected_registry_digest,
         source_root,
-        ui_from_vellum=ui_from_vellum,
+        ui_from_vellum=False,
     )
     verify_sdk_archive(
         sdk, platform, version, source_sha, matrix, expected_registry_digest
