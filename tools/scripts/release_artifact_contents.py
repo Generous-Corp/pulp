@@ -611,36 +611,55 @@ class Archive:
         self.path = path
         self._zip: zipfile.ZipFile | None = None
         self._tar: tarfile.TarFile | None = None
+        # Every entry is (raw name, kind, mode). A release archive holds regular
+        # files and directories only: a link or a special entry would publish
+        # content the product matrix never names, so it is refused rather than
+        # skipped, and paths are compared across every entry before the
+        # directories are set aside.
+        entries: list[tuple[str, str, int]] = []
         if zipfile.is_zipfile(path):
             self._zip = zipfile.ZipFile(path)
-            infos = self._zip.infolist()
-            for info in infos:
-                self._safe_name(info.filename)
-            raw = [
-                Member(info.filename, info.filename, (info.external_attr >> 16) & 0o777)
-                for info in infos
-                if not info.is_dir()
-            ]
+            for info in self._zip.infolist():
+                unix_type = (info.external_attr >> 16) & 0o170000
+                if info.is_dir():
+                    kind = "dir"
+                elif unix_type in (0, 0o100000):
+                    kind = "file"
+                else:
+                    kind = f"type {unix_type:o}"
+                entries.append((info.filename, kind, (info.external_attr >> 16) & 0o777))
         else:
             try:
                 self._tar = tarfile.open(path, "r:*")
             except (tarfile.TarError, OSError) as exc:
                 raise ContentError(f"{path.name}: not a readable tar or zip archive") from exc
-            infos = self._tar.getmembers()
-            for info in infos:
-                self._safe_name(info.name)
-            raw = [
-                Member(info.name, info.name, info.mode & 0o777)
-                for info in infos
-                if info.isfile()
-            ]
+            for info in self._tar.getmembers():
+                if info.isfile():
+                    kind = "file"
+                elif info.isdir():
+                    kind = "dir"
+                elif info.issym():
+                    kind = "symlink"
+                elif info.islnk():
+                    kind = "hard link"
+                else:
+                    kind = "special entry"
+                entries.append((info.name, kind, info.mode & 0o777))
 
+        seen: dict[str, str] = {}
         members: dict[str, Member] = {}
-        for member in raw:
-            name = self._safe_name(member.name)
-            if name in members:
+        for raw_name, kind, mode in entries:
+            name = self._safe_name(raw_name)
+            if kind not in ("file", "dir"):
+                raise ContentError(
+                    f"{path.name}: unsupported archive entry {name!r} ({kind}); "
+                    "a release archive holds regular files and directories only"
+                )
+            if name in seen and (kind == "file" or seen[name] == "file"):
                 raise ContentError(f"{path.name}: duplicate archive member {name!r}")
-            members[name] = Member(name, member.raw_name, member.mode)
+            seen[name] = kind
+            if kind == "file":
+                members[name] = Member(name, raw_name, mode)
         self.members = members
 
     @property
@@ -649,7 +668,7 @@ class Archive:
 
     @staticmethod
     def _safe_name(raw: str) -> str:
-        normalized = raw.replace("\\", "/").removeprefix("./")
+        normalized = raw.replace("\\", "/").removeprefix("./").rstrip("/")
         path = PurePosixPath(normalized)
         if not normalized or path.is_absolute() or ".." in path.parts:
             raise ContentError(f"unsafe archive member path: {raw!r}")
@@ -685,6 +704,36 @@ class Archive:
 
     def __exit__(self, *_args: object) -> None:
         self.close()
+
+
+_ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+def require_archive_format(path: Path, platform: str, *, sdk: bool) -> None:
+    """Refuse an archive whose bytes are not the platform's release format.
+
+    The format is read from the data, not the name. Windows CLI archives are
+    ZIP. Windows SDK artifacts keep the historical ``.tar.gz`` name and may be
+    ZIP data (PowerShell) or a gzip tarball. Every other platform's archive is a
+    gzip tarball: a ZIP there would carry no Unix modes, and the executable and
+    Standalone host mode checks would have nothing to check.
+    """
+    with path.open("rb") as handle:
+        head = handle.read(4)
+    is_zip = head.startswith(_ZIP_MAGIC)
+    is_gzip = head.startswith(_GZIP_MAGIC)
+    if platform.startswith("windows-"):
+        allowed = is_zip or (sdk and is_gzip)
+        expected = "ZIP or gzip tar" if sdk else "ZIP"
+    else:
+        allowed = is_gzip
+        expected = "gzip tar"
+    if not allowed:
+        raise ContentError(
+            f"{path.name}: {platform} release archive must be {expected} data, "
+            f"found {head.hex() or 'an empty file'}"
+        )
 
 
 def cli_asset_name(platform: str) -> str:
@@ -1236,8 +1285,10 @@ def verify_control_standalone_host(
     # more than one set is legitimate: a GPU-disabled build declares the base
     # operations; a GPU-enabled build declares those plus the GPU health probe,
     # or, where the UI comes from Vellum, plus session control and a parameter
-    # gesture. Which of the last two is accepted follows the SDK, so a contract
-    # host cannot ship in an SDK with Pulp's own UI or the reverse.
+    # gesture. Which of the last two is accepted follows the UI mode the caller
+    # resolved for this archive: the SDK's own mode for the SDK's host, and for
+    # the CLI's host the CLI's record (or Pulp's own UI below the floor). So a
+    # contract host cannot ship in a build with Pulp's own UI or the reverse.
     accepted = control_standalone_host_capability_sets(ui_from_vellum)
     capabilities = document.get("capabilities")
     if not isinstance(capabilities, list) or tuple(capabilities) not in accepted:
@@ -1289,6 +1340,7 @@ def verify_cli_archive(
     *,
     ui_from_vellum: bool = False,
 ) -> None:
+    require_archive_format(path, platform, sdk=False)
     with Archive(path) as archive:
         expected = cli_members(platform, matrix, version)
         actual = set(archive.members)
@@ -1329,6 +1381,7 @@ def verify_sdk_archive(
     matrix: ProductMatrix = DEFAULT_MATRIX,
     expected_registry_digest: str | None = None,
 ) -> None:
+    require_archive_format(path, platform, sdk=True)
     with Archive(path) as archive:
         names = set(archive.members)
         if VELLUM_D15_DEVELOPMENT_RUNTIME_MEMBER in names:

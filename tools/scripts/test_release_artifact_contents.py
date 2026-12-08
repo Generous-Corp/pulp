@@ -2451,6 +2451,87 @@ def standalone_capability_archive(
     return path
 
 
+def add_tar_entry(path: Path, info: tarfile.TarInfo) -> None:
+    """Rewrite the gzip tarball at `path` with one more entry appended."""
+    with tarfile.open(path, "r:gz") as source:
+        entries = [(member, source.extractfile(member).read() if member.isfile() else None)
+                   for member in source.getmembers()]
+    with tarfile.open(path, "w:gz") as target:
+        for member, data in entries:
+            target.addfile(member, io.BytesIO(data) if data is not None else None)
+        target.addfile(info)
+
+
+class ArchiveEntriesAndFormat(unittest.TestCase):
+    """A release archive holds regular files and directories, in its platform's
+    format, read from the bytes rather than the name."""
+
+    PLATFORM = "darwin-arm64"
+
+    def verify(self, root: Path, platform: str | None = None) -> None:
+        rac.verify_platform(
+            root, platform or self.PLATFORM, VERSION, SOURCE_SHA, native_signatures=False
+        )
+
+    def test_a_valid_darwin_release_verifies(self) -> None:
+        # Control for the refusals below: the same archives, unaltered, pass.
+        with tempfile.TemporaryDirectory() as td:
+            make_platform(Path(td), self.PLATFORM)
+            self.verify(Path(td))
+
+    def test_an_unexpected_symlink_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_platform(root, self.PLATFORM)
+            link = tarfile.TarInfo("pulp/extra-link")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "pulp"
+            add_tar_entry(root / rac.cli_asset_name(self.PLATFORM), link)
+            with self.assertRaisesRegex(rac.ContentError, "unsupported archive entry.*symlink"):
+                self.verify(root)
+
+    def test_an_unexpected_hard_link_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, self.PLATFORM)
+            link = tarfile.TarInfo("pulp/extra-hard-link")
+            link.type = tarfile.LNKTYPE
+            link.linkname = sorted(cli)[0]
+            add_tar_entry(root / rac.cli_asset_name(self.PLATFORM), link)
+            with self.assertRaisesRegex(rac.ContentError, "unsupported archive entry.*hard link"):
+                self.verify(root)
+
+    def test_a_directory_named_like_a_file_member_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, self.PLATFORM)
+            shadow = tarfile.TarInfo(sorted(cli)[0])
+            shadow.type = tarfile.DIRTYPE
+            add_tar_entry(root / rac.cli_asset_name(self.PLATFORM), shadow)
+            with self.assertRaisesRegex(rac.ContentError, "duplicate archive member"):
+                self.verify(root)
+
+    def test_zip_data_under_a_darwin_name_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, self.PLATFORM)
+            write_archive(root / rac.cli_asset_name(self.PLATFORM), cli, as_zip=True,
+                          platform=self.PLATFORM)
+            with self.assertRaisesRegex(rac.ContentError, "must be gzip tar data"):
+                self.verify(root)
+
+    def test_windows_zip_archives_still_verify(self) -> None:
+        # The Windows CLI is a ZIP, and the Windows SDK keeps its .tar.gz name
+        # over ZIP data.
+        for platform in ("windows-x64", "windows-arm64"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                make_platform(root, platform)
+                with (root / rac.sdk_asset_name(platform)).open("rb") as handle:
+                    self.assertEqual(handle.read(2), b"PK")
+                self.verify(root, platform)
+
+
 class StandaloneHostCapabilityContract(unittest.TestCase):
     """The accepted capability sets, checked against the build that emits them."""
 
