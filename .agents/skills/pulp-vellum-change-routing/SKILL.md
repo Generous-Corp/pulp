@@ -1002,3 +1002,7 @@ If a change's commits also sit in another open, unstacked PR, review HOLDs it as
 a carried commit. Stack the dependent PR on the other's branch so each diff
 shows only its own change, or close it as superseded. Routing events and
 ledgers for the shared commits belong to the PR that owns them.
+
+## Commit IDs are 40 or 64 hex
+
+`routing_evidence.py`, `generate_vellum_ownership_projection.py`, `vellum_freeze_check.py` and `vellum_watch_preflight.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

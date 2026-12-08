@@ -181,7 +181,7 @@ jobs:
                   '[.[] | select(.state == "open" and .head.sha == $sha and .head.repo.full_name == $repo) | .number] | join(" ")')
             fi
             read -r -a pr_list <<< "$prs"
-            tested=$(jq -r '[.steps[]? | select(.conclusion == "success" and (.name | test("^Tested refs/pull/[0-9]+/merge at [0-9a-f]{40} onto [0-9a-f]{40}$")))
+            tested=$(jq -r '[.steps[]? | select(.conclusion == "success" and (.name | test("^Tested refs/pull/[0-9]+/merge at ([0-9a-f]{64}|[0-9a-f]{40}) onto ([0-9a-f]{64}|[0-9a-f]{40})$")))
                              | .name] | if length == 1 then .[0] else "" end' <<< "$job")
             read -r _ tested_ref _ tested_sha _ merged_base <<< "$tested"
             if [ "${#pr_list[@]}" -ne 1 ]; then

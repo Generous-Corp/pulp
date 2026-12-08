@@ -161,7 +161,7 @@ class EntryDeltaBaseTests(unittest.TestCase):
         self.assertEqual(entry_delta_base(f"  {'AB' * 20}\n"), "ab" * 20)
 
     def test_zero_malformed_and_empty_shas_are_unusable(self) -> None:
-        for raw in (ZERO_SHA, "a" * 39, "g" * 40, "", None, "origin/main"):
+        for raw in (ZERO_SHA, "0" * 64, "a" * 39, "g" * 40, "", None, "origin/main"):
             self.assertIsNone(entry_delta_base(raw), raw)
 
 

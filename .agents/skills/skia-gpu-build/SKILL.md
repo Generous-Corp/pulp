@@ -970,3 +970,7 @@ A3 v2 terminal proof also requires digest-bound blank-frame and external audio-t
 5xx/timeouts). A 504 that survives that is a real outage; a 403/404 means a bad
 pin and is not retried. Copy `download_retry.py` beside the fetcher whenever it
 is relocated.
+
+## Commit IDs are 40 or 64 hex
+
+`build-skia.sh`, the GPU health attestation scripts and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

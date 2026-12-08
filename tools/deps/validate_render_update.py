@@ -77,7 +77,7 @@ def source_sha() -> str:
             "commit or remove every tracked and untracked change first"
         )
     value = run_checked(["git", "rev-parse", "HEAD"]).strip()
-    if len(value) != 40 or any(character not in "0123456789abcdef" for character in value):
+    if len(value) not in (40, 64) or any(character not in "0123456789abcdef" for character in value):
         raise RuntimeError(f"could not bind validation to an exact source SHA: {value!r}")
     return value
 

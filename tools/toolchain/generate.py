@@ -147,7 +147,7 @@ def _require_exact(data: dict) -> None:
         floating.append(f"macos_base = {tc.get('macos_base')!r} (must be pinned by @sha256 digest)")
     if not isinstance(mise.get("version"), str) or not re.match(r"^[0-9]{4}\.[0-9]+\.[0-9]+$", mise["version"]):
         floating.append(f"mise.version = {mise.get('version')!r}")
-    if not isinstance(mise.get("source_commit"), str) or not re.match(r"^[0-9a-f]{40}$", mise["source_commit"]):
+    if not isinstance(mise.get("source_commit"), str) or not re.match(r"^([0-9a-f]{64}|[0-9a-f]{40})$", mise["source_commit"]):
         floating.append(f"mise.source_commit = {mise.get('source_commit')!r}")
     if floating:
         raise ValueError("toolchain authority has non-exact pins: " + "; ".join(floating))

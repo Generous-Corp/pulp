@@ -9365,3 +9365,7 @@ worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
 NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
+
+## Commit IDs are 40 or 64 hex
+
+The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queue checks in `build.yml`, `macos-ci-arm-refusal.yml` and `macos-tier-record.yml` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63. The Apple `cdhash` stays 40 hex.

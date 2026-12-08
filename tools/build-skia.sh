@@ -51,8 +51,8 @@ DAWN_EXPECTED_COMMIT="${DAWN_EXPECTED_COMMIT:-$(read_manifest_pin built_dawn)}"
 # manifest revision. skia-builder rejects anything but a full lowercase SHA, and
 # checking here reports a bad override before any clone or download.
 for pin_name in SKIA_EXPECTED_COMMIT DAWN_EXPECTED_COMMIT; do
-    if ! printf '%s\n' "${!pin_name}" | grep -Eq '^[0-9a-f]{40}$'; then
-        echo "ERROR: $pin_name must be a full 40-character lowercase commit SHA, got '${!pin_name}'" >&2
+    if ! printf '%s\n' "${!pin_name}" | grep -Eq '^([0-9a-f]{64}|[0-9a-f]{40})$'; then
+        echo "ERROR: $pin_name must be a full 40- or 64-character lowercase commit SHA, got '${!pin_name}'" >&2
         exit 1
     fi
 done

@@ -393,3 +393,26 @@ title = "A failed merge-group macos run passes only when EVERY failing test is a
 why = "Flaky ejections were 12 of 353 queue entries (W45); each costs a ~20-min group plus the rebuilds behind it, and growing queue depth multiplies that. The shadow rule (>=2 other heads, merge groups included) would have excused 3 runs in 2026-10-26..11-09, and all 3 were a deterministic test broken by a queue entry that every group behind it carried, so heads are not independent evidence and PR-head corroboration is required. No retry is involved (row 14 holds)."
 do_not = "Counting merge-group runs or a group's own PRs as corroboration; excusing a test that is new or touched, unread main or scope evidence, or a run with a not-run/build failure; letting an excusal pass without its uploaded record; quarantining without an owner issue and expiry, or past 14 days without fresh excusals; enforcing before at least 5 days in shadow AND at least 8 would-excuse decisions, each confirmed by a same-head retry pass, with zero false excusals. Any false excusal resets the count and keeps shadow mode (row 1)."
 guards = [".github/workflows/build.yml", ".github/workflows/flake-quarantine.yml", "tools/ci/flake_exoneration.py", "tools/ci/flake_quarantine.py"]
+
+[[decision]]
+id = 35
+layer = "pulp"
+tags = ["merge-queue", "required-check", "pull-request", "retarget", "edited", "labeled"]
+title = "Retargeted pull requests get fresh required checks from an empty synchronize push by the owner, then by the runner after cutover."
+why = """
+Commit d667f3604c17689d565b5554cfde7ecebbf6497e removed `labeled` from Build and Test after https://github.com/Generous-Corp/pulp/pull/11034 and https://github.com/Generous-Corp/pulp/pull/11040. A newer skipped suite hid the earlier green `macos` context from the merge queue, which reported it as expected.
+The 2026-12-06 adversarial review of https://github.com/Generous-Corp/pulp/pull/13451 found the same failure with `edited`, even when the added jobs were guarded to base changes. A title or body edit creates a newer suite where the job is named `macos-pr-unused` and the required `macos` context goes missing. A skipped job that keeps its required name can pass without checking the tree, as with `drift-fast`. The Linux and Windows jobs also ran and failed on every edit.
+"""
+do_not = "Add `edited` or `labeled` to on.pull_request.types of any workflow that produces a required context. The one standing exception is `edited` on version-skill-check.yml, which revalidates the pull request title and body for the version gate and predates this decision; `labeled` stays forbidden there too. A workflow that produces a required context but is missing from CONTEXT_PRODUCERS in tools/scripts/required_check_machinery.py fails tools/scripts/test_workflow_lint.py, as does a malformed `on` (a list with non-string entries, an empty or merge-key mapping) or on.pull_request.types. Job names built from matrix values are resolved, and a name that cannot be resolved counts as producing every context its literal text could match, unless it is listed in REVIEWED_COMPUTED_NAMES. Only on.pull_request is linted: pull_request_target on vellum-trusted-gate.yml and review-verdict.yml keeps its own activity types."
+guards = [
+    ".github/workflows/build.yml",
+    ".github/workflows/build-macos.yml",
+    ".github/workflows/version-skill-check.yml",
+    ".github/workflows/wclap-cloudflare.yml",
+    ".github/workflows/vellum-freeze-check.yml",
+    ".github/workflows/vellum-trusted-gate.yml",
+    ".github/workflows/drift-fast.yml",
+    ".github/workflows/workflow-lint.yml",
+    ".github/workflows/review-verdict.yml",
+    ".github/workflows/review-verdict-merge-group.yml",
+]

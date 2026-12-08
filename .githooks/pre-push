@@ -88,7 +88,7 @@ prepush_claim_check_final() {
             case "$_claim_remote" in
                 refs/heads/*)
                     case "$_claim_local_sha" in
-                        0000000000000000000000000000000000000000) continue ;;
+                        0000000000000000000000000000000000000000|0000000000000000000000000000000000000000000000000000000000000000) continue ;;  # deletion, SHA-1 or SHA-256
                     esac
                     _claim_branch="${_claim_remote#refs/heads/}"
                     if [ -n "$_claim_repo" ]; then
@@ -468,7 +468,10 @@ if [ -n "$PREPUSH_UPDATE_RECORDS" ]; then
             echo "✗ pre-push: malformed pushed-ref record; expected exactly four fields." >&2
             exit 1
         fi
-        [ "${_prepush_local_sha:-}" != "$_prepush_zero_sha" ] || continue
+        # A deletion sends the all-zero ID at the repository's native width.
+        case "${_prepush_local_sha:-}" in
+            "$_prepush_zero_sha"|"$_prepush_zero_sha"000000000000000000000000) continue ;;
+        esac
         case "$_prepush_remote_ref" in
             refs/tags/*|refs/notes/*)
                 # Tags and Git notes are metadata rather than source updates;

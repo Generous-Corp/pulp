@@ -24,6 +24,9 @@ unset PULP_SHARED_FETCHCONTENT_SOURCE_DIR
 # tests then pass without ever exercising the bug).
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
+# retry_git backs off 5 s then 10 s between attempts; the tests that exercise a
+# failing fetch do not need to wait for it.
+export PULP_RETRY_SLEEP=0
 
 PASS=0
 FAIL=0
@@ -419,7 +422,7 @@ echo "== the three.js seed and the CMake registration agree on a cache directory
     cmake_ref="$(sed -n 's/.*pulp_register_fetchcontent_source(threejs REF \([0-9a-f]*\)).*/\1/p' \
         "$repo_root/tools/cmake/PulpDependencies.cmake" | head -1)"
     setup_ref="$(grep -A2 'mrdoob/three\.js\.git' "$repo_root/setup.sh" \
-        | grep -oE '[0-9a-f]{40}' | head -1)"
+        | grep -oE '([0-9a-f]{64}|[0-9a-f]{40})' | head -1)"
 
     check "$(test -n "$cmake_ref" && echo found || echo missing)" "found" \
         "PulpDependencies.cmake registers a threejs ref"
@@ -461,7 +464,7 @@ echo "== all shared FetchContent registrations seeded by setup agree with CMake"
 
     seeded_names="$(grep -oE 'fetchcontent_cache_dir_name "[^"]+"' "$repo_root/setup.sh" \
         | cut -d'"' -f2 | grep -v '^\$' | sort -fu | tr '\n' ' ' | sed 's/ $//')"
-    check "$seeded_names" "AudioUnitSDK brotli catch2 choc clap highway lv2 mbedtls mufft sdl3 sheenbidi threejs vst3sdk webgpu woff2 yaml-cpp yoga" \
+    check "$seeded_names" "AudioUnitSDK brotli catch2 choc clap highway lv2 mbedtls mufft sdl3 sheenbidi threejs vellum_gpu_runtime vst3sdk webgpu woff2 yaml-cpp yoga" \
         "pin guard enumerates every statically named setup source seed"
     contract_names="$(tr ';' '\n' < "$contract" | sed -n 's/^\([^=]*\)=.*/\1/p' \
         | sort -fu | tr '\n' ' ' | sed 's/ $//')"
@@ -473,7 +476,7 @@ echo "== all shared FetchContent registrations seeded by setup agree with CMake"
     # every build directory could silently clone another dependency copy.
     choc_cmake_ref="$(sed -n 's/.*pulp_register_fetchcontent_source(choc REF \([^)]*\)).*/\1/p' "$deps" | head -1)"
     choc_setup_cache_ref="$(grep -A1 'danielraffel/choc\.git' "$repo_root/setup.sh" \
-        | grep -oE '[0-9a-f]{40}' | head -1)"
+        | grep -oE '([0-9a-f]{64}|[0-9a-f]{40})' | head -1)"
     clap_cmake_ref="$(registered_ref clap "$deps")"
     clap_setup_ref="$(seeded_ref 'free-audio/clap\.git')"
 
@@ -573,6 +576,329 @@ echo "== configure-time dependencies are primed at CMake's exact GIT_TAG and cac
     check "$unregistered" "" \
         "every unconditional FetchContent dependency is registered for the shared cache"
 
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== the Vellum gpu-runtime source is primed shallow, sparse and at the pin"
+(
+    load_setup_lib
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    FETCHCONTENT_CACHE_ROOT="$tmp/cache"; DRY_RUN=false
+    up="$tmp/upstream"
+    git init -q "$up"
+    git -C "$up" config user.email t@t.t
+    git -C "$up" config user.name t
+    git -C "$up" config uploadpack.allowFilter true
+    git -C "$up" config uploadpack.allowAnySHA1InWant true
+    mkdir -p "$up/gpu-runtime" "$up/other" "$up/cmake"
+    printf 'project(x)\n' > "$up/gpu-runtime/CMakeLists.txt"
+    printf 'project(vellum VERSION 1)\n' > "$up/CMakeLists.txt"
+    printf '# platform\n' > "$up/cmake/VellumSkiaDawnPlatform.cmake"
+    printf 'unrelated\n' > "$up/other/big.txt"
+    git -C "$up" add -A; git -C "$up" commit -qm one
+    old="$(git -C "$up" rev-parse HEAD)"
+    printf 'two\n' > "$up/gpu-runtime/new.txt"
+    git -C "$up" add -A; git -C "$up" commit -qm two
+    pin="$(git -C "$up" rev-parse HEAD)"
+    git -C "$up" checkout -q -b unpushed-local-branch
+    printf 'secret\n' > "$up/other/unpushed.txt"
+    git -C "$up" add -A; git -C "$up" commit -qm unpushed
+    git -C "$up" checkout -q -
+    dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$pin")"
+
+    # A dry run plans only: no cache root, lock or entry appears.
+    DRY_RUN=true prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/dry.log" 2>&1; rc=$?
+    check "$rc" "0" "a dry run of priming succeeds"
+    check "$(test -e "$tmp/cache" && echo touched || echo untouched)" "untouched" \
+        "a dry run leaves the cache untouched"
+    check "$(grep -c '\[dry-run\]' "$tmp/dry.log")" "1" "a dry run says what it would do"
+
+    prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/prime.log" 2>&1; rc=$?
+    check "$rc" "0" "priming succeeds"
+    t="$tmp/cache/$dir"
+    check "$(git -C "$t" rev-parse HEAD)" "$pin" "the cache entry is exactly the pinned commit"
+    check "$(git -C "$t" rev-list --count HEAD)" "1" "history is one commit deep"
+    check "$(test -f "$t/gpu-runtime/new.txt" && echo present || echo absent)" "present" "gpu-runtime/ is checked out"
+    check "$(test -f "$t/CMakeLists.txt" && test -f "$t/cmake/VellumSkiaDawnPlatform.cmake" && echo present || echo absent)" "present" \
+        "the root CMakeLists.txt and cmake/ that gpu-runtime reads through ../ are checked out"
+    check "$(test -e "$t/other" && echo present || echo absent)" "absent" "nothing else is checked out"
+    check "$(git -C "$t" branch -a --list '*unpushed*' | wc -l | tr -d ' ')" "0" "no branch of the source repository is carried along"
+    check "$(test -e "$tmp/cache/.$dir.complete" && echo marked || echo unmarked)" "marked" "the completion marker is written"
+    check "$(ls -d "$tmp/cache"/*.stage.* 2>/dev/null | wc -l | tr -d ' ')" "0" "no staging directory is left"
+
+    # A second run keeps the entry; a stale entry at another commit is replaced.
+    touch "$t/.keep-marker"
+    prime_gpu_runtime_source "file://$up" "$pin" "$dir" >/dev/null 2>&1
+    check "$(test -e "$t/.keep-marker" && echo kept || echo replaced)" "kept" "a primed entry is reused"
+    rm -rf "$t"; mkdir -p "$t"
+    git -C "$t" init -q; git -C "$t" remote add origin "file://$up"
+    git -C "$t" sparse-checkout set --no-cone '/gpu-runtime/'
+    git -C "$t" fetch -q --depth 1 origin "$old"; git -C "$t" checkout -q --detach FETCH_HEAD
+    prime_gpu_runtime_source "file://$up" "$pin" "$dir" >/dev/null 2>&1
+    check "$(git -C "$t" rev-parse HEAD)" "$pin" "an entry on another commit is replaced by the pin"
+
+    # A pin that is not a full commit hash, or one the remote lacks, never primes.
+    prime_gpu_runtime_source "file://$up" "main" other-dir >/dev/null 2>&1; rc=$?
+    check "$([ "$rc" -ne 0 ] && echo refused || echo accepted)" "refused" "a symbolic pin is refused"
+    prime_gpu_runtime_source "file://$up" "0123456789abcdef0123456789abcdef01234567" missing-dir >/dev/null 2>&1; rc=$?
+    check "$([ "$rc" -ne 0 ] && echo refused || echo accepted)" "refused" "a commit the remote lacks is refused"
+    check "$(test -e "$tmp/cache/missing-dir" && echo present || echo absent)" "absent" "a failed priming leaves no entry"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== the gpu-runtime registration, the lock pin and setup priming agree"
+(
+    load_setup_lib
+    repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    lock_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["vellum"]["sha"])' "$repo_root/pulp.lock")"
+    gpu="$repo_root/tools/cmake/PulpGpuRuntime.cmake"
+    check "$(grep -c 'pulp_register_fetchcontent_source(vellum_gpu_runtime REF ${PULP_GPU_RUNTIME_COMMIT})' "$gpu")" "1" \
+        "PulpGpuRuntime.cmake registers the source at the pulp.lock commit"
+    check "$(grep -A1 'prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git"' "$repo_root/setup.sh" \
+        | grep -c 'fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT"')" "1" \
+        "setup.sh primes the directory name derived from the same commit"
+    check "$(grep -c 'GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"' "$repo_root/setup.sh")" "1" \
+        "setup.sh reads that commit from pulp.lock vellum.sha"
+    check "$(grep -c 'FETCHCONTENT_FULLY_DISCONNECTED' "$gpu")" "0" "this change does not disconnect FetchContent"
+
+    # Run the real registration against a cache laid out the way setup lays it
+    # out: the directory must be the one CMake selects, and a missing one is a miss.
+    dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$lock_sha")"
+    mkdir -p "$tmp/cache/$dir" "$tmp/src"
+    cat > "$tmp/src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(gpu_pairing NONE)
+set(PULP_SHARED_FETCHCONTENT_SOURCE_DIR "$tmp/cache")
+set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
+include("$repo_root/tools/cmake/PulpFetchContent.cmake")
+include("$repo_root/tools/cmake/PulpVellumLock.cmake")
+pulp_register_fetchcontent_source(vellum_gpu_runtime REF \${PULP_GPU_RUNTIME_COMMIT})
+file(WRITE "\${CMAKE_BINARY_DIR}/selected.txt" "\${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}")
+EOF
+    cmake -S "$tmp/src" -B "$tmp/b1" >"$tmp/b1.log" 2>&1
+    check "$(cat "$tmp/b1/selected.txt" 2>/dev/null)" "$tmp/cache/$dir" \
+        "the registration selects the directory setup.sh primes"
+    rmdir "$tmp/cache/$dir"
+    cmake -S "$tmp/src" -B "$tmp/b2" >"$tmp/b2.log" 2>&1
+    check "$(cat "$tmp/b2/selected.txt" 2>/dev/null)" "" "an unprimed cache is a miss, not another directory"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== a shared gpu-runtime source off the pinned commit is refused"
+(
+    repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    git init -q "$tmp/co"
+    git -C "$tmp/co" config user.email t@t.t
+    git -C "$tmp/co" config user.name t
+    mkdir -p "$tmp/co/gpu-runtime"
+    printf 'project(x)\n' > "$tmp/co/gpu-runtime/CMakeLists.txt"
+    printf 'project(vellum)\n' > "$tmp/co/CMakeLists.txt"
+    git -C "$tmp/co" add -A; git -C "$tmp/co" commit -qm one
+    old="$(git -C "$tmp/co" rev-parse HEAD)"
+    printf 'two\n' > "$tmp/co/gpu-runtime/new.txt"
+    git -C "$tmp/co" add -A; git -C "$tmp/co" commit -qm two
+    pin="$(git -C "$tmp/co" rev-parse HEAD)"
+    mkdir -p "$tmp/src"
+    cat > "$tmp/src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(gpu_pin_check NONE)
+include("$repo_root/tools/cmake/PulpGpuRuntimeRecord.cmake")
+pulp_check_shared_gpu_runtime_source("$tmp/co" "\${TEST_PIN}" ON)
+EOF
+    cmake -S "$tmp/src" -B "$tmp/b-ok" -DTEST_PIN="$pin" >"$tmp/ok.log" 2>&1; rc=$?
+    check "$rc" "0" "a checkout on the pinned commit is accepted"
+    cmake -S "$tmp/src" -B "$tmp/b-stale" -DTEST_PIN="$old" >"$tmp/stale.log" 2>&1; rc=$?
+    check "$([ "$rc" -eq 0 ] && echo accepted || echo refused)" "refused" "a stale cache entry is refused"
+    joined="$(tr -s '\n ' '  ' < "$tmp/stale.log")"
+    check "$(printf '%s' "$joined" | grep -c "is at $pin, not the pinned $old; run ./setup.sh --deps-only")" "1" \
+        "the refusal names both commits and setup.sh --deps-only"
+    printf 'drift\n' >> "$tmp/co/gpu-runtime/new.txt"
+    cmake -S "$tmp/src" -B "$tmp/b-dirty" -DTEST_PIN="$pin" >"$tmp/dirty.log" 2>&1; rc=$?
+    check "$([ "$rc" -eq 0 ] && echo accepted || echo refused)" "refused" "local changes under gpu-runtime/ are refused"
+    printf 'drift\n' > "$tmp/co/CMakeLists.txt"
+    git -C "$tmp/co" checkout -q -- gpu-runtime
+    cmake -S "$tmp/src" -B "$tmp/b-dirty2" -DTEST_PIN="$pin" >"$tmp/dirty2.log" 2>&1; rc=$?
+    check "$([ "$rc" -eq 0 ] && echo accepted || echo refused)" "refused" "local changes to the root CMakeLists.txt are refused"
+    # The pin-bump scenario through the real registration: configure with the
+    # old pin primed, then reconfigure the same build directory at a new pin
+    # whose cache entry was never primed. The registration keeps the old path;
+    # the check PulpGpuRuntime.cmake runs on a shared selection must refuse it.
+    mkdir -p "$tmp/cache2" "$tmp/src2"
+    cp -R "$tmp/co" "$tmp/cache2/gr-$old"
+    git -C "$tmp/cache2/gr-$old" checkout -q -f "$old"
+    cat > "$tmp/src2/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(gpu_stale NONE)
+set(PULP_SHARED_FETCHCONTENT_SOURCE_DIR "$tmp/cache2")
+set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
+include("$repo_root/tools/cmake/PulpFetchContent.cmake")
+include("$repo_root/tools/cmake/PulpGpuRuntimeRecord.cmake")
+pulp_register_fetchcontent_source(gr DIR gr REF \${TEST_PIN})
+pulp_check_shared_gpu_runtime_source("\${FETCHCONTENT_SOURCE_DIR_GR}" "\${TEST_PIN}"
+    "\${PULP_FETCHCONTENT_SOURCE_IS_SHARED_GR}")
+EOF
+    cmake -S "$tmp/src2" -B "$tmp/b-bump" -DTEST_PIN="$old" >"$tmp/bump1.log" 2>&1; rc=$?
+    check "$rc" "0" "the primed old pin configures"
+    cmake -S "$tmp/src2" -B "$tmp/b-bump" -DTEST_PIN="$pin" >"$tmp/bump2.log" 2>&1; rc=$?
+    check "$([ "$rc" -eq 0 ] && echo accepted || echo refused)" "refused" \
+        "a pin bump with the new entry unprimed is refused, not built from the old commit"
+    check "$(tr -s '\n ' '  ' < "$tmp/bump2.log" | grep -c 'run ./setup.sh --deps-only')" "1" \
+        "the refusal names setup.sh --deps-only"
+    # The consumer wiring is proven behaviourally by tools/deps/audit.py (it
+    # runs the pin file against a stale checkout); here, only that it is called.
+    gpu="$repo_root/tools/cmake/PulpGpuRuntime.cmake"
+    check "$(grep -c 'pulp_check_shared_gpu_runtime_source(' "$gpu")" "1" \
+        "PulpGpuRuntime.cmake calls the shared-source check"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== the gpu-runtime source check and the primer refuse content that is not the pin"
+(
+    load_setup_lib
+    repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    FETCHCONTENT_CACHE_ROOT="$tmp/cache"; DRY_RUN=false
+    up="$tmp/upstream"
+    git init -q "$up"
+    git -C "$up" config user.email t@t.t; git -C "$up" config user.name t
+    git -C "$up" config uploadpack.allowAnySHA1InWant true
+    mkdir -p "$up/gpu-runtime/cmake" "$up/cmake" "$up/other"
+    printf 'project(x)\n' > "$up/gpu-runtime/CMakeLists.txt"
+    printf '{"tracked":true}\n' > "$up/gpu-runtime/renderer-lock.json"
+    printf 'a\n' > "$up/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake"
+    printf 'project(vellum VERSION 1)\n' > "$up/CMakeLists.txt"
+    printf '# platform\n' > "$up/cmake/VellumSkiaDawnPlatform.cmake"
+    printf 'unrelated\n' > "$up/other/big.txt"
+    git -C "$up" add -A; git -C "$up" commit -qm pin
+    pin="$(git -C "$up" rev-parse HEAD)"
+    printf 'evil\n' >> "$up/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake"
+    git -C "$up" commit -qam evil
+    evil="$(git -C "$up" rev-parse HEAD)"
+    git -C "$up" reset -q --hard "$pin"
+
+    mkdir -p "$tmp/src"
+    cat > "$tmp/src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(gpu_content NONE)
+include("$repo_root/tools/cmake/PulpGpuRuntimeRecord.cmake")
+pulp_check_shared_gpu_runtime_source("\${TEST_DIR}" "$pin" "\${TEST_SHARED}")
+EOF
+    n=0
+    cmake_check() {  # <dir> [shared]: 0 when the CMake check accepts it
+        n=$((n + 1))
+        cmake -S "$tmp/src" -B "$tmp/b$n" -DTEST_DIR="$1" -DTEST_SHARED="${2:-ON}" >"$tmp/cm$n.log" 2>&1
+    }
+    # A fresh entry exactly as the primer lays it out.
+    fresh() {
+        rm -rf "$1"; mkdir -p "$1"
+        git -C "$1" init -q; git -C "$1" remote add origin "file://$up"
+        git -C "$1" sparse-checkout set --no-cone '/gpu-runtime/' '/CMakeLists.txt' '/cmake/'
+        git -C "$1" fetch -q --depth 1 origin "$pin"; git -C "$1" checkout -q --detach FETCH_HEAD
+    }
+    verdict() {  # <label> <dir> <want: accepted|refused>
+        local c=refused s=refused
+        cmake_check "$2" && c=accepted
+        gpu_runtime_source_is_pin "$2" "$pin" && s=accepted
+        check "$c" "$3" "$1: the configure check $3 it"
+        check "$s" "$3" "$1: the setup predicate $3 it"
+    }
+    e="$tmp/entry"
+    fresh "$e"; verdict "a clean sparse entry" "$e" accepted
+
+    fresh "$e"; printf '{"evil":true}\n' > "$e/gpu-runtime/cmake/renderer-lock.json"
+    verdict "an untracked gpu-runtime/cmake/renderer-lock.json" "$e" refused
+    fresh "$e"; printf 'x\n' > "$e/cmake/extra.cmake"
+    verdict "an untracked file under cmake/" "$e" refused
+    fresh "$e"; printf 'x\n' >> "$e/gpu-runtime/renderer-lock.json"
+    verdict "an edited tracked file" "$e" refused
+    fresh "$e"; rm "$e/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake"
+    verdict "a deleted tracked file" "$e" refused
+    fresh "$e"; git -C "$e" update-index --skip-worktree gpu-runtime/renderer-lock.json
+    printf 'x\n' >> "$e/gpu-runtime/renderer-lock.json"
+    verdict "a skip-worktree file with an edit" "$e" refused
+    fresh "$e"; git -C "$e" update-index --assume-unchanged gpu-runtime/renderer-lock.json
+    printf 'x\n' >> "$e/gpu-runtime/renderer-lock.json"
+    verdict "an assume-unchanged file with an edit" "$e" refused
+    fresh "$e"; git -C "$e" fetch -q --depth 1 origin "$evil"
+    git -C "$e" replace "$pin" "$evil" 2>/dev/null || git -C "$e" replace -f "$pin" "$evil"
+    git -C "$e" checkout -q -f --detach "$pin"
+    check "$(grep -c evil "$e/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake")" "1" "the replace-ref fixture checked out the evil content"
+    verdict "a git replace of the pin" "$e" refused
+    fresh "$e"; git -C "$e" sparse-checkout set --no-cone '/gpu-runtime/' '/cmake/'
+    verdict "an entry missing the root CMakeLists.txt" "$e" refused
+
+    # Finder noise is not source.
+    fresh "$e"; printf 'x' > "$e/gpu-runtime/.DS_Store"; printf 'x' > "$e/cmake/.DS_Store"
+    verdict "a .DS_Store beside the source" "$e" accepted
+
+    # core.worktree redirects git to another work tree than the directory on
+    # disk: the redirect is a clean copy while the entry's own files are tampered.
+    fresh "$e"; rm -rf "$tmp/wt"; mkdir "$tmp/wt"
+    cp -R "$e/gpu-runtime" "$e/cmake" "$e/CMakeLists.txt" "$tmp/wt/"
+    git -C "$e" config core.worktree "$tmp/wt"
+    mkdir -p "$e/gpu-runtime/cmake"; printf '{"shadow":true}\n' > "$e/gpu-runtime/cmake/renderer-lock.json"
+    verdict "a core.worktree redirect over a shadow lock" "$e" refused
+    printf '{"evil":true}\n' > "$e/gpu-runtime/renderer-lock.json"
+    verdict "a core.worktree redirect over a shadow lock and an edited file" "$e" refused
+    # A .git that is a symlink to a repository elsewhere.
+    fresh "$e"; mv "$e/.git" "$tmp/elsewhere.git"; ln -s "$tmp/elsewhere.git" "$e/.git"
+    verdict "a .git symlink" "$e" refused
+
+    # A forged subtree: the gpu-runtime tree object is replaced by one that names
+    # an edited blob, and the index and file agree with it. Status, the hashes
+    # and HEAD all look clean; only the object store is wrong.
+    fresh "$e"
+    printf '{"forged":true}\n' > "$e/gpu-runtime/renderer-lock.json"
+    git -C "$e" add gpu-runtime/renderer-lock.json
+    real="$(git -C "$e" rev-parse "${pin}:gpu-runtime")"
+    forged="$(git -C "$e" write-tree --prefix=gpu-runtime/)"
+    rm -f "$e/.git/objects/${real:0:2}/${real:2}"
+    cp "$e/.git/objects/${forged:0:2}/${forged:2}" "$e/.git/objects/${real:0:2}/${real:2}"
+    check "$(git -C "$e" status --porcelain -- gpu-runtime | wc -l | tr -d ' ')" "0" "the forged-subtree fixture looks clean to status"
+    verdict "a forged gpu-runtime subtree object" "$e" refused
+
+    # A source that is not from the shared cache is a developer override; CI refuses it.
+    fresh "$e"; git -C "$e" checkout -q --detach "$pin"
+    env -u CI -u GITHUB_ACTIONS cmake -S "$tmp/src" -B "$tmp/bo1" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o1.log" 2>&1
+    check "$?" "0" "outside CI a developer override is left alone"
+    CI=true GITHUB_ACTIONS= cmake -S "$tmp/src" -B "$tmp/bo2" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o2.log" 2>&1
+    check "$([ "$?" -eq 0 ] && echo accepted || echo refused)" "refused" "CI refuses a source override"
+    check "$(tr -s '\n ' '  ' < "$tmp/o2.log" | grep -c 'CI builds gpu-runtime from the pinned')" "1" "the CI refusal says why"
+    CI= GITHUB_ACTIONS=true cmake -S "$tmp/src" -B "$tmp/bo5" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o5.log" 2>&1
+    check "$([ "$?" -eq 0 ] && echo accepted || echo refused)" "refused" "GITHUB_ACTIONS=true is CI too"
+    CI=0 GITHUB_ACTIONS= cmake -S "$tmp/src" -B "$tmp/bo3" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o3.log" 2>&1
+    check "$?" "0" "CI=0 is not CI"
+    CI=true GITHUB_ACTIONS=true cmake -S "$tmp/src" -B "$tmp/bo4" -DTEST_DIR="" -DTEST_SHARED=OFF >"$tmp/o4.log" 2>&1
+    check "$?" "0" "CI with no source selected is fine"
+
+    # The primer heals what it used to keep. Replacement moves the old entry
+    # aside and the new one in, checking each step; it is not atomic.
+    dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$pin")"
+    for bad in shadow-lock no-root; do
+        fresh "$FETCHCONTENT_CACHE_ROOT/$dir"
+        if [ "$bad" = shadow-lock ]; then
+            printf '{"evil":true}\n' > "$FETCHCONTENT_CACHE_ROOT/$dir/gpu-runtime/cmake/renderer-lock.json"
+        else
+            git -C "$FETCHCONTENT_CACHE_ROOT/$dir" sparse-checkout set --no-cone '/gpu-runtime/' '/cmake/'
+        fi
+        prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/heal.log" 2>&1
+        check "$(gpu_runtime_source_is_pin "$FETCHCONTENT_CACHE_ROOT/$dir" "$pin" && echo pin || echo bad)" "pin" \
+            "the primer replaces an entry with $bad"
+        check "$(ls -d "$FETCHCONTENT_CACHE_ROOT"/*.old.* "$FETCHCONTENT_CACHE_ROOT"/*.stage.* 2>/dev/null | wc -l | tr -d ' ')" "0" \
+            "no aside or staging directory is left after replacing ($bad)"
+    done
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== the test knob removes the retry backoff"
+(
+    load_setup_lib
+    start=$SECONDS
+    PULP_RETRY_SLEEP=0 retry_git "knob" false >/dev/null 2>&1
+    check "$([ $((SECONDS - start)) -lt 4 ] && echo fast || echo slow)" "fast" \
+        "a failing retry_git does not back off when PULP_RETRY_SLEEP=0"
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
@@ -1382,6 +1708,105 @@ echo "== only the digest-verified dependency opts in to a verbatim checkout"
     check "$opted_in" "three.js" \
         "the three.js source cache — and only it — opts in to a verbatim checkout"
 
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== the gpu-runtime primer: relative roots, line endings, unreadable status, odd names, renames"
+(
+    load_setup_lib
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    DRY_RUN=false
+    up="$tmp/upstream"
+    git init -q "$up"
+    git -C "$up" config user.email t@t.t; git -C "$up" config user.name t
+    mkdir -p "$up/gpu-runtime" "$up/cmake"
+    printf 'project(x)\nline two\n' > "$up/gpu-runtime/CMakeLists.txt"
+    printf 'project(vellum VERSION 1)\n' > "$up/CMakeLists.txt"
+    printf '# platform\n' > "$up/cmake/VellumSkiaDawnPlatform.cmake"
+    git -C "$up" add -A; git -C "$up" commit -qm pin
+    pin="$(git -C "$up" rev-parse HEAD)"
+    dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$pin")"
+
+    # A relative override is resolved before any path is derived from it.
+    (
+        cd "$tmp" || exit 1
+        PULP_SHARED_FETCHCONTENT_SOURCE_DIR="rel-cache"
+        FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
+        case "$FETCHCONTENT_CACHE_ROOT" in /*) echo abs ;; *) echo rel ;; esac > "$tmp/root-kind"
+        prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/rel1.log" 2>&1; echo $? > "$tmp/rel1.rc"
+        touch "$FETCHCONTENT_CACHE_ROOT/$dir/.keep"
+        prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/rel2.log" 2>&1; echo $? > "$tmp/rel2.rc"
+    )
+    check "$(cat "$tmp/root-kind")" "abs" "a relative PULP_SHARED_FETCHCONTENT_SOURCE_DIR becomes absolute"
+    check "$(cat "$tmp/rel1.rc")" "0" "priming under a relative override succeeds"
+    check "$(test -e "$tmp/rel-cache/$dir/.keep" && echo kept || echo gone)" "kept" "a second priming under it reuses the entry"
+    check "$(cat "$tmp/rel2.rc")" "0" "reuse under a relative override succeeds"
+
+    FETCHCONTENT_CACHE_ROOT="$tmp/cache"
+    # A user git configuration that converts line endings must not change the bytes.
+    printf '[core]\n\tautocrlf = true\n\teol = crlf\n' > "$tmp/gitconfig-crlf"
+    GIT_CONFIG_GLOBAL="$tmp/gitconfig-crlf" prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/crlf.log" 2>&1
+    check "$?" "0" "priming succeeds under core.autocrlf=true"
+    check "$(grep -c "$(printf '\r')" "$tmp/cache/$dir/gpu-runtime/CMakeLists.txt")" "0" "the checkout holds the LF bytes of the pinned blob"
+
+    # An unreadable git status is not a clean one.
+    e="$tmp/cache/$dir"
+    mkdir -p "$tmp/shim"
+    cat > "$tmp/shim/git" <<EOF
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = status ] && exit 128; done
+exec "$(command -v git)" "\$@"
+EOF
+    chmod +x "$tmp/shim/git"
+    check "$(PATH="$tmp/shim:$PATH" gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "refused" \
+        "an entry whose git status cannot be read is not reused"
+    check "$(gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "accepted" "the same entry is accepted with a readable status"
+
+    # Only the exact Finder name is noise; a name that merely ends in .DS_Store is an extra file.
+    printf 'x' > "$e/gpu-runtime/.DS_Store"
+    check "$(gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "accepted" "the Finder file .DS_Store is ignored"
+    printf 'x' > "$e/gpu-runtime/evil.DS_Store"
+    check "$(gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "refused" "a file named evil.DS_Store is not ignored"
+    rm -f "$e/gpu-runtime/evil.DS_Store" "$e/gpu-runtime/.DS_Store"
+
+    # A rename that fails stops the priming; the entry stays as it was and no
+    # checkout is nested inside it or marked complete.
+    printf 'stale\n' > "$e/gpu-runtime/extra.txt"
+    rm -f "$tmp/shim/git"
+    cat > "$tmp/shim/mv" <<EOF
+#!/bin/sh
+case "\$1" in "$e") exit 1 ;; esac
+exec /bin/mv "\$@"
+EOF
+    chmod +x "$tmp/shim/mv"
+    PATH="$tmp/shim:$PATH" prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/mv.log" 2>&1; rc=$?
+    check "$([ "$rc" -ne 0 ] && echo failed || echo succeeded)" "failed" "a failed rename fails the priming"
+    check "$(ls -d "$tmp/cache/$dir"/"$dir"* "$tmp/cache/$dir"/*.stage.* 2>/dev/null | wc -l | tr -d ' ')" "0" "no checkout is nested in the entry"
+    check "$(ls -d "$tmp/cache"/*.stage.* "$tmp/cache"/*.old.* 2>/dev/null | wc -l | tr -d ' ')" "0" "no staging or aside directory is left"
+
+    # PULP_RETRY_SLEEP is a nonnegative integer or the default.
+    got=""
+    for v in 0 7 07 abc "" -1 1.5 "1 2"; do got="$got [$(PULP_RETRY_SLEEP="$v" retry_sleep_seconds)]"; done
+    check "$got" " [0] [7] [7] [5] [5] [5] [5] [5]" "a malformed retry delay falls back to 5"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== an audio-only setup does not prime the gpu-runtime source"
+(
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+        run_setup() {  # <PULP_UI>
+            HOME="$tmp/home" PULP_UI="$1" PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$tmp/cache" \
+                bash "$SETUP_SH" --deps-only --dry-run --non-interactive 2>&1
+        }
+        mkdir -p "$tmp/home"
+        check "$(run_setup none | grep -c 'Vellum gpu-runtime source cache')" "0" \
+            "PULP_UI=none never reaches the gpu-runtime priming"
+        check "$([ "$(run_setup vellum | grep -c 'Vellum gpu-runtime source cache')" -ge 1 ] && echo primes || echo skips)" "primes" \
+            "a Vellum UI setup primes it"
+    else
+        echo "  - skipped: the gpu-runtime priming is darwin-arm64-only"
+    fi
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
