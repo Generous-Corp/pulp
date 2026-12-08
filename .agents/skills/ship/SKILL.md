@@ -2469,8 +2469,18 @@ a known-bad input proves nothing, so include the historical tags that failed
 
 ## Optional Vellum packages are built into the release SDK by flag
 
-`release-cli.yml` turns on `PULP_ENABLE_PULP_VELLUM`, `_AUDIO` and `_COMPONENTS`
-for the darwin-arm64 SDK leg. A new optional package must be listed in the same
+`release-cli.yml` turns on `PULP_ENABLE_PULP_VELLUM`, `_AUDIO`, `_SCRIPTED`,
+`_GRAPH` and `_COMPONENTS` and `PULP_UI_FROM_VELLUM_IN_TREE` for the
+darwin-arm64 SDK leg, so that SDK is a Vellum-mode SDK: it ships none of Pulp's
+own view archives (`libpulp-view.a`, `libpulp-view-core.a`), and the tarball
+step refuses one that does; the view-core symbol scans apply to the other
+platforms only. The mode refuses the exact GPU-audio provider proof (it binds
+to Pulp's own Skia/Dawn), and the experimental shared-I/O convolver requires
+the proof, so the arm64 leg sets both OFF and keeps
+`PULP_HOST_ENABLE_GPU_CONVOLUTION=ON`; `build-macos.yml`'s arm64 leg still
+builds the proof in Pulp's own UI mode. A downstream opt-in that needs the
+shared convolver from the release SDK (Spectr's experimental Tracking GPU)
+reports it unavailable against this SDK. A new optional package must be listed in the same
 flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
 conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
 archive silently omits it.

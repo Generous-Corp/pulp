@@ -1,10 +1,14 @@
 // Loads a built macOS AUv3 framework into this process, creates its audio unit
 // through the framework's own AUAudioUnitFactory (no pluginkit, no
-// AudioComponent registration), opens its editor with no window, and reads the
-// editor back through its automation surface.
+// AudioComponent registration), opens its editor in an off-screen window, and reads
+// the editor back through its automation surface.
 //
 //   pulp-test-auv3-vellum-engine-probe <framework binary> <type> <subtype>
-//       <manufacturer> <expect: scripted|auto> <out.png>
+//       <manufacturer> <expect: scripted|auto> <out.png> [no-window]
+//
+// `no-window` leaves the controller's view out of any window, where the editor
+// host presents nothing: the negative control that a capture with no
+// presented frame fails.
 //
 // Exits 0 when the editor opened, its view tree is the expected one and it
 // captured a PNG; prints the reason and exits non-zero otherwise.
@@ -59,9 +63,10 @@ bool contains(const std::string& text, const char* needle) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 7)
+    if (argc != 7 && !(argc == 8 && std::string(argv[7]) == "no-window"))
         return fail("usage: <framework binary> <type> <subtype> <manufacturer> "
-                    "<scripted|auto> <out.png>");
+                    "<scripted|auto> <out.png> [no-window]");
+    const bool in_window = argc == 7;
     const std::string expect = argv[5];
     if (expect != "scripted" && expect != "auto")
         return fail("expect must be scripted or auto");
@@ -88,10 +93,25 @@ int main(int argc, char** argv) {
         if (unit == nil)
             return fail(std::string("createAudioUnit failed: ") +
                         (error ? error.localizedDescription.UTF8String : "no error"));
-        (void)controller.view; // loadView + viewDidLoad open the editor
+        // An AU host puts the controller's view in a window; the plug-in
+        // editor host presents no frame for a view parented into a container
+        // that is in no window. A borderless window far off-screen gives it
+        // one without showing anything.
+        NSView* host_view = controller.view; // loadView + viewDidLoad open the editor
+        NSWindow* window =
+            [[NSWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 400, 300)
+                                        styleMask:NSWindowStyleMaskBorderless
+                                          backing:NSBackingStoreBuffered
+                                            defer:NO];
+        window.releasedWhenClosed = NO;
+        if (in_window) {
+            [window.contentView addSubview:host_view];
+            [window orderFrontRegardless];
+            [window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        }
         pump(0.2);
 
-        NSView* contract_view = contract_view_of(controller.view);
+        NSView* contract_view = contract_view_of(host_view);
         if (contract_view == nil)
             return fail("the controller opened no contract editor view");
         // The probe holds the editor only through its automation surface, so
@@ -116,9 +136,25 @@ int main(int argc, char** argv) {
         if (expect == "auto" && (has_script_label || !has_knob))
             return fail("expected the generated parameter editor's tree");
 
+        // The editor presents once its document is ready and the window has
+        // taken it; on a slow or virtual GPU that can take longer than the
+        // pump above. Capture as soon as it can, within a bound, so a blank
+        // editor still fails here.
+        constexpr double kCaptureBoundSeconds = 10.0;
         std::vector<std::uint8_t> png;
-        if (!automation->capture_png(png))
-            return fail("the editor captured no frame");
+        NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:kCaptureBoundSeconds];
+        int attempts = 0;
+        while (true) {
+            ++attempts;
+            if (automation->capture_png(png))
+                break;
+            if ([deadline timeIntervalSinceNow] <= 0)
+                return fail("no frame presented within " +
+                            std::to_string(int(kCaptureBoundSeconds)) + " s (" +
+                            std::to_string(attempts) + " capture attempts)");
+            pump(0.05);
+        }
+        std::printf("captured after %d attempt(s)\n", attempts);
         static const std::uint8_t kSignature[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
         if (png.size() < sizeof kSignature ||
             std::memcmp(png.data(), kSignature, sizeof kSignature) != 0)
@@ -129,6 +165,8 @@ int main(int argc, char** argv) {
 
         // Tear down the way a host does: drop the view, then the unit.
         [controller.view removeFromSuperview];
+        [window orderOut:nil];
+        [window release];
         [controller release];
         pump(0.1);
     }

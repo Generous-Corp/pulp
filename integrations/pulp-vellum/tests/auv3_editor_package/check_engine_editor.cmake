@@ -1,11 +1,11 @@
 # Signs a copy of a built macOS AUv3 host app ad hoc, from the inside out,
 # verifies the app, its appex and its framework with
 # `codesign --verify --deep --strict`, then loads the signed framework into the
-# probe, which opens the Vellum editor with no window and captures it.
+# probe, which opens the Vellum editor in an off-screen window and captures it.
 #
 #   -DCODESIGN=<codesign> -DPROBE=<probe> -DAPP=<host .app> -DNAME=<plug-in name>
 #   -DTYPE=<4cc> -DSUBTYPE=<4cc> -DMANUFACTURER=<4cc> -DEXPECT=scripted|auto
-#   -DWORK_DIR=<scratch directory>
+#   -DWORK_DIR=<scratch directory> [-DPROBE_MODE=no-window]
 
 foreach(_var CODESIGN PROBE APP NAME TYPE SUBTYPE MANUFACTURER EXPECT WORK_DIR)
     if(NOT DEFINED ${_var})
@@ -62,7 +62,7 @@ foreach(_bundle "${_app}" "${_appex}" "${_framework}")
 endforeach()
 
 execute_process(COMMAND "${PROBE}" "${_framework_binary}" "${TYPE}" "${SUBTYPE}"
-        "${MANUFACTURER}" "${EXPECT}" "${WORK_DIR}/editor.png"
+        "${MANUFACTURER}" "${EXPECT}" "${WORK_DIR}/editor.png" ${PROBE_MODE}
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
 message(STATUS "${_out}")
 if(NOT _rc EQUAL 0)

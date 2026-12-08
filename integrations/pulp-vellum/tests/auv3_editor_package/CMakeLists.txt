@@ -98,12 +98,31 @@ while(_pulp_auv3_engine_plugins)
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/engine-editor-${_expect}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/check_engine_editor.cmake)
     # The AU v3 controller opens no editor under CI, PULP_HEADLESS,
-    # PULP_TEST_MODE or PULP_DISABLE_PLUGIN_EDITOR; the probe opens it in a
-    # view no window ever holds.
+    # PULP_TEST_MODE or PULP_DISABLE_PLUGIN_EDITOR; the probe opens it in an
+    # off-screen window.
     set_tests_properties(vellum-auv3-engine-editor-${_expect} PROPERTIES
         LABELS pulp-vellum TIMEOUT 120
         ENVIRONMENT_MODIFICATION
             "CI=unset:;PULP_HEADLESS=unset:;PULP_TEST_MODE=unset:;PULP_DISABLE_PLUGIN_EDITOR=unset:")
+    if(_expect STREQUAL "scripted")
+        # Negative control: with the view in no window the host presents no
+        # frame, and the probe must fail on its capture bound rather than pass.
+        add_test(NAME vellum-auv3-engine-editor-no-window-control
+            COMMAND ${CMAKE_COMMAND}
+                -DCODESIGN=${_pulp_auv3_codesign}
+                -DPROBE=$<TARGET_FILE:pulp-test-auv3-vellum-engine-probe>
+                -DAPP=$<TARGET_BUNDLE_DIR:${_plugin}_AUv3Host>
+                -DNAME=${_plugin}
+                -DTYPE=aufx -DSUBTYPE=${_code} -DMANUFACTURER=PlEu
+                -DEXPECT=${_expect} -DPROBE_MODE=no-window
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/engine-editor-no-window
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/check_engine_editor.cmake)
+        set_tests_properties(vellum-auv3-engine-editor-no-window-control PROPERTIES
+            LABELS pulp-vellum TIMEOUT 120
+            PASS_REGULAR_EXPRESSION "auv3-vellum-engine-probe: no frame presented within 10 s"
+            ENVIRONMENT_MODIFICATION
+                "CI=unset:;PULP_HEADLESS=unset:;PULP_TEST_MODE=unset:;PULP_DISABLE_PLUGIN_EDITOR=unset:")
+    endif()
     if(_expect STREQUAL "scripted" AND CMAKE_NM)
         # The framework holds the Vellum scripted editor and none of Pulp's
         # own view stack.

@@ -548,14 +548,17 @@ endif()
 # them: the import carries the font and the native tree registers it, so each
 # label is shaped with the variable instance at its weight.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-variable-font-label
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_variable_font_label.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-variable-font-label PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120
-        SKIP_RETURN_CODE 77)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-variable-font-label _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-variable-font-label
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_variable_font_label.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-variable-font-label PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120
+            SKIP_RETURN_CODE 77)
+    endif()
 endif()
 
 # pulp-import-design refuses to copy a local asset named outside the source
