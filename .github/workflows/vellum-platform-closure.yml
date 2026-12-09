@@ -190,10 +190,11 @@ jobs:
           touch build-closure/.cmake/api/v1/query/codemodel-v2
           # The default configure with Skia and the GPU backend: the same
           # shape the Darwin closures were exported from.
-          cmake -S . -B build-closure -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build-closure \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
             -DSKIA_DIR="$GITHUB_WORKSPACE/external/skia-build" \
-            ${args[@]+"${args[@]}"}
+            ${args[@]+"${args[@]}"} \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CONFIGURATION_TYPES=Release
 
       - name: Export one closure manifest per unit
         shell: bash
@@ -207,6 +208,17 @@ jobs:
               --source-root . --build-dir build-closure \
               --unit-manifest tools/scripts/vellum_d3_units.json --unit "$unit" \
               --output "$RUNNER_TEMP/closure/$unit.json"
+            python3 -I - "$RUNNER_TEMP/closure/$unit.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          manifest = json.loads(path.read_text(encoding="utf-8"))
+          if manifest["configuration"] != "Release":
+              raise SystemExit(f"{path.name}: expected Release codemodel, got {manifest['configuration']!r}")
+          if missing := manifest["missing_targets"]:
+              raise SystemExit(f"{path.name}: missing required targets: {', '.join(missing)}")
+          PY
           done
 
       - name: Describe the export

@@ -16,7 +16,10 @@ Run:
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -846,10 +849,12 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
 
 
 class VellumPlatformClosureWorkflowTests(unittest.TestCase):
-    def test_closure_codemodel_query_exists_before_configure(self) -> None:
+    def setUp(self) -> None:
         path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
-        job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]
-        step = next(step for step in job["steps"] if step.get("name") == "Configure")
+        self.steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
+
+    def test_closure_codemodel_query_exists_before_configure(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
         commands = step["run"].splitlines()
         query_directory = "build-closure/.cmake/api/v1/query"
         create_directory = f"mkdir -p {query_directory}"
@@ -859,6 +864,59 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         self.assertIn(create_query, commands)
         self.assertLess(commands.index(create_directory), commands.index(create_query))
         self.assertLess(commands.index(create_query), commands.index(configure))
+
+    def test_closure_configures_only_release_even_with_multi_config(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        configure = step["run"].split("cmake -S . -B build-closure", 1)[1]
+        release_args = configure.split('"${args[@]}"', 1)[1]
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release", release_args)
+        self.assertIn("-DCMAKE_CONFIGURATION_TYPES=Release", release_args)
+
+    def test_official_export_rejects_debug_and_missing_required_targets(self) -> None:
+        export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
+        upload = next(step for step in self.steps if step.get("name") == "Upload the manifests")
+        self.assertLess(self.steps.index(export), self.steps.index(upload))
+        self.assertNotIn("if", upload)
+        self.assertFalse(export.get("continue-on-error", False))
+
+        required = "pulp-gpu-device"
+        optional = "pulp-skia-chromium-raw-ptr-compat"
+        cases = [
+            (["Release"], [required, optional], ""),
+            (["Release"], [required], ""),
+            (["Release"], [], f"missing required targets: {required}"),
+            (["Debug", "Release"], [required], "expected Release codemodel, got 'Debug'"),
+        ]
+        for configurations, names, error in cases:
+            with self.subTest(configurations=configurations, targets=names), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
+                build = root / "build-closure"
+                reply = build / ".cmake/api/v1/reply"
+                reply.mkdir(parents=True)
+                (build / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+                (build / "vellum-unit-headers.txt").touch()
+                (reply / "index-fixture.json").write_text(json.dumps({"reply": {
+                    "codemodel-v2": {"kind": "codemodel", "jsonFile": "codemodel.json"},
+                }}), encoding="utf-8")
+                refs = []
+                for name in names:
+                    filename = f"{name}.json"
+                    (reply / filename).write_text(json.dumps({"id": name, "name": name, "type": "STATIC_LIBRARY"}),
+                                                   encoding="utf-8")
+                    refs.append({"jsonFile": filename})
+                (reply / "codemodel.json").write_text(json.dumps({"configurations": [
+                    {"name": configuration, "targets": refs} for configuration in configurations
+                ]}), encoding="utf-8")
+                result = subprocess.run(["bash", "-c", export["run"]], cwd=root, capture_output=True, text=True,
+                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": "gpu-device"}, timeout=30)
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    manifest = json.loads((root / "closure/gpu-device.json").read_text(encoding="utf-8"))
+                    self.assertEqual([target["name"] for target in manifest["targets"]], names)
 
 
 class ActionMajorPinTests(unittest.TestCase):
