@@ -97,7 +97,8 @@ class RoundedClock final : public TempoSyncSource {
             anchor = request.output_host_time_micros;
             tempo = request.command.tempo_bpm;
         }
-        state.beat_start = beat + (request.output_host_time_micros - anchor) / (60'000'000.0 / tempo);
+        state.beat_start =
+            beat + (request.output_host_time_micros - anchor) / (60'000'000.0 / tempo);
         state.beat_end = beat + (end - anchor) / (60'000'000.0 / tempo);
         state.tempo_bpm = tempo;
         state.is_playing = true;
