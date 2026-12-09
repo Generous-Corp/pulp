@@ -444,8 +444,16 @@ TEST_CASE("monitor click state reaches the live session through CLI, MCP and Jav
     require_completed(before_refusal, kRead);
     CHECK(before_refusal["detail"]["state_generation"].getInt64() == final_generation);
 #ifdef PULP_MONITOR_CLICK_NODE
-    CHECK(choc::json::toString(js["read"]["detail"], false) ==
-          choc::json::toString(before_refusal["detail"], false));
+    // JavaScript serializes integral numbers such as 0.0 as 0.
+    const auto parity = run(
+        PULP_MONITOR_CLICK_NODE, root.runtime,
+        {"--input-type=module", "-e",
+         "import assert from 'node:assert/strict';"
+         "assert.deepStrictEqual(JSON.parse(process.argv[1]), JSON.parse(process.argv[2]));",
+         choc::json::toString(js["read"]["detail"], false),
+         choc::json::toString(before_refusal["detail"], false)});
+    INFO(cli_failure_diagnostics(parity));
+    CHECK(parity.exit_code == 0);
 #endif
     REQUIRE(std::ofstream(exchange / "omit-gesture-dispatch").good());
     require_completed(cli_completed(kController, R"({"action":"acquire"})"), kController);
