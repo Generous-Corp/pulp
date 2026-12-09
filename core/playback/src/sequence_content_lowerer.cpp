@@ -126,8 +126,7 @@ enum class NestingTransformation : std::uint8_t {
 ///
 /// A freeze and a selected take lane are one construct with two payloads: a
 /// track-scoped rendered artifact anchored in absolute samples, chosen as the
-/// alternative to flattening. The nesting observations above are
-/// therefore the same eighteen questions for both, and are asked once.
+/// alternative to flattening. Both use the same nesting observations.
 ///
 /// Only `ArtifactRate` has to know which payload it holds, because a freeze
 /// declares one rate and a comp declares one per take its segments draw from.
