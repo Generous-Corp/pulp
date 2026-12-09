@@ -80,6 +80,7 @@ advance_execution_selection_generation(std::atomic<std::uint64_t>& generation) n
 class GraphSerializer;
 namespace detail {
 struct ControlIndexInputState;
+struct SignalGraphWorkerPoolTestAccess;
 }
 class SignalGraph;
 class SpectralRuntimeBank;
@@ -1915,6 +1916,7 @@ class SignalGraph : public format::AudioWorkgroupClient {
     // (excluded from the ahead-rendered interior so they observe the live
     // transport). Control-thread writer (compile_) only.
     std::atomic<std::uint64_t> transport_suppressed_for_anticipation_{0};
+    friend struct detail::SignalGraphWorkerPoolTestAccess;
     format::GraphRuntimeWorkerPool worker_pool_;
     std::atomic<int64_t> total_latency_samples_{0}; // reflected for const-query access
     std::atomic<std::size_t> prepared_node_count_{0};

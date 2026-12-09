@@ -9,14 +9,25 @@
     ".agents/skills/playback/SKILL.md",
     ".agents/skills/timeline/SKILL.md",
     "core/host/include/pulp/host/monitor_click_controls.hpp",
+    "core/host/include/pulp/host/timeline_monitor_session.hpp",
+    "core/host/src/timeline_monitor_session.cpp",
+    "core/host/src/timeline_offline_renderer.cpp",
     "core/playback/include/pulp/playback/metronome.hpp",
     "core/playback/src/capture_engine.cpp",
     "docs/guides/playback-monitor-click.md",
     "docs/status/sequencer-exposure/rows/playback-monitor-click.json",
+    "examples/capability-control/state-client.mjs",
+    "inspect/include/pulp/inspect/control_timeline_monitor_executor.hpp",
+    "test/cmake/monitor_click_control_tests.cmake",
+    "test/cmake/test_installed_monitor_click_consumer.cmake",
     "test/cmake/timeline_tests.cmake",
+    "test/consumers/monitor_click/main.cpp",
     "test/ctest_script_inputs/executables/pulp-test-playback-metronome.json",
+    "test/test_control_monitor_click_e2e.cpp",
     "test/test_playback_capture_engine.cpp",
-    "test/test_playback_metronome.cpp"
+    "test/test_playback_metronome.cpp",
+    "test/test_timeline_monitor_session.cpp",
+    "core/playback/include/pulp/playback/capture_engine.hpp"
   ],
   "evidence": [
     {
@@ -76,15 +87,35 @@
     {
       "path": "docs/guides/playback-monitor-click.md",
       "needles": [
-        "Bounce exclusion is structural and unproven",
-        "Forge disposition is **exempt**, owner **Playback**"
+        "Forge disposition is **exempt**, owner **host::TimelineMonitorSession**",
+        "dev.pulp.state/parameter-gesture@1"
+      ]
+    },
+    {
+      "path": "core/host/src/timeline_monitor_session.cpp",
+      "needles": [
+        "copy_audio(program, program_output)",
+        "renderer_.render(*monitor, snapshot, schedule, settings.route)"
+      ]
+    },
+    {
+      "path": "test/test_timeline_monitor_session.cpp",
+      "needles": [
+        "timeline session excludes monitor click from recording and bounce"
+      ]
+    },
+    {
+      "path": "test/test_control_monitor_click_e2e.cpp",
+      "needles": [
+        "make_control_timeline_monitor_executor(monitor.session(), rpc)",
+        "omit-gesture-dispatch"
       ]
     }
   ],
   "surfaces": {
     "installed_sdk": {
       "disposition": "exposed",
-      "rationale": "The exported playback target installs the click scheduling and monitor API. The host target installs StateStore controls for an owning monitor callback.",
+      "rationale": "The host session owns the StateStore, transport and monitor. An installed consumer compiles, links and renders through public APIs; its host execution is pending.",
       "evidence": [
         {
           "kind": "sdk_header",
@@ -92,6 +123,14 @@
           "needles": [
             "count_in_window(",
             "class MonitorClickRenderer {"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/cmake/test_installed_monitor_click_consumer.cmake",
+          "needles": [
+            "monitor-click-consumer",
+            "run_step(test"
           ]
         }
       ],
@@ -104,23 +143,81 @@
     },
     "offline_timeline_cli": {
       "disposition": "not_applicable",
-      "rationale": "Bounce exclusion is structural, unproven. The offline CLI reads program audio upstream of the intended monitor overlay. A shared-engine fixture is pending."
+      "rationale": "The offline renderer uses TimelineMonitorSession with the program output only. A registered same-engine fixture compares live taps with the offline bounce."
     },
     "offline_timeline_mcp": {
       "disposition": "not_applicable",
       "rationale": "The MCP timeline renderer reads program audio. The monitor click is a live output concern."
     },
     "live_product_control": {
-      "disposition": "gap",
-      "rationale": "The host can register all five automatable StateStore controls. Live control, MCP transport settings and a sequencer flag require a session that owns the monitor callback and the count-in transport command.",
-      "owner": "session",
-      "dependencies": [
-        "playback-monitor-click"
-      ]
+      "disposition": "exposed",
+      "rationale": "The installed monitor executor binds the session store to canonical state operations with existing broker authority. CLI, MCP and typed JavaScript parity and dispatcher-removal fixtures are registered; execution is pending on the build host.",
+      "evidence": [
+        {
+          "kind": "executor_binding",
+          "path": "inspect/include/pulp/inspect/control_timeline_monitor_executor.hpp",
+          "needles": [
+            "make_control_timeline_monitor_executor",
+            "dev.pulp.state/parameter-gesture@1"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/test_control_monitor_click_e2e.cpp",
+          "needles": [
+            "monitor click state reaches the live session through CLI, MCP and JavaScript",
+            "omit-gesture-dispatch"
+          ]
+        },
+        {
+          "kind": "capability_definition",
+          "path": "inspect/include/pulp/inspect/capability_definitions.inc",
+          "needles": [
+            "PULP_INSPECT_CAPABILITY(StateRead,",
+            "PULP_INSPECT_CAPABILITY(StateWrite,"
+          ]
+        },
+        {
+          "kind": "operation_definition",
+          "path": "inspect/src/control_manifest.cpp",
+          "needles": [
+            "StateWrite, \"state/parameter-gesture\",",
+            "StateRead, \"state/read\","
+          ]
+        },
+        {
+          "kind": "profile_policy",
+          "path": "inspect/src/control_installed_host.cpp",
+          "needles": [
+            "exact_plan",
+            "controller_lease"
+          ]
+        },
+        {
+          "kind": "cli_projection",
+          "path": "tools/cli/cmd_control.cpp",
+          "needles": [
+            "control_operation_registry()"
+          ]
+        },
+        {
+          "kind": "mcp_projection",
+          "path": "tools/mcp/mcp_control_tool_catalog.cpp",
+          "needles": [
+            "control_operation_registry()"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
     },
     "design_time_agent_manifest": {
       "disposition": "not_applicable",
-      "rationale": "Forge exempt, owner Playback. The device monitor overlay runs after the SignalGraph output."
+      "rationale": "Forge exempt, owner host::TimelineMonitorSession::process. The monitor is downstream of program audio; the owning state is reachable through dev.pulp.state/parameter-gesture@1."
     }
   }
 }

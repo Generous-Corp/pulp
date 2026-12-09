@@ -311,7 +311,7 @@ void CaptureEngine::render_metronome(audio::BufferView<float>& output,
                                      const TransportSnapshot& transport) noexcept {
     if (!recording_ || !session_.metronome_enabled)
         return;
-    render_click_impulses(
+    const auto status = render_click_impulses(
         output, transport,
         {.fixed_interval = session_.metronome_interval,
          .start = session_.count_in_start,
@@ -319,6 +319,8 @@ void CaptureEngine::render_metronome(audio::BufferView<float>& output,
         {.output_channel = session_.metronome_output_channel,
          .beat_level = session_.metronome_level,
          .accent_level = session_.metronome_level});
+    if (status == ClickRenderStatus::kOverloaded)
+        push_session_event(CaptureEventType::MetronomeOverloaded, active_sequence_);
 }
 
 void CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept {

@@ -105,6 +105,43 @@ std::vector<float> render_metronome_snapshot(const CompiledTempoMap& map,
 
 } // namespace
 
+TEST_CASE("capture reports click overload while retaining recorded audio") {
+    const auto map = constant_map();
+    MasterTransport transport;
+    prepare_transport(transport, map, 32);
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(capture_config()));
+    CaptureCommand start;
+    start.type = CaptureCommandType::Start;
+    start.sequence = 17;
+    start.session.metronome_enabled = true;
+    start.session.metronome_interval = {1};
+    REQUIRE(engine.enqueue_command(start));
+    audio::Buffer<float> input(1, 32), monitor(1, 32);
+    fill_absolute(input, 1);
+    midi::MidiBuffer midi;
+    auto output = monitor.view();
+    REQUIRE(engine.process(read_view(input), output, midi, next_block(transport, 32)) ==
+            CaptureProcessResult::Ok);
+    CHECK(std::equal(input.channel(0).begin(), input.channel(0).end(), monitor.channel(0).begin()));
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].type == CaptureEventType::Started);
+    CHECK(events[1].type == CaptureEventType::MetronomeOverloaded);
+    CHECK(events[1].sequence == start.sequence);
+    CaptureCommand stop;
+    stop.type = CaptureCommandType::Stop;
+    REQUIRE(engine.enqueue_command(stop));
+    REQUIRE(engine.process(read_view(input), output, midi, next_block(transport, 32)) ==
+            CaptureProcessResult::Ok);
+    const auto finished = drain(engine);
+    const auto take = std::find_if(finished.begin(), finished.end(), [](const CaptureEvent& event) {
+        return event.type == CaptureEventType::TakeCompleted;
+    });
+    REQUIRE(take != finished.end());
+    CHECK(take->frame_count == 32);
+}
+
 TEST_CASE("capture engine applies punch boundaries sample-exactly without RT allocation") {
     const auto map = constant_map();
     MasterTransport transport;

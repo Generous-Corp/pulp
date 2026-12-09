@@ -1,54 +1,96 @@
 # Playback monitor click
 
-Use `<pulp/playback/metronome.hpp>` in a playback callback. Compile the session's meter
-and tempo maps on the control thread and retain them for every callback that
-borrows them. Pass the compiled meter map in `ClickSchedule`. Its bar origins
-and denominator beats determine accents and beat positions. The transport's
-snapshot meter and `MasterTransport::set_meter()` serve other transport
-consumers. A schedule without a meter map uses the fixed grid at tick zero.
+`pulp::host::TimelineMonitorSession` owns the live click controls, count-in
+commands, transport and monitor voice. Include
+`<pulp/host/timeline_monitor_session.hpp>` and prepare its
+`TimelineGraphPlaybackBinding` for the same compiled program first. Compile the
+project meter map on the control thread, then call `prepare(meter, channels,
+transport_config)`. The binding must outlive the session. The session retains its
+tempo map; recreate it when changing tempo or meter maps.
 
-## Count-in and monitor routing
+## Live output, recording and bounce
 
-1. Call `count_in_window(meter_map, tempo_map, start_tick, bars)` when starting
-   playback. `start_tick` is the performance position. The window starts
-   at the downbeat the requested number of bars before the bar containing
-   `start_tick`. A mid-bar performance start includes that partial bar.
-   Zero bars disables count-in.
-2. Seek to the returned `start_tick`. Copy the returned half-open
-   sample bounds into `ClickSchedule` for count-in-only monitoring. The host
-   opens the performance audio and recording path at the end of pre-roll.
-   Leave both schedule bounds unset for a continuous metronome.
-3. Keep a `MonitorClickRenderer` for the monitor stream. Each callback uses the
-   current `TransportSnapshot` after `SignalGraph` has produced program
-   audio. The renderer adds a decaying tone on the selected zero-based
-   channel. It carries the tail into consecutive callbacks and clears it
-   on discontinuities or at the end of the count-in window. Call `reset()`
-   when bypassing the renderer or reconnecting it to a monitor stream.
+Call `process(program_output, input, &monitor)` from the live callback. The
+session renders the graph once, copies program audio to the recording/bounce
+output, then adds the click to the separate monitor buffer. The two outputs
+must have disjoint storage; an aliased or partially overlapping pair is
+refused before the transport advances. Their channel counts must match the
+prepared session. A caller that only needs program audio omits `monitor`.
 
-The monitor overlay goes downstream of all bounce, export and recording taps.
-Bounce exclusion is structural and unproven until a session integration test
-runs the live monitor and bounce through the same engine. Capture's existing
+`render_timeline_offline` uses the same session processing path with no monitor
+output. The shared-engine regression compares the live program tap, click-off
+monitor audio, and an offline bounce. It also checks that the selected monitor
+channel changes while the program tap stays identical. Capture's legacy
 fixed-grid metronome retains its one-sample impulse.
 
-## Host automation
+## Controls and count-in
 
-On hosting platforms, call
-`pulp::host::MonitorClickControls::register_in(store)` from
-`<pulp/host/monitor_click_controls.hpp>` during control-thread setup. It
-registers five automatable parameters in the owning `StateStore` and resolves
-their read handles. Call `read()` once per callback, use the enable and route
-values for live click, and latch the count-in bars when issuing a new play
-command. The parameters default to click off and zero count-in bars. Output
-channels are zero-based and bound to 0–63, count-in to 0–16 bars, and both
-levels to 0–1. A route beyond the attached monitor's channels produces
-silence from the overlay.
+The session registers five automatable values in `state()`. Bind it with
+`pulp::inspect::make_control_timeline_monitor_executor` from
+`<pulp/inspect/control_timeline_monitor_executor.hpp>` and install the returned
+executor in `ControlInstalledHostConfig::host_executor`. This uses the same
+store as the audio callback and the canonical state read and gesture executors.
+Stop the host and drain its main-thread RPC before destroying the session.
 
-The standalone live-control transport operations currently address loop state.
-A session owner must bind the click controls to its monitor callback before a
-musician can reach them from live control. `pulp seq` has no live click flag,
-and `pulp_timeline_render` renders program audio. A live MCP transport control
-needs a registered session that owns these controls and the monitor route.
+| Parameter | Stable ID | Range | Default |
+|---|---|---|---|
+| Click enabled | `0x636c6b65` | 0 or 1 | 0 |
+| Beat level | `0x636c6b6c` | 0–1 | 0.25 |
+| Accent level | `0x636c6b61` | 0–1 | 0.5 |
+| Output channel | `0x636c6b63` | 0–63 | 0 |
+| Count-in bars | `0x636c6b62` | 0–16 | 0 |
 
-Forge disposition is **exempt**, owner **Playback**. This is a post-graph
-device monitor overlay. The host supplies a transport snapshot and invokes
-the overlay after its output graph, so there is no `CustomNodeType` to insert.
+`start(performance_tick)` latches the current count-in bars and queues a coherent
+seek, play and window command. `stop()` queues a stop. A full 16-command queue
+refuses a command; the callback consumes at most one per block. Count-in
+requires looping to be disabled. The program tap stays silent during pre-roll
+and opens at the performance boundary, including a boundary inside a callback.
+The count-in expires after reaching that boundary. With click disabled, its
+last tail ends there; with click enabled, the metronome continues.
+
+The meter map determines denominator beats and bar accents. Count-in bounds
+remain in document sample time even when a host tempo differs from the document
+tempo. Onsets and both window boundaries are projected onto the host's output
+frames. Discontinuities, stop, bypass and an unattached monitor clear the voice.
+
+## Public control routes
+
+Use `dev.pulp.state/read@1` to discover IDs and state generation, and
+`dev.pulp.state/parameter-gesture@1` to update a normalized parameter. Both
+operations target the enrolled session's registration. Gestures require the
+canonical controller lease and grant; they return the applied state generation
+and receipt ID. `start()` remains the session owner's transport command and
+latches the count-in value already in its store.
+
+- CLI: `pulp control call --instance <instance> dev.pulp.state/read@1 --params
+  '{"include_catalog":true}' --grant <grant> --json`.
+- MCP: `pulp_control_state_read` and `pulp_control_state_parameter_gesture`.
+- Typed JavaScript: `createControlStateClient` from the installed
+  `share/pulp/capability-control/state-client.mjs`. It forwards through the real
+  CLI and returns canonical receipts.
+
+The live broker fixture drives all three routes against one session and compares
+state and audio observations. Removing its gesture dispatcher must produce a
+failed durable receipt without changing the session state.
+
+## Callback bounds
+
+The scheduler admits at most 256 onsets across a callback's transport ranges
+and performs at most 516 grid steps. Coincident beats each consume a slot.
+It collects before delivery: a denser grid returns
+`ClickRenderStatus::kOverloaded`, calls no visitor and writes no click audio.
+`MonitorClickRenderer` also clears any carried tail on refusal. The owning
+session reports this status separately while preserving program audio.
+Capture reports `CaptureEventType::MetronomeOverloaded` and continues recording.
+
+For direct use, `<pulp/playback/metronome.hpp>` exposes `ClickSchedule`,
+`count_in_window`, `for_each_scheduled_click` and `MonitorClickRenderer`. A null
+meter map selects the legacy fixed grid. Retain borrowed maps for every
+callback that uses them.
+
+Forge disposition is **exempt**, owner **host::TimelineMonitorSession**,
+operation **process(program_output, input, monitor)**. The monitor is downstream
+of the graph and program tap, so it is not a graph node. Its controls are
+reachable through **dev.pulp.state/parameter-gesture@1** on the owning store.
+The installed-SDK consumer compiles, links and renders through the public host
+and playback headers using `find_package(Pulp COMPONENTS host)`.

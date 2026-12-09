@@ -8,7 +8,9 @@
 #include <pulp/timebase/tick.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <numbers>
@@ -24,7 +26,7 @@ struct ClickSchedule {
     /// fixed grid at tick zero.
     const timebase::CompiledMeterMap* meter_map = nullptr;
     timebase::TickDuration fixed_interval{timebase::kTicksPerQuarter};
-    /// Optional half-open window on the transport's timeline sample cursor.
+    /// Optional half-open window in the compiled tempo map's document samples.
     /// For count-in only, start the transport at or before the first click and
     /// set end to the performance start. Leave both unset for a continuous click.
     std::optional<timebase::SamplePosition> start;
@@ -68,6 +70,48 @@ struct ScheduledClick {
     bool accented;
 };
 
+/// Maximum onsets across all transport ranges in one callback. Coincident
+/// beats each use one slot.
+inline constexpr std::size_t kMaximumScheduledClicksPerBlock = 256;
+
+enum class ClickRenderStatus {
+    kOk,
+    /// The grid exceeds the callback event or work budget.
+    kOverloaded,
+};
+
+/// Maps a document sample boundary to a range-local frame in [0, frame_count].
+/// Precise host ranges floor the projection to match onset offsets. A host
+/// range without precise ticks returns zero.
+inline std::uint32_t click_window_output_offset(const TransportRange& range,
+                                                const timebase::CompiledTempoMap& tempo_map,
+                                                timebase::SamplePosition sample) noexcept {
+    if (!range.host_beat_mapping) {
+        if (sample <= range.timeline_sample_start)
+            return 0;
+        const auto distance = static_cast<std::uint64_t>(sample.value) -
+                              static_cast<std::uint64_t>(range.timeline_sample_start.value);
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(distance, range.frame_count));
+    }
+
+    if (!range.has_precise_host_ticks)
+        return 0;
+
+    // The bound is a document sample and can fall between ticks. Preserve
+    // its fractional tick until flooring on the same output grid as onsets.
+    const auto tick = tempo_map.fractional_samples_to_ticks(sample.value);
+    const auto start = static_cast<long double>(range.host_tick_start);
+    const auto end = static_cast<long double>(range.host_tick_end);
+    if (tick <= start)
+        return 0;
+    if (tick >= end)
+        return range.frame_count;
+    const auto offset = (tick - start) * range.frame_count / (end - start);
+    return offset >= 0.0L
+               ? static_cast<std::uint32_t>(std::min<long double>(offset, range.frame_count))
+               : 0;
+}
+
 namespace detail {
 
 inline std::optional<std::int64_t> first_click_tick(long double host_tick) noexcept {
@@ -83,30 +127,10 @@ inline std::optional<std::int64_t> first_click_tick(long double host_tick) noexc
 
 inline std::int64_t first_tick_at_sample(const timebase::CompiledTempoMap& tempo_map,
                                          timebase::SamplePosition sample) noexcept {
-    // The inverse is canonical for exact samples, including shared samples at
-    // low sample rates. Between samples it returns the nearest tick.
-    const auto resolved = tempo_map.resolve_sample(sample);
-    const auto seed = resolved.tick.value;
+    // Lower-bound the rounded mapping to keep every onset sharing the first
+    // sample. The search takes at most 64 lookups, even on long plateaus.
+    auto lo = std::numeric_limits<std::int64_t>::min();
     auto hi = std::numeric_limits<std::int64_t>::max();
-    if (resolved.represented_sample >= sample || seed == hi)
-        return seed;
-    auto lo = seed + 1;
-    if (tempo_map.ticks_to_samples({lo}) >= sample)
-        return lo;
-
-    // A nearest tick below the requested sample can be at the start of a
-    // plateau. Bracket the end from the inverse seed before bisecting.
-    const auto origin = lo;
-    for (std::int64_t step = 1; origin <= hi - step; step *= 2) {
-        const auto probe = origin + step;
-        if (tempo_map.ticks_to_samples({probe}) >= sample) {
-            hi = probe;
-            break;
-        }
-        lo = probe;
-        if (step > std::numeric_limits<std::int64_t>::max() / 2)
-            break;
-    }
     while (lo < hi) {
         const auto mid = std::midpoint(lo, hi);
         if (tempo_map.ticks_to_samples({mid}) < sample)
@@ -122,27 +146,49 @@ inline bool valid_click_schedule(const ClickSchedule& schedule) noexcept {
            !(schedule.start && schedule.end && *schedule.start >= *schedule.end);
 }
 
-template <typename Visitor>
-void for_each_range_click(const TransportRange& range, const timebase::CompiledTempoMap& tempo_map,
-                          const ClickSchedule& schedule, Visitor&& visit) noexcept {
-    constexpr auto kMaxTick = std::numeric_limits<std::int64_t>::max();
-    if (range.host_beat_mapping && !range.has_precise_host_ticks)
-        return;
-    if (schedule.end && range.timeline_sample_start >= *schedule.end)
-        return;
+struct ClickRange {
+    std::uint32_t first_frame = 0;
+    std::uint32_t end_frame = 0;
+    std::size_t end_click = 0;
+};
 
+struct ClickBlock {
+    static constexpr std::size_t kMaxRanges = TransportSnapshot{}.ranges.size();
+    static constexpr std::size_t kGridStepBudget =
+        2 * kMaximumScheduledClicksPerBlock + 2 * kMaxRanges;
+
+    std::array<ScheduledClick, kMaximumScheduledClicksPerBlock> onsets;
+    std::array<ClickRange, kMaxRanges> ranges;
+    std::size_t count = 0;
+    std::size_t grid_steps = 0;
+};
+
+inline bool collect_range_clicks(const TransportRange& range,
+                                 const timebase::CompiledTempoMap& tempo_map,
+                                 const ClickSchedule& schedule, const ClickRange& window,
+                                 ClickBlock& block) noexcept {
+    constexpr auto kMaxTick = std::numeric_limits<std::int64_t>::max();
     auto first = std::optional{range.timeline_tick_start.value};
-    if (range.host_beat_mapping)
+    if (range.host_beat_mapping) {
         first = detail::first_click_tick(range.host_tick_start);
-    else if (schedule.meter_map != nullptr)
+    } else if (schedule.meter_map != nullptr) {
         first = detail::first_tick_at_sample(
             tempo_map, std::max(range.timeline_sample_start,
                                 schedule.start.value_or(range.timeline_sample_start)));
+    }
 
     if (!first)
-        return;
+        return true;
+    if (schedule.start && tempo_map.ticks_to_samples({*first}) < *schedule.start)
+        first = detail::first_tick_at_sample(tempo_map, *schedule.start);
+
     auto tick = *first;
     for (;;) {
+        // Charge rejected candidates too, including alignment and clipping.
+        if (block.grid_steps == ClickBlock::kGridStepBudget)
+            return false;
+        ++block.grid_steps;
+
         auto interval = schedule.fixed_interval.value;
         auto position_in_grid = tick;
         if (schedule.meter_map != nullptr) {
@@ -162,37 +208,61 @@ void for_each_range_click(const TransportRange& range, const timebase::CompiledT
         }
 
         std::uint64_t offset = 0;
-        timebase::SamplePosition sample;
+        const auto sample = tempo_map.ticks_to_samples({tick});
+        if (schedule.end && sample >= *schedule.end)
+            break;
         if (range.host_beat_mapping) {
             std::uint32_t mapped_offset = 0;
-            if (!host_mapped_output_offset_for_tick(range, {tick}, mapped_offset) ||
-                range.timeline_sample_start.value > kMaxTick - mapped_offset)
+            if (!host_mapped_output_offset_for_tick(range, {tick}, mapped_offset))
                 break;
             offset = mapped_offset;
-            sample = {range.timeline_sample_start.value + mapped_offset};
         } else {
             if (schedule.meter_map == nullptr && tick >= range.timeline_tick_end.value)
                 break;
-            sample = tempo_map.ticks_to_samples({tick});
             if (sample >= range.timeline_sample_start)
                 offset = static_cast<std::uint64_t>(sample.value) -
                          static_cast<std::uint64_t>(range.timeline_sample_start.value);
         }
 
-        if (offset >= range.frame_count || (schedule.end && sample >= *schedule.end))
+        if (offset >= window.end_frame)
             break;
-        if (sample >= range.timeline_sample_start &&
-            (!schedule.start || sample >= *schedule.start)) {
-            visit(ScheduledClick{
+        if (offset >= window.first_frame && (!schedule.start || sample >= *schedule.start) &&
+            (range.host_beat_mapping || sample >= range.timeline_sample_start)) {
+            if (block.count == block.onsets.size())
+                return false;
+            block.onsets[block.count++] = {
                 .tick = {tick},
                 .sample_offset = range.sample_offset + static_cast<std::uint32_t>(offset),
                 .accented = schedule.meter_map != nullptr && position_in_grid == 0,
-            });
+            };
         }
         if (tick > kMaxTick - interval)
             break;
         tick += interval;
     }
+    return true;
+}
+
+inline ClickRenderStatus collect_click_block(const TransportSnapshot& transport,
+                                             const ClickSchedule& schedule,
+                                             ClickBlock& block) noexcept {
+    const auto& tempo_map = *transport.tempo_map;
+    for (std::uint8_t index = 0; index < transport.range_count; ++index) {
+        const auto& range = transport.ranges[index];
+        auto& window = block.ranges[index];
+        if (!range.host_beat_mapping || range.has_precise_host_ticks) {
+            if (schedule.start)
+                window.first_frame = click_window_output_offset(range, tempo_map, *schedule.start);
+            window.end_frame =
+                schedule.end ? click_window_output_offset(range, tempo_map, *schedule.end)
+                             : range.frame_count;
+            if (window.first_frame < window.end_frame &&
+                !collect_range_clicks(range, tempo_map, schedule, window, block))
+                return ClickRenderStatus::kOverloaded;
+        }
+        window.end_click = block.count;
+    }
+    return ClickRenderStatus::kOk;
 }
 
 } // namespace detail
@@ -200,17 +270,21 @@ void for_each_range_click(const TransportRange& range, const timebase::CompiledT
 /// Visits onsets in output order without allocating. The visitor runs on the
 /// caller's thread and must be callback-safe when used in realtime. Coincident
 /// beats are visited individually. Fixed-grid mode preserves capture's tick
-/// bounds and unaccented level for existing callers.
+/// bounds and unaccented level. An overloaded block invokes no visitors.
 template <typename Visitor>
-void for_each_scheduled_click(const TransportSnapshot& transport, const ClickSchedule& schedule,
-                              Visitor&& visit) noexcept {
+ClickRenderStatus for_each_scheduled_click(const TransportSnapshot& transport,
+                                           const ClickSchedule& schedule, Visitor&& visit) noexcept {
     if (!transport.is_playing || !valid_transport_ranges(transport) ||
         !detail::valid_click_schedule(schedule))
-        return;
+        return ClickRenderStatus::kOk;
 
-    for (std::uint8_t index = 0; index < transport.range_count; ++index)
-        detail::for_each_range_click(transport.ranges[index], *transport.tempo_map, schedule,
-                                     visit);
+    detail::ClickBlock block;
+    const auto status = detail::collect_click_block(transport, schedule, block);
+    if (status == ClickRenderStatus::kOk) {
+        for (std::size_t index = 0; index < block.count; ++index)
+            visit(block.onsets[index]);
+    }
+    return status;
 }
 
 struct ClickMonitorRoute {
@@ -219,16 +293,18 @@ struct ClickMonitorRoute {
     float accent_level = 0.5f;
 };
 
-/// Adds a one-sample impulse per onset for capture compatibility.
-inline void render_click_impulses(audio::BufferView<float>& monitor,
-                                  const TransportSnapshot& transport, const ClickSchedule& schedule,
-                                  const ClickMonitorRoute& route) noexcept {
+/// Adds a one-sample impulse per onset for capture compatibility. An
+/// overloaded block leaves the buffer untouched.
+inline ClickRenderStatus render_click_impulses(audio::BufferView<float>& monitor,
+                                               const TransportSnapshot& transport,
+                                               const ClickSchedule& schedule,
+                                               const ClickMonitorRoute& route) noexcept {
     if (route.output_channel >= monitor.num_channels() ||
         monitor.num_samples() < transport.frame_count || !std::isfinite(route.beat_level) ||
         !std::isfinite(route.accent_level))
-        return;
+        return ClickRenderStatus::kOk;
 
-    for_each_scheduled_click(transport, schedule, [&](ScheduledClick click) noexcept {
+    return for_each_scheduled_click(transport, schedule, [&](ScheduledClick click) noexcept {
         monitor.channel(route.output_channel)[click.sample_offset] +=
             click.accented ? route.accent_level : route.beat_level;
     });
@@ -243,15 +319,23 @@ class MonitorClickRenderer {
         remaining_ = 0;
     }
 
-    void render(audio::BufferView<float>& monitor, const TransportSnapshot& transport,
-                const ClickSchedule& schedule, const ClickMonitorRoute& route) noexcept {
+    /// On overload the output is untouched and any carried tail is cleared.
+    ClickRenderStatus render(audio::BufferView<float>& monitor, const TransportSnapshot& transport,
+                             const ClickSchedule& schedule, const ClickMonitorRoute& route) noexcept {
         if (!transport.is_playing || !valid_transport_ranges(transport) ||
             !detail::valid_click_schedule(schedule) ||
             route.output_channel >= monitor.num_channels() ||
             monitor.num_samples() < transport.frame_count || !std::isfinite(route.beat_level) ||
             !std::isfinite(route.accent_level)) {
             reset();
-            return;
+            return ClickRenderStatus::kOk;
+        }
+
+        detail::ClickBlock block;
+        const auto status = detail::collect_click_block(transport, schedule, block);
+        if (status != ClickRenderStatus::kOk) {
+            reset();
+            return status;
         }
 
         const auto rate = transport.tempo_map->sample_rate();
@@ -261,23 +345,14 @@ class MonitorClickRenderer {
         rate_ = rate;
 
         auto output = monitor.channel(output_channel_);
+        std::size_t click_index = 0;
         for (std::uint8_t index = 0; index < transport.range_count; ++index) {
             const auto& range = transport.ranges[index];
-            if (range.discontinuity || (range.host_beat_mapping && !range.has_precise_host_ticks) ||
-                (schedule.start && range.timeline_sample_start < *schedule.start))
+            const auto& window = block.ranges[index];
+            if (range.discontinuity || window.first_frame != 0)
                 reset();
 
-            auto frames = range.frame_count;
-            if (schedule.end) {
-                const auto start = range.timeline_sample_start.value;
-                const auto end = schedule.end->value;
-                const auto distance = end > start ? static_cast<std::uint64_t>(end) -
-                                                        static_cast<std::uint64_t>(start)
-                                                  : 0;
-                frames = static_cast<std::uint32_t>(std::min<std::uint64_t>(frames, distance));
-            }
-
-            auto cursor = range.sample_offset;
+            auto cursor = range.sample_offset + window.first_frame;
             const auto render_until = [&](std::uint32_t end) noexcept {
                 while (cursor < end && remaining_ != 0) {
                     output[cursor++] += static_cast<float>(
@@ -289,15 +364,22 @@ class MonitorClickRenderer {
                 }
                 cursor = end;
             };
-            detail::for_each_range_click(
-                range, *transport.tempo_map, schedule, [&](ScheduledClick click) noexcept {
-                    render_until(click.sample_offset);
-                    trigger(click.accented, click.accented ? route.accent_level : route.beat_level);
-                });
-            render_until(range.sample_offset + frames);
-            if (frames != range.frame_count)
+            for (; click_index < window.end_click; ++click_index) {
+                const auto click = block.onsets[click_index];
+                render_until(click.sample_offset);
+                trigger(click.accented, click.accented ? route.accent_level : route.beat_level);
+            }
+            render_until(range.sample_offset + window.end_frame);
+            const auto document_end = range.host_beat_mapping
+                                          ? host_mapped_document_sample_at_output_offset(
+                                                range, *transport.tempo_map, range.frame_count)
+                                          : static_cast<long double>(range.timeline_sample_start.value) +
+                                                range.frame_count;
+            const bool window_ended = schedule.end && document_end >= schedule.end->value;
+            if (window.end_frame != range.frame_count || window_ended)
                 reset();
         }
+        return ClickRenderStatus::kOk;
     }
 
   private:

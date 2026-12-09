@@ -2192,8 +2192,10 @@ engine.
 
 
 The sequencer CLI and the `pulp_timeline_render` MCP tool operate on program
-audio. Live metronome settings and count-in are available to C++ monitor hosts
-through the [playback monitor API](../guides/playback-monitor-click.md).
+audio. Enrolled live monitor sessions expose click and count-in settings through
+`dev.pulp.state/read@1` and `dev.pulp.state/parameter-gesture@1`. See the
+[playback monitor API](../guides/playback-monitor-click.md) for session binding
+and CLI, MCP and typed JavaScript routes.
 
 ```bash
 pulp seq schema

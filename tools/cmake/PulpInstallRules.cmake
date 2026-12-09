@@ -680,6 +680,7 @@ elseif(TARGET pulp-inspect-protocol)
         install(FILES
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_observability_bundle.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_installed_host.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_timeline_monitor_executor.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_motion_executor.hpp"
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/inspect")
     endif()
@@ -712,6 +713,7 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/capability-control/control-examples.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/capability-control/README.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/capability-control/generated/mcp-tools.jsonl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/capability-control/state-client.mjs"
     DESTINATION "share/pulp/capability-control")
 install(PROGRAMS
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/capability-control/generated/cli-walkthrough.sh"

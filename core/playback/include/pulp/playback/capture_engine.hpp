@@ -88,6 +88,8 @@ enum class CaptureEventType : std::uint8_t {
     TakeCapacityExceeded,
     MidiCapacityExceeded,
     TakeCancelled,
+    /// Click delivery was refused by its callback budget; recording continues.
+    MetronomeOverloaded,
 };
 
 struct CaptureEvent {

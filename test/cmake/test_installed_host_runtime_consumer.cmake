@@ -54,17 +54,24 @@ cmake_minimum_required(VERSION 3.24)
 project(PulpInstalledHostRuntimeConsumer LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-find_package(Pulp REQUIRED COMPONENTS inspect-installed-host-runtime)
+find_package(Pulp REQUIRED COMPONENTS inspect-installed-host-runtime host)
 add_executable(installed-host-consumer main.cpp)
-target_link_libraries(installed-host-consumer PRIVATE Pulp::inspect-installed-host-runtime)
+target_link_libraries(installed-host-consumer PRIVATE Pulp::inspect-installed-host-runtime Pulp::host)
 ]=])
 
 file(WRITE "${_source}/main.cpp" [=[
 #include <pulp/inspect/control_installed_host.hpp>
+#include <pulp/inspect/control_timeline_monitor_executor.hpp>
 
 #include <utility>
 
 int main() {
+    auto (*volatile monitor_factory)(
+        pulp::host::TimelineMonitorSession&,
+        std::shared_ptr<pulp::inspect::InspectorMainThreadRpc>) =
+        &pulp::inspect::make_control_timeline_monitor_executor;
+    if (monitor_factory == nullptr)
+        return 2;
     // A config with no enrollment is refused before any connection, so this
     // proves the call links without needing a broker.
     pulp::inspect::ControlInstalledHostConfig config;

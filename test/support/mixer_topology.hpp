@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mixer_worker_execution.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <pulp/host/custom_node_type.hpp>
 #include <pulp/host/plugin_slot.hpp>
@@ -42,7 +44,7 @@ struct Options {
 
 class KeyedInsert final : public host::PluginSlot {
   public:
-    KeyedInsert() {
+    explicit KeyedInsert(WorkerExecution& execution) : execution_(execution) {
         info_.name = "Keyed insert";
         info_.format = host::PluginFormat::CLAP;
         info_.num_inputs = 2;
@@ -63,6 +65,7 @@ class KeyedInsert final : public host::PluginSlot {
     void process(::pulp::audio::BufferView<float>& out,
                  const ::pulp::audio::BufferView<const float>& in, const midi::MidiBuffer&,
                  midi::MidiBuffer&, const host::ParameterEventQueue&, int frames) override {
+        execution_.record();
         const auto main = in.channel(0);
         const auto key = in.channel(1);
         for (int i = 0; i < frames; ++i)
@@ -102,10 +105,16 @@ class KeyedInsert final : public host::PluginSlot {
 
   private:
     host::PluginInfo info_{};
+    WorkerExecution& execution_;
+};
+
+struct MixerWorkerExecutions {
+    WorkerExecution custom_delay;
+    WorkerExecution keyed_insert;
 };
 
 inline host::NodeId add_delay(host::SignalGraph& graph, const std::string& name, int samples,
-                              int reported_samples) {
+                             int reported_samples, WorkerExecution& execution) {
     struct Delay {
         std::vector<float> history;
         std::size_t cursor = 0;
@@ -119,8 +128,10 @@ inline host::NodeId add_delay(host::SignalGraph& graph, const std::string& name,
         return new Delay{std::vector<float>(static_cast<std::size_t>(samples))};
     };
     type.destroy = [](void* instance) { delete static_cast<Delay*>(instance); };
-    type.process_instance = [](void* instance, ::pulp::audio::BufferView<float>& out,
-                               const ::pulp::audio::BufferView<const float>& in, int frames) {
+    type.process_instance = [&execution](void* instance, ::pulp::audio::BufferView<float>& out,
+                                         const ::pulp::audio::BufferView<const float>& in,
+                                         int frames) {
+        execution.record();
         auto& [history, cursor] = *static_cast<Delay*>(instance);
         for (int i = 0; i < frames; ++i) {
             out.channel(0)[i] = history[cursor];
@@ -138,10 +149,8 @@ inline host::NodeId add_delay(host::SignalGraph& graph, const std::string& name,
 // The first three tracks carry the keyed insert, pre-fader tap and sidechain
 // key. Additional tracks feed their assigned dry bus directly.
 inline void build_channel(host::SignalGraph& graph, const Options& options, int channel,
-                          host::NodeId input, host::NodeId master) {
-    const auto keyed = graph.add_plugin_node(std::make_unique<KeyedInsert>(), 2, 1);
-    REQUIRE(keyed != 0);
-
+                          host::NodeId input, host::NodeId master,
+                          MixerWorkerExecutions& executions) {
     const auto connect = [&](host::NodeId from, host::NodeId to) {
         REQUIRE(graph.connect(from, 0, to, 0));
     };
@@ -151,7 +160,8 @@ inline void build_channel(host::SignalGraph& graph, const Options& options, int 
         return id;
     };
     const auto delay = [&](const std::string& name, int samples, int reported_samples) {
-        return add_delay(graph, name + "-" + std::to_string(channel), samples, reported_samples);
+        return add_delay(graph, name + "-" + std::to_string(channel), samples, reported_samples,
+                         executions.custom_delay);
     };
     const auto input_port = [&](int track) {
         return static_cast<host::PortIndex>(track * options.channels + channel);
@@ -173,12 +183,8 @@ inline void build_channel(host::SignalGraph& graph, const Options& options, int 
     connect(sources[0], insert_a);
     connect(sources[1], insert_b);
     connect(sources[2], insert_c);
-    connect(insert_a, keyed);
-    REQUIRE(graph.connect_sidechain(insert_c, 0, keyed, 1));
-
     const auto fader_a = gain("Track A fader", options.fader);
     const auto fader_b = gain("Track B fader", options.fader);
-    connect(keyed, fader_a);
     connect(insert_b, fader_b);
 
     // Keeping every edge lets the same compensation plan serve each stem.
@@ -202,6 +208,14 @@ inline void build_channel(host::SignalGraph& graph, const Options& options, int 
     std::vector<host::NodeId> buses(options.buses);
     for (const int bus : bus_order)
         buses[bus] = gain("Bus " + std::to_string(bus + 1), dry);
+
+    // A late node ID gives the keyed insert to the worker in its ready level.
+    const auto keyed =
+        graph.add_plugin_node(std::make_unique<KeyedInsert>(executions.keyed_insert), 2, 1);
+    REQUIRE(keyed != 0);
+    connect(insert_a, keyed);
+    REQUIRE(graph.connect_sidechain(insert_c, 0, keyed, 1));
+    connect(keyed, fader_a);
 
     const std::array outputs{fader_a, fader_b, insert_c};
     for (std::size_t track = 0; track < outputs.size(); ++track)
@@ -231,16 +245,23 @@ inline Planes render(const Planes& input, const Options& options = {}) {
     for (const auto& plane : input)
         REQUIRE(plane.size() == input.front().size());
 
+    MixerWorkerExecutions executions;
     host::SignalGraph graph;
     const auto source = graph.add_input_node(static_cast<int>(input.size()), "Track inputs");
     const auto master = graph.add_output_node(options.channels, "Master");
     for (int channel = 0; channel < options.channels; ++channel)
-        build_channel(graph, options, channel, source, master);
+        build_channel(graph, options, channel, source, master, executions);
 
     graph.set_anticipation_enabled(false);
     graph.set_canonical_executor_routing_enabled(true);
     graph.set_parallel_routing_enabled(options.parallel);
+    if (options.parallel) {
+        REQUIRE(graph.set_parallel_routing_worker_count(2));
+        host::detail::SignalGraphWorkerPoolTestAccess::configure(graph);
+    }
     REQUIRE(graph.prepare(options.sample_rate, options.block_frames));
+    if (options.parallel)
+        REQUIRE(graph.prepare_audio_workgroup_for_render());
     const auto status = graph.routed_execution_status(options.block_frames);
     REQUIRE(status.parallel_selected == options.parallel);
     REQUIRE(status.serial_selected == !options.parallel);
@@ -257,6 +278,9 @@ inline Planes render(const Planes& input, const Options& options = {}) {
         ::pulp::audio::BufferView<const float> in(in_channels.data(), in_channels.size(), frames);
         ::pulp::audio::BufferView<float> out(out_channels.data(), out_channels.size(), frames);
         graph.process(out, in, frames);
+        CAPTURE(offset);
+        REQUIRE(executions.custom_delay.take() == options.parallel);
+        REQUIRE(executions.keyed_insert.take() == options.parallel);
     }
     REQUIRE(graph.routed_walk_fallbacks() == 0);
     const auto dispatched = graph.routing_executor_stats().parallel_levels_dispatched;

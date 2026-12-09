@@ -23,6 +23,30 @@ TransportSnapshot next_block(MasterTransport& transport, std::uint32_t frames) {
     return block;
 }
 
+TransportSnapshot host_mapped_block(const CompiledTempoMap& tempo) {
+    constexpr std::uint32_t kFrames = 9'600;
+    constexpr auto kStartTick = -kTicksPerQuarter / 10;
+    constexpr auto kEndTick = 3 * kTicksPerQuarter / 10;
+    return TransportSnapshot{
+        .tempo_map = &tempo,
+        .sample_rate = tempo.sample_rate(),
+        .frame_count = kFrames,
+        .is_playing = true,
+        .tempo_bpm = 120.0,
+        .ranges = {TransportRange{
+            .frame_count = kFrames,
+            .timeline_sample_start = tempo.ticks_to_samples({kStartTick}),
+            .timeline_tick_start = {kStartTick},
+            .timeline_tick_end = {kEndTick},
+            .host_beat_mapping = true,
+            .host_tick_start = static_cast<double>(kStartTick),
+            .host_tick_end = static_cast<double>(kEndTick),
+            .has_precise_host_ticks = true,
+        }},
+        .range_count = 1,
+    };
+}
+
 } // namespace
 
 TEST_CASE("playback click lands on exact samples across a tempo ramp and meter change",
@@ -154,6 +178,120 @@ TEST_CASE("playback count-in renders only its half-open window without capture",
     REQUIRE(view.channel(0)[0] == 0.0f);
 }
 
+TEST_CASE("playback host click uses document sample window membership",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 60.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{48'000, 1});
+    const auto meter = CompiledMeterMap::compile(MeterMap{});
+    REQUIRE(meter);
+    const auto block = host_mapped_block(tempo);
+    REQUIRE(block.ranges[0].timeline_sample_start == SamplePosition{-4'800});
+
+    ScheduledClick onset{};
+    std::size_t count = 0;
+    const auto visit = [&](ScheduledClick click) noexcept {
+        onset = click;
+        ++count;
+    };
+    const ClickSchedule schedule{
+        .meter_map = &meter.value(), .start = SamplePosition{0}, .end = SamplePosition{4'800}};
+    REQUIRE(for_each_scheduled_click(block, schedule, visit) == ClickRenderStatus::kOk);
+    REQUIRE(count == 1);
+    CHECK(onset.tick == TickPosition{0});
+    CHECK(onset.sample_offset == 2'400);
+    CHECK(onset.accented);
+
+    count = 0;
+    REQUIRE(for_each_scheduled_click(
+                block, {.meter_map = &meter.value(), .end = SamplePosition{0}}, visit) ==
+            ClickRenderStatus::kOk);
+    CHECK(count == 0);
+}
+
+TEST_CASE("playback host count-in clips the click tail at its projected end",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 60.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{48'000, 1});
+    const auto block = host_mapped_block(tempo);
+    const ClickSchedule schedule{
+        .fixed_interval = {kTicksPerQuarter / 40},
+        .start = SamplePosition{-2'400},
+        .end = SamplePosition{0},
+    };
+    audio::Buffer<float> monitor(1, block.frame_count);
+    auto view = monitor.view();
+    MonitorClickRenderer renderer;
+    REQUIRE(renderer.render(view, block, schedule, {}) == ClickRenderStatus::kOk);
+    const auto samples = view.channel(0);
+    CHECK(std::all_of(samples.begin(), samples.begin() + 1'200,
+                      [](float sample) { return sample == 0.0f; }));
+    CHECK(samples[1'200] == 0.25f);
+    CHECK(samples[2'399] != 0.0f);
+    CHECK(std::all_of(samples.begin() + 2'400, samples.end(),
+                      [](float sample) { return sample == 0.0f; }));
+}
+
+TEST_CASE("playback click refuses coincident beat overload at a tiny sample rate",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 120.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{1, 1'000'000'000});
+    const auto meter = CompiledMeterMap::compile(MeterMap{});
+    REQUIRE(meter);
+    MasterTransport transport;
+    REQUIRE(transport.prepare(tempo, {.max_buffer_size = 1, .initially_playing = true}) ==
+            TransportError::None);
+    const auto block = next_block(transport, 1);
+    const ClickSchedule schedule{.meter_map = &meter.value()};
+    std::size_t visits = 0;
+    REQUIRE(for_each_scheduled_click(block, schedule, [&](ScheduledClick) noexcept { ++visits; }) ==
+            ClickRenderStatus::kOverloaded);
+    CHECK(visits == 0);
+
+    audio::Buffer<float> monitor(1, block.frame_count);
+    auto view = monitor.view();
+    view.channel(0)[0] = 0.125f;
+    MonitorClickRenderer renderer;
+    CHECK(renderer.render(view, block, schedule, {}) == ClickRenderStatus::kOverloaded);
+    CHECK(view.channel(0)[0] == 0.125f);
+}
+
+TEST_CASE("playback fixed click grid admits its budget and refuses a denser block atomically",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 120.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{44'100, 1});
+    constexpr auto kAllowedFrames = static_cast<std::uint32_t>(kMaximumScheduledClicksPerBlock);
+    constexpr auto kOverloadedFrames = kAllowedFrames + 1;
+    // At 120 BPM and 44.1 kHz, 32 ticks span one sample.
+    constexpr ClickSchedule kDense{.fixed_interval = {32}};
+    const ClickSchedule ordinary;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(
+                tempo, {.max_buffer_size = kOverloadedFrames, .initially_playing = true}) ==
+            TransportError::None);
+    const auto admitted = next_block(transport, kAllowedFrames);
+    std::size_t visits = 0;
+    REQUIRE(for_each_scheduled_click(admitted, kDense, [&](ScheduledClick) noexcept { ++visits; }) ==
+            ClickRenderStatus::kOk);
+    CHECK(visits == kMaximumScheduledClicksPerBlock);
+
+    audio::Buffer<float> monitor(1, kOverloadedFrames);
+    auto view = monitor.view();
+    auto samples = view.channel(0);
+    REQUIRE(transport.seek({0}) == TransportError::None);
+    MonitorClickRenderer renderer;
+    REQUIRE(renderer.render(view, next_block(transport, 1), ordinary, {}) == ClickRenderStatus::kOk);
+    REQUIRE(samples[0] == 0.25f);
+
+    const auto overdense = next_block(transport, kOverloadedFrames);
+    std::fill(samples.begin(), samples.end(), 0.125f);
+    CHECK(render_click_impulses(view, overdense, kDense, {}) == ClickRenderStatus::kOverloaded);
+    CHECK(renderer.render(view, overdense, kDense, {}) == ClickRenderStatus::kOverloaded);
+    CHECK(std::all_of(samples.begin(), samples.end(), [](float sample) { return sample == 0.125f; }));
+
+    REQUIRE(renderer.render(view, next_block(transport, 1), ordinary, {}) == ClickRenderStatus::kOk);
+    CHECK(samples[0] == 0.125f);
+}
+
 TEST_CASE("playback click tone decays identically across callback boundaries",
           "[playback][metronome]") {
     const std::array points{TempoPoint{{0}, 120.0}};
@@ -188,6 +326,25 @@ TEST_CASE("playback click tone decays identically across callback boundaries",
                         [](float sample) { return sample == 0; }));
     REQUIRE(std::all_of(split.channel(0).begin(), split.channel(0).end(),
                         [](float sample) { return sample == 0; }));
+}
+
+TEST_CASE("playback count-in ending on a callback boundary clears its tail",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 120.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{48'000, 1});
+    MasterTransport transport;
+    REQUIRE(transport.prepare(tempo, {.max_buffer_size = 256, .initially_playing = true}) ==
+            TransportError::None);
+    MonitorClickRenderer renderer;
+    audio::Buffer<float> monitor(1, 256);
+    auto output = monitor.view();
+    REQUIRE(renderer.render(output, next_block(transport, 256), {.end = SamplePosition{256}}, {}) ==
+            ClickRenderStatus::kOk);
+    REQUIRE(output.channel(0)[0] != 0.0f);
+    output.clear();
+    REQUIRE(renderer.render(output, next_block(transport, 256), {}, {}) == ClickRenderStatus::kOk);
+    CHECK(std::all_of(output.channel(0).begin(), output.channel(0).end(),
+                      [](float sample) { return sample == 0.0f; }));
 }
 
 TEST_CASE("playback click keeps coincident beats at an exact sample boundary",

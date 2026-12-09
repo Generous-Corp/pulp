@@ -1,5 +1,6 @@
 #include "harness/graph_routing_harness.hpp"
 #include "support/mixer_graph.hpp"
+#include "support/mixer_worker_execution.hpp"
 
 #include <pulp/format/graph_runtime_worker_pool.hpp>
 #include <pulp/graph/graph_runtime_levelization.hpp>
@@ -25,7 +26,9 @@ namespace {
 
 using pulp::format::GraphRuntimeExecutor;
 using pulp::format::GraphRuntimeWorkerPool;
+using pulp::host::detail::SignalGraphWorkerPoolTestAccess;
 using pulp::host::SignalGraph;
+using pulp::test::mixer::WorkerExecution;
 using namespace pulp::test::mixer_graph;
 using pulp::test::graph_routing::make_pool;
 using pulp::test::graph_routing::RoutedHarness;
@@ -78,7 +81,8 @@ constexpr int kInsertLatency = 37;
 // insert reads both main and sidechain ports so the output exposes both edges.
 class MixerInsert final : public pulp::host::PluginSlot {
   public:
-    explicit MixerInsert(bool delayed) : delayed_(delayed) {
+    MixerInsert(bool delayed, WorkerExecution& execution)
+        : delayed_(delayed), execution_(execution) {
         info_.name = delayed ? "Delay insert" : "Sidechain insert";
         info_.format = pulp::host::PluginFormat::CLAP;
         info_.num_inputs = delayed ? 2 : 4;
@@ -101,6 +105,7 @@ class MixerInsert final : public pulp::host::PluginSlot {
                  const pulp::audio::BufferView<const float>& in, const pulp::midi::MidiBuffer&,
                  pulp::midi::MidiBuffer&, const pulp::host::ParameterEventQueue&,
                  int frames) override {
+        execution_.record();
         for (int frame = 0; frame < frames; ++frame) {
             for (int channel = 0; channel < 2; ++channel) {
                 const auto sample = in.channel_ptr(channel)[frame];
@@ -150,6 +155,7 @@ class MixerInsert final : public pulp::host::PluginSlot {
   private:
     pulp::host::PluginInfo info_{};
     bool delayed_;
+    WorkerExecution& execution_;
     std::array<std::array<float, kInsertLatency>, 2> ring_{};
     int cursor_ = 0;
 };
@@ -277,18 +283,24 @@ TEST_CASE("Mixer routing through SignalGraph preserves compensated sends and sid
           "[host][graph][executor][mixer-parity]") {
     constexpr int kFrames = 32;
     constexpr int kBlocks = 4;
-    for (const bool parallel : {false, true}) {
+    enum class Mode { kSerial, kParallel, kInlineFallback };
+    for (const auto mode : {Mode::kSerial, Mode::kParallel, Mode::kInlineFallback}) {
+        const bool parallel = mode != Mode::kSerial;
+        const bool force_inline = mode == Mode::kInlineFallback;
         for (const auto participants : kParticipants) {
-            CAPTURE(parallel, participants);
+            if (force_inline && participants != 2)
+                continue;
+            CAPTURE(parallel, participants, force_inline);
+            WorkerExecution delay_execution, sidechain_execution;
             SignalGraph graph;
             const auto in = graph.add_input_node(2, "Input");
             const auto fader = graph.add_gain_node("Fader");
             const auto send = graph.add_gain_node("Send");
             const auto ret = graph.add_gain_node("Return");
-            const auto delay =
-                graph.add_plugin_node(std::make_unique<MixerInsert>(true), 2, 2, "Delay insert");
-            const auto side = graph.add_plugin_node(std::make_unique<MixerInsert>(false), 4, 2,
-                                                    "Sidechain insert");
+            const auto delay = graph.add_plugin_node(
+                std::make_unique<MixerInsert>(true, delay_execution), 2, 2, "Delay insert");
+            const auto side = graph.add_plugin_node(
+                std::make_unique<MixerInsert>(false, sidechain_execution), 4, 2, "Sidechain insert");
             const auto master = graph.add_gain_node("Master");
             const auto out = graph.add_output_node(2, "Output");
             connect_stereo(graph, in, fader);
@@ -310,7 +322,8 @@ TEST_CASE("Mixer routing through SignalGraph preserves compensated sends and sid
             REQUIRE(graph.set_parallel_routing_worker_count(participants));
             graph.set_canonical_executor_routing_enabled(true);
             graph.set_parallel_routing_enabled(parallel);
-            graph.set_audio_workgroup_from_render_context(nullptr);
+            if (parallel)
+                SignalGraphWorkerPoolTestAccess::configure(graph, force_inline);
             REQUIRE(graph.prepare(kSampleRate, kFrames));
             REQUIRE(graph.latency_samples() == kInsertLatency);
             const auto status = graph.routed_execution_status(kFrames);
@@ -322,7 +335,7 @@ TEST_CASE("Mixer routing through SignalGraph preserves compensated sends and sid
                 CHECK(graph.parallel_routing_worker_count() == participants);
                 CHECK_FALSE(graph.set_parallel_routing_worker_count(participants == 1 ? 2 : 1));
                 CHECK(graph.set_parallel_routing_worker_count(participants));
-                REQUIRE(graph.prepare_audio_workgroup_for_render());
+                REQUIRE(graph.prepare_audio_workgroup_for_render() == !force_inline);
             } else {
                 pulp::host::SignalGraphExecutorRouting routing;
                 REQUIRE(build_signal_graph_executor_routing(graph, routing));
@@ -347,6 +360,7 @@ TEST_CASE("Mixer routing through SignalGraph preserves compensated sends and sid
             const pulp::audio::BufferView<const float> input(in_channels.data(), 2, kFrames);
             pulp::audio::BufferView<float> output(out_channels.data(), 2, kFrames);
             const auto before = graph.routing_executor_stats();
+            const bool expect_worker = parallel && participants > 1 && !force_inline;
             for (int block = 0; block < kBlocks; ++block) {
                 for (int frame = 0; frame < kFrames; ++frame) {
                     const int sample = block * kFrames + frame;
@@ -354,13 +368,16 @@ TEST_CASE("Mixer routing through SignalGraph preserves compensated sends and sid
                     right[frame] = (sample % 7 - 3) * 0.5f;
                 }
                 graph.process(output, input, kFrames);
+                CAPTURE(block);
+                REQUIRE(delay_execution.take() == expect_worker);
+                REQUIRE(sidechain_execution.take() == expect_worker);
                 for (int frame = 0; frame < kFrames; ++frame) {
                     const int source = block * kFrames + frame - kInsertLatency;
                     // Delayed main + sidechain tap + dry fader + send return.
                     constexpr float kGain = 1.0f + 0.125f + 0.5f + 0.0625f;
                     const float expected_l = source < 0 ? 0.0f : (source % 11 - 5) * kGain;
                     const float expected_r = source < 0 ? 0.0f : (source % 7 - 3) * 0.5f * kGain;
-                    CAPTURE(block, frame);
+                    CAPTURE(frame);
                     CHECK(std::bit_cast<std::uint32_t>(out_left[frame]) ==
                           std::bit_cast<std::uint32_t>(expected_l));
                     CHECK(std::bit_cast<std::uint32_t>(out_right[frame]) ==
