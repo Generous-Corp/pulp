@@ -1433,15 +1433,25 @@ def web_define_options(build: Path) -> dict[str, str]:
 IOS_SDK_NAME = re.compile(r"(iphoneos|iphonesimulator)(?:[0-9]+(?:\.[0-9]+)*)?")
 
 
-def ios_sdk_violations(platform: str, options: dict) -> list[str]:
+def ios_platform_violations(platform: str, configure: dict) -> list[str]:
     expected = {"ios-device-arm64": "iphoneos", "ios-simulator-arm64": "iphonesimulator"}.get(platform)
     if expected is None:
         return []
+    options, identity = configure["options"], configure["identity"]
+    violations = []
+    if identity.get("system") != "iOS" or options.get("CMAKE_SYSTEM_NAME") != "iOS":
+        violations.append(f"{platform} requires CMAKE_SYSTEM_NAME=iOS and matching configure identity")
+    processor = options.get("CMAKE_SYSTEM_PROCESSOR")
+    if processor != "arm64" or identity.get("processor") != processor:
+        violations.append(f"{platform} requires CMAKE_SYSTEM_PROCESSOR=arm64 and matching configure identity")
+    architectures = options.get("CMAKE_OSX_ARCHITECTURES")
+    if architectures != "arm64":
+        violations.append(f"CMAKE_OSX_ARCHITECTURES {architectures!r} must be exactly 'arm64' for {platform}")
     sdk = options.get("CMAKE_OSX_SYSROOT", "")
     match = IOS_SDK_NAME.fullmatch(sdk)
-    if match and match[1] == expected:
-        return []
-    return [f"CMAKE_OSX_SYSROOT {sdk!r} is not the {expected} SDK that {platform} needs"]
+    if not match or match[1] != expected:
+        violations.append(f"CMAKE_OSX_SYSROOT {sdk!r} is not the {expected} SDK that {platform} needs")
+    return violations
 
 
 def configure_record(build: Path) -> dict:
@@ -1488,6 +1498,9 @@ def configure_record(build: Path) -> dict:
         if "CMAKE_OSX_ARCHITECTURES" in cache:
             value = cache["CMAKE_OSX_ARCHITECTURES"][1]
             options["CMAKE_OSX_ARCHITECTURES"] = "@host-path" if any(map(host_path, value.split(";"))) else value
+            # CMake's iOS Ninja configure can leave the target processor empty.
+            if value == "arm64" and not system.get("CMAKE_SYSTEM_PROCESSOR"):
+                system["CMAKE_SYSTEM_PROCESSOR"] = value
     options.update(system)
     options.update(cxx_compiler_options(build))
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":

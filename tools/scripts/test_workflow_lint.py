@@ -882,6 +882,33 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         self.assertIn('"SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"', fetch["run"])
         self.assertIn('-DSKIA_DIR:PATH="$SKIA_DIR"', configure["run"].split('"${args[@]}"', 1)[1])
 
+    def test_closure_passes_the_ios_platform_architecture_to_cmake(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        self.assertEqual(step["env"]["PLATFORM"], "${{ inputs.platform }}")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmake = root / "cmake"
+            cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            cmake.chmod(0o755)
+            for platform, architectures in [
+                ("ios-device-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("ios-simulator-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("linux-x64", []),
+                ("wasm32", []),
+            ]:
+                with self.subTest(platform=platform):
+                    result = subprocess.run(
+                        ["bash", "-c", step["run"]], cwd=root, capture_output=True, text=True, timeout=30,
+                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                             "PLATFORM": platform, "CONFIGURE_ARGS": "-G\nNinja",
+                             "SKIA_DIR": str(root / "Skia generation")},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    args = result.stdout.splitlines()
+                    self.assertEqual([arg for arg in args if arg.startswith("-DCMAKE_OSX_ARCHITECTURES")],
+                                     architectures)
+                    self.assertEqual(args[args.index("-G") + 1], "Ninja")
+
     def test_export_uses_the_platform_pin_for_fetch_and_metadata(self) -> None:
         from fetch_skia_for_release import manifest_asset
 
@@ -1002,28 +1029,45 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             ("ios-simulator-arm64", "PATH=/private/tmp/Unknown.sdk", None, "CMAKE_OSX_SYSROOT"),
         ]
         export_cases = [
-            (*case, "ios-simulator-arm64", "STRING=iphonesimulator", "iphonesimulator") for case in cases
+            (*case, "ios-simulator-arm64", "STRING=iphonesimulator", "iphonesimulator", "arm64", "") for case in cases
         ] + [
-            ("gpu-device", ["Release"], [required], False, None, error, platform, sdk, expected)
+            ("gpu-device", ["Release"], [required], False, None, error, platform, sdk, expected, "arm64", "")
             for platform, sdk, expected, error in sdk_cases
+        ] + [
+            ("gpu-device", ["Release"], [required], False, None, error, "ios-simulator-arm64",
+             "STRING=iphonesimulator", "iphonesimulator", arch, processor)
+            for arch, processor, error in [
+                ("arm64", "arm64", ""),
+                ("arm64", "x86_64", "CMAKE_SYSTEM_PROCESSOR"),
+                ("x86_64", "", "CMAKE_OSX_ARCHITECTURES"),
+                ("arm64;x86_64", "arm64", "CMAKE_OSX_ARCHITECTURES"),
+                ("", "arm64", "CMAKE_OSX_ARCHITECTURES"),
+                (None, "arm64", "CMAKE_OSX_ARCHITECTURES"),
+            ]
         ]
-        for unit, configurations, names, skia_enabled, link_sha, error, platform, sdk, expected in export_cases:
+        for (unit, configurations, names, skia_enabled, link_sha, error,
+             platform, sdk, expected, arch, processor) in export_cases:
             with self.subTest(unit=unit, configurations=configurations, targets=names, skia=skia_enabled,
-                              link_sha=link_sha, platform=platform, sdk=sdk), tempfile.TemporaryDirectory() as tmp:
+                              link_sha=link_sha, platform=platform, sdk=sdk, arch=arch,
+                              processor=processor), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
                 build = root / "build-closure"
                 reply = build / ".cmake/api/v1/reply"
                 reply.mkdir(parents=True)
-                cache = "CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_OSX_ARCHITECTURES:STRING=arm64\n"
+                cache = "CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_GENERATOR:INTERNAL=Ninja\n"
+                if arch is not None:
+                    cache += f"CMAKE_OSX_ARCHITECTURES:STRING={arch}\n"
                 if sdk:
                     cache += f"CMAKE_OSX_SYSROOT:{sdk}\n"
                 if unit == "canvas":
                     cache += f"PULP_ENABLE_GPU:BOOL=ON\nPULP_HAS_SKIA:INTERNAL={int(skia_enabled)}\n"
-                system = build / "CMakeFiles/fixture/CMakeSystem.cmake"
+                system = build / "CMakeFiles/4.4.3/CMakeSystem.cmake"
                 system.parent.mkdir(parents=True)
-                system.write_text('set(CMAKE_SYSTEM_NAME "iOS")\nset(CMAKE_SYSTEM_PROCESSOR "arm64")\n',
-                                  encoding="utf-8")
+                system.write_text(
+                    'set(CMAKE_HOST_SYSTEM_NAME "Darwin")\nset(CMAKE_HOST_SYSTEM_PROCESSOR "arm64")\n'
+                    f'set(CMAKE_SYSTEM_NAME "iOS")\nset(CMAKE_SYSTEM_PROCESSOR "{processor}")\n'
+                    'set(CMAKE_CROSSCOMPILING "TRUE")\nset(CMAKE_SYSTEM_LOADED 1)\n', encoding="utf-8")
                 (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
                 (build / "vellum-unit-headers.txt").touch()
                 (reply / "index-fixture.json").write_text(json.dumps({"reply": {
@@ -1063,6 +1107,10 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     manifest = json.loads((root / f"closure/{unit}.json").read_text(encoding="utf-8"))
                     self.assertEqual([target["name"] for target in manifest["targets"]], names)
                     options = manifest["configure"]["options"]
+                    identity = manifest["configure"]["identity"]
+                    # Vellum checks the target identity before it compares the SDK family.
+                    self.assertEqual((identity["system"], identity["processor"]), ("iOS", "arm64"))
+                    self.assertEqual(options["CMAKE_SYSTEM_PROCESSOR"], "arm64")
                     self.assertEqual(options["CMAKE_OSX_SYSROOT"], expected)
                     self.assertEqual(options["CMAKE_OSX_ARCHITECTURES"], "arm64")
                     if link_sha:

@@ -903,6 +903,35 @@ class ConfigureRecordTests(unittest.TestCase):
         self.assertNotIn("OTHER_OPTION", record["options"])
         self.assertEqual(receipt_path_violations({"configure": record}), [])
 
+    def test_ios_record_derives_only_an_unspecified_arm64_processor(self):
+        from vellum_closure import configure_options_sha256, configure_record
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            system = build / "CMakeFiles/4.4.3/CMakeSystem.cmake"
+            system.parent.mkdir(parents=True)
+            for arch, processor, expected in [
+                ("arm64", None, "arm64"),
+                ("arm64", "", "arm64"),
+                ("arm64", "x86_64", "x86_64"),
+                ("arm64;x86_64", "", ""),
+                ("x86_64", "", ""),
+                ("", "", ""),
+            ]:
+                with self.subTest(arch=arch, processor=processor):
+                    (build / "CMakeCache.txt").write_text(
+                        "CMAKE_GENERATOR:INTERNAL=Ninja\n"
+                        "CMAKE_OSX_SYSROOT:STRING=iphonesimulator\n"
+                        f"CMAKE_OSX_ARCHITECTURES:STRING={arch}\n", encoding="utf-8")
+                    content = 'set(CMAKE_SYSTEM_NAME "iOS")\n'
+                    if processor is not None:
+                        content += f'set(CMAKE_SYSTEM_PROCESSOR "{processor}")\n'
+                    system.write_text(content, encoding="utf-8")
+                    record = configure_record(build)
+                    self.assertEqual(record["identity"]["processor"], expected)
+                    self.assertEqual(record["options"].get("CMAKE_SYSTEM_PROCESSOR", ""), expected)
+                    self.assertEqual(record["options"]["CMAKE_OSX_ARCHITECTURES"], arch)
+                    self.assertEqual(record["options_sha256"], configure_options_sha256(record["options"]))
+
     def test_build_type_must_agree_with_options_and_codemodel(self):
         from vellum_closure import configure_violations, configure_options_sha256
         manifest = {**canvas_manifest(gpu_configure()), "configuration": "Release"}

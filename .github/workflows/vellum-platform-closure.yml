@@ -205,10 +205,16 @@ jobs:
       - name: Configure
         shell: bash
         env:
+          PLATFORM: ${{ inputs.platform }}
           CONFIGURE_ARGS: ${{ inputs.configure_args }}
         run: |
           set -euo pipefail
           args=()
+          case "$PLATFORM" in
+            ios-device-arm64|ios-simulator-arm64)
+              args+=("-DCMAKE_OSX_ARCHITECTURES:STRING=arm64")
+              ;;
+          esac
           while IFS= read -r line; do
             if [ -n "$line" ]; then args+=("$line"); fi
           done <<< "$CONFIGURE_ARGS"
@@ -242,7 +248,7 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from vellum_closure import configure_violations, external_link_violations, gpu_skia_configure, ios_sdk_violations
+          from vellum_closure import configure_violations, external_link_violations, gpu_skia_configure, ios_platform_violations
 
           path = Path(sys.argv[1])
           manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -251,7 +257,7 @@ jobs:
           if missing := manifest["missing_targets"]:
               raise SystemExit(f"{path.name}: missing required targets: {', '.join(missing)}")
           violations = external_link_violations(manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"])
-          violations.extend(ios_sdk_violations(os.environ["PLATFORM"], manifest["configure"]["options"]))
+          violations.extend(ios_platform_violations(os.environ["PLATFORM"], manifest["configure"]))
           if any(target["name"] == "pulp-canvas" for target in manifest["targets"]):
               violations.extend(configure_violations(manifest))
               if not gpu_skia_configure(manifest):
