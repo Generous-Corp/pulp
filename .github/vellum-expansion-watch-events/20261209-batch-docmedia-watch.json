@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261209-batch-docmedia-watch",
+  "created_at": "2026-12-09T05:47:19Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "Timeline playback, offline bounce, media decode, and recording changes touch shared timeline schema projections, capability records, and skills only. No design-import, Chromium, rendering, or packaging authority moves; the generated facade and MCP manifest are reproduced by their existing emitters and drift tests.",
+  "tests": [
+    "python3 core/timeline/tools/test_schema_js_emit.py",
+    "python3 core/timeline/tools/test_schema_mcp_emit.py",
+    "ctest --test-dir build -R pulp-test-agent-capability-compile",
+    "ctest --test-dir build -R pulp-test-cli-timeline",
+    "ctest --test-dir build -R pulp-test-cli-timeline-render-shellout",
+    "ctest --test-dir build -R pulp-test-interchange-census",
+    "ctest --test-dir build -R pulp-test-interchange-export-plan",
+    "ctest --test-dir build -R pulp-test-mcp-timeline-tools",
+    "ctest --test-dir build -R pulp-test-playback-audio-asset-decode",
+    "ctest --test-dir build -R pulp-test-playback-capture-engine",
+    "ctest --test-dir build -R pulp-test-playback-program-wire",
+    "ctest --test-dir build -R pulp-test-playback-recording-coordinator",
+    "ctest --test-dir build -R pulp-test-playback-track-mixer",
+    "ctest --test-dir build -R pulp-test-timeline-agent",
+    "ctest --test-dir build -R pulp-test-timeline-agent-view",
+    "ctest --test-dir build -R pulp-test-timeline-cli-offline-render",
+    "ctest --test-dir build -R pulp-test-timeline-command-persistence",
+    "ctest --test-dir build -R pulp-test-timeline-document-fuzz",
+    "ctest --test-dir build -R pulp-test-timeline-graph-binding",
+    "ctest --test-dir build -R pulp-test-timeline-modulation",
+    "ctest --test-dir build -R pulp-test-timeline-nesting-playback",
+    "ctest --test-dir build -R pulp-test-timeline-offline-renderer",
+    "ctest --test-dir build -R pulp-test-timeline-schema-codegen",
+    "ctest --test-dir build -R pulp-test-timeline-track-mixer",
+    "python3 tools/scripts/test_agent_capability_manifest.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
