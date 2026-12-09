@@ -54,7 +54,7 @@ def read_attempt(report: Path, names: list[str]) -> dict[str, str]:
 def run(build: Path, output: Path, side: str, revision: str) -> int:
     output.mkdir(parents=True, exist_ok=True)
     ctest = ["ctest", "--test-dir", str(build), "-C", "Release"]
-    discovery = subprocess.check_output(ctest + ["--show-only=json-v1"], text=True)
+    discovery = subprocess.check_output(ctest + ["--show-only=json-v1"], text=True, encoding="utf-8")
     names = select_tests(json.loads(discovery)["tests"])
     # CTest uses CMake regular expressions. Escape metacharacters in test names.
     escaped = [re.sub(r"([.\\^$*+?()\[\]|])", r"\\\1", name) for name in names]
