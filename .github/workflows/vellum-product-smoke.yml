@@ -75,7 +75,9 @@ jobs:
 
       - name: Check Vellum configure prerequisites
         shell: bash
-        run: python3 tools/ci/vellum_product_smoke.py sdk "$SMOKE_PLATFORM"
+        run: |
+          python3 tools/deps/pulp_lock.py
+          python3 tools/ci/vellum_product_smoke.py sdk "$SMOKE_PLATFORM"
 
       - name: Install Linux build and capture dependencies
         if: runner.os == 'Linux'

@@ -22,6 +22,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -738,16 +739,54 @@ class VellumProductSmokeTests(unittest.TestCase):
         self.assertEqual(upload["with"]["name"], "vellum-product-smoke-${{ matrix.platform }}")
         self.assertFalse(any("continue-on-error" in step for step in job["steps"]))
 
-    def test_sdk_preflight_reports_missing_platform_closure(self) -> None:
-        legacy = {"vellum": {"sdk_url": "https://example.test/darwin.tar.gz"}}
-        for platform in product_smoke.PLATFORMS:
-            with self.subTest(platform=platform):
-                with self.assertRaisesRegex(ValueError, f"{platform}: configure blocked.*closure"):
-                    product_smoke.require_sdk(legacy, platform)
-        lock = {"vellum": {"sdk": {"linux-x64": {"url": "https://example.test/linux.tar.gz"}}}}
-        product_smoke.require_sdk(lock, "linux-x64")
-        with self.assertRaisesRegex(ValueError, "linux-arm64: configure blocked"):
-            product_smoke.require_sdk(lock, "linux-arm64")
+    def test_sdk_preflight_validates_lock_before_dependency_setup(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
+        steps = _load(path.read_text(encoding="utf-8"))["jobs"]["smoke"]["steps"]
+        names = [step.get("name") for step in steps]
+        index = names.index("Check Vellum configure prerequisites")
+        preflight = steps[index]
+        self.assertEqual(preflight["shell"], "bash")
+        self.assertNotIn("if", preflight)
+        for name in ("Install Linux build and capture dependencies", "Bootstrap dependencies",
+                     "Fetch pinned Skia and Dawn"):
+            self.assertLess(index, names.index(name))
+
+        current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for script in ("tools/deps/pulp_lock.py", "tools/ci/vellum_product_smoke.py"):
+                destination = root / script
+                destination.parent.mkdir(parents=True)
+                shutil.copyfile(REPO_ROOT / script, destination)
+            lock_file = root / "pulp.lock"
+
+            def run_preflight(platform: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", preflight["run"]],
+                    cwd=root, env=dict(os.environ, SMOKE_PLATFORM=platform),
+                    capture_output=True, text=True,
+                )
+
+            for entry in (True, "placeholder", {"url": "https://example.test/linux.tar.gz"},
+                          {"unrelated": "value"}):
+                with self.subTest(entry=entry):
+                    lock = copy.deepcopy(current)
+                    lock["vellum"].setdefault("sdk", {})["linux-x64"] = entry
+                    lock_file.write_text(json.dumps(lock), encoding="utf-8")
+                    result = run_preflight("linux-x64")
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn("pulp.lock: ", result.stdout)
+                    self.assertNotIn("pulp.lock: valid", result.stdout)
+
+            for platform in product_smoke.PLATFORMS:
+                with self.subTest(platform=platform):
+                    lock = copy.deepcopy(current)
+                    lock["vellum"].get("sdk", {}).pop(platform, None)
+                    lock_file.write_text(json.dumps(lock), encoding="utf-8")
+                    result = run_preflight(platform)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn("pulp.lock: valid", result.stdout)
+                    self.assertIn(f"{platform}: configure blocked.", result.stderr)
 
     def setUp(self) -> None:
         self.metrics = {
