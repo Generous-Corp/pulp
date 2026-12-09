@@ -531,6 +531,64 @@ class MachOBindingCensus(unittest.TestCase):
         self.fixup_targets = [(self.IMPORT, 1)]
         self.assert_census_fails(self.BINDING_FAILURE)
 
+    def test_lazy_direct_provider_is_rejected_independently_of_bindings(self):
+        harmless = self.root / "ordinary.dylib"
+        self.plant(harmless)
+        self.exe_rpaths = [str(self.root), str(self.sdk)]
+        for kind in ("LC_LOAD_DYLIB", "LC_LAZY_LOAD_DYLIB"):
+            with self.subTest(kind=kind):
+                self.exe_libs = [str(self.ui), str(harmless)]
+                self.load_kinds[str(harmless)] = kind
+                self.assert_census_passes()
+                # The UI still binds ordinal 1 through its own direct dependency.
+                direct = f"@rpath/{self.provider.name}"
+                self.exe_libs[-1] = direct
+                self.load_kinds[direct] = kind
+                self.assert_census_fails(self.DIRECT_FAILURE)
+
+        unused_mirror = self.sdk / "libvellum-mirror-unused.dylib"
+        self.plant(unused_mirror)
+        self.exe_libs[-1] = str(unused_mirror)
+        self.load_kinds[str(unused_mirror)] = "LC_LAZY_LOAD_DYLIB"
+        self.assert_census_fails(self.DIRECT_FAILURE)
+
+    def test_unmodeled_lazy_linkedit_dependencies_are_rejected(self):
+        self.assert_census_passes()
+        name = str(self.root / "ordinary.dylib")
+        self.plant(Path(name))
+        self.exe_libs.append(name)
+        for kind in ("LC_LAZY_LOAD_DYLIB_INFO", "?(0x0000003a) Unknown load command",
+                     "?(0x0000003a)"):
+            with self.subTest(kind=kind):
+                self.load_kinds[name] = kind
+                self.assert_census_fails("cannot verify load paths with LC_LAZY_LOAD_DYLIB_INFO")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_native_load_command_paths_preserve_dylib_ordinals(self):
+        image = self.root / "commands.dylib"
+        dependencies = ("ordinary", "weak", "reexport", "upward")
+
+        def command(kind, name):
+            path = name.encode() + b"\0"
+            path = path.ljust((len(path) + 7) & ~7, b"\0")
+            return struct.pack("<6I", kind, 24 + len(path), 24, 0, 0, 0) + path
+
+        # The same on-disk records produce the tool text used by the census.
+        commands = [
+            command(kind, name) for kind, name in
+            ((0xd, "image"), (0xc, dependencies[0]), (0x20, "unused"), (0x80000018, dependencies[1]),
+             (0x8000001f, dependencies[2]), (0x80000023, dependencies[3]))
+        ]
+        image.write_bytes(struct.pack("<8I", 0xfeedfacf, 0x0100000c, 0, 6, len(commands),
+                                      sum(map(len, commands)), 0, 0) + b"".join(commands))
+        lazy = []
+        weak = set()
+        output = cs.run("otool", "-l", str(image))
+        self.assertEqual(cs.load_command_paths(output, weak_loads=weak, lazy_loads=lazy),
+                         (list(dependencies), [], "image"))
+        self.assertEqual(lazy, ["unused"])
+        self.assertEqual(weak, {"weak"})
+
     def test_lazy_load_command_does_not_shift_binding_ordinals(self):
         self.lazy_library = str(self.root / "unused.dylib")
         for kind in ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB"):
@@ -1052,6 +1110,28 @@ class MachOBindingCensus(unittest.TestCase):
                 self.assertEqual(cs.unique_disk_image(request, [later], arch), later)
                 with self.assertRaisesRegex(ValueError, "cannot verify architecture"):
                     cs.unique_disk_image(request, [earlier, later], arch)
+
+    def test_intel_subtype_evidence_survives_lipo_spelling_changes(self):
+        earlier = self.root / "earlier.dylib"
+        later = self.root / "later.dylib"
+        request = "@rpath/provider.dylib"
+        archs = ("x86_64", "x86_64h")
+        for arch, subtype in zip(archs, (3, 8)):
+            self.write_intel_slice(later, subtype)
+            for report in ("unknown", "unknown(16777223,4)", arch):
+                with self.subTest(arch=arch, report=report):
+                    def tool_output(*args):
+                        if args[:3] == ("xcrun", "lipo", "-archs"):
+                            return report if Path(args[-1]) == earlier else arch
+                        token = "4" if Path(args[-1]) == earlier else {3: "ALL", 8: "Haswell"}[subtype]
+                        return (f"MH_MAGIC_64 X86_64 {token} 0x00 DYLIB 1 24 TWOLEVEL\n"
+                                "Load command 0\n cmd LC_BUILD_VERSION\n platform MACOS\n")
+
+                    with patch.object(cs, "run", side_effect=tool_output):
+                        self.assertEqual(cs.unique_disk_image(request, [later], arch), later)
+                        self.write_intel_slice(earlier, 4)
+                        with self.assertRaisesRegex(ValueError, "cannot verify architecture"):
+                            cs.unique_disk_image(request, [earlier, later], arch)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_unclassifiable_slice_does_not_hide_later_provider(self):

@@ -99,23 +99,32 @@ def vellum_ui_checks(spelling: str, undefined: dict[str, str],
     return checks
 
 
-# dyld Header::forEachLinkedDylib skips LC_LAZY_LOAD_DYLIB when assigning ordinals.
-DYLIB_LOAD_COMMANDS = {"LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB",
-                       "LC_LOAD_UPWARD_DYLIB"}
+# dyld's forEachLinkedDylib walks these commands in file order. Delayed
+# initialization in dylib_use_command still uses one of these command IDs.
+ORDINAL_DYLIB_COMMANDS = {"LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB",
+                          "LC_LOAD_UPWARD_DYLIB"}
+LAZY_DYLIB_COMMAND = "LC_LAZY_LOAD_DYLIB"
 
 
-def load_command_paths(output: str, *, weak_loads: set[str] | None = None
-                       ) -> tuple[list[str], list[str], str | None]:
-    """Read the ordinal-ordered dependencies, runpaths and install name."""
+def load_command_paths(
+    output: str, *, weak_loads: set[str] | None = None, lazy_loads: list[str] | None = None,
+) -> tuple[list[str], list[str], str | None]:
+    """Read dependencies in ordinal order and collect lazy paths separately."""
     dylibs, rpaths = [], []
     install_name = None
     required_loads: set[str] = set()
     for block in re.split(r"^Load command \d+$", output, flags=re.MULTILINE)[1:]:
-        command = re.search(r"^\s*cmd (\S+)$", block, flags=re.MULTILINE)
+        command = re.search(r"^[ \t]*cmd[ \t]+(\S+)", block, flags=re.MULTILINE)
         kind = command[1] if command else ""
-        if kind == "LC_DYLD_ENVIRONMENT":
-            raise ValueError("cannot verify load paths with LC_DYLD_ENVIRONMENT")
-        if kind not in DYLIB_LOAD_COMMANDS and kind not in ("LC_RPATH", "LC_ID_DYLIB"):
+        # Older otool prints the new linkedit command as an unknown numeric ID.
+        if re.fullmatch(r"\?\(0x0*3[aA]\)", kind):
+            kind = "LC_LAZY_LOAD_DYLIB_INFO"
+        # The linkedit lazy-load format carries paths this census cannot resolve.
+        # Fixed-VM libraries use a legacy loader. LC_PREBOUND_DYLIB only records
+        # prebinding for libraries declared by other commands (loader.h).
+        if kind in ("LC_DYLD_ENVIRONMENT", "LC_LAZY_LOAD_DYLIB_INFO", "LC_LOADFVMLIB"):
+            raise ValueError(f"cannot verify load paths with {kind}")
+        if kind not in ORDINAL_DYLIB_COMMANDS and kind not in ("LC_RPATH", "LC_ID_DYLIB", LAZY_DYLIB_COMMAND):
             continue
         field = "path" if kind == "LC_RPATH" else "name"
         path = re.search(rf"^\s*{field} (.+) \(offset \d+\)$", block, flags=re.MULTILINE)
@@ -125,10 +134,13 @@ def load_command_paths(output: str, *, weak_loads: set[str] | None = None
             if install_name is not None:
                 raise ValueError("multiple LC_ID_DYLIB commands")
             install_name = path[1]
+        elif kind == LAZY_DYLIB_COMMAND:
+            if lazy_loads is not None:
+                lazy_loads.append(path[1])
         else:
             if kind == "LC_LOAD_WEAK_DYLIB" and weak_loads is not None:
                 weak_loads.add(path[1])
-            elif kind in DYLIB_LOAD_COMMANDS:
+            elif kind in ORDINAL_DYLIB_COMMANDS:
                 required_loads.add(path[1])
             (rpaths if kind == "LC_RPATH" else dylibs).append(path[1])
     if weak_loads is not None:
@@ -366,6 +378,47 @@ def image_magic(path: Path) -> bytes:
         return image.read(4)
 
 
+INTEL_SLICE_NAMES = {3: "x86_64", 8: "x86_64h"}
+FAT_ARCH_RECORDS = {
+    b"\xca\xfe\xba\xbe": ">IIIII",
+    b"\xbe\xba\xfe\xca": "<IIIII",
+    b"\xca\xfe\xba\xbf": ">IIQQII",
+    b"\xbf\xba\xfe\xca": "<IIQQII",
+}
+
+
+def verify_intel_slice_names(path: Path, magic: bytes, reported: list[str]) -> None:
+    """Cross-check lipo's Intel names against numeric Mach-O architecture records."""
+    error = f"cannot verify architecture for {path}"
+    if magic.startswith(b"!<"):
+        return  # Native tools handle archive members and filetype.
+    with path.open("rb") as image:
+        image.seek(4)
+        if layout := FAT_ARCH_RECORDS.get(magic):
+            count_bytes = image.read(4)
+            if len(count_bytes) != 4:
+                raise ValueError(error)
+            count, = struct.unpack(layout[0] + "I", count_bytes)
+            if not 0 < count <= len(reported):
+                raise ValueError(error)
+            row = struct.Struct(layout)
+        else:
+            row = struct.Struct("<II" if magic[0] in (0xce, 0xcf) else ">II")
+            count = 1
+        table = image.read(count * row.size)
+    if len(table) != count * row.size:
+        raise ValueError(error)
+    names = []
+    for cpu_type, cpu_subtype, *_ in row.iter_unpack(table):
+        if cpu_type == 0x01000007:  # CPU_TYPE_X86_64
+            name = INTEL_SLICE_NAMES.get(cpu_subtype & 0x00ffffff)  # Strip CPU_SUBTYPE_MASK.
+            if name is None:
+                raise ValueError(error)
+            names.append(name)
+    if sorted(names) != sorted(name for name in reported if name in INTEL_SLICE_NAMES.values()):
+        raise ValueError(error)
+
+
 def require_ineligible_dylib_slice(path: Path, arch: str, subtype: str) -> None:
     # Dependency traversal and export checks both read the executable's architecture.
     message = f"cannot verify compatible {subtype} slice for {arch} dependency {path}"
@@ -393,8 +446,10 @@ def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
         if not any(signature.startswith(magic) for signature in signatures):
             return False
     slices = run("xcrun", "lipo", "-archs", str(path)).split()
-    if arch == "unknown" or (dylib and arch in ("x86_64", "x86_64h") and "unknown" in slices):
+    if arch == "unknown":
         raise ValueError(f"cannot verify architecture for {path}")
+    if dylib and arch in INTEL_SLICE_NAMES.values():
+        verify_intel_slice_names(path, magic, slices)
     preferred = {"arm64": "arm64e", "x86_64": "x86_64h"}.get(arch)
     if dylib and preferred:
         # dyld can prefer a specialized slice even for a generic executable.
@@ -432,14 +487,16 @@ def system_library(path: str) -> bool:
                for root in (Path("/usr/lib"), Path("/System/Library")))
 
 
-def verify_load_identities(executable: Path, arch: str) -> dict[Path, dict[str, Path | None]]:
-    """Reject competing image identities at startup, assuming the stock system cache."""
+def verify_load_identities(executable: Path, arch: str
+                           ) -> tuple[dict[Path, dict[str, Path | None]], dict[str, Path | None]]:
+    """Resolve startup identities and the executable's declared lazy loads."""
     claims: dict[str, set[Path]] = defaultdict(set)
     lookups: list[tuple[str, set[str], Path]] = []
     visited: set[Path] = set()
     images_by_file: dict[tuple[int, int], Path] = {}
     dependencies: dict[Path, dict[str, Path | None]] = {}
     metadata: dict[Path, tuple[list[str], list[str], set[str]]] = {}
+    lazy_loads: list[str] = []
 
     def register(image: Path) -> None:
         if image in metadata or system_library(str(image)):
@@ -450,13 +507,34 @@ def verify_load_identities(executable: Path, arch: str) -> dict[Path, dict[str, 
             raise ValueError(f"cannot verify loader paths through hard links to {image}")
         weak: set[str] = set()
         libs, rpaths, install_name = load_command_paths(
-            run("otool", "-arch", arch, "-l", str(image)), weak_loads=weak)
+            run("otool", "-arch", arch, "-l", str(image)), weak_loads=weak,
+            lazy_loads=lazy_loads if image == executable else None)
         metadata[image] = libs, rpaths, weak
         if image != executable:
             if install_name is None:
                 raise ValueError(f"cannot read LC_ID_DYLIB from {image}")
             claims[install_name].add(image)
             claims[str(image)].add(image)
+
+    def resolve_dependency(
+        lib: str, loader: Path, search: list[Path],
+    ) -> tuple[Path | None, list[Path]]:
+        prior = claims.get(lib, set()) if lib.startswith("@rpath/") else set()
+        candidates = dependency_candidates(lib, loader, executable, search)
+        image = unique_disk_image(lib, candidates, arch)
+        if len(prior) > 1 or (image is not None and prior - {image}):
+            raise ValueError(f"ambiguous Mach-O load identity for {lib}")
+        return (next(iter(prior)) if prior else image), candidates
+
+    def record_lookup(lib: str, candidates: list[Path], image: Path) -> None:
+        keys = {lib} if lib.startswith("@rpath/") else set()
+        for candidate in candidates:
+            keys.update((str(candidate), str(candidate.resolve())))
+            if (candidate == image or candidate.resolve() == image
+                    or (system_library(str(candidate)) and shared_cache_contains(candidate, arch)
+                        and shared_cache_identity(candidate) == image)):
+                break
+        lookups.append((lib, keys, image))
 
     def visit(loader: Path, inherited: tuple[Path, ...]) -> None:
         if loader in visited:
@@ -469,30 +547,15 @@ def verify_load_identities(executable: Path, arch: str) -> dict[Path, dict[str, 
         search = list(dict.fromkeys([*local, *inherited]))
         children = []
         for lib in libs:
-            # Snapshot loaded install names before considering a new candidate.
-            prior = claims.get(lib, set()).copy() if lib.startswith("@rpath/") else set()
-            candidates = dependency_candidates(lib, loader, executable, search)
-            image = unique_disk_image(lib, candidates, arch)
-            if len(prior) > 1 or (image is not None and prior - {image}):
-                raise ValueError(f"ambiguous Mach-O load identity for {lib}")
-            if prior:
-                image = next(iter(prior))
+            image, candidates = resolve_dependency(lib, loader, search)
             dependencies[loader][lib] = image
             if image is None:
                 if lib in weak_loads:
                     continue
                 raise ValueError(f"cannot verify dependency {lib} of {loader}")
-            keys = set()
-            for candidate in candidates:
-                keys.update((str(candidate), str(candidate.resolve())))
-                if (candidate == image or candidate.resolve() == image
-                        or (system_library(str(candidate)) and shared_cache_contains(candidate, arch)
-                            and shared_cache_identity(candidate) == image)):
-                    break
+            record_lookup(lib, candidates, image)
             if lib.startswith("@rpath/"):
-                keys.add(lib)
                 claims[lib].add(image)
-            lookups.append((lib, keys, image))
             if not system_library(str(image)):
                 register(image)
                 children.append(image)
@@ -501,10 +564,23 @@ def verify_load_identities(executable: Path, arch: str) -> dict[Path, dict[str, 
             visit(image, tuple(search))
 
     visit(executable, ())
+    # Inspect lazy declarations without registering them as startup images or
+    # letting them supply a dependency used by the UI binding proof.
+    lazy = {}
+    if lazy_loads:
+        search = list(dict.fromkeys(expand_load_path(entry, executable, executable, rpath=True)
+                                    for entry in metadata[executable][1]))
+        for lib in lazy_loads:
+            image = dependencies[executable].get(lib)
+            if image is None:
+                image, candidates = resolve_dependency(lib, executable, search)
+                if image is not None:
+                    record_lookup(lib, candidates, image)
+            lazy[lib] = image
     for lib, keys, image in lookups:
         if any(claims[key] - {image} for key in keys):
             raise ValueError(f"ambiguous Mach-O load identity for {lib}")
-    return dependencies
+    return dependencies, lazy
 
 
 def sdk_image(path: Path | None, sdk_root: Path) -> bool:
@@ -721,7 +797,7 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     weak_loads: set[str] = set()
     load_command_paths(
         run("otool", "-l", str(executable)), weak_loads=weak_loads)
-    dependencies = verify_load_identities(executable, arch)
+    dependencies, lazy = verify_load_identities(executable, arch)
     direct = dependencies[executable]
     ui_identity = file_identity(ui)
     ui_paths = {path for path in direct.values()
@@ -746,7 +822,7 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
                for path in set(resolved.values()) if sdk_image(path, sdk_root)}
 
     binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
-    direct_check = direct_provider_check(direct, providers, weak_loads)
+    direct_check = direct_provider_check(direct | lazy, providers, weak_loads - lazy.keys())
     for ok, what in binding:
         check(ok, what)
     check(*direct_check)
