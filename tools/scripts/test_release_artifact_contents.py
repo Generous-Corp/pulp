@@ -3892,12 +3892,13 @@ class ArchiveFramingRegression(unittest.TestCase):
             return b"\x01\x00" + len(body).to_bytes(2, "little") + body
         sentinel = 0xFFFFFFFF
         self.assertEqual(rac._zip64_local_sizes(field(7, 7), sentinel, sentinel), (7, 7))
-        self.assertEqual(rac._zip64_local_sizes(field(7), 5, sentinel), (5, 7))
+        self.assertEqual(rac._zip64_local_sizes(field(5, 7), 5, sentinel), (5, 7))
         self.assertEqual(rac._zip64_local_sizes(b"", 5, 5), (5, 5))
         for label, extra, size, compressed in (
-            ("surplus value", field(7, 9), 5, sentinel),
+            ("surplus value", field(7, 9, 1), 5, sentinel),
             ("field without sentinel", field(7), 5, 5),
             ("short field", field(7), sentinel, sentinel),
+            ("single size for one sentinel", field(7), 5, sentinel),
         ):
             with self.subTest(label), self.assertRaises(rac.ContentError):
                 rac._zip64_local_sizes(extra, size, compressed)

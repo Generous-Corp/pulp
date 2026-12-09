@@ -933,20 +933,17 @@ def _zip64_local_sizes(extra: bytes, size: int, compressed: int) -> tuple[int, i
             if values is not None:
                 raise ContentError("duplicate ZIP64 extra field")
             values = data
-    sizes = [size, compressed]
-    offset = 0
-    # The ZIP64 field must carry exactly the values the sentinels promise, or a
-    # reader that takes the (size, compressed) pair positionally disagrees.
-    wanted = 8 * (size == 0xFFFFFFFF) + 8 * (compressed == 0xFFFFFFFF)
+    # A local ZIP64 field always carries the (size, compressed) pair, and only
+    # then; a reader that takes the pair positionally must see what we see.
+    wanted = 16 if 0xFFFFFFFF in (size, compressed) else 0
     if (len(values) if values is not None else 0) != wanted:
-        raise ContentError("contradictory ZIP64 local metadata: field length does not match the header sentinels")
-    for index, value in enumerate(sizes):
-        if value == 0xFFFFFFFF:
-            if values is None or offset + 8 > len(values):
-                raise ContentError("missing ZIP64 local size")
-            sizes[index] = int.from_bytes(values[offset:offset + 8], "little")
-            offset += 8
-    return sizes[0], sizes[1]
+        raise ContentError("contradictory ZIP64 local metadata: field must hold both sizes exactly when a header size is a sentinel")
+    if values is not None:
+        if size == 0xFFFFFFFF:
+            size = int.from_bytes(values[:8], "little")
+        if compressed == 0xFFFFFFFF:
+            compressed = int.from_bytes(values[8:16], "little")
+    return size, compressed
 
 
 def _check_zip_payload(handle, info: zipfile.ZipInfo, archive_name: str, total: int) -> int:
