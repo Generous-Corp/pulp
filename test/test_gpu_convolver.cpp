@@ -1664,9 +1664,9 @@ constexpr float kGpuMark = 1.01f;
 
 class InjectableConvolver : public TestConvolver {
   public:
-    using TestConvolver::TestConvolver;
     using GpuConvolver::staged_breaker_trips;
     using GpuConvolver::staged_latched_reason;
+    using TestConvolver::TestConvolver;
     // `hosted` stands in for a transport's pipelining opt-in (what
     // GpuAudioTransport::prepare() does), so the worker-pipeline behaviour can
     // be driven block by block; false is a direct process_block() caller.
