@@ -1,7 +1,6 @@
 #include "timeline_audio_player.hpp"
 
 #include <pulp/playback/audio_renderer.hpp>
-#include <pulp/runtime/crypto.hpp>
 #include <pulp/timebase/compiled_tempo_map.hpp>
 #include <pulp/timeline/model.hpp>
 
@@ -44,7 +43,7 @@ make_audio_project(const audio::AudioFileData& decoded,
         return {};
     timeline::MediaAsset asset;
     asset.id = {2};
-    asset.name = "Loaded WAV";
+    asset.name = "Loaded audio";
     asset.frame_count = frame_count;
     asset.sample_rate = source_rate;
     asset.content_hash = content_hash;
@@ -75,12 +74,17 @@ void append_fourcc(std::vector<std::uint8_t>& bytes, const char (&text)[5]) {
 } // namespace
 
 TimelineAudioPlayerProcessor::TimelineAudioPlayerProcessor(
-    std::span<const std::uint8_t> wav_bytes, audio::WavDecodeLimits limits) {
-    content_hash_ = timeline::ContentHash::from_hex(
-        runtime::sha256_hex(wav_bytes.data(), wav_bytes.size()));
-    auto decoded = playback::DecodedAudioAssetPool::decode_wav({2}, wav_bytes, limits);
-    if (decoded && content_hash_)
+    std::span<const std::uint8_t> wav_bytes, audio::WavDecodeLimits limits)
+    : TimelineAudioPlayerProcessor(wav_bytes, ".wav", limits) {}
+
+TimelineAudioPlayerProcessor::TimelineAudioPlayerProcessor(
+    std::span<const std::uint8_t> bytes, std::string_view extension,
+    audio::WavDecodeLimits limits) {
+    auto decoded = playback::DecodedAudioAssetPool::decode_media({2}, bytes, extension, limits);
+    if (decoded) {
+        content_hash_ = decoded.value().content_hash;
         decoded_ = std::move(decoded).value().audio;
+    }
 }
 
 format::PluginDescriptor TimelineAudioPlayerProcessor::descriptor() const {
@@ -112,7 +116,8 @@ void TimelineAudioPlayerProcessor::prepare(const format::PrepareContext& context
         return;
     auto map = std::make_shared<const timebase::CompiledTempoMap>(
         std::move(compiled_map).value());
-    auto pool = playback::DecodedAudioAssetPool::create({{{2}, decoded_}});
+    auto pool = playback::DecodedAudioAssetPool::create(
+        {{.id = {2}, .audio = decoded_, .content_hash = *content_hash_}});
     if (!pool)
         return;
 

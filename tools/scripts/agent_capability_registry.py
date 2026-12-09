@@ -410,14 +410,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/format_registry.hpp",
-        "fingerprint": "sha256:82a04fe0dd2b00f685616f766a47f81ef6c284402ea628df4347b0b43920cf3d",
+        "fingerprint": "sha256:588c6f0cd762c679bde64f0439c0fe7de45577b0da2d52d365ea8e457255257b",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Audio file decoding (FormatRegistry::read with DecodeLimits) is host "
-            "infrastructure that sample, impulse-response and offline-render "
-            "capabilities consume; it is not an independently selected "
-            "generator-facing capability in the installed contract."
+            "Extension-dispatched decoding, resource ceilings and strict truncation "
+            "checks are host infrastructure for sample loading, impulse responses and "
+            "timeline rendering."
         ),
     },
     {
@@ -1254,15 +1253,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:610086c5e9b9d00c2608c97576d78045b3a9a60871bb535cf9a7b5a333eef4de",
+        "fingerprint": "sha256:30d828065840260d373f642721a9d1b35a87b12279fc5b38a1f9be529d09a7d3",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "The audio renderer's error vocabulary (AudioRendererErrorCode, including "
-            "the OfflineStretchRequired refusal) over forward-declared program, "
-            "compiler-task, conversion-artifact and realtime-stretch types. It is the "
-            "engine-internal render entry point composed by the playback module, not an "
-            "advertised installed agent capability of its own."
+            "Bounded timeline media decode and playback rendering feed the playback "
+            "compiler and its immutable asset pool. The operations run off the audio "
+            "thread and are infrastructure for timeline rendering."
         ),
     },
     {

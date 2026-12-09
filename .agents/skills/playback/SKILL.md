@@ -27,12 +27,12 @@ availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
 For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread.
-`DecodedAudioAssetPool::decode_file()` decodes a stable local WAV, FLAC, AIFF,
-MP3, or Ogg Vorbis file into memory through the format registry, with the same
-frame, channel, and decoded-byte ceilings as `DecodedAudioAssetPool::decode_wav()`.
-Use `decode_wav()` for sealed in-memory WAV bytes where offline Stretch needs
-the encoded content hash. File decode leaves that hash unset. Pass the immutable
-pool in `ProgramCompileRequest::audio_assets`. The existing
+Use `DecodedAudioAssetPool::decode_file()` for a local WAV, FLAC, AIFF, MP3, or Ogg Vorbis file,
+`decode_media()` for verified bytes with a format extension, or `decode_wav()`
+for in-memory WAV bytes. Each entry point enforces frame, channel, and decoded
+byte ceilings and seals the encoded SHA-256 that offline Stretch checks
+against the project media identity. `decode_file()` also limits the encoded input
+to 512 MiB. Pass the immutable pool in `ProgramCompileRequest::audio_assets`. The existing
 compiler incrementally lowers media clips into each `TrackProgram`; do not build
 a second playback-program model. `TimeConform::None` uses the existing bounded
 native-rate source mapping after sample-rate conversion. `TimeConform::Resample`
@@ -1784,14 +1784,12 @@ zero-frame fixture, and do not read `decoded.has_value()` as "placeable" —
 `pulp-test-playback-audio-renderer`'s "refuses a zero-frame WAV asset at pool
 creation" pins the seam.
 
-A truncated WAV is the opposite case: the asset pool refuses it, not `audio::decode_wav`.
-The public `audio::decode_wav` and the other WAV readers recover the whole
-frames of a file whose header declares more than it holds, and report
-`AudioFileInfo::truncated`. `AudioFileData` carries no such flag, so
-`DecodedAudioAssetPool::decode_wav` asks the decoder to refuse a truncated
-file and returns `InvalidAsset`, because media metadata and the timeline
-assume the declared length. Keep that refusal in the decode call: after it,
-a cut-off asset is indistinguishable from a short one.
+The asset pool's `decode_wav()`, `decode_file()`, and `decode_media()`
+return `InvalidAsset` for truncated input detected by the decoder. The general
+`audio::decode_wav` API can recover whole frames and report
+`AudioFileInfo::truncated` during inspection. Playback requests strict decode
+before a cut-off asset becomes indistinguishable from a short one. The FLAC
+and Ogg playback paths require a usable declared frame count.
 
 Use the stateless `ArrangementAudioRenderer` for offline rendering. Live
 mixer changes use a persistent track renderer, with the post-device

@@ -1,3 +1,8 @@
+#include "../../test/support/fixture_root.hpp"
+
+#include <fstream>
+#include <iterator>
+
 #include "timeline_phase1_example_test_support.hpp"
 
 TEST_CASE("timeline audio player rejects WAV beyond bounded decode limits") {
@@ -459,4 +464,19 @@ TEST_CASE("timeline step sparse recompile reuses the clean sentinel track by poi
     const auto sentinel_third = processor.track_program({6});
     REQUIRE(sentinel_third);
     REQUIRE(sentinel_third.get() == sentinel_before.get());
+}
+
+TEST_CASE("Timeline audio player prepares a FLAC source") {
+    const auto path = pulp_test::fixture_root() / "test/fixtures/fuzz/audio-decoder" /
+                      "flac-fixed-blocksize-mono.flac";
+    std::ifstream input(path, std::ios::binary);
+    REQUIRE(input);
+    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input),
+                                          std::istreambuf_iterator<char>()};
+    REQUIRE_FALSE(bytes.empty());
+
+    TimelineAudioPlayerProcessor player(bytes, ".flac");
+    REQUIRE(player.source_valid());
+    player.prepare({.sample_rate = 48'000, .max_buffer_size = 128});
+    CHECK(player.engine_prepared());
 }

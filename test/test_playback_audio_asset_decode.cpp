@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <pulp/audio/format_registry.hpp>
 #include <pulp/playback/audio_renderer.hpp>
+#include <pulp/runtime/crypto.hpp>
 
 #include <filesystem>
 #include <initializer_list>
@@ -41,7 +42,10 @@ TEST_CASE("asset pool decodes supported media files within WAV-equivalent ceilin
         };
         auto decoded = DecodedAudioAssetPool::decode_file({3}, path, exact);
         REQUIRE(decoded);
-        CHECK_FALSE(decoded.value().content_hash.valid());
+        const auto encoded_hash = pulp::runtime::sha256_file_hex(path, 1024 * 1024);
+        REQUIRE(encoded_hash);
+        REQUIRE(decoded.value().content_hash.valid());
+        CHECK(decoded.value().content_hash.to_hex() == *encoded_hash);
         auto pool = DecodedAudioAssetPool::create({std::move(decoded).value()});
         REQUIRE(pool);
         const auto* asset = pool.value()->find({3});
@@ -82,7 +86,7 @@ TEST_CASE("asset pool refuses excessive channel count and zero decode ceilings",
     }
 }
 
-TEST_CASE("asset pool file decode refuses truncated WAV and invalid requests",
+TEST_CASE("asset pool file decode refuses truncated media and invalid requests",
           "[playback][asset-decode]") {
     const auto path = fixture("wav-data-past-eof.wav").string();
     const auto info = FormatRegistry::instance().read_info(path);
@@ -90,10 +94,15 @@ TEST_CASE("asset pool file decode refuses truncated WAV and invalid requests",
     REQUIRE(info->truncated);
     REQUIRE(FormatRegistry::instance().read(path));
 
-    const auto truncated = DecodedAudioAssetPool::decode_file({3}, path);
-    REQUIRE_FALSE(truncated);
-    CHECK(truncated.error().code == AudioRendererErrorCode::InvalidAsset);
-    CHECK(truncated.error().item == ItemId{3});
+    for (const auto* filename : {"wav-data-past-eof.wav", "flac-truncated-midframe.flac",
+                                 "mp3-truncated-frame.mp3", "ogg-truncated-page.ogg",
+                                 "aiff-ssnd-past-eof.aiff"}) {
+        CAPTURE(filename);
+        const auto truncated = DecodedAudioAssetPool::decode_file({3}, fixture(filename).string());
+        REQUIRE_FALSE(truncated);
+        CHECK(truncated.error().code == AudioRendererErrorCode::InvalidAsset);
+        CHECK(truncated.error().item == ItemId{3});
+    }
 
     const auto invalid_id = DecodedAudioAssetPool::decode_file({}, path);
     REQUIRE_FALSE(invalid_id);

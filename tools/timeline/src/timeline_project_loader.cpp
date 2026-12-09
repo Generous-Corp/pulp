@@ -9,6 +9,7 @@
 #include <pulp/timeline/serialize.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -167,7 +169,8 @@ load_assets(const LoadedProject& project,
     for (const auto& asset : project.value.assets()) {
         if (!reachable_asset_ids.contains(asset.id.value))
             continue;
-        std::optional<std::string> bytes;
+        std::optional<playback::DecodedAudioAsset> decoded_asset;
+        std::optional<playback::AudioRendererError> decode_error;
         bool found_regular = false;
         bool found_unreadable = false;
         for (const auto& locator : asset.locators) {
@@ -198,12 +201,35 @@ load_assets(const LoadedProject& project,
                 found_unreadable = true;
                 continue;
             }
-            if (pulp::runtime::sha256_hex(*candidate_bytes) == asset.content_hash.to_hex()) {
-                bytes = std::move(candidate_bytes);
-                break;
+            if (pulp::runtime::sha256_hex(*candidate_bytes) != asset.content_hash.to_hex())
+                continue;
+            pulp::audio::WavDecodeLimits limits;
+            limits.max_output_bytes = remaining_bytes - candidate_bytes->size();
+            const auto byte_span = std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(candidate_bytes->data()),
+                candidate_bytes->size());
+            auto extension = filesystem_path_to_utf8(candidate.extension());
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            // Existing packages may store a WAV under a bare hash or arbitrary name.
+            constexpr std::array<std::string_view, 7> other_extensions{
+                ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga"};
+            const bool other_format = std::find(other_extensions.begin(), other_extensions.end(),
+                                                extension) != other_extensions.end();
+            auto audio = other_format ? playback::DecodedAudioAssetPool::decode_media(
+                                            asset.id, byte_span, extension, limits)
+                                      : playback::DecodedAudioAssetPool::decode_wav(
+                                            asset.id, byte_span, limits);
+            if (!audio) {
+                decode_error = audio.error();
+                continue;
             }
+            decoded_asset = std::move(audio).value();
+            break;
         }
-        if (!bytes) {
+        if (!decoded_asset) {
+            if (decode_error)
+                return runtime::Err(*decode_error);
             playback::AudioRendererError error;
             error.code =
                 found_unreadable
@@ -213,18 +239,10 @@ load_assets(const LoadedProject& project,
             error.item = asset.id;
             return runtime::Err(error);
         }
-        const auto remaining_bytes = kMaxAssetWorkingSetBytes - decoded_pcm_bytes;
-        pulp::audio::WavDecodeLimits limits;
-        limits.max_output_bytes = remaining_bytes - bytes->size();
-        const auto byte_span = std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
-        auto audio = playback::DecodedAudioAssetPool::decode_wav(asset.id, byte_span, limits);
-        if (!audio)
-            return runtime::Err(audio.error());
-        const auto& data = *audio.value().audio;
+        const auto& data = *decoded_asset->audio;
         decoded_pcm_bytes += static_cast<std::uint64_t>(data.num_channels()) *
                              static_cast<std::uint64_t>(data.num_frames()) * sizeof(float);
-        decoded.push_back(std::move(audio).value());
+        decoded.push_back(std::move(*decoded_asset));
     }
     return playback::DecodedAudioAssetPool::create(std::move(decoded));
 }

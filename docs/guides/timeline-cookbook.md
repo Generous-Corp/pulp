@@ -354,12 +354,14 @@ owns the bytes and resolution policy. A locator is a hint, never identity.
 2. Hash the exact bytes and construct a validated `MediaAsset`.
 3. Publish it with `CreateAsset` before publishing any clip, take, or freeze that
    references it.
-4. Decode WAV bytes with `DecodedAudioAssetPool::decode_wav()`.
+4. Decode verified bytes with `DecodedAudioAssetPool::decode_media()` and their
+   extension. Use `decode_file()` for a local path or `decode_wav()` for in-memory
+   WAV bytes.
 5. Build one immutable `DecodedAudioAssetPool` and pass it in
    `ProgramCompileRequest::audio_assets`.
 
 ```cpp
-auto decoded = playback::DecodedAudioAssetPool::decode_wav(asset.id, wav_bytes);
+auto decoded = playback::DecodedAudioAssetPool::decode_media(asset.id, verified_bytes, ".flac");
 if (!decoded)
     return report(decoded.error());
 
@@ -368,6 +370,11 @@ auto pool = playback::DecodedAudioAssetPool::create(
 if (!pool)
     return report(pool.error());
 ```
+
+The CLI and MCP render commands load hash-verified WAV, FLAC, AIFF/AIFF-C, MP3,
+and Ogg Vorbis media and write WAV. Preserve the extension on non-WAV locators
+so the loader can select the decoder. Playback verifies the encoded SHA-256
+against the project metadata when preparing offline Stretch.
 
 The model's frame count and rational sample rate must agree with the decoded
 asset. Playback prepares sample-rate conversion artifacts during compilation;

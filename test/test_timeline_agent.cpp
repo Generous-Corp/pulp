@@ -1,4 +1,7 @@
+#include "support/fixture_root.hpp"
+
 #include <pulp/audio/audio_file.hpp>
+#include <pulp/audio/format_registry.hpp
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/timeline/command.hpp>
 #include <pulp/timeline/model.hpp>
@@ -14,6 +17,7 @@
 #include "linux_posix_acl_test_helpers.hpp"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -89,14 +93,15 @@ void require_no_render_temporaries(const std::filesystem::path& directory,
 
 std::string project_json(const std::filesystem::path& source, std::uint64_t frame_count = 32,
                          ContentHash content_hash = {}, bool include_duration = true,
-                         std::vector<AssetLocator> locators = {}) {
-    auto clip = take(Clip::create_absolute({4}, {0}, frame_count, {48'000, 1},
+                         std::vector<AssetLocator> locators = {},
+                         timebase::RationalRate source_rate = {48'000, 1}) {
+    auto clip = take(Clip::create_absolute({4}, {0}, frame_count, source_rate,
                                            MediaRef{{5}, {0}, frame_count}, {.gain_linear = 1.0f}));
     auto track = take(Track::create({3}, "audio", {clip}));
     auto sequence = take(Sequence::create(
         {2}, "root", std::nullopt,
         include_duration ? std::optional<AbsoluteTimelineDuration>{AbsoluteTimelineDuration{
-                               frame_count, {48'000, 1}}}
+                               frame_count, source_rate}}
                          : std::nullopt,
         {track}));
     if (locators.empty())
@@ -105,7 +110,7 @@ std::string project_json(const std::filesystem::path& source, std::uint64_t fram
     MediaAsset asset{{5},
                      "source.wav",
                      frame_count,
-                     {48'000, 1},
+                     source_rate,
                      content_hash.valid() ? content_hash : file_hash(source),
                      AssetStoragePolicy::External,
                      std::move(locators),
@@ -1050,4 +1055,35 @@ TEST_CASE("timeline agent derives duration-less render length from a selected fr
     const auto rendered = audio::read_audio_file(output_path.string());
     REQUIRE(rendered);
     REQUIRE(rendered->num_frames() == 32);
+}
+
+TEST_CASE("Timeline render resolves hash-verified media by locator extension", "[timeline][agent]") {
+    TempDirectory temp;
+    for (const auto* filename : {"flac-fixed-blocksize-mono.flac", "aiff-pcm16-mono.aiff",
+                                 "mp3-cbr-mono.mp3", "ogg-vorbis-mono.ogg"}) {
+        CAPTURE(filename);
+        const auto source =
+            pulp_test::fixture_root() / "test/fixtures/fuzz/audio-decoder" / filename;
+        const auto reference = audio::FormatRegistry::instance().read(source.string());
+        REQUIRE(reference);
+        const auto untyped = temp.path() / "untyped";
+        const auto typed = temp.path() / filename;
+        REQUIRE(std::filesystem::copy_file(source, untyped,
+                                           std::filesystem::copy_options::overwrite_existing));
+        REQUIRE(std::filesystem::copy_file(source, typed));
+        const tools::timeline::ProjectSource project = tools::timeline::ProjectSource::inline_json(
+            project_json(typed, reference->num_frames(), {}, true,
+                         {{AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(untyped)},
+                          {AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(typed)}},
+                         {reference->sample_rate, 1}));
+        const auto output = temp.path() / "render.wav";
+        const auto rendered = tools::timeline::render(project, output.string(), reference->sample_rate);
+        REQUIRE(rendered);
+        const auto decoded_output = audio::read_audio_file(output.string());
+        REQUIRE(decoded_output);
+        REQUIRE(decoded_output->num_frames() == reference->num_frames());
+        CHECK(std::any_of(decoded_output->channels[0].begin(), decoded_output->channels[0].end(),
+                          [](float sample) { return sample != 0.0f; }));
+        REQUIRE(std::filesystem::remove(output));
+    }
 }

@@ -2326,6 +2326,9 @@ ten-tool MCP flow.
 
 Render the root sequence of a canonical timeline project to Float32 WAV
 without opening an audio device. `pulp seq render` accepts the same options.
+The timeline CLI and MCP renderer load
+hash-verified local WAV, FLAC, AIFF/AIFF-C, MP3, and Ogg Vorbis assets. Keep the
+file extension on non-WAV locators so the loader can choose their decoder.
 
 ```bash
 pulp render song.pulpseq.json --out song.wav

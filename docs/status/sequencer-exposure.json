@@ -8204,7 +8204,7 @@
         {
           "path": "tools/scripts/agent_capability_registry.py",
           "needles": [
-            "pulp/playback/audio_renderer.hpp"
+            "\"include\": \"pulp/playback/audio_renderer.hpp\""
           ]
         }
       ],

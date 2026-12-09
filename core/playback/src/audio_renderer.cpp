@@ -6,12 +6,14 @@
 #include <pulp/audio/sample_rate_conversion.hpp>
 #include <pulp/playback/offline_stretch_artifact.hpp>
 #include <pulp/runtime/crypto.hpp>
+#include <pulp/runtime/temporary_file.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <new>
 #include <optional>
@@ -451,41 +453,87 @@ DecodedAudioAssetPool::decode_file(timeline::ItemId id, const std::string& path,
                                    audio::WavDecodeLimits decode_limits) {
     if (!id.valid())
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidIdentity, id);
-    // A zero ceiling refuses WAV byte input but means unlimited to the registry.
-    if (decode_limits.max_frames == 0 || decode_limits.max_channels == 0 ||
-        decode_limits.max_output_bytes == 0 || path.find('\0') != std::string::npos)
+    if (path.find('\0') != std::string::npos)
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
 
-    const std::filesystem::path file(path);
-    auto extension = file.extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(),
-                   [](unsigned char byte) { return static_cast<char>(std::tolower(byte)); });
-    // These extensions resolve to built-in readers that enforce the limits
-    // before allocating PCM. Registry extensions supplied by clients can opt out.
-    constexpr std::array<std::string_view, 9> extensions{
-        ".wav", ".wave", ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga"};
-    std::error_code error;
-    if (std::find(extensions.begin(), extensions.end(), extension) == extensions.end() ||
-        !std::filesystem::is_regular_file(file, error))
-        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
-
-    const auto& registry = audio::FormatRegistry::instance();
-    if (extension == ".wav" || extension == ".wave") {
-        // The registry's WAV reader recovers truncated files by design.
-        const auto info = registry.read_info(path);
-        decode_limits.refuse_truncated = true;
-        if (!info || !audio::wav_decode_admits(*info, decode_limits))
+    constexpr std::uint64_t kMaxEncodedBytes = 512ull * 1024 * 1024;
+    try {
+        const auto file = std::filesystem::u8path(path);
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(file, error))
             return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
-    }
-    auto decoded = registry.read(path, {
-        .max_frames = decode_limits.max_frames,
-        .max_channels = decode_limits.max_channels,
-        .max_output_bytes = decode_limits.max_output_bytes,
-    });
-    if (!decoded)
+        std::ifstream input(file, std::ios::binary | std::ios::ate);
+        const auto size = input.tellg();
+        if (size <= 0 || static_cast<std::uint64_t>(size) > kMaxEncodedBytes)
+            return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+        input.seekg(0);
+        if (!input.read(reinterpret_cast<char*>(bytes.data()),
+                        static_cast<std::streamsize>(bytes.size())) ||
+            input.peek() != std::ifstream::traits_type::eof())
+            return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+        return decode_media(id, bytes, file.extension().string(), decode_limits);
+    } catch (const std::exception&) {
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
-    return runtime::Ok(DecodedAudioAsset{
-        id, std::make_shared<const audio::AudioFileData>(std::move(*decoded)), {}, {}});
+    }
+}
+
+runtime::Result<DecodedAudioAsset, AudioRendererError>
+DecodedAudioAssetPool::decode_media(timeline::ItemId id, std::span<const std::uint8_t> bytes,
+                                    std::string_view extension,
+                                    audio::WavDecodeLimits decode_limits) {
+    if (!id.valid())
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidIdentity, id);
+    // Zero is a refusal in the playback API and means unlimited to the registry.
+    if (decode_limits.max_frames == 0 || decode_limits.max_channels == 0 ||
+        decode_limits.max_output_bytes == 0 || bytes.empty())
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+
+    auto ext = std::string(extension);
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char byte) { return static_cast<char>(std::tolower(byte)); });
+    if (ext == ".wav" || ext == ".wave")
+        return decode_wav(id, bytes, decode_limits);
+
+    // Registry dispatch is by extension. The built-in readers for these
+    // extensions register first and enforce the ceilings during decode.
+    constexpr std::array<std::string_view, 7> supported{
+        ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga"};
+    if (std::find(supported.begin(), supported.end(), ext) == supported.end() ||
+        bytes.size() > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max()))
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+
+    try {
+        // The registry readers take paths. Stage the exact bytes we hash so
+        // replacing the original path cannot change what they decode.
+        const runtime::TemporaryFile snapshot(ext);
+        if (snapshot.path().empty())
+            return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+        std::ofstream output(snapshot.path(), std::ios::binary);
+        output.write(reinterpret_cast<const char*>(bytes.data()),
+                     static_cast<std::streamsize>(bytes.size()));
+        output.close();
+        if (!output)
+            return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+
+        const auto& registry = audio::FormatRegistry::instance();
+        auto decoded = registry.read(snapshot.path_string(), {
+            .max_frames = decode_limits.max_frames,
+            .max_channels = decode_limits.max_channels,
+            .max_output_bytes = decode_limits.max_output_bytes,
+            .refuse_truncated = true,
+        });
+        if (!decoded)
+            return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+        const auto content_hash =
+            timeline::ContentHash::from_hex(runtime::sha256_hex(bytes.data(), bytes.size()));
+        if (!content_hash)
+            return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+        return runtime::Ok(DecodedAudioAsset{
+            id, std::make_shared<const audio::AudioFileData>(std::move(*decoded)), *content_hash, {}});
+    } catch (const std::exception&) {
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+    }
 }
 
 const DecodedAudioAsset* DecodedAudioAssetPool::find(timeline::ItemId id) const noexcept {

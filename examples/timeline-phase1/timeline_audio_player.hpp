@@ -9,13 +9,14 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace pulp::examples::timeline_phase1 {
 
-/// Basic Phase-1 audio-file player: a real Project/Sequence/Track/MediaRef is
+/// Basic audio-file player: a real Project/Sequence/Track/MediaRef is
 /// compiled into an arrangement audio renderer and lowered into SignalGraph.
-/// WAV parsing uses the bounded no-exceptions production decoder.
+/// Encoded media is decoded before the engine is prepared.
 class TimelineAudioPlayerProcessor final : public format::Processor {
   public:
     static constexpr audio::RtSafetyClass process_rt_safety_class =
@@ -23,6 +24,9 @@ class TimelineAudioPlayerProcessor final : public format::Processor {
 
     explicit TimelineAudioPlayerProcessor(std::span<const std::uint8_t> wav_bytes,
                                           audio::WavDecodeLimits limits = {});
+
+    TimelineAudioPlayerProcessor(std::span<const std::uint8_t> bytes, std::string_view extension,
+                                 audio::WavDecodeLimits limits = {});
 
     format::PluginDescriptor descriptor() const override;
     void define_parameters(state::StateStore&) override {}
@@ -47,7 +51,7 @@ class TimelineAudioPlayerProcessor final : public format::Processor {
 };
 
 /// Small deterministic PCM16 WAV used only by the headless validation mode and
-/// tests. The normal standalone path reads the user-supplied WAV file.
+/// tests. The normal standalone path reads the user-supplied audio file.
 std::vector<std::uint8_t> make_timeline_audio_validation_wav(std::uint32_t frames = 512);
 std::unique_ptr<format::Processor> create_validation_timeline_audio_player();
 

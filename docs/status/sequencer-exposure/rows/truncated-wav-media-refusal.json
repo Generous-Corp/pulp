@@ -35,7 +35,7 @@
     {
       "path": ".agents/skills/playback/SKILL.md",
       "needles": [
-        "A truncated WAV is the opposite case: the asset pool refuses it, not `audio::decode_wav`."
+        "The asset pool's `decode_wav()`, `decode_file()`, and `decode_media()`"
       ]
     },
     {

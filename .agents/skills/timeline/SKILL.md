@@ -65,6 +65,12 @@ Apply edits as one expected-revision transaction, validate the result, use
 `explain` to inspect playback lowering/PDC, then render only when an audio
 artifact is needed. Never modify canonical project JSON text directly.
 
+Timeline compilation and rendering resolve local asset locators and verify
+the encoded SHA-256 before decoding. Give FLAC, AIFF/AIFF-C, MP3, and Ogg
+Vorbis files their matching extensions. WAV assets can also use extensionless
+package paths. `pulp render` and `pulp_timeline_render` share this loader and
+write WAV.
+
 Use `pulp seq render <project.json> --out <file.wav>` for a master WAV, or
 `--stems <new-directory>` to publish `master.wav` and one `track-<id>.wav`
 per track as a set. The Float32 files share the same channels, start, and

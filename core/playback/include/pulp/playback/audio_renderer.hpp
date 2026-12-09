@@ -17,6 +17,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pulp::playback {
@@ -73,13 +74,18 @@ class DecodedAudioAssetPool {
     decode_wav(timeline::ItemId id, std::span<const std::uint8_t> bytes,
                audio::WavDecodeLimits decode_limits = {});
 
-    /// Decode a local WAV, FLAC, AIFF, MP3 or Ogg Vorbis file off the audio
-    /// thread with the same output ceilings as decode_wav(). Keep the file
-    /// stable through the call. This path does not seal the encoded bytes, so
-    /// the returned asset has no encoded content hash for offline Stretch.
+    /// Decode a local file by extension with the same PCM ceilings as decode_wav().
+    /// Reads up to 512 MiB of encoded input off the audio thread.
     static runtime::Result<DecodedAudioAsset, AudioRendererError>
     decode_file(timeline::ItemId id, const std::string& path,
                 audio::WavDecodeLimits decode_limits = {});
+
+    /// Decode stable encoded bytes off the audio thread. The extension selects
+    /// WAV, FLAC, AIFF/AIFF-C, MP3 or Ogg Vorbis. The asset carries the SHA-256
+    /// of those bytes so it can be checked against the project media identity.
+    static runtime::Result<DecodedAudioAsset, AudioRendererError>
+    decode_media(timeline::ItemId id, std::span<const std::uint8_t> bytes,
+                 std::string_view extension, audio::WavDecodeLimits decode_limits = {});
 
     const DecodedAudioAsset* find(timeline::ItemId id) const noexcept;
     std::span<const DecodedAudioAsset> assets() const noexcept {
