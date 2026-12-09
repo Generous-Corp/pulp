@@ -28,9 +28,9 @@ CASES = {}
 MIDI_CASES = set()
 
 
-def case(windowed=False):
+def case(windowed=False, *, explicit=False):
     def reg(fn):
-        CASES[fn.__name__] = (fn, windowed)
+        CASES[fn.__name__] = (fn, windowed, explicit)
         return fn
     return reg
 
@@ -442,7 +442,7 @@ def midi_note_on_needs_a_channel_and_key_but_note_off_can_use_wildcards(ctx):
     return f
 
 
-@midi_case
+@case(explicit=True)
 def startup_overrun_is_counted_outside_steps(ctx):
     failures = []
     for mode, expected in (("midi_only", 0), ("midi_startup_overrun", 1)):
@@ -1066,8 +1066,8 @@ def main():
     ap.add_argument("--midi", action="store_true", help="run the MIDI and bus-layout cases")
     ap.add_argument("--case", action="append", default=[])
     args = ap.parse_args()
-    names = args.case or [n for n, (_, w) in CASES.items()
-                          if w == args.windowed and (n in MIDI_CASES) == args.midi]
+    names = args.case or [n for n, (_, w, explicit) in CASES.items()
+                          if not explicit and w == args.windowed and (n in MIDI_CASES) == args.midi]
     if any(CASES[n][1] for n in names if n in CASES):
         why = gui_session_problem()
         if why:
@@ -1077,7 +1077,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="editor-ab-fixture-") as tmp:
         ctx = Ctx(args.probe, fixture_bundle(args.fixture), tmp)
         for name in names:
-            fn, _ = CASES[name]
+            fn, _, _ = CASES[name]
             try:
                 fails = fn(ctx)
             except Exception as e:  # a crash or timeout in one case must not hide the others

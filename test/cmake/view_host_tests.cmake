@@ -1030,8 +1030,17 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
                     --midi --probe $<TARGET_FILE:pulp-editor-ab-probe>
                     --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
             set_tests_properties(editor-ab-probe-midi-fixture PROPERTIES
-                LABELS "view;editor-open;tools" TIMEOUT 120
+                # The 22 successful probe runs wait at least 112 s before launch and assertion costs.
+                LABELS "view;editor-open;tools" TIMEOUT 180
                 ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/tools/editor-open")
+            add_test(NAME editor-ab-probe-startup-overrun-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case startup_overrun_is_counted_outside_steps
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            set_tests_properties(editor-ab-probe-startup-overrun-fixture PROPERTIES
+                LABELS "view;editor-open;tools" TIMEOUT 60)
             add_test(NAME editor-ab-probe-fixture-windowed
                 COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py

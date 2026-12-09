@@ -1815,8 +1815,8 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate([midi_run() for _ in range(5)], b, "bus-layout"), "FAIL")
 
     def test_midi_only_runs_skip_the_audio_gates(self):
-        a = [midi_run() for _ in range(5)]
-        b = [with_step(midi_run(output_rms_db_editor_closed=-200), "knob", blocks_over_budget=3,
+        a = [midi_run(rate=48000) for _ in range(5)]
+        b = [with_step(midi_run(rate=48000, output_rms_db_editor_closed=-200), "knob", blocks_over_budget=3,
                        blocks_over_budget_waiting=1) for _ in range(5)]
         rows = {g["gate"]: g["verdict"] for g in editor_ab.gates(a, b)}
         for name in ("audio-unchanged", "audio-with-editor", "audio-level-spectrum"):
@@ -1827,20 +1827,20 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(timing["verdict"], "FAIL")
 
     def test_midi_only_denied_realtime_policy_is_inconclusive(self):
-        granted = midi_run(rt_audio={"requested": True, "applied": True, "kr": 0})
-        denied = midi_run(rt_audio={"requested": True, "applied": False, "kr": 4})
+        granted = midi_run(rate=48000, rt_audio={"requested": True, "applied": True, "kr": 0})
+        denied = midi_run(rate=48000, rt_audio={"requested": True, "applied": False, "kr": 4})
         a = [granted] * 3
         self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, a), editor_ab.gates(a, a)), 0)
         b = [granted, denied, granted]
         self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, b), editor_ab.gates(a, b)), 3)
 
     def test_midi_timing_requires_comparable_scheduling(self):
-        granted = midi_run(rt_audio={"requested": True, "applied": True, "kr": 0})
-        denied = midi_run(rt_audio={"requested": True, "applied": False, "kr": 4})
-        default = midi_run()
+        granted = midi_run(rate=48000, rt_audio={"requested": True, "applied": True, "kr": 0})
+        denied = midi_run(rate=48000, rt_audio={"requested": True, "applied": False, "kr": 4})
+        default = midi_run(rate=48000)
         missing = copy.deepcopy(default)
         del missing["rt_audio"]
-        invalid = midi_run(rt_audio={"requested": False, "applied": True, "kr": 0})
+        invalid = midi_run(rate=48000, rt_audio={"requested": False, "applied": True, "kr": 0})
         for reference, candidate, mismatch in ((granted, default, "mixed"), (granted, denied, "denied"),
                                                (denied, denied, "denied"), (missing, missing, "unverified"),
                                                (default, missing, "unverified"), (default, invalid, "invalid"),
@@ -1862,12 +1862,14 @@ class MidiOutput(unittest.TestCase):
         slow = with_step(default, "knob", block_cpu_ms_p99=2.0)
         rows = {row["metric"]: row for row in editor_ab.summarize([granted], [slow])}
         self.assertEqual(rows["block_cpu_ms_p99_editor_in_use"]["verdict"], "INCONCLUSIVE")
-        dropped = midi_run([])
+        dropped = midi_run([], rate=48000)
         self.assertEqual(editor_ab.verdict_of(editor_ab.summarize([granted], [dropped]),
                                              editor_ab.gates([granted], [dropped])), 1)
 
     def test_midi_overrun_receipt_includes_startup_and_checks_coverage(self):
-        legacy = midi_run()
+        legacy = midi_run(rate=48000)
+        for s in legacy["steps"]:
+            s["blocks_over_budget_waiting"] = 0
         whole_run = dict(legacy, blocks_over_budget=0, blocks_over_budget_waiting=0)
         waited = dict(whole_run, blocks_over_budget=1, blocks_over_budget_waiting=1)
         computed = dict(whole_run, blocks_over_budget=1)
@@ -1889,8 +1891,68 @@ class MidiOutput(unittest.TestCase):
                 self.assertEqual(gate([reference], [candidate], "midi-processing-timing"), expected)
         self.assertEqual(editor_ab.computing_overruns(computed), 1)
 
+    def test_midi_run_wide_counts_cover_step_sums(self):
+        reference = midi_run(rate=48000, blocks_over_budget=3, blocks_over_budget_waiting=2)
+        for s in reference["steps"]:
+            s["blocks_over_budget_waiting"] = 0
+        reference = with_step(reference, "audio_editor_closed", blocks_over_budget=1, blocks_over_budget_waiting=1)
+        reference = with_step(reference, "knob", blocks_over_budget=2, blocks_over_budget_waiting=1)
+        for total, waiting, expected in ((3, 2, "pass"), (5, 3, "FAIL"), (0, 0, "INCONCLUSIVE"),
+                                         (2, 2, "INCONCLUSIVE"), (4, 1, "INCONCLUSIVE"),
+                                         (4, 4, "INCONCLUSIVE"), (3.0, 2, "INCONCLUSIVE"),
+                                         (3, True, "INCONCLUSIVE")):
+            with self.subTest(total=total, waiting=waiting):
+                candidate = dict(reference, blocks_over_budget=total, blocks_over_budget_waiting=waiting)
+                a, b = [reference], [candidate]
+                metric = next(r for r in editor_ab.summarize(a, b) if r["metric"] == "blocks_over_budget_computing")
+                self.assertEqual(metric["verdict"], expected)
+                self.assertEqual(gate(a, b, "midi-processing-timing"), expected)
+                if expected == "INCONCLUSIVE":
+                    self.assertIsNone(metric["b"])
+        inconsistent = with_step(reference, "knob", blocks_over_budget=0)
+        incomplete = copy.deepcopy(reference)
+        del incomplete["steps"][0]["blocks_over_budget_waiting"]
+        for problem, candidate in (("waiting exceeds total", inconsistent), ("missing waiting", incomplete)):
+            with self.subTest(problem=problem):
+                self.assertIsNone(editor_ab.computing_overruns(candidate))
+                self.assertEqual(gate([reference], [candidate], "midi-processing-timing"), "INCONCLUSIVE")
+
+    def test_malformed_legacy_step_counts_are_inconclusive(self):
+        reference = with_step(midi_run(rate=48000), "audio_editor_closed", blocks_over_budget=3)
+        self.assertEqual(gate([reference], [reference], "midi-processing-timing"), "pass")
+        for total, waiting in ((0, 2), ("2", 0), (2, "0"), (True, 0), (2, False),
+                               (2.0, 0), (2, 0.0), (-1, 0), (2, -1), (None, 0)):
+            with self.subTest(total=total, waiting=waiting):
+                candidate = with_step(reference, "knob", blocks_over_budget=total, blocks_over_budget_waiting=waiting)
+                a, b = [reference], [candidate]
+                metric = next(r for r in editor_ab.summarize(a, b) if r["metric"] == "blocks_over_budget_computing")
+                self.assertEqual(metric["verdict"], "INCONCLUSIVE")
+                self.assertIsNone(metric["b"])
+                self.assertEqual(gate(a, b, "midi-processing-timing"), "INCONCLUSIVE")
+
+    def test_processing_timing_requires_equivalent_block_deadlines(self):
+        reference = midi_run(rate=48000)
+        slow = with_step(reference, "knob", blocks_over_budget=2, block_cpu_ms_p99=2.0)
+        for block, rate, expected in ((64, 48000, "FAIL"), (128, 96000.0, "FAIL"),
+                                       (64, 96000, "INCONCLUSIVE"), (128, 48000, "INCONCLUSIVE"),
+                                       (64, None, "INCONCLUSIVE"), (64, float("inf"), "INCONCLUSIVE"),
+                                       (64, "48000", "INCONCLUSIVE"), (64, 0, "INCONCLUSIVE"),
+                                       (True, 750, "INCONCLUSIVE")):
+            with self.subTest(block=block, rate=rate):
+                a, b = [reference], [dict(slow, block=block, rate=rate)]
+                rows = {r["metric"]: r for r in editor_ab.summarize(a, b)}
+                self.assertEqual(rows["blocks_over_budget_computing"]["verdict"], expected)
+                self.assertEqual(rows["block_cpu_ms_p99_editor_in_use"]["verdict"], expected)
+                self.assertEqual(gate(a, b, "midi-processing-timing"), expected)
+        self.assertEqual(gate([reference, dict(reference, rate=96000)], [reference],
+                              "midi-processing-timing"), "INCONCLUSIVE")
+        a = [run(rate=48000, block=64)]
+        b = [with_step(run(rate=96000, block=64), "knob", blocks_over_budget=2)]
+        self.assertEqual(gate(a, b, "audio-unchanged"), "INCONCLUSIVE")
+        self.assertEqual(gate(a, [dict(b[0], block=128)], "audio-unchanged"), "FAIL")
+
     def test_midi_only_worst_run_computing_overrun_fails(self):
-        good = midi_run()
+        good = midi_run(rate=48000)
         a = [good] * 3
         waited = with_step(good, "knob", blocks_over_budget=1, blocks_over_budget_waiting=1)
         computed = with_step(good, "knob", blocks_over_budget=1, blocks_over_budget_waiting=0)

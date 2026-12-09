@@ -88,6 +88,7 @@ import sys
 import time
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
+from fractions import Fraction
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -477,18 +478,34 @@ def resize_frames(run):
 OVERRUN_FIELDS = ("blocks_over_budget", "blocks_over_budget_waiting")
 
 
+def valid_overrun_counts(total, waiting):
+    return type(total) is int and type(waiting) is int and 0 <= waiting <= total
+
+
 def overrun_counts(run):
-    if not any(field in run for field in OVERRUN_FIELDS):
-        return tuple(ssum(run, any_step, field) for field in OVERRUN_FIELDS)
+    run_wide = any(field in run for field in OVERRUN_FIELDS)
+    step_total = step_waiting = 0
+    for step in run["steps"]:
+        total = step.get(OVERRUN_FIELDS[0])
+        waiting = step.get(OVERRUN_FIELDS[1], None if run_wide else 0)
+        if not valid_overrun_counts(total, waiting):
+            return None, None
+        step_total += total
+        step_waiting += waiting
+
+    if not run_wide:
+        return step_total, step_waiting
     total, waiting = (run.get(field) for field in OVERRUN_FIELDS)
-    if type(total) is int and type(waiting) is int and 0 <= waiting <= total:
+    # Unnamed intervals must also have valid counts. This covers both the waiting and
+    # computing step sums even when the run-wide total alone would look large enough.
+    if valid_overrun_counts(total, waiting) and valid_overrun_counts(total - step_total, waiting - step_waiting):
         return total, waiting
     return None, None
 
 
 def overrun_receipt_problem(runs):
     if any(overrun_counts(run)[0] is None for run in runs):
-        return "run-wide overrun evidence is incomplete or invalid"
+        return "overrun counts are missing, invalid, or inconsistent with the step counts"
     if len({OVERRUN_FIELDS[0] in run for run in runs}) > 1:
         return "run-wide and per-step overrun evidence cover different intervals"
     return None
@@ -497,6 +514,25 @@ def overrun_receipt_problem(runs):
 def computing_overruns(run):
     total, waiting = overrun_counts(run)
     return total - waiting if total is not None else None
+
+
+def processing_timing_problem(runs, require_record=False):
+    problem = rt_policy_problem(runs, require_record=require_record)
+    if problem:
+        return problem
+    if not require_record and all(not any(field in r for field in ("block", "rate", *OVERRUN_FIELDS)) for r in runs):
+        return None  # Saved audio runs without block geometry retain the legacy comparison.
+
+    deadlines = set()
+    for run in runs:
+        block, rate = run.get("block"), run.get("rate")
+        if (type(block) is not int or block <= 0 or type(rate) not in (int, float)
+                or rate <= 0 or (type(rate) is float and not math.isfinite(rate))):
+            return "block deadline evidence is missing or invalid"
+        deadlines.add(block / Fraction(str(rate) if type(rate) is float else rate))
+    if len(deadlines) > 1:
+        return "runs used different block deadlines"
+    return None
 
 
 # (metric, reader, epsilon, gated). Gated metrics are lower-is-better and judged against A.
@@ -595,8 +631,8 @@ def summarize(a_runs, b_runs):
     rows = []
     starve, frame_dropped, frame_unjudged = None, [], []
     runs = a_runs + b_runs
-    rt_bad = rt_policy_problem(runs, require_record=all(map(is_midi_only, runs)))
-    overrun_bad = rt_bad or overrun_receipt_problem(runs)
+    processing_bad = processing_timing_problem(runs, require_record=all(map(is_midi_only, runs)))
+    overrun_bad = processing_bad or overrun_receipt_problem(runs)
     for name, get, eps, gated in METRICS:
         if name == "load_ms_warm":
             va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
@@ -624,7 +660,7 @@ def summarize(a_runs, b_runs):
         ma, mb = median(va), median(vb)
         floor = robust_spread(va) if name == "frame_interval_ms_p95" else spread(va)
         verdict = "info"
-        timing_problem = rt_bad if name in PROCESSING_TIMING_ROWS else None
+        timing_problem = processing_bad if name in PROCESSING_TIMING_ROWS else None
         if name == "blocks_over_budget_computing":
             timing_problem = overrun_bad
         if timing_problem:
@@ -775,7 +811,7 @@ def gates(a_runs, b_runs):
     # blocked); on a busy host a default-priority probe thread produces those in either build.
     # The gate counts computing overruns against A's; waiting ones are reported. Run with
     # --rt-audio (a DAW's thread policy) for a verdict that host load cannot move.
-    timing_problem = (rt_policy_problem(a_runs + b_runs, require_record=midi_only)
+    timing_problem = (processing_timing_problem(a_runs + b_runs, require_record=midi_only)
                       or overrun_receipt_problem(a_runs + b_runs))
     over = max((total for total, _ in map(overrun_counts, b_runs) if total is not None), default=0)
     comp_b = max((n for n in map(computing_overruns, b_runs) if n is not None), default=0)
