@@ -1024,6 +1024,13 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
                     --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
             set_tests_properties(editor-ab-probe-fixture PROPERTIES
                 LABELS "view;editor-open;tools" TIMEOUT 120)
+            add_test(NAME editor-ab-probe-midi-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --midi --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            set_tests_properties(editor-ab-probe-midi-fixture PROPERTIES
+                LABELS "view;editor-open;tools" TIMEOUT 120)
             add_test(NAME editor-ab-probe-fixture-windowed
                 COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py

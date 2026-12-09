@@ -221,6 +221,14 @@ class Json {
         out += b;
         return *this;
     }
+    // Significant digits preserve native note velocities, including subnormal values.
+    Json& real(const char* k, double v) {
+        item(k);
+        char b[32];
+        snprintf(b, sizeof b, "%.17g", v);
+        out += std::isfinite(v) ? b : "null";
+        return *this;
+    }
     Json& integer(const char* k, long long v) {
         item(k);
         out += std::to_string(v);

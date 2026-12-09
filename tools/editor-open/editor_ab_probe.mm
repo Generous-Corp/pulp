@@ -255,6 +255,7 @@ int main(int argc, char** argv) {
             return 3;
         }
         const double latency = pl->latency_samples();
+        const bool measure_midi = pl->bus_layout().midi_only();
         g_budget_ms = block * 1000.0 / rate;
 
         // Audio thread: real-time paced, the whole run. Input: a 440 Hz sine at -12 dBFS plus
@@ -290,6 +291,8 @@ int main(int argc, char** argv) {
                              got.period == pol.period;
             }
             std::vector<float> il(block), ir(block), ol(block), orr(block);
+            std::vector<MidiOutEvent> midi_block;
+            midi_block.reserve(256);
             float* in[2] = {il.data(), ir.data()};
             float* ob[2] = {ol.data(), orr.data()};
             uint64_t frame = 0, blocks = 0;
@@ -306,14 +309,23 @@ int main(int argc, char** argv) {
                     il[i] = s;
                     ir[i] = s;
                 }
-                const bool on = instrument && blocks == 0;
+                const bool midi_only = measure_midi;
+                const bool on = midi_only ? blocks % 100 == 0 : instrument && blocks == 0;
+                const bool off = midi_only && blocks % 100 == 50;
                 const double t0 = now_ms();
                 const uint64_t c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
-                const bool ok = pl->process(in, ob, block, on, false);
+                const bool ok = pl->process(in, ob, block, on, off);
                 const double d = now_ms() - t0;
                 const double c = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - c0) / 1e6;
+                const bool complete = pl->take_midi_out(&midi_block);
                 {
                     std::lock_guard<std::mutex> lk(g_block_mu);
+                    if (midi_only) {
+                        g_midi_complete = g_midi_complete && complete && ok;
+                        if (ok)
+                            for (const MidiOutEvent& e : midi_block)
+                                g_midi.push_back({g_blocks.size(), e});
+                    }
                     g_blocks.push_back({t0, d, c, ok});
                 }
                 // A failed block's buffers hold whatever the plug-in left there: never output.
@@ -749,6 +761,38 @@ int main(int argc, char** argv) {
         j.str("plugin", pl->name()).str("format", format).str("bundle", bundle);
         j.num("rate", rate, 1).integer("block", block).num("load_ms", load_ms, 2);
         j.num("latency_samples", latency, 1).num("editor_open_ms", editor_open_ms, 2);
+        const Plugin::BusLayout layout = pl->bus_layout();
+        if (layout.audio_out >= 0) {
+            j.obj("bus_layout")
+                .integer("audio_in", layout.audio_in)
+                .integer("audio_out", layout.audio_out)
+                .integer("note_in", layout.note_in)
+                .integer("note_out", layout.note_out);
+            j.arr("audio_inputs");
+            for (uint32_t channels : layout.audio_inputs)
+                j.integer(nullptr, channels);
+            j.end_arr().arr("audio_outputs");
+            for (uint32_t channels : layout.audio_outputs)
+                j.integer(nullptr, channels);
+            j.end_arr().end_obj();
+        }
+        auto write_midi = [&](const MidiRec& m) {
+            j.arr()
+                .integer(nullptr, (long long)(m.block * block + m.ev.offset))
+                .integer(nullptr, m.ev.port)
+                .str(nullptr, m.ev.kind);
+            for (double value : m.ev.data)
+                j.real(nullptr, value);
+            j.end_arr();
+        };
+        if (layout.midi_only()) {
+            j.integer("midi_frames", (long long)(g_blocks.size() * block))
+                .boolean("midi_complete", g_midi_complete)
+                .arr("midi_out");
+            for (const MidiRec& m : g_midi)
+                write_midi(m);
+            j.end_arr();
+        }
         j.num("editor_first_frame_ms", first_frame_ms, 2).str("editor", editor_note);
         j.num("output_rms_db", rms_db, 2).num("output_rms_db_editor_closed", rms_closed_db, 2);
         j.boolean("state_ok", state_ok).str("state", state_note);
@@ -861,6 +905,23 @@ int main(int argc, char** argv) {
             j.integer("blocks_over_budget", over)
                 .integer("blocks_over_budget_waiting", over_waiting);
             j.integer("render_errors", render_errors).integer("block_count", (long long)bl.size());
+            // Step slices retain the continuous sample clock. The full stream above also keeps
+            // startup and measurement-gap events that have no named step.
+            if (layout.midi_only()) {
+                size_t first = 0;
+                while (first < g_blocks.size() && g_blocks[first].t_ms < s.start_ms)
+                    ++first;
+                size_t end = first;
+                while (end < g_blocks.size() && g_blocks[end].t_ms < s.end_ms)
+                    ++end;
+                j.integer("midi_begin_frame", (long long)(first * block))
+                    .integer("midi_end_frame", (long long)(end * block))
+                    .arr("midi_out");
+                for (const MidiRec& m : g_midi)
+                    if (m.block >= first && m.block < end)
+                        write_midi(m);
+                j.end_arr();
+            }
             // Percentiles of an empty sample are left out, never written as 0: a step with no
             // audio blocks, fewer than two screen updates or no CPU frame has no such value.
             if (!bl_cpu.empty())

@@ -34,6 +34,18 @@
 //                         layer shows a uniform fill meanwhile.
 //   attach_fail           set_parent fails.
 //   reopen_fail           set_parent succeeds the first time and fails on every reopen.
+//   midi_only             a MIDI-only plug-in: no audio ports, one note port each way. Every 100
+//                         blocks it emits note 60 (velocity 100) at frame 5, and its note-off at
+//                         frame 5 fifty blocks later.
+//   midi_echo, midi_raw_echo, midi_ump_echo: respond only to their advertised input dialect.
+//   midi_drop, midi_changed: drop the input or change its echoed key.
+//   midi_sysex, midi_ump, midi_unsupported: exercise payload capture and incomplete evidence.
+//   midi_port0, midi_port1: identical two-port layouts, different output destinations.
+//   midi_render_fail: emit notes but report failed rendering.
+//   midi_precise: native notes with a tiny nonzero velocity.
+//   audio_midi: audio output plus notes; only the audio path is measured.
+//   audio_aux_mono, audio_aux_stereo: auxiliary inputs with different channel counts.
+//   midi_no_ports         no audio ports and no note ports: nothing a host can measure.
 //   no_factory            the entry returns no plug-in factory.
 //   empty_factory         the factory lists no plug-ins.
 // The descriptor name holds a quote and a backslash so the probe's JSON escaping is exercised;
@@ -465,22 +477,123 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* is) {
 }
 const clap_plugin_state_t kState{state_save, state_load};
 
-uint32_t ports_count(const clap_plugin_t*, bool) {
-    return 1;
+bool midi_mode() {
+    return g_mode.rfind("midi_", 0) == 0;
+}
+uint32_t ports_count(const clap_plugin_t*, bool is_input) {
+    if (midi_mode())
+        return 0;
+    return is_input && (mode("audio_aux_mono") || mode("audio_aux_stereo")) ? 2 : 1;
 }
 bool ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_audio_port_info_t* info) {
-    if (i != 0)
+    if (i >= ports_count(nullptr, is_input))
         return false;
     *info = {};
-    info->id = is_input ? 0 : 1;
+    info->id = 2 * i + (is_input ? 0 : 1);
     std::strncpy(info->name, is_input ? "in" : "out", sizeof info->name - 1);
-    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
-    info->channel_count = 2;
-    info->port_type = CLAP_PORT_STEREO;
+    info->flags = i == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
+    info->channel_count = i == 1 && mode("audio_aux_mono") ? 1 : 2;
+    info->port_type = info->channel_count == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
 }
 const clap_plugin_audio_ports_t kPorts{ports_count, ports_get};
+
+uint32_t note_ports_count(const clap_plugin_t*, bool is_input) {
+    if ((!midi_mode() && !mode("audio_midi")) || mode("midi_no_ports"))
+        return 0;
+    return !is_input && (mode("midi_port0") || mode("midi_port1")) ? 2 : 1;
+}
+bool note_ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_note_port_info_t* info) {
+    if (i >= note_ports_count(nullptr, is_input))
+        return false;
+    *info = {};
+    info->id = 2 * i + (is_input ? 2 : 3);
+    info->supported_dialects =
+        CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI2;
+    info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+    if (is_input && (mode("midi_raw_echo") || mode("midi_ump_echo"))) {
+        info->supported_dialects =
+            mode("midi_raw_echo") ? CLAP_NOTE_DIALECT_MIDI : CLAP_NOTE_DIALECT_MIDI2;
+        info->preferred_dialect = info->supported_dialects;
+    }
+    if (is_input && mode("audio_midi")) {
+        info->supported_dialects = CLAP_NOTE_DIALECT_MIDI_MPE;
+        info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI_MPE;
+    }
+    std::strncpy(info->name, is_input ? "notes in" : "notes out", sizeof info->name - 1);
+    return true;
+}
+const clap_plugin_note_ports_t kNotePorts{note_ports_count, note_ports_get};
+
+// midi_only's output: note 60 on at frame 5 of every hundredth block, off fifty blocks later.
+void emit_midi(const clap_process_t* pr, uint64_t b) {
+    if (b % 100 != 0 && b % 100 != 50)
+        return;
+    clap_event_note_t e{};
+    e.header = {sizeof(e), 5, CLAP_CORE_EVENT_SPACE_ID,
+                (uint16_t)(b % 100 == 0 ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0};
+    e.note_id = -1;
+    e.port_index = mode("midi_port1") ? 1 : 0;
+    e.channel = 0;
+    e.key = 60;
+    e.velocity = b % 100 == 0 ? (mode("midi_precise") ? 1e-30 : 100.0 / 127.0) : 0.0;
+    pr->out_events->try_push(pr->out_events, &e.header);
+}
+
+// Echo only input in the advertised dialect; an absent stimulus produces no output.
+void echo_midi(const clap_process_t* pr) {
+    if (mode("midi_drop"))
+        return;
+    for (uint32_t i = 0; i < pr->in_events->size(pr->in_events); ++i) {
+        const auto* h = pr->in_events->get(pr->in_events, i);
+        if (h->space_id != CLAP_CORE_EVENT_SPACE_ID)
+            continue;
+        if (mode("midi_raw_echo") && h->type == CLAP_EVENT_MIDI) {
+            auto e = *(const clap_event_midi_t*)h;
+            e.header.time = 5;
+            pr->out_events->try_push(pr->out_events, &e.header);
+        } else if (mode("midi_ump_echo") && h->type == CLAP_EVENT_MIDI2) {
+            auto e = *(const clap_event_midi2_t*)h;
+            e.header.time = 5;
+            pr->out_events->try_push(pr->out_events, &e.header);
+        } else if (!mode("midi_raw_echo") && !mode("midi_ump_echo") &&
+                   (h->type == CLAP_EVENT_NOTE_ON || h->type == CLAP_EVENT_NOTE_OFF)) {
+            auto e = *(const clap_event_note_t*)h;
+            e.header.time = 5;
+            if (mode("midi_changed"))
+                ++e.key;
+            pr->out_events->try_push(pr->out_events, &e.header);
+        }
+    }
+}
+
+void emit_payload(const clap_process_t* pr, uint64_t b) {
+    if (b % 100 != 0)
+        return;
+    if (mode("midi_sysex")) {
+        const uint8_t bytes[] = {0xf0, 0x7d, 1, 2, 3, 0xf7};
+        clap_event_midi_sysex_t e{};
+        e.header = {sizeof(e), 5, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI_SYSEX, 0};
+        e.buffer = bytes;
+        e.size = sizeof(bytes);
+        pr->out_events->try_push(pr->out_events, &e.header);
+    } else if (mode("midi_ump")) {
+        clap_event_midi2_t e{};
+        e.header = {sizeof(e), 5, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI2, 0};
+        e.data[0] = 0x40903c00u;
+        e.data[1] = 0xc9920000u;
+        pr->out_events->try_push(pr->out_events, &e.header);
+    } else {
+        clap_event_note_expression_t e{};
+        e.header = {sizeof(e), 5, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_EXPRESSION, 0};
+        e.expression_id = CLAP_NOTE_EXPRESSION_TUNING;
+        e.note_id = -1;
+        e.key = 60;
+        e.value = 0.5;
+        pr->out_events->try_push(pr->out_events, &e.header);
+    }
+}
 
 // GUI.
 bool gui_api(const clap_plugin_t*, const char* api, bool floating) {
@@ -624,6 +737,18 @@ clap_process_status p_process(const clap_plugin_t* p, const clap_process_t* pr) 
     Fixture* f = fx(p);
     apply_events(f, pr->in_events);
     const uint64_t b = f->blocks++;
+    if (midi_mode()) {
+        if (mode("midi_echo") || mode("midi_raw_echo") || mode("midi_ump_echo") ||
+            mode("midi_drop") || mode("midi_changed"))
+            echo_midi(pr);
+        else if (mode("midi_sysex") || mode("midi_ump") || mode("midi_unsupported"))
+            emit_payload(pr, b);
+        else
+            emit_midi(pr, b);
+        return mode("midi_render_fail") && b % 50 == 0 ? CLAP_PROCESS_ERROR : CLAP_PROCESS_CONTINUE;
+    }
+    if (mode("audio_midi"))
+        emit_midi(pr, b);
     if (pr->audio_outputs_count < 1 || pr->audio_inputs_count < 1)
         return CLAP_PROCESS_ERROR;
     const bool fail = mode("render_fail") && b >= 50 && b % 4 == 0;
@@ -643,6 +768,8 @@ const void* p_ext(const clap_plugin_t*, const char* id) {
         return &kState;
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS))
         return &kPorts;
+    if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS))
+        return &kNotePorts;
     if (!std::strcmp(id, CLAP_EXT_GUI))
         return &kGui;
     return nullptr;

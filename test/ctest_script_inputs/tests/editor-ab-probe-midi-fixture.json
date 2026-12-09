@@ -1,0 +1,10 @@
+{
+ "name": "editor-ab-probe-midi-fixture",
+ "record": {
+  "entry": "tools/editor-open/fixture/test_probe_fixture.py",
+  "inputs": [
+   "tools/editor-open/fixture/test_probe_fixture.py"
+  ],
+  "kind": "python"
+ }
+}
