@@ -44,8 +44,8 @@
         "capabilities": 12
       },
       "timeline": {
-        "state": "not_inventoried",
-        "capabilities": 5
+        "state": "partial",
+        "capabilities": 6
       }
     }
   },
@@ -9401,11 +9401,69 @@
         }
       },
       "contract_digest": "sha256:5d480671b97f876bea52fbabc7af07c80fb655672fd3fe184680b5083e2e0982"
+    },
+    {
+      "key": "timeline.track-audibility",
+      "domain": "timeline",
+      "summary": "Resolve mute, solo in place, and solo-safe for tracks in one sequence.",
+      "rt_class": "control",
+      "lifecycle": {
+        "construction": "none",
+        "prepare": "none",
+        "process": "control",
+        "reset": "none",
+        "release": "control"
+      },
+      "state_model": "Pure resolution returning one owned boolean per input track.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "cross_platform",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Ordered authored tracks with mute, solo, and solo-safe flags.",
+      "output_domain": "An audibility bit per track in input order. Explicit mute wins.",
+      "units": [
+        "boolean"
+      ],
+      "latency": "zero",
+      "tail": "none",
+      "scheduling": "pure",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/timeline/track_audibility.hpp",
+          "qualified_name": "pulp::timeline::resolve_audibility",
+          "target": "Pulp::timeline",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:d5138ccd3b317a7eca3bb39a87d19df1f5c712dcb8de27b4e8aa5eb9040582c2"
     }
   ],
   "tombstones": [],
   "counts": {
-    "total": 126,
+    "total": 127,
     "by_domain": {
       "audio": 12,
       "midi": 23,
@@ -9414,7 +9472,7 @@
       "sequence": 2,
       "signal": 65,
       "timebase": 12,
-      "timeline": 5
+      "timeline": 6
     }
   },
   "compatibility": {

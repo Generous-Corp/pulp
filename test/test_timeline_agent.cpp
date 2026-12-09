@@ -1,7 +1,7 @@
 #include "support/fixture_root.hpp"
 
 #include <pulp/audio/audio_file.hpp>
-#include <pulp/audio/format_registry.hpp
+#include <pulp/audio/format_registry.hpp>
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/timeline/command.hpp>
 #include <pulp/timeline/model.hpp>

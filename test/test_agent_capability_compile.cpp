@@ -135,6 +135,7 @@
 #include <pulp/timeline/compile_context.hpp>
 #include <pulp/timeline/model.hpp>
 #include <pulp/timeline/note_modifier.hpp>
+#include <pulp/timeline/track_audibility.hpp>
 
 int main() {
     {
@@ -1103,6 +1104,12 @@ int main() {
         (void)pulp::timeline::note_modifier_draw_key(0, pulp::timeline::ItemId{1});
         (void)pulp::timeline::note_modifier_sounds(pulp::timeline::NoteModifier{}, 0, 0);
         (void)pulp::timeline::note_modifier_well_formed(pulp::timeline::NoteModifier{});
+    }
+    {
+        // timeline.track-audibility
+        auto volatile binding_248 = &pulp::timeline::resolve_audibility;
+        (void)binding_248;
+        (void)pulp::timeline::resolve_audibility(std::span<const pulp::timeline::Track>{});
     }
     return 0;
 }
