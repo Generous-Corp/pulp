@@ -287,30 +287,75 @@ def shared_cache_identity(path: Path) -> Path:
     return Path(canonical.decode("utf-8"))
 
 
+# loader.h IDs in order, with the spellings emitted by Apple's otool.
+MACHO_FILETYPES = (
+    "OBJECT", "EXECUTE", "FVMLIB", "CORE", "PRELOAD", "DYLIB", "DYLINKER",
+    "BUNDLE", "DYLIB_STUB", "DSYM", "KEXTBUNDLE", "FILESET", "GPU_EXECUTE", "GPU_DYLIB",
+)
+MACHO_FILETYPE_IDS = {name: value for value, name in enumerate(MACHO_FILETYPES, 1)}
+MACHO_FILETYPE_IDS.update({str(value): value for value in MACHO_FILETYPE_IDS.values()})
+MACHO_FILETYPE_IDS["KEXT_BUNDLE"] = 11  # loader.h spelling
+
+BUILD_PLATFORMS = (
+    "MACOS", "IOS", "TVOS", "WATCHOS", "BRIDGEOS", "MACCATALYST",
+    "IOSSIMULATOR", "TVOSSIMULATOR", "WATCHOSSIMULATOR", "DRIVERKIT",
+    "VISIONOS", "VISIONOSSIMULATOR", "FIRMWARE", "SEPOS",
+    "MACOS_EXCLAVECORE", "MACOS_EXCLAVEKIT", "IOS_EXCLAVECORE", "IOS_EXCLAVEKIT",
+    "TVOS_EXCLAVECORE", "TVOS_EXCLAVEKIT", "WATCHOS_EXCLAVECORE", "WATCHOS_EXCLAVEKIT",
+    "VISIONOS_EXCLAVECORE", "VISIONOS_EXCLAVEKIT",
+)
+BUILD_PLATFORM_IDS = {name: value for value, name in enumerate(BUILD_PLATFORMS, 1)}
+BUILD_PLATFORM_IDS.update({str(value): value for value in BUILD_PLATFORM_IDS.values()})
+# Published loader.h, dyld PlatformInfo and LLVM spellings.
+BUILD_PLATFORM_IDS.update({
+    "IOSMAC": 6, "MACOSX": 1, "MAC CATALYST": 6, "FREE STANDING": 13,
+    "IOS-SIMULATOR": 7, "TVOS-SIMULATOR": 8, "WATCHOS-SIMULATOR": 9,
+    "VISIONOS-SIMULATOR": 12, "XROS": 11, "XROS_SIMULATOR": 12, "XROS-SIMULATOR": 12,
+    "XROS_EXCLAVECORE": 23, "XROS_EXCLAVEKIT": 24,
+})
+LEGACY_PLATFORM_IDS = {
+    "LC_VERSION_MIN_MACOSX": 1, "LC_VERSION_MIN_IPHONEOS": 2,
+    "LC_VERSION_MIN_TVOS": 3, "LC_VERSION_MIN_WATCHOS": 4,
+}
+
+
 def macos_slice(commands: str, *, dylib: bool) -> bool | None:
-    """Read the slice's platform and, for dependencies, its file type."""
+    """Return True for compatible, False for known incompatible, or None for unverified."""
     if dylib:
-        filetypes = re.findall(r"^MH_\S+[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+(\S+)",
-                               commands, re.MULTILINE)
         if commands.startswith("Archive :"):
             return False
+        filetypes = re.findall(
+            r"^(?:MH_MAGIC(?:_64)?|0xfeedfac[ef])[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+(\S+)",
+            commands, re.MULTILINE)
         if len(filetypes) != 1:
             return None
-        if filetypes[0] != "DYLIB":
+        filetype = MACHO_FILETYPE_IDS.get(filetypes[0].removeprefix("MH_"))
+        if filetype is None:
+            return None
+        if filetype != 6:
             return False
-    platform_seen = False
+
+    platforms: set[int] = set()
     for block in re.split(r"^Load command \d+$", commands, flags=re.MULTILINE)[1:]:
-        if re.search(r"^\s*cmd LC_VERSION_MIN_MACOSX$", block, re.MULTILINE):
-            return True
-        if re.search(r"^\s*cmd LC_VERSION_MIN_(?:IPHONEOS|TVOS|WATCHOS)$", block, re.MULTILINE):
-            platform_seen = True
-        if re.search(r"^\s*cmd LC_BUILD_VERSION$", block, re.MULTILINE):
-            platform = re.search(r"^\s*platform (\S+)$", block, re.MULTILINE)
-            if platform:
-                if platform[1] in ("1", "MACOS", "macos"):
-                    return True
-                platform_seen = True
-    return False if platform_seen else None
+        command = re.search(r"^[ \t]*cmd (\S+)$", block, re.MULTILINE)
+        if command is None:
+            continue
+        if command[1] == "LC_BUILD_VERSION":
+            fields = re.findall(r"^[ \t]*platform[ \t]+([^\r\n]+)$", block, re.MULTILINE)
+            if len(fields) != 1:
+                return None
+            token = fields[0].strip().upper().removeprefix("PLATFORM_")
+            platform_id = BUILD_PLATFORM_IDS.get(token.replace("-EXCLAVE", "_EXCLAVE"))
+            if platform_id is None:
+                return None
+            platforms.add(platform_id)
+        elif command[1] in LEGACY_PLATFORM_IDS:
+            platforms.add(LEGACY_PLATFORM_IDS[command[1]])
+
+    # Apple's dyld combines macOS and Mac Catalyst into a zippered platform.
+    if platforms == {1, 6}:
+        return True
+    return 1 in platforms if len(platforms) == 1 else None
 
 
 def image_magic(path: Path) -> bytes:

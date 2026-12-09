@@ -996,6 +996,83 @@ class MachOBindingCensus(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot classify macOS slice"):
             cs.unique_disk_image(request, [earlier, later], "arm64")
 
+    def check_earlier_slice(self, *, recognized, unknown, write_candidate):
+        leaf = Path("Provider.framework/Versions/A/Provider")
+        earlier = self.root / "override" / leaf
+        later = self.sdk / leaf
+        for image in (earlier, later):
+            image.parent.mkdir(parents=True)
+            self.write_slice(image)
+        request = f"@rpath/{leaf}"
+        self.assertEqual(cs.unique_disk_image(request, [later], "arm64"), later)
+        for value in recognized:
+            with self.subTest(known_incompatible=value):
+                write_candidate(earlier, value)
+                self.assertEqual(cs.unique_disk_image(request, [earlier, later], "arm64"), later)
+        for value in unknown:
+            with self.subTest(unverified=value):
+                write_candidate(earlier, value)
+                with self.assertRaisesRegex(ValueError, "cannot classify macOS slice"):
+                    cs.unique_disk_image(request, [earlier, later], "arm64")
+
+    @staticmethod
+    def write_slice(path, platform_id=1, filetype=6):
+        commands = struct.pack("<6I", 0x32, 24, platform_id, 0x000D0000, 0x000D0000, 0)
+        path.write_bytes(struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, filetype,
+                                     1, len(commands), 0x80, 0) + commands)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_unknown_platform_does_not_hide_later_sdk_dylib(self):
+        self.check_earlier_slice(
+            recognized=(7, 24), unknown=(0, 25, 0xFFFFFFFF),
+            write_candidate=lambda path, value: self.write_slice(path, platform_id=value))
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_unknown_filetype_does_not_hide_later_sdk_dylib(self):
+        self.check_earlier_slice(
+            recognized=(1, 9), unknown=(0, 0xFF),
+            write_candidate=lambda path, value: self.write_slice(path, filetype=value))
+
+    def test_platform_tokens_and_mixed_commands(self):
+        def classify(*blocks):
+            output = "".join(f"Load command {index}\n{block}\n"
+                             for index, block in enumerate(blocks))
+            return cs.macos_slice(output, dylib=False)
+
+        def build(token):
+            return f"cmd LC_BUILD_VERSION\n platform {token}"
+
+        for token in ("1", "MACOS", "macos", "macOSX"):
+            with self.subTest(compatible=token):
+                self.assertIs(classify(build(token)), True)
+        for token in ("7", "IOSSIMULATOR", "IOSMAC", "xrOS", "XROS_SIMULATOR", "VISIONOS_EXCLAVEKIT"):
+            with self.subTest(incompatible=token):
+                self.assertIs(classify(build(token)), False)
+        for token in ("0", "PLATFORM_UNKNOWN", "UNKNOWN", "25", "NEWOS",
+                      "4294967295", "0xffffffff", "PLATFORM_ANY"):
+            with self.subTest(unverified=token):
+                self.assertIsNone(classify(build(token)))
+                self.assertIsNone(classify(build("MACOS"), build(token)))
+        for platforms in (("MACOS", "MACCATALYST"), ("6", "1")):
+            self.assertIs(classify(*(build(token) for token in platforms)), True)
+        for platforms in (("MACOS", "7"), ("7", "1"), ("IOS", "TVOS")):
+            self.assertIsNone(classify(*(build(token) for token in platforms)))
+        self.assertIs(classify("cmd LC_VERSION_MIN_MACOSX"), True)
+        self.assertIs(classify("cmd LC_VERSION_MIN_IPHONEOS"), False)
+        self.assertIsNone(classify("cmd LC_VERSION_MIN_MACOSX", build("7")))
+        self.assertIsNone(classify(build("MACOS"), "cmd LC_BUILD_VERSION"))
+
+    def test_filetype_tokens(self):
+        for expected, tokens in ((True, ("DYLIB", "6")),
+                                 (False, ("OBJECT", "1", "KEXTBUNDLE", "KEXT_BUNDLE",
+                                          "GPU_DYLIB", "14")),
+                                 (None, ("UNKNOWN", "0", "NEWTYPE", "255"))):
+            for token in tokens:
+                with self.subTest(filetype=token):
+                    output = (f"MH_MAGIC_64 ARM64 ALL 0x00 {token} 1 24 DYLDLINK\n"
+                              "Load command 0\n cmd LC_BUILD_VERSION\n platform MACOS\n")
+                    self.assertIs(cs.macos_slice(output, dylib=True), expected)
+
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_static_archive_does_not_hide_later_dylib(self):
         runtime = Path(cs.run("xcrun", "clang", "-print-resource-dir").strip()) / "lib/darwin"
