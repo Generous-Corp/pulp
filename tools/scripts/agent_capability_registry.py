@@ -206,7 +206,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         'include': 'pulp/playback/metronome.hpp',
-        'fingerprint': 'sha256:d3e9325676482355e38d5cd81a7c733e718983f0880a9604ada3ceef94f478b4',
+        'fingerprint': 'sha256:9d7003d7877d2d5c73c5ec1a3b67f7441d97a536d7d23bf0c792567569e0077c',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Transport scheduling and monitor rendering for a caller-owned output route.',
