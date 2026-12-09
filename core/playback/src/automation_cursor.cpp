@@ -1,5 +1,7 @@
 #include <pulp/playback/automation_cursor.hpp>
 
+#include "host_sample_clock.hpp"
+
 #include <pulp/runtime/scoped_no_alloc.hpp>
 #include <pulp/timeline/automation_curve.hpp>
 
@@ -115,6 +117,9 @@ long double host_mapped_tick_offset_at_output_offset(const TransportRange& range
                                                      std::uint32_t output_offset) noexcept {
     if (range.frame_count == 0)
         return 0.0L;
+    if (range.host_ticks_per_frame > 0.0)
+        return detail::host_sample_tick(range, output_offset) -
+               static_cast<long double>(range.timeline_tick_start.value);
     const auto clamped = std::min(output_offset, range.frame_count);
     const auto fraction =
         static_cast<long double>(clamped) / static_cast<long double>(range.frame_count);
@@ -130,6 +135,8 @@ long double host_mapped_tick_offset_at_output_offset(const TransportRange& range
 bool host_mapped_output_offset_for_tick_exact(const TransportRange& range,
                                               timebase::TickPosition tick,
                                               std::uint32_t& output_offset) noexcept {
+    if (range.host_ticks_per_frame > 0.0)
+        return host_mapped_output_offset_for_tick(range, tick, output_offset);
     if (!range.has_precise_host_ticks) {
         if (range.frame_count == 0 || tick < range.timeline_tick_start ||
             !(tick < range.timeline_tick_end))
@@ -209,20 +216,18 @@ HostMappedRefinableInterval host_mapped_refinable_interval(const AutomationProgr
             std::bit_cast<std::uint32_t>(segment.end_value)) {
         return interval;
     }
+    const auto clock_start = detail::host_sample_tick(range, 0);
     const auto tick_span =
         range.has_precise_host_ticks
-            ? static_cast<long double>(range.host_tick_end) -
-                  static_cast<long double>(range.host_tick_start)
+            ? detail::host_sample_tick(range, range.frame_count) - clock_start
             : tick_offset_from(range.timeline_tick_start, range.timeline_tick_end);
     const auto clipped_start =
         range.has_precise_host_ticks
-            ? std::max(0.0L, static_cast<long double>(segment.start_tick.value) -
-                                 static_cast<long double>(range.host_tick_start))
+            ? std::max(0.0L, static_cast<long double>(segment.start_tick.value) - clock_start)
             : std::max(0.0L, tick_offset_from(range.timeline_tick_start, segment.start_tick));
     const auto clipped_end =
         range.has_precise_host_ticks
-            ? std::min(tick_span, static_cast<long double>(segment.end_tick.value) -
-                                      static_cast<long double>(range.host_tick_start))
+            ? std::min(tick_span, static_cast<long double>(segment.end_tick.value) - clock_start)
             : std::min(tick_span, tick_offset_from(range.timeline_tick_start, segment.end_tick));
     if (!(clipped_start < clipped_end) || !(tick_span > 0.0L))
         return interval;
@@ -422,8 +427,10 @@ bool host_mapped_mandatory_tick_at_frame(const AutomationProgramView& program,
                                                   static_cast<long double>(range.host_tick_start)
                                             : tick_offset_from(range.timeline_tick_start, tick);
     };
-    const auto upper_tick_offset = static_cast<long double>(frame + 1u) * tick_span /
-                                   static_cast<long double>(range.frame_count);
+    const auto upper_tick_offset =
+        range.host_ticks_per_frame > 0.0
+            ? detail::host_sample_tick(range, frame + 1u) - range.host_tick_start
+            : static_cast<long double>(frame + 1u) * tick_span / range.frame_count;
     const auto upper =
         std::lower_bound(segments.begin(), segments.end(), upper_tick_offset,
                          [&](const AutomationProgramSegment& segment, long double value) {

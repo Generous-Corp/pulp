@@ -1,6 +1,7 @@
 #include <pulp/playback/realtime_stretch_renderer.hpp>
 
 #include "clip_fade_envelope.hpp"
+#include "host_sample_clock.hpp"
 #include <pulp/playback/audio_renderer.hpp>
 #include <pulp/playback/offline_stretch_artifact.hpp>
 #include <pulp/playback/program.hpp>
@@ -36,16 +37,6 @@ bool add_charge(std::uint64_t bytes, std::uint64_t limit, std::uint64_t& total) 
     return true;
 }
 
-long double tick_start(const TransportRange& range) noexcept {
-    return range.has_precise_host_ticks ? static_cast<long double>(range.host_tick_start)
-                                        : static_cast<long double>(range.timeline_tick_start.value);
-}
-
-long double tick_end(const TransportRange& range) noexcept {
-    return range.has_precise_host_ticks ? static_cast<long double>(range.host_tick_end)
-                                        : static_cast<long double>(range.timeline_tick_end.value);
-}
-
 using detail::clip_envelope;
 
 float artifact_sample(const AudioClipRendererProgram& clip, std::size_t channel,
@@ -72,7 +63,8 @@ long double host_output_for_document_span(const TransportRange& range,
                                           const timebase::CompiledTempoMap& map,
                                           long double document_start,
                                           long double document_end) noexcept {
-    const auto host_ticks = tick_end(range) - tick_start(range);
+    const auto host_ticks =
+        detail::host_sample_tick(range, range.frame_count) - detail::host_sample_tick(range, 0);
     if (!(document_end > document_start) || !(host_ticks > 0.0L) || range.frame_count == 0)
         return std::numeric_limits<long double>::quiet_NaN();
     const auto document_ticks = map.fractional_samples_to_ticks(document_end) -
@@ -788,11 +780,9 @@ RealtimeStretchRenderCode RealtimeStretchProgramRuntime::process_track(
         if (range == nullptr)
             return impl_->poison(*lane, output, RealtimeStretchRenderCode::StateRequired);
         const auto local_frame = frame - range->sample_offset;
-        const auto fraction =
-            static_cast<long double>(local_frame) / static_cast<long double>(range->frame_count);
         const auto document_tick =
             range->host_beat_mapping
-                ? tick_start(*range) + (tick_end(*range) - tick_start(*range)) * fraction
+                ? detail::host_sample_tick(*range, local_frame)
                 : impl_->tempo_map->fractional_samples_to_ticks(
                       static_cast<long double>(range->timeline_sample_start.value) + local_frame);
         for (std::size_t channel = 0; channel < output.num_channels(); ++channel) {
