@@ -174,9 +174,12 @@ class SourceCutoverRecipe(unittest.TestCase):
             exported = github_env.read_text(encoding="utf-8") if github_env.exists() else ""
         return result, exported
 
-    def test_this_source_declares_the_arm64_cutover(self):
+    def test_this_source_declares_its_cutover_platforms(self):
         data = json.loads((RELEASE_CLI.parents[2] / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8"))
-        self.assertEqual(data.get("ui_from_vellum_platforms"), ["darwin-arm64"])
+        self.assertEqual(
+            data.get("ui_from_vellum_platforms"),
+            ["darwin-arm64", "linux-arm64", "linux-x64"],
+        )
 
     def test_recipe_follows_the_source_contract(self):
         cases = [
