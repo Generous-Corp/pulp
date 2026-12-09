@@ -122,6 +122,9 @@ enum class TimelineGraphAdmissionCode : std::uint8_t {
     /// is refused until a per-track monitor policy defines what the musician
     /// hears.
     EventChainLiveInputUnsupported,
+    /// A caller-owned device has an audio path to a destination that bypasses
+    /// its post-device mixer. `item` names the track and `node` the source.
+    PostDeviceAudioBypass,
 };
 
 /// Structured admission result. Capacity failures always report the exact

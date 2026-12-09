@@ -822,6 +822,149 @@ TEST_CASE("timeline graph binding refuses an unowned device track suppressed by 
     REQUIRE(output.storage[0] == unity);
 }
 
+TEST_CASE("timeline graph binding keeps a routed MIDI-only peer under solo") {
+    const auto map = tempo_map();
+    const auto no_assets = take(DecodedAudioAssetPool::create({}));
+    const DeviceConfiguration device{
+        .slot_kind = DeviceSlotKind::EventToEvent,
+        .device_kind = DeviceKind::External,
+        .binding_key = "pulp.test.midi-forwarder",
+    };
+    ProgramHarness programs;
+    programs.publish(instrument_mixer_project(*map, {}, TrackMixer{}, device), map, no_assets, 1);
+    auto neutral = programs.store.read();
+    REQUIRE(neutral);
+    const auto solo = instrument_mixer_project(*map, {}, TrackMixer{.soloed = true}, device);
+    programs.publish(solo, map, no_assets, 2);
+    auto soloed = programs.store.read();
+    REQUIRE(soloed);
+    REQUIRE_FALSE(soloed->find_track({10})->mixer().audible);
+
+    SignalGraph graph;
+    const auto forwarder = graph.add_plugin_node(std::make_unique<MidiCountingSlot>(0), 0, 0);
+    // A plug-in sink keeps MIDI collection local to the prepared snapshot.
+    auto sink = std::make_unique<MidiCountingSlot>(0);
+    const auto* received = sink.get();
+    const auto midi_sink = graph.add_plugin_node(std::move(sink), 0, 0);
+    const auto bus = graph.add_output_node(1);
+    REQUIRE(graph.connect_midi(forwarder, midi_sink));
+    REQUIRE(graph.prepare(48'000.0, 64));
+    const std::array devices{TimelineDeviceGraphRoute{{20}, forwarder}};
+    const std::array routes{
+        TimelineTrackGraphRoute{
+            .track_id = {10},
+            .audio_destination = bus,
+            .midi_destination = forwarder,
+            .device_routes = devices,
+        },
+        TimelineTrackGraphRoute{.track_id = {11}, .audio_destination = bus},
+    };
+    TimelineGraphPlaybackBinding binding(graph, programs.store);
+    SECTION("prepare a program with solo already enabled") {
+        REQUIRE(binding.preflight(*soloed, routes, config(1), 64));
+        REQUIRE(binding.prepare(*soloed, routes, config(1), 48'000.0, 64));
+    }
+    SECTION("adopt the solo edit without changing the graph") {
+        REQUIRE(binding.prepare(*neutral, routes, config(1), 48'000.0, 64));
+        const auto connections = graph_connection_signatures(graph);
+        REQUIRE(binding.preflight_mixer_audibility_edit(*solo->find_sequence({2})));
+        REQUIRE(binding.adopt_program(*soloed));
+        REQUIRE(graph_connection_signatures(graph) == connections);
+
+        auto audio_device = device;
+        audio_device.slot_kind = DeviceSlotKind::EventToAudio;
+        const auto audio =
+            instrument_mixer_project(*map, {}, TrackMixer{.soloed = true}, audio_device);
+        REQUIRE(binding.preflight_mixer_audibility_edit(*audio->find_sequence({2})).code ==
+                TimelineGraphAdmissionCode::MissingPostDeviceRoute);
+    }
+
+    Buffer input(1, 64);
+    Buffer output(1, 64, 7.0f);
+    auto out = output.view();
+    REQUIRE(binding.process(out, input.const_view(), snapshot(*soloed, 64)));
+    REQUIRE(std::ranges::all_of(output.storage[0], [](float sample) { return sample == 0.0f; }));
+    REQUIRE(received->last_event_count == 2);
+    REQUIRE(received->last_offsets[0] == 5);
+    REQUIRE(received->last_offsets[1] == 20);
+}
+
+TEST_CASE("timeline graph binding refuses audio that bypasses the post-device mixer") {
+    const auto map = tempo_map();
+    const auto no_assets = take(DecodedAudioAssetPool::create({}));
+    ProgramHarness programs;
+    programs.publish(instrument_mixer_project(*map, {}, TrackMixer{.soloed = true}), map, no_assets,
+                     1);
+    auto soloed = programs.store.read();
+    REQUIRE(soloed);
+
+    SignalGraph graph;
+    auto slot = std::make_unique<ConstantInstrumentSlot>();
+    const auto* instrument_slot = slot.get();
+    const auto instrument = graph.add_plugin_node(std::move(slot), 0, 1, "instrument");
+    const auto gain = graph.add_gain_node("unity gain");
+    const auto bus = graph.add_output_node(1);
+    REQUIRE(graph.connect(instrument, 0, gain, 0));
+    REQUIRE(graph.connect(gain, 0, bus, 0));
+
+    NodeId post_source = gain;
+    NodeId bypass_source = 0;
+    SECTION("a serial device path is covered by the mixer") {}
+    SECTION("the declared source also feeds a parallel effect") {
+        REQUIRE(graph.connect(instrument, 0, bus, 0));
+        post_source = instrument;
+        bypass_source = instrument;
+    }
+    SECTION("an upstream device bypasses the declared end of the chain") {
+        REQUIRE(graph.connect(instrument, 0, bus, 0));
+        bypass_source = instrument;
+    }
+    REQUIRE(graph.prepare(48'000.0, 64));
+    const std::array devices{TimelineDeviceGraphRoute{{20}, instrument}};
+    const std::array routes{
+        TimelineTrackGraphRoute{
+            .track_id = {10},
+            .audio_destination = bus,
+            .midi_destination = bypass_source == 0 ? instrument : 0,
+            .device_routes = devices,
+            .post_device_audio_source = post_source,
+            .post_mixer_audio_destination = bus,
+        },
+        TimelineTrackGraphRoute{.track_id = {11}, .audio_destination = bus},
+    };
+    Buffer input(1, 64);
+    Buffer output(1, 64);
+    auto out = output.view();
+    graph.process(out, input.const_view(), 64);
+    REQUIRE(output.storage[0].back() == (bypass_source ? 4.0f : 2.0f));
+    const auto latency = graph.latency_samples();
+    const auto nodes = graph_node_signatures(graph);
+    const auto connections = graph_connection_signatures(graph);
+    TimelineGraphPlaybackBinding binding(graph, programs.store);
+
+    if (bypass_source) {
+        const auto preflight = binding.preflight(*soloed, routes, config(1), 64);
+        REQUIRE(preflight.code == TimelineGraphAdmissionCode::PostDeviceAudioBypass);
+        REQUIRE(preflight.item == ItemId{10});
+        REQUIRE(preflight.node == bypass_source);
+        const auto prepared = binding.prepare(*soloed, routes, config(1), 48'000.0, 64);
+        REQUIRE(prepared.code == preflight.code);
+        REQUIRE(prepared.item == preflight.item);
+        REQUIRE(prepared.node == preflight.node);
+        REQUIRE(graph_node_signatures(graph) == nodes);
+        REQUIRE(graph_connection_signatures(graph) == connections);
+        REQUIRE(binding.audio_node_for({10}) == 0);
+    } else {
+        REQUIRE(binding.preflight(*soloed, routes, config(1), 64));
+        REQUIRE(binding.prepare(*soloed, routes, config(1), 48'000.0, 64));
+        REQUIRE(binding.process(out, input.const_view(), snapshot(*soloed, 64)));
+        REQUIRE(
+            std::ranges::all_of(output.storage[0], [](float sample) { return sample == 0.0f; }));
+        REQUIRE(instrument_slot->event_count == 2);
+    }
+    REQUIRE(graph.latency_samples() == latency);
+}
+
 TEST_CASE("timeline graph binding routes soloed devices and preserves solo-safe output") {
     const auto no_assets = take(DecodedAudioAssetPool::create({}));
     const auto process = [&](std::uint32_t sample_rate, TrackMixer first_mixer, bool second_solo,
