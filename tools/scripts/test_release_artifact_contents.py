@@ -2548,6 +2548,31 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                     rac.ContentError, "not a valid gzip stream|also readable as a zip|data follows"):
                 self.verify(root)
 
+    def test_valid_gzip_release_also_readable_as_zip_is_refused(self) -> None:
+        for sdk in (False, True):
+            with self.subTest(sdk=sdk), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                make_platform(root, self.PLATFORM)
+                self.verify(root)
+                asset = rac.sdk_asset_name if sdk else rac.cli_asset_name
+                path = root / asset(self.PLATFORM)
+                original = gzip.decompress(path.read_bytes())
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, "w") as archive:
+                    archive.writestr("other", b"alternate payload")
+                payload = buffer.getvalue()
+                # Embed a complete ZIP in FEXTRA, inside the single gzip
+                # stream rather than appending bytes after its trailer.
+                extra = b"ZI" + len(payload).to_bytes(2, "little") + payload
+                raw = gzip.compress(original)
+                path.write_bytes(raw[:3] + bytes([raw[3] | 4]) + raw[4:10]
+                                 + len(extra).to_bytes(2, "little") + extra + raw[10:])
+                self.assertEqual(gzip.decompress(path.read_bytes()), original)
+                with zipfile.ZipFile(path) as archive:
+                    self.assertEqual(archive.read("other"), b"alternate payload")
+                with self.assertRaisesRegex(rac.ContentError, "also readable as a zip"):
+                    self.verify(root)
+
     def test_valid_gzip_release_with_incidental_zip_eocd_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -3333,6 +3358,26 @@ class ArchiveFramingRegression(unittest.TestCase):
         info.type = kind
         info.size = len(payload)
         return info.tobuf() + payload + bytes(-len(payload) % 512)
+
+    def test_tar_gnu_and_pax_path_extensions_must_agree(self):
+        for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
+            for gnu_first in (False, True):
+                for alternate in ("chosen", "different"):
+                    with self.subTest(kind=kind, gnu_first=gnu_first, alternate=alternate), tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / "archive.tar.gz"
+                        payload = b"chosen\0"
+                        info = tarfile.TarInfo("././@LongLink")
+                        info.type = tarfile.GNUTYPE_LONGNAME
+                        info.size = len(payload)
+                        gnu = info.tobuf(format=tarfile.GNU_FORMAT) + payload + bytes(-len(payload) % 512)
+                        pax = self._pax_record(kind, [("path", alternate)])
+                        extensions = gnu + pax if gnu_first else pax + gnu
+                        path.write_bytes(gzip.compress(extensions + self._tar_bytes()))
+                        if alternate == "chosen":
+                            self._validate(path, "tar")
+                        else:
+                            with self.assertRaisesRegex(rac.ContentError, "conflicting TAR pathname extensions"):
+                                self._validate(path, "tar")
 
     def test_tar_pax_permission_metadata_is_refused(self):
         keys = (

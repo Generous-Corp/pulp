@@ -1200,6 +1200,7 @@ def _require_tar_framing(path: Path) -> None:
     local_pax: dict[str, str] = {}
     pending_local = False
     pending_paths: list[str] = []
+    pending_longnames: list[str] = []
     pending_extension = False
     try:
         with gzip.open(path, "rb") as handle:
@@ -1256,6 +1257,13 @@ def _require_tar_framing(path: Path) -> None:
                     if metadata > MAX_ARCHIVE_METADATA_BYTES:
                         raise ContentError(f"{path.name}: TAR metadata exceeds the limit")
                     attributes = global_pax | local_pax
+                    # Readers differ on GNU/PAX precedence. Competing
+                    # extensions must identify the same member in either order.
+                    if pending_longnames:
+                        effective_path = attributes.get("path", pending_longnames[0])
+                        if any(name != effective_path for name in pending_longnames):
+                            raise ContentError(f"{path.name}: conflicting TAR pathname extensions")
+                    pending_longnames = []
                     extensions = 0
                     if "size" in attributes:
                         value = attributes["size"]
@@ -1303,7 +1311,9 @@ def _require_tar_framing(path: Path) -> None:
                             local_pax.update(fields)
                             pending_local = True
                     elif info.type == tarfile.GNUTYPE_LONGNAME:
-                        pending_paths.append(data.split(b"\0", 1)[0].decode("utf-8", "surrogateescape"))
+                        longname = data.split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
+                        pending_paths.append(longname)
+                        pending_longnames.append(longname)
                     pending_extension = True
                 else:
                     remaining = size
@@ -1345,8 +1355,15 @@ def require_archive_format(path: Path, platform: str, *, sdk: bool) -> str:
         )
     if is_gzip:
         _require_single_gzip_member(path)
-        # ZIP's EOCD probe can match incidental gzip bytes. Leading magic
-        # selects the reader; complete stream validation rejects appended data.
+        # The EOCD probe alone matches incidental gzip bytes. A readable ZIP
+        # directory, including one embedded in gzip metadata, is a polyglot.
+        try:
+            with zipfile.ZipFile(path):
+                pass
+        except zipfile.BadZipFile:
+            pass
+        else:
+            raise ContentError(f"{path.name}: gzip archive is also readable as a zip")
     # The one decision the archive reader then uses: it never re-detects.
     return "zip" if is_zip else "tar"
 
