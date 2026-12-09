@@ -39,7 +39,7 @@ _ARTIFACT = _REPO_ROOT / "core/timeline/schema/timeline_facade.js"
 _DRIFT_CHECK = _REPO_ROOT / "tools/scripts/schema_drift_check.py"
 
 
-def _run_gate(artifact: Path) -> int:
+def _run_gate(artifact: Path, *, capture_output: bool = True) -> int:
     """Run the shared drift gate against `artifact`, generating from `_MANIFEST`."""
     emit_cmd = " ".join(
         shlex.quote(p)
@@ -53,7 +53,7 @@ def _run_gate(artifact: Path) -> int:
         "--emit-cmd",
         emit_cmd,
     ]
-    return subprocess.run(cmd, capture_output=True).returncode
+    return subprocess.run(cmd, capture_output=capture_output).returncode
 
 
 _CALL_TEST = """
@@ -148,12 +148,15 @@ def _run_node(node: str, script: str, *args: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--artifact", type=Path, default=_ARTIFACT)
+    parser.add_argument("--check-drift", action="store_true")
     parser.add_argument("--render-call", metavar="NODE")
     parser.add_argument(
         "--render-parity", nargs=8, metavar="ARG",
         help="node, pulp-mcp, project, C++ output, CLI output, JS output, C++ receipt, CLI receipt",
     )
     args = parser.parse_args()
+    if args.check_drift:
+        return _run_gate(args.artifact, capture_output=False)
     if args.render_call:
         _run_node(args.render_call, _CALL_TEST)
         return 0

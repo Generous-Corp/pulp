@@ -616,9 +616,7 @@ if(Python3_Interpreter_FOUND)
     # and that the gate catches a mutated artifact.
     add_test(NAME timeline-schema-js-drift
         COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_SOURCE_DIR}/tools/scripts/schema_drift_check.py
-            --artifact ${CMAKE_SOURCE_DIR}/core/timeline/schema/timeline_facade.js
-            --emit-cmd "${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/core/timeline/tools/schema_js_emit.py --manifest ${CMAKE_SOURCE_DIR}/core/timeline/schema/timeline_schema.json")
+            ${CMAKE_SOURCE_DIR}/core/timeline/tools/test_schema_js_emit.py --check-drift)
     add_test(NAME timeline-schema-js-selftest
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/core/timeline/tools/test_schema_js_emit.py)
