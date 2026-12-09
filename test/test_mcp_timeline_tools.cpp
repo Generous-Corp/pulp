@@ -1323,11 +1323,11 @@ TEST_CASE("Timeline MCP persists and clears the track mixer flags", "[mcp][tools
         const auto commands =
             R"([{"data":{"expected":)" + expected + R"(,"replacement":)" + replacement +
             R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":)" +
-            std::to_string(version) + "}])";
-        const auto response = handle_timeline_tool(
-            "pulp_timeline_command_apply",
-            "{\"project\":" + pulp::timeline::quote_json_string(project) +
-            ",\"commands\":" + commands + "}");
+            std::to_string(version) + "}]";
+        const auto response =
+            handle_timeline_tool("pulp_timeline_command_apply",
+                                 "{\"project\":" + pulp::timeline::quote_json_string(project) +
+                                     ",\"commands\":" + commands + "}");
         REQUIRE(response.has_value());
         return *response;
     };
