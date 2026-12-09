@@ -211,9 +211,11 @@ endif()
 file(READ "${_subdir_source}/CMakeLists.txt" _subdir_text)
 string(REPLACE "@PULP_SOURCE_DIR@" "${PULP_SOURCE_DIR}" _subdir_text "${_subdir_text}")
 file(WRITE "${_subdir_source}/CMakeLists.txt" "${_subdir_text}")
+# A cache entry for the retired switch must leave the parent build alone.
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${_subdir_source}" -B "${_subdir_build}"
             "-DCMAKE_BUILD_TYPE=${_config}"
+            -DPULP_GENERATE_VELLUM_CLOSURE=ON
     RESULT_VARIABLE _subdir_result
     OUTPUT_VARIABLE _subdir_output
     ERROR_VARIABLE _subdir_error)

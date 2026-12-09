@@ -284,15 +284,16 @@ sets the flag, so it fails instead. Covered by the `post-checkout-sdk-links` cte
 Seed the `codemodel-v2` query before configuring a fresh build tree. CMake
 discovers queries before it evaluates `CMakeLists.txt`, so the query Pulp
 writes during configure only serves subsequent runs. An embedded Pulp with
-tests off writes neither closure input unless the consumer sets
-`PULP_GENERATE_VELLUM_CLOSURE=ON`.
+tests off writes neither closure input.
 
 `CMAKE_BUILD_TYPE=Release` only selects a single-config generator's build
 type. Set `CMAKE_CONFIGURATION_TYPES=Release` as well for Xcode and other
 multi-config generators, and check the exported codemodel's configuration.
 The manifest CLI reports missing required targets in JSON and can still exit
 successfully. Check `missing_targets` before uploading. Optional targets may
-be absent without appearing in that field.
+be absent without appearing in that field. Configure against the immutable
+Skia cache generation so the manifest can identify the pinned Skia link input.
+Apply `external_link_violations` before uploading the manifests.
 
 ## A `run:` step stops at the first failing command
 

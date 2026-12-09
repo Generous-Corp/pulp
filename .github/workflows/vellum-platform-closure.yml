@@ -172,8 +172,19 @@ jobs:
           SKIA_PLATFORM: ${{ inputs.skia_platform }}
         run: |
           set -euo pipefail
+          cache_root="$RUNNER_TEMP/skia"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cache_root="$(cygpath -am "$cache_root")"
+          fi
+          # The closure resolver identifies Skia from the keyed generation's receipt.
+          skia_dir="$(python3 tools/scripts/fetch_skia_for_release.py "$SKIA_PLATFORM" \
+            --cache-root "$cache_root" --print-cache-dest)"
           python3 tools/scripts/fetch_skia_for_release.py "$SKIA_PLATFORM" \
-            --dest external/skia-build --cache-lock-timeout 300
+            --cache-root "$cache_root" --cache-lock-timeout 300
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            skia_dir="${skia_dir//\\//}"
+          fi
+          echo "SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"
 
       - name: Configure
         shell: bash
@@ -192,8 +203,8 @@ jobs:
           # shape the Darwin closures were exported from.
           cmake -S . -B build-closure \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
-            -DSKIA_DIR="$GITHUB_WORKSPACE/external/skia-build" \
             ${args[@]+"${args[@]}"} \
+            -DSKIA_DIR:PATH="$SKIA_DIR" \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_CONFIGURATION_TYPES=Release
 
       - name: Export one closure manifest per unit
@@ -212,12 +223,17 @@ jobs:
           import json, sys
           from pathlib import Path
 
+          sys.path.insert(0, str(Path("tools/scripts").resolve()))
+          from vellum_closure import external_link_violations
+
           path = Path(sys.argv[1])
           manifest = json.loads(path.read_text(encoding="utf-8"))
           if manifest["configuration"] != "Release":
               raise SystemExit(f"{path.name}: expected Release codemodel, got {manifest['configuration']!r}")
           if missing := manifest["missing_targets"]:
               raise SystemExit(f"{path.name}: missing required targets: {', '.join(missing)}")
+          if violations := external_link_violations(manifest):
+              raise SystemExit(f"{path.name}: " + "; ".join(violations))
           PY
           done
 

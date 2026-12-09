@@ -872,29 +872,53 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         self.assertIn("-DCMAKE_BUILD_TYPE=Release", release_args)
         self.assertIn("-DCMAKE_CONFIGURATION_TYPES=Release", release_args)
 
-    def test_official_export_rejects_debug_and_missing_required_targets(self) -> None:
+    def test_closure_configures_with_the_published_skia_generation(self) -> None:
+        fetch = next(step for step in self.steps if step.get("name") == "Fetch the locked Skia and Dawn")
+        configure = next(step for step in self.steps if step.get("name") == "Configure")
+        self.assertLess(self.steps.index(fetch), self.steps.index(configure))
+        self.assertNotIn("--dest", fetch["run"])
+        self.assertEqual(fetch["run"].count('--cache-root "$cache_root"'), 2)
+        self.assertIn("--print-cache-dest", fetch["run"])
+        self.assertIn('"SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"', fetch["run"])
+        self.assertIn('-DSKIA_DIR:PATH="$SKIA_DIR"', configure["run"].split('"${args[@]}"', 1)[1])
+
+    def test_official_export_requires_release_targets_and_skia_links(self) -> None:
+        from fetch_skia_for_release import keyed_cache_dest, manifest_asset
+        from vellum_closure import fetchcontent_pins
+
         export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
         upload = next(step for step in self.steps if step.get("name") == "Upload the manifests")
         self.assertLess(self.steps.index(export), self.steps.index(upload))
+        self.assertNotIn("if", export)
         self.assertNotIn("if", upload)
         self.assertFalse(export.get("continue-on-error", False))
 
         required = "pulp-gpu-device"
         optional = "pulp-skia-chromium-raw-ptr-compat"
+        canvas = ["pulp-canvas", "pulp-bundled-fonts"]
+        platform = "ios-simulator-arm64-x86_64"
+        _, asset = manifest_asset(platform)
+        asset_sha = asset["sha256"]
         cases = [
-            (["Release"], [required, optional], ""),
-            (["Release"], [required], ""),
-            (["Release"], [], f"missing required targets: {required}"),
-            (["Debug", "Release"], [required], "expected Release codemodel, got 'Debug'"),
+            ("gpu-device", ["Release"], [required, optional], None, ""),
+            ("gpu-device", ["Release"], [required], None, ""),
+            ("gpu-device", ["Release"], [], None, f"missing required targets: {required}"),
+            ("gpu-device", ["Debug", "Release"], [required], None, "expected Release codemodel, got 'Debug'"),
+            ("canvas", ["Release"], canvas, True, ""),
+            ("canvas", ["Release"], canvas, False, "pulp-canvas compiles against Skia but records no Skia link input"),
         ]
-        for configurations, names, error in cases:
-            with self.subTest(configurations=configurations, targets=names), tempfile.TemporaryDirectory() as tmp:
+        for unit, configurations, names, keyed_skia, error in cases:
+            with self.subTest(unit=unit, configurations=configurations, targets=names, keyed_skia=keyed_skia), \
+                    tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
                 build = root / "build-closure"
                 reply = build / ".cmake/api/v1/reply"
                 reply.mkdir(parents=True)
-                (build / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+                cache = "CMAKE_BUILD_TYPE:STRING=Release\n"
+                if unit == "canvas":
+                    cache += "PULP_ENABLE_GPU:BOOL=ON\nPULP_HAS_SKIA:INTERNAL=ON\n"
+                (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
                 (build / "vellum-unit-headers.txt").touch()
                 (reply / "index-fixture.json").write_text(json.dumps({"reply": {
                     "codemodel-v2": {"kind": "codemodel", "jsonFile": "codemodel.json"},
@@ -902,22 +926,40 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 refs = []
                 for name in names:
                     filename = f"{name}.json"
-                    (reply / filename).write_text(json.dumps({"id": name, "name": name, "type": "STATIC_LIBRARY"}),
-                                                   encoding="utf-8")
+                    target = {"id": name, "name": name, "type": "STATIC_LIBRARY"}
+                    if name == "pulp-canvas":
+                        skia = keyed_cache_dest(str(root / "skia-cache"), platform, asset_sha) if keyed_skia \
+                            else root / "external/skia-build"
+                        include = skia / "build/include"
+                        include.mkdir(parents=True)
+                        (skia / ".skia-asset-sha256").write_text(asset_sha, encoding="utf-8")
+                        (skia / ".skia-generation-manifest.json").write_text(
+                            json.dumps({"asset_sha256": asset_sha, "files": []}), encoding="utf-8")
+                        target["compileGroups"] = [{
+                            "includes": [{"path": include.as_posix()}],
+                            "defines": [{"define": "PULP_HAS_SKIA=1"}],
+                        }]
+                    (reply / filename).write_text(json.dumps(target), encoding="utf-8")
                     refs.append({"jsonFile": filename})
                 (reply / "codemodel.json").write_text(json.dumps({"configurations": [
                     {"name": configuration, "targets": refs} for configuration in configurations
                 ]}), encoding="utf-8")
                 result = subprocess.run(["bash", "-c", export["run"]], cwd=root,
                                         capture_output=True, text=True, encoding="utf-8",
-                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": "gpu-device"}, timeout=30)
+                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": unit}, timeout=30)
                 if error:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(error, result.stderr)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    manifest = json.loads((root / "closure/gpu-device.json").read_text(encoding="utf-8"))
+                    manifest = json.loads((root / f"closure/{unit}.json").read_text(encoding="utf-8"))
                     self.assertEqual([target["name"] for target in manifest["targets"]], names)
+                    if keyed_skia:
+                        pin = fetchcontent_pins(REPO_ROOT)["skia"]
+                        self.assertEqual(manifest["targets"][0]["external_link_inputs"], [{
+                            "dependency": "skia", "source": pin["source"], "pin": pin["pin"],
+                            "asset_sha256": asset_sha,
+                        }])
 
 
 class ActionMajorPinTests(unittest.TestCase):

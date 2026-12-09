@@ -109,7 +109,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR ANDROID)
 else()
     option(PULP_BUILD_TESTS "Build unit tests" ON)
 endif()
-option(PULP_GENERATE_VELLUM_CLOSURE "Generate Vellum closure inputs when Pulp is embedded" OFF)
 # Environment-backed test seams are opt-in and disabled for Release builds.
 # Product code should use PULP_TEST_ENV() so a shipping binary cannot be
 # influenced by an inherited test environment.
@@ -796,7 +795,7 @@ endif()
 
 # Top-level exports also use configurations where the test suite is disabled.
 # Preserve the desktop test receipt for consumers that enable Pulp's tests.
-if(PROJECT_IS_TOP_LEVEL OR PULP_GENERATE_VELLUM_CLOSURE OR (PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS))
+if(PROJECT_IS_TOP_LEVEL OR (PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS))
     # Keep the file-api query in the build tree for subsequent configures.
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/.cmake/api/v1/query")
     file(WRITE "${CMAKE_BINARY_DIR}/.cmake/api/v1/query/codemodel-v2" "")
