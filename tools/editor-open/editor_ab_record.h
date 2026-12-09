@@ -98,10 +98,12 @@ struct BlockRec {
     double cpu_ms; // audio thread CPU time inside process(); wall far above it means waiting
     bool ok;       // false: the plug-in reported the block failed
 };
-// MIDI a plug-in emitted in one block, as status and data bytes at a frame offset in the block.
+// A copied output payload; SysEx buffers belong to the plug-in only during try_push().
 struct MidiOutEvent {
     uint32_t offset;
-    uint8_t status, data1, data2;
+    int port;
+    std::string kind;
+    std::vector<double> data;
 };
 // The same event, kept with the index of the block it came from (g_blocks' index).
 struct MidiRec {
@@ -111,6 +113,7 @@ struct MidiRec {
 std::mutex g_block_mu;
 std::vector<BlockRec> g_blocks;
 std::vector<MidiRec> g_midi; // guarded by g_block_mu
+bool g_midi_complete = true; // guarded by g_block_mu
 std::atomic<bool> g_audio_run{false};
 double g_budget_ms = 0;
 
@@ -443,13 +446,18 @@ struct Plugin {
     // block failed; that block's output is not used.
     virtual bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) = 0;
     // MIDI emitted by the last process() call; formats that do not collect it report none.
-    virtual void take_midi_out(std::vector<MidiOutEvent>* out) {
+    virtual bool take_midi_out(std::vector<MidiOutEvent>* out) {
         out->clear();
+        return true;
     }
-    // The buses prepare() negotiated: audio channels on the main ports and note ports, each way;
+    // The buses prepare() negotiated: main audio channels, all audio buses and note port counts;
     // -1 where the format does not report them.
     struct BusLayout {
         int audio_in = -1, audio_out = -1, note_in = -1, note_out = -1;
+        std::vector<uint32_t> audio_inputs, audio_outputs;
+        bool midi_only() const {
+            return audio_out == 0 && note_out > 0;
+        }
     };
     virtual BusLayout bus_layout() {
         return {};

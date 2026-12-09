@@ -1605,20 +1605,24 @@ class CutoverMetrics(unittest.TestCase):
 
 
 
-MIDI_LAYOUT = {"audio_in": 0, "audio_out": 0, "note_in": 1, "note_out": 1}
+MIDI_LAYOUT = {"audio_in": 0, "audio_out": 0, "note_in": 1, "note_out": 1,
+               "audio_inputs": [], "audio_outputs": []}
 
 
 def midi_run(events=None, layout=MIDI_LAYOUT, **over):
-    """A MIDI-only run: no audio output, one note port each way, and the notes it emitted in the
-    knob step as [frame, status, data1, data2]."""
+    """A complete MIDI-only observation, with short-message shorthand for test inputs."""
     r = run(**over)
     r["bus_layout"] = dict(layout)
     r["block"] = 64
+    r["midi_frames"] = 2048
+    r["midi_complete"] = True
     for s in r["steps"]:
-        s["midi_out"] = []
+        s.update(midi_out=[], midi_begin_frame=0, midi_end_frame=0)
     knob = next(s for s in r["steps"] if s["name"] == "knob")
-    knob["midi_out"] = [list(e) for e in (events if events is not None else
-                                          [[10, 0x90, 60, 100], [500, 0x80, 60, 0], [700, 0x90, 64, 90]])]
+    r["midi_out"] = [[e[0], 0, "midi", *e[1:]] if len(e) == 4 else list(e)
+                     for e in (events if events is not None else
+                               [[10, 0x90, 60, 100], [500, 0x80, 60, 0], [700, 0x90, 64, 90]])]
+    knob.update(midi_out=copy.deepcopy(r["midi_out"]), midi_begin_frame=0, midi_end_frame=r["midi_frames"])
     return r
 
 
@@ -1650,7 +1654,7 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate(a, b_ok, "midi-output"), "pass")
         self.assertEqual(gate(a, b_bad, "midi-output"), "FAIL")
         row = next(g for g in editor_ab.gates(a, b_ok) if g["gate"] == "midi-output")
-        self.assertIn("1 within A's range", row["evidence"])
+        self.assertIn("1 stream within A's range", row["evidence"])
 
     def test_a_different_bus_layout_fails(self):
         b = [midi_run(layout={"audio_in": 0, "audio_out": 2, "note_in": 1, "note_out": 1}) for _ in range(5)]
@@ -1663,10 +1667,94 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(rows["audio-level-spectrum"], "n/a")
         self.assertEqual(rows["bus-layout"], "pass")
 
-    def test_silence_without_a_midi_only_layout_is_not_n_a(self):
-        # Runs that recorded no layout are audio plug-ins: silence never earns n/a.
-        rows = {g["gate"] for g in editor_ab.gates(runs(), runs()) if g["verdict"] == "n/a"}
-        self.assertNotIn("audio-with-editor", rows)
+    def test_ports_are_compared_in_exact_and_range_paths(self):
+        layout = dict(MIDI_LAYOUT, note_out=2)
+        ref = [[10, 0, "midi", 0x90, 60, 100], [500, 0, "midi", 0x80, 60, 0]]
+        moved = [[e[0], 1, *e[2:]] for e in ref]
+        a = [midi_run(ref, layout=layout) for _ in range(3)]
+        b = [midi_run(moved, layout=layout) for _ in range(3)]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, b, "midi-output"), "FAIL")
+        a.append(midi_run(ref[:1], layout=layout))
+        self.assertEqual(gate(a, a[:3], "midi-output"), "pass")
+        self.assertEqual(gate(a, b, "midi-output"), "FAIL")
+
+    def test_non_short_payloads_are_compared_in_full(self):
+        for event in ([5, 0, "sysex", 0xf0, 1, 2, 3, 0xf7],
+                      [5, 0, "midi2", 0x40903c00, 0xc9920000, 0, 0],
+                      [5, 0, "note-on", 7, 0, 60, 0.123456789]):
+            with self.subTest(event=event):
+                a = [midi_run([event]) for _ in range(3)]
+                changed = event[:-1] + [event[-1] + (0.000001 if event[2] == "note-on" else 1)]
+                b = [midi_run([changed]) for _ in range(3)]
+                self.assertEqual(gate(a, a, "midi-output"), "pass")
+                self.assertEqual(gate(a, b, "midi-output"), "FAIL")
+                self.assertEqual(gate(a, [midi_run([])] * 3, "midi-output"), "FAIL")
+
+    def test_startup_and_transition_events_cannot_disappear(self):
+        a = midi_run()
+        for s in a["steps"]:
+            s.update(midi_out=[], midi_begin_frame=1024, midi_end_frame=2048)
+        b = copy.deepcopy(a)
+        b["midi_out"] = []
+        self.assertEqual(gate([a] * 3, [a] * 3, "midi-output"), "pass")
+        self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "FAIL")
+
+    def test_step_boundary_shift_keeps_absolute_timing(self):
+        a, b = midi_run(), midi_run()
+        for s in b["steps"]:
+            s.update(midi_out=[], midi_begin_frame=0, midi_end_frame=0)
+        b["steps"][0].update(midi_out=b["midi_out"][:1], midi_begin_frame=0, midi_end_frame=64)
+        b["steps"][3].update(midi_out=b["midi_out"][1:], midi_begin_frame=64, midi_end_frame=2048)
+        self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "pass")
+
+    def test_missing_failed_and_unsupported_observations_are_inconclusive(self):
+        a = midi_run()
+        for key in ("midi_out", "midi_complete", "midi_frames"):
+            b = copy.deepcopy(a)
+            del b[key]
+            self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
+            self.assertEqual(gate([b] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
+        for change in ({"midi_complete": False}, {"render_errors": 1}, {"midi_frames": 0}):
+            b = copy.deepcopy(a)
+            b.update(change)
+            self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
+        b = copy.deepcopy(a)
+        del b["steps"][0]["midi_out"]
+        self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
+
+    def test_shortened_candidate_does_not_hide_missing_tail(self):
+        a, b = midi_run(), midi_run()
+        b["midi_frames"] = 1024
+        b["steps"][3]["midi_end_frame"] = 1024
+        self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
+
+    def test_hybrid_audio_plugin_does_not_get_a_midi_gate(self):
+        r = midi_run(layout=dict(MIDI_LAYOUT, audio_out=2, audio_outputs=[2]))
+        self.assertNotIn("midi-output", {g["gate"] for g in editor_ab.gates([r] * 3, [r] * 3)})
+
+    def test_auxiliary_bus_change_fails(self):
+        a = run(bus_layout=dict(MIDI_LAYOUT, audio_in=2, audio_out=2, audio_inputs=[2, 1], audio_outputs=[2]))
+        self.assertEqual(gate([a] * 3, [a] * 3, "bus-layout"), "pass")
+        for channels in ([2, 2], [2]):
+            b = copy.deepcopy(a)
+            b["bus_layout"]["audio_inputs"] = channels
+            self.assertEqual(gate([a] * 3, [b] * 3, "bus-layout"), "FAIL")
+
+    def test_silent_audio_candidate_still_runs_audio_comparisons(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            a = [audio_run(tmp, f"a{i}", 300.0) for i in range(3)]
+            b = [audio_run(tmp, f"b{i}", 300.0) for i in range(3)]
+            for r in a + b:
+                r["bus_layout"] = dict(MIDI_LAYOUT, audio_in=2, audio_out=2,
+                                       audio_inputs=[2], audio_outputs=[2])
+            for r in b:
+                write_wav(r["_wav"], [0.0] * 48000)
+            rows = {g["gate"]: g["verdict"] for g in editor_ab.gates(a, b)}
+            self.assertEqual(rows["audio-with-editor"], "FAIL")
+            self.assertIn("audio-level-spectrum", rows)
+            self.assertNotEqual(rows["audio-level-spectrum"], "n/a")
 
 if __name__ == "__main__":
     unittest.main()

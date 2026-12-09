@@ -781,7 +781,7 @@ def gates(a_runs, b_runs):
         g("bus-layout", "pass" if same else "FAIL",
           f"A {bus_layout(a_runs[0])}, B {bus_layout(b_runs[0])}"
           + ("" if same else "; the runs did not all negotiate the same buses"))
-    midi_only = bool(layouts) and all(lay is not None and lay.get("audio_out") == 0 for lay in layouts)
+    midi_only = bool(layouts) and all(is_midi_only(r) for r in a_runs + b_runs)
     if midi_only:
         for name in ("audio-with-editor", "audio-level-spectrum"):
             g(name, "n/a", "MIDI-only plug-in: no audio output on either side (recorded bus layout)")
@@ -844,9 +844,8 @@ def gates(a_runs, b_runs):
           f"runs whose editor never reported first content: A {len(miss_a)} of {len(a_runs)}, "
           f"B {len(miss_b)} of {len(b_runs)}")
 
-    # MIDI the plug-in emitted, per step: the functional equivalent of the audio null for a plug-in
-    # whose output is MIDI.
-    if any("midi_out" in s for r in a_runs + b_runs for s in r["steps"]):
+    # Only a negotiated MIDI-only layout opts into the functional MIDI gate.
+    if any(is_midi_only(r) for r in a_runs + b_runs):
         verdict, evidence = midi_output_verdict(a_runs, b_runs)
         g("midi-output", verdict, evidence)
 
@@ -1155,79 +1154,116 @@ def bus_layout(run):
     return dict(lay) if isinstance(lay, dict) else None
 
 
-def midi_events(step):
-    """A step's emitted MIDI as [(frame, status, data1, data2)]: frame counts from the step's first
-    audio block."""
-    return [tuple(int(x) for x in ev[:4]) for ev in step.get("midi_out", [])]
+def is_midi_only(run):
+    lay = bus_layout(run)
+    return (lay is not None and lay.get("audio_out") == 0 and lay.get("note_out", 0) > 0
+            and not lay.get("audio_outputs"))
+
+
+def midi_events(run):
+    """Validate a complete continuous observation before using any of its events."""
+    frames, block = run.get("midi_frames"), run.get("block")
+    if not is_midi_only(run):
+        raise ValueError("not a MIDI-only layout")
+    if run.get("midi_complete") is not True or render_errors([run]):
+        raise ValueError("unsupported output or failed render; MIDI observation is incomplete")
+    if type(frames) is not int or type(block) is not int or block <= 0 or frames <= 0 or frames % block:
+        raise ValueError("missing or invalid continuous sample extent")
+    events = run.get("midi_out")
+    if not isinstance(events, list):
+        raise ValueError("missing continuous midi_out array")
+    out, previous = [], -1
+    for ev in events:
+        if not isinstance(ev, list) or len(ev) < 4:
+            raise ValueError("invalid MIDI event")
+        frame, port, kind, *data = ev
+        if (type(frame) is not int or not previous <= frame < frames or frame < 0
+                or type(port) is not int or not 0 <= port < bus_layout(run)["note_out"]):
+            raise ValueError("invalid event frame or port")
+        if any(type(x) not in (int, float) or not math.isfinite(x) for x in data):
+            raise ValueError("invalid event payload")
+        if kind in ("note-on", "note-off"):
+            valid = (len(data) == 4 and all(x == int(x) for x in data[:3])
+                     and -1 <= data[0] <= 2147483647 and -1 <= data[1] <= 15
+                     and -1 <= data[2] <= 127 and 0 <= data[3] <= 1)
+        elif kind in ("midi", "midi2", "sysex"):
+            size = {"midi": 3, "midi2": 4}.get(kind)
+            limit = 0xffffffff if kind == "midi2" else 255
+            valid = (bool(data) and (size is None or len(data) == size)
+                     and all(x == int(x) and 0 <= x <= limit for x in data))
+        else:
+            valid = False
+        if not valid:
+            raise ValueError("unsupported or malformed MIDI payload")
+        previous = frame
+        out.append(tuple(ev))
+    for step in run["steps"]:
+        lo, hi = step.get("midi_begin_frame"), step.get("midi_end_frame")
+        if (type(lo) is not int or type(hi) is not int or not 0 <= lo <= hi <= frames
+                or lo % block or hi % block or not isinstance(step.get("midi_out"), list)):
+            raise ValueError("missing or invalid step MIDI observation")
+        if step["midi_out"] != [e for e in events if lo <= e[0] < hi]:
+            raise ValueError("step MIDI observation differs from the continuous stream")
+    return out
 
 
 def midi_output_verdict(a_runs, b_runs):
-    """B's emitted MIDI against A's, step by step.
+    """Compare port, kind and full payload on the shared sample clock, including unnamed gaps.
 
-    Where A's own runs agree (the same status and data bytes in the same order, each event within
-    one audio block of A's first run), B must match exactly: the same bytes in order, each event
-    within one block of A's. A step whose content A itself does not reproduce falls back to A's
-    range: B's event count, and the count of each (status, data1, data2), within A's run-to-run
-    range. Returns (verdict, evidence)."""
+    A stable reference requires ordered events within one block. A variable reference uses
+    its event and per-payload count ranges over the same interval, retaining port identity.
+    """
     from collections import Counter
 
-    block = int(a_runs[0].get("block") or 0)
-    tol = max(block, 1)
-    probs, exact, ranged = [], 0, []
+    try:
+        a_lists = [midi_events(r) for r in a_runs]
+        b_lists = [midi_events(r) for r in b_runs]
+    except (KeyError, TypeError, ValueError) as e:
+        return "INCONCLUSIVE", str(e)
+    records = a_runs + b_runs
+    if len({(r.get("rate"), r["block"]) for r in records}) != 1:
+        return "INCONCLUSIVE", "sample rate or block size differs between runs"
+    frames = min(r["midi_frames"] for r in records)
+    tol = a_runs[0]["block"]
+    # A candidate cannot shorten the reference observation to conceal its missing tail.
+    if any(r["midi_frames"] + tol < min(a["midi_frames"] for a in a_runs) for r in b_runs):
+        return "INCONCLUSIVE", "candidate MIDI observation ends before the reference interval"
+    a_lists = [[e for e in events if e[0] < frames] for events in a_lists]
+    b_lists = [[e for e in events if e[0] < frames] for events in b_lists]
+    ref = a_lists[0]
 
-    def bytes_of(evs):
-        return [e[1:] for e in evs]
+    def payloads(events):
+        return [e[1:] for e in events]
 
-    def timed_match(ref, got):
-        return bytes_of(ref) == bytes_of(got) and all(abs(r[0] - g[0]) <= tol for r, g in zip(ref, got))
+    def timed_match(got):
+        return payloads(ref) == payloads(got) and all(abs(r[0] - g[0]) <= tol for r, g in zip(ref, got))
 
-    a0 = {s["name"]: s for s in a_runs[0]["steps"]}
-    for name, step in a0.items():
-        a_lists = []
-        for r in a_runs:
-            st = next((s for s in r["steps"] if s["name"] == name), None)
-            if st is not None:
-                a_lists.append(midi_events(st))
-        ref = midi_events(step)
-        b_lists = []
-        for i, r in enumerate(b_runs):
-            st = next((s for s in r["steps"] if s["name"] == name), None)
-            if st is None:
-                probs.append(f"{name}: B run {i} has no such step")
-                continue
-            b_lists.append((i, midi_events(st)))
-        if all(timed_match(ref, other) for other in a_lists):
-            exact += 1
-            for i, got in b_lists:
-                if not timed_match(ref, got):
-                    if bytes_of(ref) != bytes_of(got):
-                        n = next((k for k, (x, y) in enumerate(zip(bytes_of(ref), bytes_of(got))) if x != y),
-                                 min(len(ref), len(got)))
-                        probs.append(f"{name}: B run {i} event {n} differs (A {len(ref)} events, B {len(got)}; "
-                                     f"A {list(bytes_of(ref)[n]) if n < len(ref) else 'none'}, "
-                                     f"B {list(bytes_of(got)[n]) if n < len(got) else 'none'})")
-                    else:
-                        probs.append(f"{name}: B run {i} events land more than one block ({tol} frames) off A's")
-            continue
-        ranged.append(name)
-        counts = [len(x) for x in a_lists]
-        per_key = [Counter(bytes_of(x)) for x in a_lists]
-        keys = set().union(*per_key) if per_key else set()
-        for i, got in b_lists:
-            c = Counter(bytes_of(got))
+    evidence = f"continuous samples [0, {frames}), including startup and transitions; "
+    probs = []
+    if all(timed_match(events) for events in a_lists):
+        evidence += f"ports, payloads and order matched with timing within {tol} frames"
+        for i, got in enumerate(b_lists):
+            if not timed_match(got):
+                probs.append(f"B run {i} differs (A {len(ref)} events, B {len(got)})")
+    else:
+        evidence += "1 stream within A's range because A's own runs vary"
+        counts = [len(events) for events in a_lists]
+        per_key = [Counter(payloads(events)) for events in a_lists]
+        keys = set().union(*per_key)
+        for i, got in enumerate(b_lists):
+            c = Counter(payloads(got))
             if not min(counts) <= len(got) <= max(counts):
-                probs.append(f"{name}: B run {i} emitted {len(got)} events, A {min(counts)}-{max(counts)}")
+                probs.append(f"B run {i} emitted {len(got)} events, A {min(counts)}-{max(counts)}")
             for key in keys | set(c):
                 lo, hi = min(pc[key] for pc in per_key), max(pc[key] for pc in per_key)
                 if not lo <= c[key] <= hi:
-                    probs.append(f"{name}: B run {i} sent {list(key)} {c[key]} times, A {lo}-{hi}")
+                    probs.append(f"B run {i} sent {list(key)} {c[key]} times, A {lo}-{hi}")
                     break
-    evidence = (f"{exact} steps matched exactly (bytes, order, timing within {tol} frames), "
-                f"{len(ranged)} within A's range because A's own runs vary there"
-                + (f" ({', '.join(ranged[:6])})" if ranged else ""))
     if probs:
         return "FAIL", evidence + "; " + "; ".join(probs[:6])
     return "pass", evidence
+
+
 # A first input event further than this from A's, on the output timeline, means the probe stalled
 # or recorded the wrong event; either way the alignment is not evidence.
 EVENT_LAG_BOUND_MS = 500.0
