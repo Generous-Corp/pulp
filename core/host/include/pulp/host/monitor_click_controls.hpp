@@ -13,6 +13,12 @@ struct MonitorClickSettings {
     bool enabled = false;
     playback::ClickMonitorRoute route;
     std::uint32_t count_in_bars = 0;
+
+    /// The stable parameter range covers up to 64 channels. A session must
+    /// validate the selected route against its prepared output before use.
+    bool has_output_channel(std::uint32_t channels) const noexcept {
+        return route.output_channel < channels;
+    }
 };
 
 /// Registers automatable controls in the host's store. The store owns the

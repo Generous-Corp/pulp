@@ -12,7 +12,11 @@ description: |
 For a timeline monitor, register `MonitorClickControls` in the owning
 `StateStore` before exposing host automation. Read the route once per callback,
 latch count-in bars for a new start, and apply `MonitorClickRenderer` after
-`SignalGraph` produces program audio. The
+`SignalGraph` produces program audio. Validate `has_output_channel()` against
+the prepared output before queuing a start and again before applying its
+count-in mute. `TimelineMonitorSession` refuses an unavailable channel and
+cancels an invalidated count-in mute with `kInvalidRoute`, preserving program
+audio. An unused click route cannot fail a program-only callback. The
 [monitor click guide](../../../docs/guides/playback-monitor-click.md) describes
 the host's routing and transport responsibilities.
 

@@ -46,6 +46,8 @@ class TimelineMonitorSession {
     /// and queues one coherent seek/play/window command. A full queue refuses
     /// the request without moving the transport. One command is consumed per block.
     /// Count-in requires looping to be disabled until performance starts.
+    /// An enabled click or count-in requires a channel present in the prepared
+    /// output. Refusal leaves the transport and any queued commands unchanged.
     bool start(timebase::TickPosition performance_start) noexcept;
     bool stop() noexcept;
 
@@ -55,6 +57,8 @@ class TimelineMonitorSession {
     /// Failure clears output views within the prepared bounds; click overload
     /// preserves program audio and is reported separately. The callback does
     /// not allocate.
+    /// A route invalidated after start refuses the queued start or cancels an
+    /// active count-in mute, preserving program audio and reporting kInvalidRoute.
     TimelineMonitorProcessResult
     process(audio::BufferView<float>& program_output, const audio::BufferView<const float>& input,
             audio::BufferView<float>* monitor = nullptr,

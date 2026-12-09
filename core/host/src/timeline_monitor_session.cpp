@@ -56,7 +56,11 @@ bool TimelineMonitorSession::prepare(const timebase::CompiledMeterMap& meter,
 bool TimelineMonitorSession::start(timebase::TickPosition performance_start) noexcept {
     if (maximum_frames_ == 0 || !meter_ || !controls_)
         return false;
-    const auto bars = controls_->read().count_in_bars;
+    const auto settings = controls_->read();
+    const auto bars = settings.count_in_bars;
+    if ((settings.enabled || bars != 0) &&
+        !settings.has_output_channel(program_audio_.num_channels()))
+        return false;
     if (bars != 0 && transport_.loop_state().loop.enabled)
         return false;
     const auto window =
@@ -99,14 +103,27 @@ TimelineMonitorProcessResult TimelineMonitorSession::process(
         return result;
     }
 
+    const auto settings = controls_->read();
+    const bool valid_route = settings.has_output_channel(channels);
     Command command;
     if (commands_.try_pop(command)) {
+        // Route automation can invalidate a start after it was queued. Refuse
+        // that command before it changes the transport or installs a mute.
+        if (command.play && ((monitor && settings.enabled) || command.count_in) && !valid_route) {
+            result.click = playback::ClickRenderStatus::kInvalidRoute;
+        } else {
+            renderer_.reset();
+            count_in_ = command.count_in;
+            if (command.play)
+                result.transport_error = transport_.seek(command.position);
+            if (result.transport_error == playback::TransportError::None)
+                result.transport_error = transport_.set_playing(command.play);
+        }
+    }
+    if (((monitor && settings.enabled) || count_in_) && !valid_route) {
+        count_in_.reset();
         renderer_.reset();
-        count_in_ = command.count_in;
-        if (command.play)
-            result.transport_error = transport_.seek(command.position);
-        if (result.transport_error == playback::TransportError::None)
-            result.transport_error = transport_.set_playing(command.play);
+        result.click = playback::ClickRenderStatus::kInvalidRoute;
     }
     playback::TransportSnapshot snapshot;
     if (result.transport_error == playback::TransportError::None)
@@ -131,7 +148,7 @@ TimelineMonitorProcessResult TimelineMonitorSession::process(
         for (std::uint8_t index = 0; index < snapshot.range_count; ++index) {
             const auto& range = snapshot.ranges[index];
             const auto muted =
-                playback::click_window_output_offset(range, *tempo_map_, count_in_->end);
+                playback::click_tick_output_offset(range, *tempo_map_, count_in_->end_tick);
             count_in_complete = count_in_complete || muted < range.frame_count;
             for (std::size_t channel = 0; channel < channels; ++channel)
                 std::fill_n(program.channel_ptr(channel) + range.sample_offset, muted, 0.0f);
@@ -141,13 +158,12 @@ TimelineMonitorProcessResult TimelineMonitorSession::process(
     copy_audio(program, program_output);
     if (monitor) {
         copy_audio(program, *monitor);
-        const auto settings = controls_->read();
         playback::ClickSchedule schedule{.meter_map = &*meter_};
         if (!settings.enabled && count_in_) {
-            schedule.start = count_in_->start;
-            schedule.end = count_in_->end;
+            schedule.start_tick = count_in_->start_tick;
+            schedule.end_tick = count_in_->end_tick;
         }
-        if (settings.enabled || count_in_)
+        if ((settings.enabled || count_in_) && valid_route)
             result.click = renderer_.render(*monitor, snapshot, schedule, settings.route);
         else
             renderer_.reset();

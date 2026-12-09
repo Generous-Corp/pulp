@@ -48,10 +48,21 @@ and opens at the performance boundary, including a boundary inside a callback.
 The count-in expires after reaching that boundary. With click disabled, its
 last tail ends there; with click enabled, the metronome continues.
 
+The channel parameter keeps its stable 0–63 range. Before starting an enabled
+click or count-in, the session checks that the selected channel exists in its
+prepared output. A two-channel session refuses channels 2–63 without queuing a
+seek or muting the program. The callback checks again: route automation can
+invalidate a queued start or an active count-in. It reports
+`ClickRenderStatus::kInvalidRoute`, clears any active count-in mute and preserves
+program audio. Program-only processing without count-in ignores unused monitor
+settings.
+
 The meter map determines denominator beats and bar accents. Count-in bounds
-remain in document sample time even when a host tempo differs from the document
-tempo. Onsets and both window boundaries are projected onto the host's output
-frames. Discontinuities, stop, bypass and an unattached monitor clear the voice.
+retain their authored ticks when a host tempo differs from the document tempo.
+Onsets and both window boundaries use the same host tick projection, without
+converting a rounded document sample back to ticks. At 48 kHz, a performance
+start at beat 1 in a 127 BPM document opens at host frame 24,000 under a 120 BPM
+host. Discontinuities, stop, bypass and an unattached monitor clear the voice.
 
 ## Public control routes
 
@@ -86,7 +97,11 @@ Capture reports `CaptureEventType::MetronomeOverloaded` and continues recording.
 For direct use, `<pulp/playback/metronome.hpp>` exposes `ClickSchedule`,
 `count_in_window`, `for_each_scheduled_click` and `MonitorClickRenderer`. A null
 meter map selects the legacy fixed grid. Retain borrowed maps for every
-callback that uses them.
+callback that uses them. Existing `ClickSchedule::start` and `end` sample bounds
+keep their document-sample semantics. Use `start_tick` and `end_tick` for
+authored musical boundaries; each overrides the corresponding sample bound.
+`count_in_window()` returns both representations. `click_tick_output_offset()`
+projects a tick into a transport range, clamped to its frame boundaries.
 
 Forge disposition is **exempt**, owner **host::TimelineMonitorSession**,
 operation **process(program_output, input, monitor)**. The monitor is downstream

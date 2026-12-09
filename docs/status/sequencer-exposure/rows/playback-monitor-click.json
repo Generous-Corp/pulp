@@ -15,6 +15,7 @@
     "core/playback/include/pulp/playback/metronome.hpp",
     "core/playback/src/capture_engine.cpp",
     "docs/guides/playback-monitor-click.md",
+    "docs/reference/modules.md",
     "docs/status/sequencer-exposure/rows/playback-monitor-click.json",
     "examples/capability-control/state-client.mjs",
     "inspect/include/pulp/inspect/control_timeline_monitor_executor.hpp",
@@ -35,7 +36,9 @@
       "needles": [
         "struct ClickSchedule {",
         "count_in_window(",
-        "class MonitorClickRenderer {"
+        "class MonitorClickRenderer {",
+        "click_tick_output_offset(",
+        "kInvalidRoute"
       ]
     },
     {
@@ -50,7 +53,10 @@
         "playback click lands on exact samples across a tempo ramp and meter change",
         "playback count-in renders only its half-open window without capture",
         "playback click tone decays identically across callback boundaries",
-        "monitor click controls register automatable route and count-in values"
+        "monitor click controls register automatable route and count-in values",
+        "playback host count-in retains authored tick window boundaries",
+        "playback click refuses unavailable routes and clears the carried voice",
+        "playback authored count-in window is stable across callback partitions"
       ]
     },
     {
@@ -81,7 +87,8 @@
       "path": "core/host/include/pulp/host/monitor_click_controls.hpp",
       "needles": [
         "class MonitorClickControls {",
-        "store.add_parameter(parameter)"
+        "store.add_parameter(parameter)",
+        "has_output_channel("
       ]
     },
     {
@@ -101,7 +108,12 @@
     {
       "path": "test/test_timeline_monitor_session.cpp",
       "needles": [
-        "timeline session excludes monitor click from recording and bounce"
+        "timeline session excludes monitor click from recording and bounce",
+        "timeline session count-in opens at the authored tick under host tempo",
+        "timeline session refuses unavailable count-in channels without muting playback",
+        "timeline session rechecks the channel before consuming a count-in start",
+        "timeline session releases an active count-in mute when its channel disappears",
+        "timeline session preserves program-only output with an unavailable click channel"
       ]
     },
     {

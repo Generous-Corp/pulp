@@ -29,7 +29,11 @@ their provider payloads are compiled.
 For playback click, compile a `CompiledMeterMap` off the audio thread and
 pass it in `ClickSchedule`. This map owns click timing irrespective of
 `MasterTransport::set_meter()`. Derive pre-roll bounds with `count_in_window()`
-and seek to the returned `start_tick` before opening the performance path. Keep one `MonitorClickRenderer` per monitor stream and
+and seek to the returned `start_tick` before opening the performance path. Pass
+the returned `start_tick` and `end_tick` as the schedule's tick bounds when
+following host time; a rounded document sample cannot recover an authored tick.
+Use `click_tick_output_offset()` for the matching program gate. Sample-bound
+callers keep their existing document-sample semantics. Keep one `MonitorClickRenderer` per monitor stream and
 pass the current snapshot after the program graph renders. Capture uses
 `render_click_impulses()` with its legacy fixed tick interval and level. See the
 [monitor click guide](../../../docs/guides/playback-monitor-click.md).

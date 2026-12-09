@@ -229,6 +229,154 @@ TEST_CASE("playback host count-in clips the click tail at its projected end",
                       [](float sample) { return sample == 0.0f; }));
 }
 
+TEST_CASE("playback host count-in retains authored tick window boundaries",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 127.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{48'000, 1});
+    const auto meter = CompiledMeterMap::compile(MeterMap{});
+    REQUIRE(meter);
+    const auto window = count_in_window(meter.value(), tempo, {kTicksPerQuarter}, 1);
+    REQUIRE(window);
+    CHECK(window->end == SamplePosition{22'677});
+    CHECK(window->end_tick == TickPosition{kTicksPerQuarter});
+
+    const auto host_block = [&](std::uint32_t first, std::uint32_t frames) {
+        return TransportSnapshot{
+            .tempo_map = &tempo,
+            .sample_rate = tempo.sample_rate(),
+            .frame_count = frames,
+            .is_playing = true,
+            .tempo_bpm = 120.0,
+            .ranges = {TransportRange{
+                .frame_count = frames,
+                .timeline_sample_start = tempo.ticks_to_samples(
+                    {static_cast<std::int64_t>(first * kTicksPerQuarter / 24'000)}),
+                .host_beat_mapping = true,
+                .host_tick_start = first / 24'000.0 * kTicksPerQuarter,
+                .host_tick_end = (first + frames) / 24'000.0 * kTicksPerQuarter,
+                .has_precise_host_ticks = true,
+            }},
+            .range_count = 1,
+        };
+    };
+    const auto block = host_block(23'808, 257);
+    const auto& range = block.ranges[0];
+    CHECK(click_window_output_offset(range, tempo, window->end) == 191);
+    CHECK(click_tick_output_offset(range, tempo, window->end_tick) == 192);
+    CHECK(click_tick_output_offset(range, tempo, {0}) == 0);
+    CHECK(click_tick_output_offset(range, tempo, {2 * kTicksPerQuarter}) == 257);
+    std::size_t count = 0;
+    ScheduledClick onset{};
+    REQUIRE(for_each_scheduled_click(block,
+                                     {.meter_map = &meter.value(), .start_tick = window->end_tick},
+                                     [&](ScheduledClick click) noexcept {
+                                         ++count;
+                                         onset = click;
+                                     }) == ClickRenderStatus::kOk);
+    CHECK(count == 1);
+    CHECK(onset.sample_offset == 192);
+
+    MonitorClickRenderer renderer;
+    audio::Buffer<float> audio(1, 408);
+    auto prelude = audio.view();
+    // Explicit ticks take precedence even over reversed legacy sample bounds.
+    const ClickSchedule schedule{.fixed_interval = {kTicksPerQuarter / 40},
+                                 .start = window->end,
+                                 .end = window->start,
+                                 .start_tick = window->start_tick,
+                                 .end_tick = window->end_tick};
+    REQUIRE(renderer.render(prelude, host_block(23'400, 408), schedule, {}) ==
+            ClickRenderStatus::kOk);
+    CHECK(prelude.channel(0)[0] == 0.25f);
+    auto output = audio.view().slice(0, 257);
+    output.clear();
+    REQUIRE(renderer.render(output, block, schedule, {}) == ClickRenderStatus::kOk);
+    CHECK(output.channel(0)[191] != 0.0f);
+    CHECK(std::all_of(output.channel(0).begin() + 192, output.channel(0).end(),
+                      [](float sample) { return sample == 0.0f; }));
+}
+
+TEST_CASE("playback click refuses unavailable routes and clears the carried voice",
+          "[playback][metronome]") {
+    for (const auto rate : {44'100u, 48'000u, 96'000u}) {
+        const std::array points{TempoPoint{{0}, 120.0}};
+        const auto tempo = require_compiled_tempo_map(points, RationalRate{rate, 1});
+        for (const auto frames : {1u, 17u, 64u, 257u}) {
+            CAPTURE(rate, frames);
+            MasterTransport transport;
+            REQUIRE(transport.prepare(tempo, {.max_buffer_size = frames,
+                                              .initially_playing = true}) == TransportError::None);
+            MonitorClickRenderer renderer;
+            audio::Buffer<float> audio(2, frames);
+            auto output = audio.view();
+            const auto first = next_block(transport, frames);
+            REQUIRE(renderer.render(output, first, {}, {.output_channel = 1}) ==
+                    ClickRenderStatus::kOk);
+            CHECK(output.channel(1)[0] == 0.25f);
+            for (const auto channel : {2u, 63u}) {
+                output.clear();
+                output.channel(0)[0] = 0.125f;
+                CHECK(renderer.render(output, first, {}, {.output_channel = channel}) ==
+                      ClickRenderStatus::kInvalidRoute);
+                CHECK(render_click_impulses(output, first, {}, {.output_channel = channel}) ==
+                      ClickRenderStatus::kInvalidRoute);
+                CHECK(output.channel(0)[0] == 0.125f);
+                CHECK(std::all_of(output.channel(1).begin(), output.channel(1).end(),
+                                  [](float sample) { return sample == 0.0f; }));
+            }
+            output.clear();
+            REQUIRE(renderer.render(output, next_block(transport, frames), {},
+                                    {.output_channel = 1}) == ClickRenderStatus::kOk);
+            CHECK(std::all_of(output.channel(1).begin(), output.channel(1).end(),
+                              [](float sample) { return sample == 0.0f; }));
+        }
+    }
+}
+
+TEST_CASE("playback authored count-in window is stable across callback partitions",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 127.0}};
+    const auto meter = CompiledMeterMap::compile(MeterMap{});
+    REQUIRE(meter);
+    for (const auto rate : {44'100u, 48'000u, 96'000u}) {
+        const auto tempo = require_compiled_tempo_map(points, RationalRate{rate, 1});
+        const auto window =
+            count_in_window(meter.value(), tempo, {kTicksPerQuarter + kTicksPerQuarter / 200}, 1);
+        REQUIRE(window);
+        const auto end = static_cast<std::uint32_t>(window->end.value);
+        const auto frames = end + 257;
+        const ClickSchedule schedule{.meter_map = &meter.value(),
+                                     .start_tick = window->start_tick,
+                                     .end_tick = window->end_tick};
+        MasterTransport transport;
+        REQUIRE(transport.prepare(tempo, {.max_buffer_size = frames, .initially_playing = true}) ==
+                TransportError::None);
+        MonitorClickRenderer renderer;
+        audio::Buffer<float> whole(1, frames);
+        auto output = whole.view();
+        REQUIRE(renderer.render(output, next_block(transport, frames), schedule, {}) ==
+                ClickRenderStatus::kOk);
+        REQUIRE(output.channel(0)[end - 1] != 0.0f);
+        REQUIRE(std::all_of(output.channel(0).begin() + end, output.channel(0).end(),
+                            [](float sample) { return sample == 0.0f; }));
+        for (const auto partition : {1u, 17u, 64u, 257u}) {
+            CAPTURE(rate, partition);
+            REQUIRE(transport.seek({0}) == TransportError::None);
+            renderer.reset();
+            audio::Buffer<float> split(1, frames);
+            for (std::uint32_t offset = 0; offset < frames;) {
+                const auto count = std::min(partition, frames - offset);
+                auto block = split.view().slice(offset, count);
+                REQUIRE(renderer.render(block, next_block(transport, count), schedule, {}) ==
+                        ClickRenderStatus::kOk);
+                offset += count;
+            }
+            CHECK(std::equal(whole.channel(0).begin(), whole.channel(0).end(),
+                             split.channel(0).begin()));
+        }
+    }
+}
+
 TEST_CASE("playback click refuses coincident beat overload at a tiny sample rate",
           "[playback][metronome]") {
     const std::array points{TempoPoint{{0}, 120.0}};
@@ -399,6 +547,13 @@ TEST_CASE("monitor click controls register automatable route and count-in values
     CHECK(settings.route.accent_level == 0.75f);
     CHECK(settings.route.output_channel == 2);
     CHECK(settings.count_in_bars == 3);
+    CHECK_FALSE(settings.has_output_channel(2));
+    CHECK(settings.has_output_channel(3));
+    store.set_value(Controls::kOutputChannel, 1.0f);
+    CHECK(controls->read().has_output_channel(2));
+    store.set_value(Controls::kOutputChannel, 63.0f);
+    CHECK_FALSE(controls->read().has_output_channel(2));
+    CHECK(controls->read().has_output_channel(64));
 
     state::StateStore conflicting;
     REQUIRE(conflicting.add_parameter({.id = Controls::kCountInBars, .name = "Existing"}));
