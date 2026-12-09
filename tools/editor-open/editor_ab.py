@@ -845,7 +845,7 @@ def gates(a_runs, b_runs):
           f"B {len(miss_b)} of {len(b_runs)}")
 
     # Only a negotiated MIDI-only layout opts into the functional MIDI gate.
-    if any(is_midi_only(r) for r in a_runs + b_runs):
+    if midi_only:
         verdict, evidence = midi_output_verdict(a_runs, b_runs)
         g("midi-output", verdict, evidence)
 

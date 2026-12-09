@@ -1732,6 +1732,7 @@ class MidiOutput(unittest.TestCase):
     def test_hybrid_audio_plugin_does_not_get_a_midi_gate(self):
         r = midi_run(layout=dict(MIDI_LAYOUT, audio_out=2, audio_outputs=[2]))
         self.assertNotIn("midi-output", {g["gate"] for g in editor_ab.gates([r] * 3, [r] * 3)})
+        self.assertNotIn("midi-output", {g["gate"] for g in editor_ab.gates([midi_run()] * 3, [r] * 3)})
 
     def test_auxiliary_bus_change_fails(self):
         a = run(bus_layout=dict(MIDI_LAYOUT, audio_in=2, audio_out=2, audio_inputs=[2, 1], audio_outputs=[2]))
