@@ -1004,6 +1004,10 @@ class IosBuildTargetTests(unittest.TestCase):
                     ("joined sysroot", f'-arch arm64 -isysroot"{sdk_path}"', True),
                     ("normal CMake flags", f'{valid} -O3 -DNDEBUG -std=gnu++20 -fPIC '
                      '-fvisibility=hidden -Wall -Wextra -I "include path" -isystem vendor', True),
+                    ("CMake Objective-C++ standard alias", f"{valid} -std=c++2a", True),
+                    ("split standard alias", f"{valid} -std c++2a", False),
+                    ("unsupported standard value", f"{valid} -std=c++2ax", False),
+                    ("input after standard alias", f"{valid} -std=c++2a input.mm", False),
                     ("joined include and define", f'{valid} -Iinclude -DNDEBUG -UDEBUG', True),
                     ("SDK consumed as include", f"-arch arm64 -I -isysroot{sdk_path}", False),
                     ("split SDK consumed as include", f"-arch arm64 -I -isysroot {sdk_path}", False),

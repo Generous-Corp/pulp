@@ -1476,6 +1476,7 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
             option, value = prefix, arg[len(prefix):]
         elif (arg in switches or arg == "$(inherited)" and not require_arch
               or re.fullmatch(r"-O(?:[0-3szg]|fast)|-std=(?:gnu|c)\+\+(?:11|14|17|20|23|26)"
+                              r"|-std=c\+\+2a"
                               r"|-fvisibility=(?:hidden|default|protected)"
                               r"|-m(?:iphoneos|ios-simulator)-version-min=[1-9][0-9]*(?:\.[0-9]+){0,2}"
                               # Ordinary warning groups are joined, operand-free options.
