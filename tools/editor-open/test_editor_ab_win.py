@@ -23,6 +23,7 @@ def observation(**defects):
     event = 1 + defects.get("main_ms_per_event", 0)
     return {
         "schema_version": 2, "platform": "win32", "architecture": "x64",
+        "clap_id": "org.pulp.editor-ab-fixture-win",
         "editor_first_content_ms": 10 + defects.get("editor_open_to_content_ms", 0),
         "first_content_via": "org.pulp.editor-ab-content/1",
         "max_rss_bytes": (32 + defects.get("max_rss_mb", 0)) * 1048576,
@@ -45,6 +46,10 @@ def saved_runs(candidate=None):
                       for metric, delta in win.THRESHOLDS.items()}}
         for _ in range(10)
     ]}
+
+
+def set_total(run, total):
+    run["steps"][0].update(event_ms_total=total, event_ms=[total / 32] * 32)
 
 
 class WindowsJudgeTest(unittest.TestCase):
@@ -92,25 +97,89 @@ class WindowsJudgeTest(unittest.TestCase):
 
     def test_fractional_event_bias_budget_boundary(self):
         metric = "main_ms_per_event"
-        # One 0.0001 ms increment in the saved total spans 32 events.
-        for event, verdict, code in ((0.899996875, "smoke pass", 0),
-                                     (0.9, "smoke pass", 0),
-                                     (0.900003125, "INSENSITIVE", 3)):
-            for a, aa in ((0.7, event), (event, 0.7)):
+        for total, offset, verdict, code in ((28.7999, 0.199996875, "smoke pass", 0),
+                                             (28.8, 0.2, "smoke pass", 0),
+                                             (28.8001, 0.200003125, "INSENSITIVE", 3)):
+            for a, aa, sign in ((22.4, total, 1), (total, 22.4, -1)):
                 with self.subTest(a=a, aa=aa):
                     saved = saved_runs()
                     for block in saved["blocks"]:
                         for arm, timing in (("a", a), ("aa", aa), ("b", a)):
-                            block[arm]["steps"][0].update(
-                                event_ms_total=32 * timing, event_ms=[timing] * 32,
-                            )
+                            set_total(block[arm], timing)
 
                     report, actual_code = self.evaluate_saved(saved)
                     row = report["metrics"][metric]
-                    self.assertEqual(row["aa_offset"], aa - a)
+                    self.assertEqual(row["aa_offset"], sign * offset)
                     self.assertEqual(row["aa_iqr"], 0)
                     self.assertEqual((row["control_hits"], row["control_count"]), (10, 10))
                     self.assertEqual((report["verdict"], actual_code), (verdict, code))
+
+    def test_event_candidate_at_saved_tick_boundaries(self):
+        for total, verdict, code in ((38.3999, "smoke pass", 0), (38.4, "FAIL", 1), (38.4001, "FAIL", 1)):
+            with self.subTest(total=total):
+                saved = saved_runs()
+                for block in saved["blocks"]:
+                    set_total(block["b"], total)
+                report, actual_code = self.evaluate_saved(saved)
+                self.assertEqual((report["verdict"], actual_code), (verdict, code))
+
+    def test_event_control_at_saved_tick_boundaries(self):
+        metric = "main_ms_per_event"
+        for total, reaches_limit in ((38.3999, False), (38.4, True), (38.4001, True)):
+            with self.subTest(total=total):
+                saved = saved_runs()
+                for block in saved["blocks"]:
+                    set_total(block["controls"][metric], total)
+                report, code = self.evaluate_saved(saved)
+                self.assertEqual(report["metrics"][metric]["control_hits"], 10 if reaches_limit else 0)
+                self.assertEqual((report["verdict"], code),
+                                 ("smoke pass", 0) if reaches_limit else ("INSENSITIVE", 3))
+
+    def test_event_iqr_at_saved_tick_boundaries(self):
+        metric = "main_ms_per_event"
+        for total, iqr, verdict in ((28.7999, 0.199996875, "smoke pass"),
+                                     (28.8, 0.2, "smoke pass"),
+                                     (28.8001, 0.200003125, "INSENSITIVE")):
+            with self.subTest(total=total):
+                saved = saved_runs()
+                for i, block in enumerate(saved["blocks"]):
+                    set_total(block["a"], 22.4)
+                    set_total(block["b"], 22.4)
+                    set_total(block["aa"], 22.4 if i < 5 else total)
+                report, code = self.evaluate_saved(saved)
+                self.assertEqual((report["verdict"], code), (verdict, 0 if iqr <= 0.2 else 3))
+                self.assertEqual(report["metrics"][metric]["aa_iqr"], iqr)
+
+    def test_large_replay_signed_budget_rejects_one_extra_tick(self):
+        metric = "main_ms_per_event"
+        for total, verdict, code in ((10_999_999_999.9999, "smoke pass", 0),
+                                     (11_000_000_000, "smoke pass", 0),
+                                     (11_000_000_000.0001, "INSENSITIVE", 3)):
+            with self.subTest(total=total):
+                saved = saved_runs()
+                for block in saved["blocks"]:
+                    for arm, timing in (("a", 10_000_000_000), ("aa", total), ("b", 10_000_000_000)):
+                        set_total(block[arm], timing)
+                    set_total(block["controls"][metric], 20_000_000_000)
+                report, actual_code = self.evaluate_saved(saved)
+                self.assertEqual((report["verdict"], actual_code), (verdict, code))
+                self.assertEqual(report["metrics"][metric]["threshold"], 31_250_000)
+
+    def test_dynamic_limit_uses_the_saved_decimal_lexeme(self):
+        metric = "main_ms_per_event"
+        saved = saved_runs()
+        for block in saved["blocks"]:
+            for arm, total in (("a", 96), ("aa", 96), ("b", 105.6)):
+                set_total(block[arm], total)
+            set_total(block["controls"][metric], 128)
+        payload = json.dumps(saved)
+        for total, verdict, code in (("105.599999999999999999", "smoke pass", 0),
+                                     ("105.6", "FAIL", 1),
+                                     ("105.600000000000000001", "FAIL", 1)):
+            with self.subTest(total=total):
+                report, actual_code = self.evaluate_payload(payload.replace("105.6", total))
+                self.assertEqual((report["verdict"], actual_code), (verdict, code))
+                self.assertEqual(report["metrics"][metric]["threshold"], 0.3)
 
     def test_each_injected_candidate_defect_fails_only_its_metric(self):
         for metric, threshold in win.THRESHOLDS.items():
@@ -184,6 +253,26 @@ class WindowsJudgeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reopen did not report content"):
             win.evaluate(saved)
 
+    def test_same_clap_id_passes_and_is_reported(self):
+        report, code = self.evaluate_saved(saved_runs())
+        self.assertEqual((report["verdict"], code), ("smoke pass", 0))
+        self.assertEqual(report.get("path_receipt", {}).get("clap_id"), "org.pulp.editor-ab-fixture-win")
+
+    def test_clap_id_must_match_in_all_arms_and_controls(self):
+        for arm in ("a", "aa", "b", "control"):
+            for clap_id in (None, "", " ", "org.pulp.other-editor"):
+                with self.subTest(arm=arm, clap_id=clap_id):
+                    saved = saved_runs()
+                    block = saved["blocks"][0]
+                    run = block["controls"]["close_ms"] if arm == "control" else block[arm]
+                    if clap_id is None:
+                        del run["clap_id"]
+                    else:
+                        run["clap_id"] = clap_id
+                    report, code = self.evaluate_saved(saved)
+                    self.assertEqual((report["verdict"], code), ("REFUSED", 2))
+                    self.assertIn("CLAP descriptor ID", report["reason"])
+
     def test_warp_evidence_is_scoped_to_fallback(self):
         saved = saved_runs()
         for block in saved["blocks"]:
@@ -251,9 +340,12 @@ class WindowsJudgeTest(unittest.TestCase):
             win.evaluate(saved)
 
     def evaluate_saved(self, saved):
+        return self.evaluate_payload(json.dumps(saved))
+
+    def evaluate_payload(self, payload):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as output:
             path = Path(directory, "runs.json")
-            path.write_text(json.dumps(saved), encoding="utf-8")
+            path.write_text(payload, encoding="utf-8")
             code = editor_ab.main(["win32", "--evaluate", str(path)])
             return json.loads(output.getvalue()), code
 
@@ -292,6 +384,48 @@ class WindowsJudgeTest(unittest.TestCase):
         report, code = self.evaluate_saved(saved)
         self.assertEqual(code, 2)
         self.assertEqual(report["verdict"], "REFUSED")
+
+    def test_collection_refuses_output_aliases_before_touching_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            probe, a, b, control = (root / name for name in ("probe.exe", "a.clap", "b.clap", "slow.clap"))
+            originals = {path: path.name.encode() for path in (probe, a, b, control)}
+            for path, contents in originals.items():
+                path.write_bytes(contents)
+            args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b),
+                    "--control", f"close_ms={control}", "--out"]
+            aliases = [*originals, root / ".." / root.name / a.name]
+            for method in ("symlink_to", "hardlink_to"):
+                alias = root / method
+                try:
+                    getattr(alias, method)(control)
+                except (NotImplementedError, OSError):
+                    continue
+                aliases.append(alias)
+            for alias in aliases:
+                with self.subTest(alias=alias.name), redirect_stdout(io.StringIO()) as output:
+                    with patch.object(win, "collect", return_value=saved_runs()) as collect:
+                        code = editor_ab.main([*args, str(alias)])
+                    for path, contents in originals.items():
+                        self.assertTrue(path.read_bytes() == contents, f"input changed: {path.name}")
+                    collect.assert_not_called()
+                    self.assertEqual(code, 2)
+                    self.assertIn("output aliases an input", json.loads(output.getvalue())["reason"])
+
+            standalone = root / "standalone.json"
+            saved = saved_runs()
+            with patch.object(win, "collect", return_value=saved) as collect, redirect_stdout(io.StringIO()):
+                self.assertEqual(editor_ab.main([*args, str(standalone)]), 0)
+            collect.assert_called_once()
+            self.assertEqual(json.loads(standalone.read_text(encoding="utf-8")), saved)
+
+    def test_replay_never_overwrites_its_input(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            path = Path(directory, "runs.json")
+            payload = json.dumps(saved_runs()).encode()
+            path.write_bytes(payload)
+            self.assertEqual(editor_ab.main(["win32", "--evaluate", str(path), "--out", str(path)]), 0)
+            self.assertEqual(path.read_bytes(), payload)
 
     def test_collector_runs_the_pinned_resolved_paths(self):
         with tempfile.TemporaryDirectory() as directory:

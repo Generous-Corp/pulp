@@ -7,6 +7,8 @@ import platform
 import subprocess
 import tempfile
 import time
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 from editor_ab import SCHEMA_VERSION, median, robust_spread
@@ -32,7 +34,14 @@ UNMEASURED = [
 
 
 def numeric(value):
-    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    return type(value) in (int, float, Decimal) and math.isfinite(value) and value >= 0
+
+
+def exact(value):
+    # Bound the denominator before expanding a replay exponent into an integer.
+    if isinstance(value, Decimal) and value and value.as_tuple().exponent < -4096:
+        raise ValueError("observation exceeds 4096 decimal places")
+    return Fraction(str(value)) if isinstance(value, float) else Fraction(value)
 
 
 def receipt(observation):
@@ -65,6 +74,9 @@ def read_run(run):
     architecture = run.get("architecture")
     if architecture not in ("x64", "arm64", "arm64ec"):
         raise ValueError("missing or unsupported probe architecture")
+    clap_id = run.get("clap_id")
+    if not isinstance(clap_id, str) or not clap_id.strip():
+        raise ValueError("missing CLAP descriptor ID")
     if not numeric(run.get("editor_first_content_ms")):
         raise ValueError("initial open did not report content")
     reopens = run.get("reopens", [])
@@ -90,17 +102,19 @@ def read_run(run):
         raise ValueError("incomplete HWND interaction")
     samples = events[0].get("event_ms", [])
     total = events[0].get("event_ms_total")
-    if (len(samples) != 32 or not all(numeric(x) for x in samples) or not numeric(total)
-            or not math.isclose(sum(samples), total, rel_tol=0, abs_tol=0.002)):
+    if len(samples) != 32 or not all(numeric(x) for x in samples) or not numeric(total):
+        raise ValueError("invalid HWND event timings")
+    total = exact(total)
+    if abs(sum(map(exact, samples)) - total) > Fraction("0.002"):
         raise ValueError("invalid HWND event timings")
     if not numeric(run.get("max_rss_bytes")) or not run["max_rss_bytes"]:
         raise ValueError("missing peak working set")
-    return path + (architecture,), {
-        "editor_open_to_content_ms": run["editor_first_content_ms"],
-        "reopen_to_content_ms": reopens[0]["first_content_ms"],
-        "close_ms": median([step["close_ms"] for step in closes]),
+    return path + (architecture, clap_id), {
+        "editor_open_to_content_ms": exact(run["editor_first_content_ms"]),
+        "reopen_to_content_ms": exact(reopens[0]["first_content_ms"]),
+        "close_ms": median([exact(step["close_ms"]) for step in closes]),
         "main_ms_per_event": total / len(samples),
-        "max_rss_mb": run["max_rss_bytes"] / 1048576,
+        "max_rss_mb": exact(run["max_rss_bytes"]) / 1048576,
     }
 
 
@@ -115,7 +129,7 @@ def evaluate(saved):
         times = [block[key] for key in ("calibration_before_ms", "calibration_after_ms")]
         if not all(numeric(t) and t > 0 for t in times):
             raise ValueError("invalid calibration")
-        if max(times) > 1.05 * min(times):
+        if float(max(times)) > 1.05 * float(min(times)):
             continue
         runs = {arm: read_run(block[arm]) for arm in ("a", "aa", "b")}
         controls = block.get("controls", {})
@@ -123,6 +137,8 @@ def evaluate(saved):
         paths.update(path for path, _ in runs.values())
         quiet.append({arm: values for arm, (_, values) in runs.items()})
 
+    if len({path[-1] for path in paths}) > 1:
+        raise ValueError("arms used different CLAP descriptor IDs")
     if len(paths) > 1:
         raise ValueError("arms used different render paths, adapters, geometry, or architectures")
     result = {
@@ -135,16 +151,18 @@ def evaluate(saved):
         path = paths.pop()
         result["path_receipt"] = dict(zip(
             ("backend", "render_path", "adapter_name", "adapter_class",
-             "width", "height", "dpi", "architecture"), path,
+             "width", "height", "dpi", "architecture", "clap_id"), path,
         ))
         result["scope"] = "fallback path measured" if path[3] in ("software", "warp") else "HWND smoke"
     if len(quiet) < 5 or len(quiet) / len(blocks) < 0.7:
         return result | {"verdict": "NOISY"}, 3
 
-    for metric, threshold in THRESHOLDS.items():
+    control_count = len(quiet)
+    for metric, absolute_threshold in THRESHOLDS.items():
+        threshold = exact(absolute_threshold)
         baseline = median([block["a"][metric] for block in quiet])
         if metric == "main_ms_per_event":
-            threshold = max(threshold, baseline * 0.10)
+            threshold = max(threshold, baseline / 10)
         aa_deltas = [row["aa"][metric] - row["a"][metric] for row in quiet]
         floor = robust_spread(aa_deltas)
         # A consistent offset between repetitions of the same binary has zero
@@ -159,23 +177,17 @@ def evaluate(saved):
         ]
         hits = sum(delta >= limit for delta in control_deltas)
         # A block whose control record is absent counts as a miss.
-        control_count = len(quiet)
         deltas = [row["b"][metric] - max(row["a"][metric], row["aa"][metric]) for row in quiet]
-        # Subtraction can put an exact-budget offset just above the threshold.
-        # The tolerance is smaller than the probe's measurement increments.
-        abs_offset = abs(offset)
-        bias_exceeds_budget = abs_offset > threshold and not math.isclose(
-            abs_offset, threshold, rel_tol=1e-12,
-        )
-        if (bias_exceeds_budget or floor > threshold or floor > baseline
+        if (abs(offset) > threshold or floor > threshold or floor > baseline
                 or control_count < 10 or hits * 10 < control_count * 9):
             verdict = "INSENSITIVE"
         else:
             verdict = "pass" if all(delta < limit for delta in deltas) else "FAIL"
         result["metrics"][metric] = dict(
-            verdict=verdict, baseline=baseline, paired_deltas=deltas, aa_iqr=floor,
-            threshold=threshold, regression_limit=limit,
-            aa_offset=offset, control_hits=hits, control_count=control_count,
+            verdict=verdict, baseline=float(baseline), paired_deltas=list(map(float, deltas)),
+            aa_offset=float(offset), aa_iqr=float(floor),
+            threshold=float(threshold), regression_limit=float(limit),
+            control_hits=hits, control_count=control_count,
         )
     verdicts = {r["verdict"] for r in result["metrics"].values()}
     code = 1 if "FAIL" in verdicts else 3 if "INSENSITIVE" in verdicts else 0
@@ -219,7 +231,7 @@ def collect(probe, a, b, controls, count, calibrate=calibration_ms):
             if result.returncode != 0:
                 reason = result.stderr.decode(errors="replace").strip()
                 raise ValueError(f"probe exited {result.returncode}: {reason}")
-            return json.loads(out.read_text(encoding="utf-8"))
+            return json.loads(out.read_text(encoding="utf-8"), parse_float=Decimal)
 
         for index in range(count):
             before = calibrate()
@@ -243,6 +255,18 @@ def collect(probe, a, b, controls, count, calibrate=calibration_ms):
     }
 
 
+def check_output(output, inputs):
+    for path in inputs:
+        if output == path:
+            raise ValueError(f"output aliases an input: {path}")
+        try:
+            aliases_input = output.samefile(path)
+        except FileNotFoundError:
+            continue
+        if aliases_input:
+            raise ValueError(f"output aliases an input: {path}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--probe", type=Path)
@@ -255,7 +279,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         if args.evaluate:
-            saved = json.loads(args.evaluate.read_text(encoding="utf-8"))
+            saved = json.loads(args.evaluate.read_text(encoding="utf-8"), parse_float=Decimal)
         else:
             if not (args.probe and args.a and args.b) or args.runs < 5:
                 ap.error("collection requires --probe, --a, --b and at least five runs")
@@ -264,9 +288,14 @@ def main(argv=None):
                 name, sep, file = spec.partition("=")
                 if not sep or not file or name not in THRESHOLDS or name in controls:
                     ap.error(f"invalid or duplicate control: {spec}")
-                controls[name] = Path(file)
-            saved = collect(args.probe, args.a, args.b, controls, args.runs)
-            args.out.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+                controls[name] = Path(file).resolve(strict=True)
+            probe, a, b = (path.resolve(strict=True) for path in (args.probe, args.a, args.b))
+            output = args.out.resolve()
+            inputs = (probe, a, b, *controls.values())
+            check_output(output, inputs)
+            saved = collect(probe, a, b, controls, args.runs)
+            check_output(output, inputs)
+            output.write_text(json.dumps(saved, indent=2, default=float) + "\n", encoding="utf-8")
         report, code = evaluate(saved)
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"verdict": "REFUSED", "reason": str(exc)}))

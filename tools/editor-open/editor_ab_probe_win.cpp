@@ -94,14 +94,15 @@ class Session {
         if (!factory || factory->get_plugin_count(factory) == 0)
             return false;
         const auto* descriptor = factory->get_plugin_descriptor(factory, 0);
-        if (!descriptor || !descriptor->id)
+        if (!descriptor || !descriptor->id || !*descriptor->id)
             return false;
         timer_window_ = CreateWindowExW(0, kWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
                                         GetModuleHandleW(nullptr), nullptr);
         if (!timer_window_)
             return false;
         plugin_ = factory->create_plugin(factory, &host_, descriptor->id);
-        if (!plugin_ || !plugin_->init(plugin_))
+        if (!plugin_ || !plugin_->init(plugin_) || !plugin_->desc || !plugin_->desc->id ||
+            !*plugin_->desc->id)
             return false;
         gui_ = static_cast<const clap_plugin_gui_t*>(plugin_->get_extension(plugin_, CLAP_EXT_GUI));
         timer_ = static_cast<const clap_plugin_timer_support_t*>(
@@ -197,6 +198,10 @@ class Session {
 
     const Open& observation() const {
         return current_;
+    }
+
+    const char* clap_id() const {
+        return plugin_->desc->id;
     }
 
   private:
@@ -386,6 +391,7 @@ int wmain(int argc, wchar_t** argv) {
         .str("platform", "win32")
         .str("architecture", kArchitecture)
         .str("format", "clap")
+        .str("clap_id", session.clap_id())
         .num("editor_open_ms", initial.attached_ms)
         .num("editor_first_content_ms", initial.first_content_ms)
         .str("first_content_via", initial.first_content_ms >= 0 ? EDITOR_AB_CONTENT_EXT : "")

@@ -50,6 +50,7 @@ def main():
         invoke(Path(directory) / "missing.clap", code=3)
 
         base_run = invoke(args.fixture)
+        require(base_run.get("clap_id") == "org.pulp.editor-ab-fixture-win", base_run)
         base_path, base = win.read_run(base_run)
         require(base_path[:4] == ("gdi", "cpu-raster", "none", "none"), base_path)
         timer_path, _ = win.read_run(invoke(args.fixture, "timer"))
@@ -84,7 +85,7 @@ def main():
         require(switched["editor_first_content_ms"] >= 0, switched)
         require(switched["path_receipt"]["backend"] == "gdi", switched)
         require(switched["path_receipt"]["path_changed"] is True, switched)
-        require(win.receipt(switched["reopens"][0]) == base_path[:-1], switched)
+        require(win.receipt(switched["reopens"][0]) == base_path[:-2], switched)
         try:
             win.read_run(switched)
         except ValueError as error:
