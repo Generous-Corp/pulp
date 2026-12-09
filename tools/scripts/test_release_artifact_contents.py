@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -3017,6 +3018,40 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
                 self.assertEqual(precheck.call_count, 2)
                 self.assertEqual(framing.call_count, 2)
 
+    def test_native_signatures_cover_bundled_node_in_both_archives(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_platform(root, "darwin-arm64")
+            for needle in ("browser_capture/node", "browser_capture-v1/node"):
+                checked = []
+
+                def run(args, **_kwargs):
+                    checked.append(args[-1])
+                    failing = args[-1].endswith("/" + needle)
+                    return subprocess.CompletedProcess(args, 1 if failing else 0, "", "node unsigned")
+
+                with self.subTest(needle=needle), mock.patch.object(
+                    rac.sys, "platform", "darwin"
+                ), mock.patch.object(rac.subprocess, "run", side_effect=run):
+                    with self.assertRaisesRegex(rac.ContentError, "invalid or missing code signature"):
+                        rac.verify_native_macos_signatures(root, "darwin-arm64", VERSION)
+                    self.assertTrue(any(c.endswith("/" + needle) for c in checked))
+
+    def test_sdk_importer_must_be_executable_only_when_it_ships(self) -> None:
+        importer = "pulp-sdk/bin/pulp-import-design"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _cli, sdk = make_platform(root, "linux-x64")
+            self.assertIn(importer, sdk)
+            path = root / rac.sdk_asset_name("linux-x64")
+            write_archive(path, sdk, as_zip=False, platform="linux-x64",
+                          mode_overrides={importer: 0o644})
+            with self.assertRaisesRegex(rac.ContentError, "non-executable"):
+                self._verify(path, "linux-x64", "sdk")
+            # A Vellum-UI SDK ships no importer, so the requirement is absent.
+            vellum = set(rac.required_sdk_members("linux-x64", rac.DEFAULT_MATRIX, VERSION, True))
+            self.assertNotIn(importer, vellum)
+
     def test_bundled_node_runtimes_take_the_executable_checks(self) -> None:
         for which, member in (("cli", "browser_capture/node"),
                               ("sdk", "pulp-sdk/bin/browser_capture-v1/node")):
@@ -3904,6 +3939,60 @@ class ArchiveFramingRegression(unittest.TestCase):
         ):
             with self.subTest(label), self.assertRaises(rac.ContentError):
                 rac._zip64_local_sizes(extra, size, compressed)
+
+    def test_present_empty_zip64_fields_are_not_absent_fields(self):
+        empty = b"\x01\x00\x00\x00"
+        header = bytearray(46)
+        for start in (20, 24, 42):
+            header[start:start + 4] = (5).to_bytes(4, "little")
+        rac._validate_central_zip64(b"", bytes(header))  # absent, no sentinel: valid
+        with self.assertRaisesRegex(rac.ContentError, "contradictory ZIP64"):
+            rac._validate_central_zip64(empty, bytes(header))
+        self.assertEqual(rac._zip64_local_sizes(b"", 5, 5), (5, 5))
+        with self.assertRaisesRegex(rac.ContentError, "contradictory ZIP64"):
+            rac._zip64_local_sizes(empty, 5, 5)
+
+    def test_tar_directory_stored_size_must_be_zero_despite_a_pax_override(self):
+        def archive(stored_size):
+            record = b"10 size=0\n"
+            pax = tarfile.TarInfo("d/")
+            pax.type = tarfile.XHDTYPE
+            pax.size = len(record)
+            directory = tarfile.TarInfo("d/")
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            directory.size = stored_size
+            return gzip.compress(
+                pax.tobuf(tarfile.USTAR_FORMAT) + record.ljust(512, b"\0")
+                + directory.tobuf(tarfile.USTAR_FORMAT) + bytes(1024)
+            )
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.tar.gz"
+            path.write_bytes(archive(0))
+            self._validate(path, "tar")  # control: stored and effective sizes agree
+            path.write_bytes(archive(5))
+            with self.assertRaisesRegex(rac.ContentError, "nonempty TAR directory"):
+                self._validate(path, "tar")
+
+    def test_commentless_zip_whose_end_record_field_holds_the_marker_is_accepted(self):
+        raw = self._zip_bytes((("file", b"x"),))
+        central = raw[raw.index(b"PK\x01\x02"):raw.rindex(b"PK\x05\x06")]
+        offset = int.from_bytes(b"PK\x05\x06", "little")  # the central offset spells the marker
+        end = b"PK\x05\x06" + struct.pack("<4H2IH", 0, 0, 1, 1, len(central), offset, 0)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            with path.open("wb") as handle:
+                handle.seek(offset)  # sparse prefix
+                handle.write(central + end)
+            self.assertEqual(path.read_bytes()[-22 + 16:-22 + 20], b"PK\x05\x06")
+            rac._require_zip_directory(path)
+            # An ambiguous comment is still refused.
+            bad = end[:-2] + (3).to_bytes(2, "little") + b"abc"
+            with path.open("wb") as handle:
+                handle.seek(offset)
+                handle.write(central + bad[:-5] + b"PK\x05\x06" + bad[-5:])
+            with self.assertRaises(rac.ContentError):
+                rac._require_zip_directory(path)
 
     def test_valid_streaming_zip64_and_extended_tar_archives(self):
         for force_zip64 in (False, True):

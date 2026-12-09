@@ -802,7 +802,13 @@ def _require_zip_directory(path: Path) -> None:
         start = max(0, size - 65535 - 22)
         handle.seek(start)
         tail = handle.read()
-        end = tail.rfind(b"PK\x05\x06")
+        # ZipFile first accepts a complete commentless record at EOF, so a
+        # field inside it that repeats the marker must not be searched for.
+        if len(tail) >= 22 and tail[-22:-18] == b"PK\x05\x06" and tail[-2:] == b"\0\0":
+            end = len(tail) - 22
+            fields = struct.unpack_from("<4s4H2IH", tail, end)
+        else:
+            end = tail.rfind(b"PK\x05\x06")
         # ZipFile also selects the last signature. Reject ambiguous comments
         # rather than validating one record and letting it allocate from another.
         if end >= 0:
@@ -922,7 +928,9 @@ def _validate_central_zip64(extra: bytes, header: bytes) -> None:
     compressed, size, offset = (int.from_bytes(header[start:start + 4], "little") for start in (20, 24, 42))
     wanted = 8 * sum(value == 0xFFFFFFFF for value in (size, compressed, offset))
     present = len(fields[0]) if fields else 0
-    if present != wanted:
+    # A present but empty field is not an absent one: readers that look the
+    # field up by tag see a zero-length record where others see none.
+    if present != wanted or bool(fields) != bool(wanted):
         raise ContentError("contradictory ZIP64 central metadata: field length does not match the header sentinels")
 
 
@@ -936,7 +944,7 @@ def _zip64_local_sizes(extra: bytes, size: int, compressed: int) -> tuple[int, i
     # A local ZIP64 field always carries the (size, compressed) pair, and only
     # then; a reader that takes the pair positionally must see what we see.
     wanted = 16 if 0xFFFFFFFF in (size, compressed) else 0
-    if (len(values) if values is not None else 0) != wanted:
+    if (len(values) if values is not None else 0) != wanted or (values is not None) != bool(wanted):
         raise ContentError("contradictory ZIP64 local metadata: field must hold both sizes exactly when a header size is a sentinel")
     if values is not None:
         pair = (int.from_bytes(values[:8], "little"), int.from_bytes(values[8:16], "little"))
@@ -1272,6 +1280,10 @@ def _require_tar_framing(path: Path) -> list[str]:
                     raise ContentError(f"{path.name}: unsupported archive entry (GNU sparse)")
                 extension = info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
                 size = info.size
+                # PAX can override the size, but the stored header field is
+                # what readers that ignore PAX use: both must be zero.
+                if info.isdir() and size:
+                    raise ContentError(f"{path.name}: nonempty TAR directory payload")
                 if not extension:
                     # Overrides can hide an unsafe base path, and TarInfo
                     # strips repeated directory slashes. Validate every stored
@@ -2414,7 +2426,8 @@ def verify_sdk_archive(
             require_executable(
                 archive,
                 sdk_binary_members(platform, matrix, version)
-                | bundled_runtime_members(required),
+                | bundled_runtime_members(required)
+                | (frozenset({f"pulp-sdk/{importer_path(platform).as_posix()}"}) & required),
             )
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_SDK_MEMBER, 0o700)
@@ -2467,7 +2480,8 @@ def verify_native_macos_signatures(
                 asset, require_archive_format(asset, platform, sdk=asset_name.startswith("pulp-sdk-"))
             )
             with context as archive:
-                for member in sorted(members):
+                # Bundled Node ships as an executable, so it is signed too.
+                for member in sorted(members | bundled_runtime_members(archive.members)):
                     data = archive.read(member, limit=256 * 1024 * 1024)
                     target = root / asset_name / member
                     target.parent.mkdir(parents=True, exist_ok=True)
