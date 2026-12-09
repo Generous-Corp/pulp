@@ -19,6 +19,7 @@ and is deeply frozen; otherwise that leg is skipped (not failed).
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import shlex
@@ -65,7 +66,98 @@ def _run_gate(artifact: Path) -> int:
     return subprocess.run(cmd, capture_output=True).returncode
 
 
+_CALL_TEST = """
+import assert from "node:assert/strict";
+const {createTimelineFacade} = await import(process.argv[1]);
+const request = {project: "saved.json", output: "stems", stems: true,
+                 start_tick: 2940, end_tick: 17640, tail_frames: 73};
+const receipt = Object.freeze({ok: true});
+let calls = 0;
+const timeline = createTimelineFacade((name, args) => {
+    assert.equal(name, "pulp_timeline_render");
+    assert.deepEqual(args, request);
+    ++calls;
+    return receipt;
+});
+assert.equal(await timeline.project.render(request), receipt);
+assert.equal(calls, 1);
+"""
+
+_RENDER_PARITY = """
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {existsSync, readFileSync, readdirSync} from "node:fs";
+import {join} from "node:path";
+
+const [facade, mcp, project, cliOutput, jsOutput, directReceipt] = process.argv.slice(1);
+const {createTimelineFacade, timelineRenderInputSchema} = await import(facade);
+const timeline = createTimelineFacade((name, args) => {
+    const requests = [
+        {id: 1, method: "tools/list"},
+        {id: 2, method: "tools/call", params: {name, arguments: args}},
+    ].map(request => JSON.stringify({jsonrpc: "2.0", ...request})).join("\\n") + "\\n";
+    const result = spawnSync(mcp, {input: requests, encoding: "utf8", timeout: 30000});
+    assert.equal(result.status, 0, String(result.error || result.stderr));
+    const replies = result.stdout.trim().split("\\n").map(line => JSON.parse(line));
+    const tool = replies.find(reply => reply.id === 1).result.tools
+        .find(tool => tool.name === name);
+    assert.ok(tool, `MCP did not register ${name}`);
+    assert.deepEqual(tool.inputSchema, timelineRenderInputSchema);
+    const reply = replies.find(reply => reply.id === 2);
+    assert.equal(reply.error, undefined, JSON.stringify(reply));
+    return reply.result;
+});
+
+const receipt = await timeline.project.render({
+    project, output: jsOutput, stems: true, start_tick: 2940, end_tick: 17640, tail_frames: 73,
+});
+assert.equal(receipt.isError, undefined, JSON.stringify(receipt));
+const expected = JSON.parse(directReceipt);
+assert.equal(expected.ok, true);
+assert.deepEqual(receipt.structuredContent, {...expected, output: jsOutput});
+const files = ["master.wav", "track-10.wav", "track-3.wav", "track-6.wav"];
+assert.deepEqual(readdirSync(cliOutput).sort(), files);
+assert.deepEqual(readdirSync(jsOutput).sort(), files);
+for (const file of files) {
+    assert.deepEqual(readFileSync(join(jsOutput, file)), readFileSync(join(cliOutput, file)));
+}
+
+const refusedOutput = join(jsOutput, "too-late");
+const refused = await timeline.project.render({
+    project, output: refusedOutput, stems: true, start_tick: 4000000000, end_tick: 4000002940,
+});
+assert.equal(refused.isError, true);
+assert.equal(refused.structuredContent.error.stage, "render_work_too_long");
+assert.equal(existsSync(refusedOutput), false);
+"""
+
+
+def _run_node(node: str, script: str, *args: str) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        module = Path(tmp) / "timeline_facade.mjs"
+        module.write_text(gen.generate(json.loads(_MANIFEST.read_bytes())), encoding="utf-8")
+        subprocess.run(
+            [node, "--input-type=module", "-e", script, module.as_uri(), *args],
+            check=True,
+            timeout=90,
+        )
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--artifact", type=Path, default=_ARTIFACT)
+    parser.add_argument("--render-call", metavar="NODE")
+    parser.add_argument("--render-parity", nargs=6, metavar="ARG",
+                        help="node, pulp-mcp, project, CLI output, JS output, direct receipt")
+    args = parser.parse_args()
+    if args.render_call:
+        _run_node(args.render_call, _CALL_TEST)
+        return 0
+    if args.render_parity:
+        node, *inputs = args.render_parity
+        _run_node(node, _RENDER_PARITY, *inputs)
+        return 0
+
     failures: list[str] = []
 
     def check(name: str, condition: bool) -> None:
@@ -86,7 +178,8 @@ def main() -> int:
     check("emission ends with a single trailing newline", first.endswith("\n") and not first.endswith("\n\n"))
 
     # --- completeness against the committed artifact -----------------------
-    committed = _ARTIFACT.read_text()
+    artifact = args.artifact.resolve()
+    committed = artifact.read_text()
     check("committed artifact matches a fresh emission", committed == first)
     check(
         "the facade projects the host render request",
@@ -173,7 +266,7 @@ def main() -> int:
     check("empty type emits an empty frozen field array", "fields: Object.freeze([])," in empty_js)
 
     # --- confirm-the-failure via the shared drift gate ---------------------
-    check("gate PASSES when committed artifact is in sync", _run_gate(_ARTIFACT) == 0)
+    check("gate PASSES when committed artifact is in sync", _run_gate(artifact) == 0)
     with tempfile.TemporaryDirectory() as tmp:
         mutated = Path(tmp) / "timeline_facade.js"
         mutated.write_text(committed + "// drift\n")
@@ -184,6 +277,7 @@ def main() -> int:
     if node is None:
         print("ok - node runtime check skipped (node not installed)")
     else:
+        _run_node(node, _CALL_TEST)
         script = (
             "import { timelineRenderInputSchema, timelineSchema, timelineSchemaTypeNames } from %s;"
             "const names = timelineSchemaTypeNames;"
@@ -200,7 +294,7 @@ def main() -> int:
             " && names.every(n => Object.isFrozen(timelineSchema[n])"
             "    && Object.isFrozen(timelineSchema[n].fields));"
             "process.exit(ok ? 0 : 1);"
-        ) % json.dumps(str(_ARTIFACT))
+        ) % json.dumps(artifact.as_uri())
         rc = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True).returncode
         check("emitted module parses, imports, and is deeply frozen (node)", rc == 0)
 

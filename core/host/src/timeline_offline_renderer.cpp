@@ -54,18 +54,20 @@ void copy_stem_channel(std::vector<float>& output, const std::vector<float>& blo
                     output.data() + (first - region_start));
 }
 
+bool route_stems(SignalGraph& graph, TimelineDeviceFreeGraph& topology,
+                 const TimelineOfflineRenderConfig& config, std::vector<StemCapture>& captures);
+
 TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlaybackBinding& binding,
                                          const playback::PlaybackProgram& program,
                                          std::span<const TimelineTrackGraphRoute> routes,
                                          const TimelineOfflineRenderConfig& config,
                                          const TimelineOfflineRenderOptions& options,
-                                         std::span<const StemCapture> captures, NodeId output_node,
-                                         bool allow_empty) {
+                                         TimelineDeviceFreeGraph* stem_topology, bool allow_empty) {
 
     // ---- Limits and program validity, before any allocation or graph work ----
     if (config.block_frames <= 0 || config.output_channels <= 0 || config.max_output_frames == 0 ||
-        !std::isfinite(config.sample_rate) || config.sample_rate <= 0.0 ||
-        config.sample_rate > timebase::kMaximumCompiledSampleRate)
+        config.max_processed_frames == 0 || !std::isfinite(config.sample_rate) ||
+        config.sample_rate <= 0.0 || config.sample_rate > timebase::kMaximumCompiledSampleRate)
         return fail(Code::InvalidLimits);
     if (routes.empty() != program.tracks().empty() || (routes.empty() && !allow_empty))
         return fail(Code::InvalidProgram);
@@ -98,6 +100,18 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
         result.region_frames = region_frames;
         return result;
     }
+
+    const auto first_sample = static_cast<std::uint64_t>(start_sample);
+    const auto last_sample = static_cast<std::uint64_t>(end_sample) + options.tail_frames;
+    if (last_sample > config.max_processed_frames) {
+        auto result = fail(Code::WorkTooLong);
+        result.region_frames = region_frames;
+        return result;
+    }
+
+    std::vector<StemCapture> captures;
+    if (stem_topology && !routes.empty() && !route_stems(graph, *stem_topology, config, captures))
+        return fail(Code::TopologyRejected);
 
     TimelineOfflineRenderResult result;
     result.region_frames = region_frames;
@@ -183,7 +197,8 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
         stem_delays.reserve(captures.size() * channels);
         for (const auto& capture : captures) {
             for (PortIndex c = 0; c < channels; ++c) {
-                const auto delay = latency->connection_delay({capture.node, c, output_node, c});
+                const auto delay =
+                    latency->connection_delay({capture.node, c, stem_topology->output_node, c});
                 if (!delay || *delay < 0)
                     return fail(Code::TopologyRejected);
                 stem_delays.push_back(static_cast<std::uint64_t>(*delay));
@@ -206,9 +221,6 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
     bool transport_stopped = false;
     std::int64_t rendered = 0;              // absolute frames advanced from origin
     const std::int64_t stop_at = end_sample; // transport stops exactly here
-
-    const auto first_sample = static_cast<std::uint64_t>(start_sample);
-    const auto last_sample = static_cast<std::uint64_t>(end_sample) + options.tail_frames;
 
     // ---- Block loop: pre-roll, region, then the fixed pad ----
     while (rendered < stop_at || result.audio.channels[0].size() < total_frames) {
@@ -350,7 +362,7 @@ TimelineOfflineRenderResult render_timeline_offline(SignalGraph& graph,
                                                     std::span<const TimelineTrackGraphRoute> routes,
                                                     const TimelineOfflineRenderConfig& config,
                                                     const TimelineOfflineRenderOptions& options) {
-    auto result = render_graph(graph, binding, program, routes, config, options, {}, 0, false);
+    auto result = render_graph(graph, binding, program, routes, config, options, nullptr, false);
     if (result.code == Code::OutputTooLong)
         return fail(Code::InvalidLimits);
     return result;
@@ -378,13 +390,8 @@ render_timeline_offline(SignalGraph& graph, TimelineGraphPlaybackBinding& bindin
     }
     if (!topology)
         return fail(Code::TopologyRejected);
-    if (!capture_stems || topology.routes.empty())
-        return render_graph(graph, binding, program, topology.routes, config, options, {}, 0, true);
-    std::vector<StemCapture> captures;
-    if (!route_stems(graph, topology, config, captures))
-        return fail(Code::TopologyRejected);
-    return render_graph(graph, binding, program, topology.routes, config, options, captures,
-                        topology.output_node, true);
+    return render_graph(graph, binding, program, topology.routes, config, options,
+                        capture_stems ? &topology : nullptr, true);
 }
 
 } // namespace pulp::host

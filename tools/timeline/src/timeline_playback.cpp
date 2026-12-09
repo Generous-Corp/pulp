@@ -72,8 +72,8 @@ std::string offline_render_message(const host::TimelineOfflineRenderResult& resu
     case host::TimelineOfflineRenderCode::InvalidRange:
         return "render region is empty or outside the tempo map's sample range";
     case host::TimelineOfflineRenderCode::InvalidLimits:
-        return "render limits rejected the request: channels, block size, or the output-frame "
-               "ceiling";
+        return "render limits rejected the request: channels, block size, or the frame "
+               "ceilings";
     case host::TimelineOfflineRenderCode::SampleRateMismatch:
         return "render sample rate disagrees with the compiled tempo map";
     case host::TimelineOfflineRenderCode::InvalidProgram:
@@ -94,6 +94,8 @@ std::string offline_render_message(const host::TimelineOfflineRenderResult& resu
         return "could not construct the offline bounce graph";
     case host::TimelineOfflineRenderCode::OutputTooLong:
         return "render exceeds the output-frame ceiling";
+    case host::TimelineOfflineRenderCode::WorkTooLong:
+        return "pre-roll, region and tail exceed the processed-frame ceiling";
     }
     return "render failed for an unrecognized reason";
 }

@@ -65,10 +65,12 @@ enum class TimelineOfflineRenderCode : std::uint8_t {
     TopologyRejected,
     /// The region or region plus tail exceeds the output-frame ceiling.
     OutputTooLong,
+    /// Pre-roll, region and tail exceed the processed-frame ceiling.
+    WorkTooLong,
 };
 
-/// Prepare-time limits. All are required; none has a silent default that would
-/// let an under-specified request render something plausible but wrong.
+/// Prepare-time limits. The caller supplies the rate, block and channel shape,
+/// and output-frame budget.
 struct TimelineOfflineRenderConfig {
     double sample_rate = 0.0;
     int block_frames = 0;
@@ -84,6 +86,8 @@ struct TimelineOfflineRenderConfig {
     /// setting is restored when the render returns; re-prepare the graph
     /// before live playback so the plugins return to realtime mode.
     format::ProcessMode hosted_plugin_mode = format::ProcessMode::Offline;
+    /// Hard ceiling on all processing from tick zero through the tail.
+    std::uint64_t max_processed_frames = 128ull * 1024 * 1024;
 };
 
 /// One render request over a half-open tick region [start_tick, end_tick).
@@ -104,7 +108,7 @@ struct TimelineOfflineStem {
 struct TimelineOfflineRenderResult {
     TimelineOfflineRenderCode code = TimelineOfflineRenderCode::Ok;
     audio::AudioFileData audio;
-    /// Region length in frames, populated on success or OutputTooLong.
+    /// Region length in frames, populated on success, OutputTooLong or WorkTooLong.
     std::uint64_t region_frames = 0;
     /// Frames of tail pad actually rendered. Equals options.tail_frames on Ok.
     std::uint64_t tail_frames = 0;

@@ -516,6 +516,18 @@ The source-tree tooling facade distinguishes inline JSON from file paths with
 program to `render_timeline_offline()` from
 `<pulp/host/timeline_offline_renderer.hpp>`. Set `capture_stems` to return
 track audio alongside the master. The offline graph resolves built-in devices.
+
+`max_output_frames` bounds each file's region and tail.
+`max_processed_frames` bounds pre-roll, region, and tail together and defaults
+to 134,217,728 frames. A request that fits the output budget but exceeds the
+work budget returns `TimelineOfflineRenderCode::WorkTooLong` before graph
+preparation. The saved-project tool surfaces return `render_work_too_long`.
+
+The generated JavaScript facade accepts an MCP tool caller via
+`createTimelineFacade((name, args) => client.callTool({ name, arguments: args }))`.
+Use the returned `timeline.project.render(request)` method with the
+`pulp_timeline_render` request fields. The method returns the tool caller's
+result.
 The renderer pre-rolls from tick zero so the region includes the effect of
 earlier playback on device state and latency compensation.
 

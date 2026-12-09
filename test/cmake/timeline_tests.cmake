@@ -329,7 +329,23 @@ if(PULP_ENABLE_PROJECT_PACKAGE)
     if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
         pulp_bind_cli_shellout_target(pulp-test-timeline-cli-offline-render)
         target_link_libraries(pulp-test-timeline-cli-offline-render PRIVATE pulp::platform)
-        pulp_test_spawns(pulp-test-timeline-cli-offline-render pulp-cli)
+        if(Python3_Interpreter_FOUND)
+            find_program(PULP_TIMELINE_TEST_NODE NAMES node)
+        endif()
+        if(Python3_Interpreter_FOUND AND PULP_TIMELINE_TEST_NODE)
+            target_compile_definitions(pulp-test-timeline-cli-offline-render PRIVATE
+                PULP_TIMELINE_TEST_PYTHON="${Python3_EXECUTABLE}"
+                PULP_TIMELINE_TEST_NODE="${PULP_TIMELINE_TEST_NODE}"
+                PULP_TIMELINE_TEST_MCP="$<TARGET_FILE:pulp-mcp>")
+            pulp_test_data(pulp-test-timeline-cli-offline-render PATHS
+                core/timeline/schema/timeline_schema.json
+                core/timeline/tools/schema_js_emit.py
+                core/timeline/tools/schema_mcp_emit.py
+                core/timeline/tools/test_schema_js_emit.py)
+            pulp_test_spawns(pulp-test-timeline-cli-offline-render pulp-cli pulp-mcp)
+        else()
+            pulp_test_spawns(pulp-test-timeline-cli-offline-render pulp-cli)
+        endif()
     endif()
     if(PULP_ENABLE_INSPECTOR)
         # The live mutable-document control surface driven end to end over a real

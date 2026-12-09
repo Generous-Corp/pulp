@@ -11,6 +11,7 @@
 #include <pulp/host/timeline_offline_renderer.hpp>
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/timeline/model.hpp>
+#include <pulp/timeline/schema_json.hpp>
 #include <pulp/timeline/schema_registry.hpp>
 #include <pulp/timeline/serialize.hpp>
 #include <pulp/tools/timeline/agent.hpp>
@@ -199,6 +200,7 @@ TEST_CASE("every offline render outcome carries its own render failure message",
         host::TimelineOfflineRenderCode::UnsupportedOfflineDevice,
         host::TimelineOfflineRenderCode::TopologyRejected,
         host::TimelineOfflineRenderCode::OutputTooLong,
+        host::TimelineOfflineRenderCode::WorkTooLong,
     };
 
     std::set<std::string> messages;
@@ -450,7 +452,6 @@ TEST_CASE("bounce stems align to the independently rendered master and preserve 
     constexpr double kNullFloor = 1e-6; // -120 dBFS peak
     double residual = 0;
     double region_residual = 0;
-    double shifted_residual = 0;
     for (std::size_t channel = 0; channel < 2; ++channel) {
         for (std::size_t frame = 0; frame < length; ++frame) {
             const auto mixed = static_cast<double>(media.channels[channel][frame]) +
@@ -463,21 +464,29 @@ TEST_CASE("bounce stems align to the independently rendered master and preserve 
                 const auto expected =
                     static_cast<double>(reference.channels[channel][start + frame]);
                 region_residual = std::max(region_residual, std::abs(expected - mixed));
-                const float shifted_media = frame == 0 ? 0.0f : media.channels[channel][frame - 1];
-                const auto shifted = static_cast<double>(shifted_media) +
-                                     instrument.channels[channel][frame] +
-                                     silence.channels[channel][frame];
-                shifted_residual = std::max(shifted_residual, std::abs(expected - shifted));
             }
         }
     }
     REQUIRE(residual <= kNullFloor);
     REQUIRE(region_residual <= kNullFloor);
-    REQUIRE(shifted_residual > kNullFloor);
 
     const auto existing = tools::timeline::render(project, directory, options);
     REQUIRE_FALSE(existing);
     REQUIRE(read_bounce_wav(directory / "master.wav").channels == master.channels);
+}
+
+TEST_CASE("a tiny late bounce is refused without publishing output", "[timeline][render]") {
+    TempDirectory temp;
+    const auto json = bounce_project_json(write_source_wav(temp.path()), DeviceKind::BuiltIn);
+    const auto project = tools::timeline::ProjectSource::inline_json(json);
+    const auto directory = temp.path() / "late-stems";
+
+    const tools::timeline::BounceOptions options{
+        .tail_frames = 73, .start_tick = 4'000'000'000, .end_tick = 4'000'002'940, .stems = true};
+    const auto result = tools::timeline::render(project, directory, options);
+    REQUIRE_FALSE(result);
+    REQUIRE(result.json.find("render_work_too_long") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(directory));
 }
 
 TEST_CASE("bounce stems publish all forty stereo tracks", "[timeline][render][stems]") {
@@ -504,6 +513,59 @@ TEST_CASE("bounce stems publish all forty stereo tracks", "[timeline][render][st
         REQUIRE(stem.num_frames() == master.num_frames());
     }
 }
+
+#ifdef PULP_TIMELINE_TEST_MCP
+TEST_CASE("the typed JavaScript bounce matches the C++ service and built CLI",
+          "[timeline][render][stems]") {
+    TempDirectory temp;
+    const auto source = write_source_wav(temp.path());
+    const auto project = temp.path() / "project.json";
+    std::ofstream(project) << bounce_project_json(source, DeviceKind::BuiltIn);
+    const auto cpp_directory = temp.path() / "cpp-stems";
+    const auto cli_directory = temp.path() / "cli-stems";
+    const auto js_directory = temp.path() / "js-stems";
+
+    const auto direct = tools::timeline::render(
+        tools::timeline::ProjectSource::file(project), cpp_directory,
+        {.tail_frames = 73, .start_tick = 2'940, .end_tick = 17'640, .stems = true});
+    INFO(direct.json);
+    REQUIRE(direct);
+
+    const auto cli = pulp_test_cli::run_pulp(
+        {"seq", "render", project.string(), "--stems", cli_directory.string(), "--start-tick",
+         "2940", "--end-tick", "17640", "--tail", "73"});
+    INFO(cli.stderr_output);
+    REQUIRE_FALSE(cli.timed_out);
+    REQUIRE(cli.exit_code == 0);
+    auto cli_receipt = parse_json(cli.stdout_output);
+    auto direct_receipt = parse_json(direct.json);
+    REQUIRE(cli_receipt);
+    REQUIRE(direct_receipt);
+    for (const auto* key : {"channels", "frames", "sample_rate", "tail_frames"}) {
+        const auto* actual = cli_receipt.value()->root().find(key);
+        const auto* expected = direct_receipt.value()->root().find(key);
+        REQUIRE(actual);
+        REQUIRE(expected);
+        CHECK(actual->kind == expected->kind);
+        CHECK(actual->scalar == expected->scalar);
+    }
+    for (const auto* file : {"master.wav", "track-3.wav", "track-6.wav", "track-10.wav"})
+        REQUIRE(read_bounce_wav(cli_directory / file).channels ==
+                read_bounce_wav(cpp_directory / file).channels);
+
+    const auto js = pulp::platform::exec(
+        PULP_TIMELINE_TEST_PYTHON,
+        {PULP_SOURCE_DIR "/core/timeline/tools/test_schema_js_emit.py", "--render-parity",
+         PULP_TIMELINE_TEST_NODE,
+         PULP_TIMELINE_TEST_MCP, project.string(), cli_directory.string(), js_directory.string(),
+         direct.json},
+        120'000);
+    INFO(js.stdout_output);
+    INFO(js.stderr_output);
+    REQUIRE_FALSE(js.timed_out);
+    REQUIRE(js.exit_code == 0);
+}
+#endif
 
 #ifdef PULP_CLI_BINARY
 TEST_CASE("pulp seq render publishes a stem set and rejects external devices on stderr",

@@ -129,6 +129,34 @@ def _frozen_js(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _render_facade(schema: dict) -> list[str]:
+    js_types = {"string": "string", "integer": "number", "boolean": "boolean"}
+    lines = ["/**", " * @typedef {object} TimelineRenderRequest"]
+    for name, field in schema["properties"].items():
+        property_name = name if name in schema["required"] else f"[{name}]"
+        lines.append(f' * @property {{{js_types[field["type"]]}}} {property_name}')
+    lines.extend([
+        " */",
+        "",
+        "/**",
+        " * Route saved-project rendering through a supplied MCP tool caller.",
+        " * @template Result",
+        ' * @param {(name: "pulp_timeline_render", request: TimelineRenderRequest) => Result} callTool',
+        " */",
+        "export function createTimelineFacade(callTool) {",
+        "  return Object.freeze({",
+        "    project: Object.freeze({",
+        "      /** @param {TimelineRenderRequest} request */",
+        "      render(request) {",
+        '        return callTool("pulp_timeline_render", request);',
+        "      },",
+        "    }),",
+        "  });",
+        "}",
+    ])
+    return lines
+
+
 def generate(manifest: dict) -> str:
     defs = manifest.get("$defs")
     if not isinstance(defs, dict):
@@ -166,6 +194,8 @@ def generate(manifest: dict) -> str:
         "",
         "// Input schema for the host-backed project.render operation.",
         "export const timelineRenderInputSchema = " + _frozen_js(render_schema) + ";",
+        "",
+        *_render_facade(render_schema),
     ])
     return "\n".join(lines) + "\n"
 

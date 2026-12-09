@@ -12,6 +12,7 @@
 #include <pulp/playback/audio_renderer.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -302,39 +303,45 @@ TEST_CASE("offline render matches an irregular-callback reference over the same 
 }
 
 TEST_CASE("a non-block-aligned region equals the same slice of a full bounce") {
+    const auto rate = GENERATE(44'100.0, 48'000.0, 96'000.0);
+    const auto block = GENERATE(1, 17, 64, 257);
+    CAPTURE(rate, block);
+    const auto config = render_config(rate, block);
+
     // Stateful chain: without a node that carries history, a region rendered
     // from its own start is byte-identical to the same slice of a full bounce,
     // and this oracle would pass even with the pre-roll removed.
-    auto full_slice = make_slice(48'000.0, 128, 0, /*stateful=*/true);
+    auto full_slice = make_slice(rate, block, 0, /*stateful=*/true);
     TimelineOfflineRenderOptions full;
     full.start_tick = {0};
     full.end_tick = full_slice->map->samples_to_ticks({8192});
     auto bounce = render_timeline_offline(full_slice->graph, *full_slice->binding,
                                           full_slice->program(), full_slice->routes,
-                                          render_config(), full);
+                                          config, full);
     REQUIRE(bounce);
 
-    // Deliberately not a multiple of the 128-frame block.
     constexpr std::int64_t kStart = 1'000;
     constexpr std::int64_t kEnd = 5'000;
-    auto region_slice = make_slice(48'000.0, 128, 0, /*stateful=*/true);
+    auto region_slice = make_slice(rate, block, 0, /*stateful=*/true);
     TimelineOfflineRenderOptions region;
     region.start_tick = region_slice->map->samples_to_ticks({kStart});
     region.end_tick = region_slice->map->samples_to_ticks({kEnd});
     auto rendered = render_timeline_offline(region_slice->graph, *region_slice->binding,
                                             region_slice->program(), region_slice->routes,
-                                            render_config(), region);
+                                            config, region);
     REQUIRE(rendered);
 
     // This is the pre-roll oracle. Without pre-rolling from origin the region
     // would start with cold node state and diverge from the bounce here.
+    const auto offset = region_slice->map->ticks_to_samples(region.start_tick).value;
     const auto frames = static_cast<std::size_t>(rendered.region_frames);
     REQUIRE(frames > 0);
     for (std::size_t c = 0; c < rendered.audio.channels.size(); ++c) {
         const auto& got = rendered.audio.channels[c];
         const auto& expected = bounce.audio.channels[c];
         REQUIRE(got.size() == frames);
-        REQUIRE(std::equal(got.begin(), got.end(), expected.begin() + static_cast<long>(kStart)));
+        REQUIRE(static_cast<std::size_t>(offset) + frames <= expected.size());
+        REQUIRE(std::equal(got.begin(), got.end(), expected.begin() + offset));
     }
 }
 
@@ -416,6 +423,48 @@ TEST_CASE("offline render fails closed and returns no audio") {
     auto wrong_rate = good;
     wrong_rate.sample_rate = 44'100.0;
     expect_failure(wrong_rate, ok_range, TimelineOfflineRenderCode::SampleRateMismatch);
+}
+
+TEST_CASE("offline render budgets pre-roll and tail before preparing the graph") {
+    constexpr std::int64_t start = 1'000;
+    constexpr std::int64_t end = 1'200;
+    constexpr std::uint32_t tail = 80;
+    const auto map = tempo_map();
+    std::vector<float> source(1'400, 0.25f);
+    ProgramHarness programs;
+    programs.publish(parallel_audio_project(source.size()), map, asset_pool(source), 1);
+    auto program = programs.store.read();
+    REQUIRE(program);
+
+    SignalGraph graph;
+    const auto topology = build_device_free_timeline_graph(graph, *program, 1);
+    REQUIRE(topology);
+    const auto nodes_before = graph.nodes().size();
+    TimelineGraphPlaybackBinding binding(graph, programs.store);
+
+    auto config = render_config(48'000.0, 17);
+    config.output_channels = 1;
+    config.max_output_frames = end - start + tail;
+    config.max_processed_frames = end + tail - 1;
+    const TimelineOfflineRenderOptions options{.start_tick = map->samples_to_ticks({start}),
+                                               .end_tick = map->samples_to_ticks({end}),
+                                               .tail_frames = tail};
+    REQUIRE_FALSE(graph.is_prepared());
+    const auto refused =
+        render_timeline_offline(graph, binding, *program, topology, config, options, true);
+    REQUIRE(refused.code == TimelineOfflineRenderCode::WorkTooLong);
+    CHECK(refused.region_frames == end - start);
+    CHECK(refused.audio.channels.empty());
+    CHECK(refused.stems.empty());
+    CHECK_FALSE(graph.is_prepared());
+    CHECK(graph.nodes().size() == nodes_before);
+
+    ++config.max_processed_frames;
+    const auto accepted =
+        render_timeline_offline(graph, binding, *program, topology, config, options, true);
+    REQUIRE(accepted);
+    CHECK(accepted.audio.num_frames() == end - start + tail);
+    CHECK(accepted.stems.size() == 2);
 }
 
 TEST_CASE("a note authored after the region end must not enter the tail pad") {

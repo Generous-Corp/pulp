@@ -162,6 +162,8 @@ OperationResult render(const ProjectSource& project, const std::filesystem::path
                                    ? "sequence exceeds the in-memory render budget"
                                    : "sequence plus tail exceeds the in-memory render budget");
     }
+    if (result.code == Code::WorkTooLong)
+        return detail::failure("render_work_too_long", detail::offline_render_message(result));
     if (!result)
         return detail::failure("render", detail::offline_render_message(result), {},
                                result.code == Code::InvalidRange ? 2 : 1);

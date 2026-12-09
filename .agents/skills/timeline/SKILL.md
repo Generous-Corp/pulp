@@ -85,7 +85,17 @@ Set `stems: true` with a new directory in `output`; the default writes a
 single WAV. The zero-frame default cuts any release, delay, or reverb still
 ringing at the end even when the render succeeds. If a bounce ends abruptly,
 check the tail setting first. The PCM budget covers all output files and
-includes the tail.
+includes the tail. The host separately caps processed frames from tick zero
+through the end of the tail at 134,217,728 frames. A late region can exceed
+this limit even when the requested WAVs fit the PCM budget. CLI and MCP
+report `render_work_too_long` before graph preparation.
+
+In JavaScript, import `createTimelineFacade` from
+`core/timeline/schema/timeline_facade.js` and supply your MCP client's tool
+caller. The typed `timeline.project.render({ project, output, start_tick,
+end_tick, tail_frames, stems })` method returns that caller's result and
+uses the same saved-project bounce as the CLI. Pass a path or inline project
+JSON as `project`.
 
 The offline graph uses the built-in device catalog. A non-built-in placement
 is refused with `unsupported_offline_device` and the placement item ID.
