@@ -1692,6 +1692,75 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate(a, a, "midi-output"), "pass")
         self.assertEqual(gate(a, [midi_run(events[::-1])], "midi-output"), "FAIL")
 
+    def test_one_variable_pair_does_not_hide_another_pairs_order(self):
+        x, y, z = [[96, 0xb0, controller, 90] for controller in (1, 2, 3)]
+        a = [midi_run([x, y, z]), midi_run([y, x, z])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([x, z, y])], "midi-output"), "FAIL")
+
+    def test_optional_duplicate_does_not_steal_an_ordered_occurrence(self):
+        early = [10, 0xb0, 7, 90]
+        x, y = [[70, 0xb0, controller, 90] for controller in (7, 8)]
+        a = [midi_run([early, y, x]), midi_run([y, [90, *x[1:]]])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([early, y, [71, *x[1:]]])], "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([early, x, y])], "midi-output"), "FAIL")
+
+    def test_same_frame_duplicates_preserve_an_order_every_reference_shows(self):
+        x, y = [[96, 0xb0, controller, 90] for controller in (7, 8)]
+        a = [midi_run([x, y, x]), midi_run([y, x])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([x, y])], "midi-output"), "FAIL")
+        self.assertEqual(gate(a, [midi_run([x, x, y])], "midi-output"), "FAIL")
+
+    def test_same_frame_order_requires_one_assignment_for_all_pairs(self):
+        x, y, z = [[96, 0xb0, controller, 90] for controller in (7, 8, 9)]
+        a = [midi_run([x, y, z]), midi_run([x, y, z, y])]
+        matching = midi_run([[97, *event[1:]] for event in (x, y, z, y)])
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [matching], "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([y, x, z, y])], "midi-output"), "FAIL")
+
+    def test_reference_pairs_without_a_joint_order_witness_are_inconclusive(self):
+        x, y, z = [[96, 0xb0, controller, 90] for controller in (7, 8, 9)]
+        a = [midi_run([x, y, z]), midi_run([y, x, z, y])]
+        shifted = midi_run([[97, *event[1:]] for event in (y, x, z, y)])
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [shifted], "midi-output"), "INCONCLUSIVE")
+
+    def test_optional_duplicate_can_use_its_window_before_the_required_occurrence(self):
+        def messages(*frames):
+            return midi_run([[frame, 0xb0, 7, 90] for frame in frames])
+
+        a = [messages(40, 100), messages(110)]
+        self.assertEqual(gate(a, [messages(41, 135)], "midi-output"), "pass")
+        self.assertEqual(gate(a, [messages(135, 136)], "midi-output"), "FAIL")
+
+    def test_order_witness_must_leave_the_duplicate_in_its_variable_interval(self):
+        y = [100, 0xb0, 8, 90]
+        x = [110, 0xb0, 7, 90]
+        a = [midi_run([y, x, [170, *x[1:]]]), midi_run([y, x])]
+        self.assertEqual(gate(a, [midi_run([y, [120, *x[1:]], [130, *x[1:]]])], "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([[90, *x[1:]], y, [120, *x[1:]]])], "midi-output"), "FAIL")
+
+    def test_variable_timing_keeps_each_runs_payload_count_bounds(self):
+        early, late = [[frame, 0xb0, 7, 90] for frame in (100, 500)]
+        a = [midi_run([early]), midi_run([late])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        for events in ([], [early, late]):
+            with self.subTest(events=events):
+                self.assertEqual(gate(a, [midi_run(events)], "midi-output"), "FAIL")
+
+    def test_run_wide_total_and_payload_counts_are_checked_independently(self):
+        early_x, early_y = [[100, 0xb0, controller, 90] for controller in (7, 8)]
+        late_x, late_y = [[500, 0xb0, controller, 90] for controller in (7, 8)]
+        a = [midi_run([early_x]), midi_run([late_y])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([early_x, late_y])], "midi-output"), "FAIL")
+        a = [midi_run([early_x, late_y]), midi_run([early_y, late_x])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run([early_x, late_x])], "midi-output"), "FAIL")
+
     def test_same_layout_with_different_input_dialects_is_inconclusive(self):
         a, b = midi_run(), midi_run(midi_input_dialects=["midi1"])
         self.assertEqual(gate([a], [b], "bus-layout"), "pass")
@@ -1721,6 +1790,33 @@ class MidiOutput(unittest.TestCase):
         timing = next(r for r in editor_ab.summarize(a, b) if r["metric"] == "blocks_over_budget_computing")
         self.assertEqual(timing["b"], 2)
         self.assertEqual(timing["verdict"], "FAIL")
+
+    def test_midi_only_denied_realtime_policy_is_inconclusive(self):
+        granted = midi_run(rt_audio={"requested": True, "applied": True, "kr": 0})
+        denied = midi_run(rt_audio={"requested": True, "applied": False, "kr": 4})
+        a = [granted] * 3
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, a), editor_ab.gates(a, a)), 0)
+        b = [granted, denied, granted]
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, b), editor_ab.gates(a, b)), 3)
+
+    def test_midi_only_worst_run_computing_overrun_fails(self):
+        good = midi_run()
+        a = [good] * 3
+        waited = with_step(good, "knob", blocks_over_budget=1, blocks_over_budget_waiting=1)
+        computed = with_step(good, "knob", blocks_over_budget=1, blocks_over_budget_waiting=0)
+        for outlier, expected in ((waited, 0), (computed, 1)):
+            with self.subTest(expected=expected):
+                b = [good, outlier, good]
+                self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, b), editor_ab.gates(a, b)), expected)
+
+    def test_clap_note_on_requires_a_channel_and_key(self):
+        valid = midi_run([[96, 0, "note-on", -1, 0, 60, 0.5],
+                          [500, 0, "note-off", -1, -1, -1, 0.0]])
+        self.assertEqual(gate([valid], [valid], "midi-output"), "pass")
+        for channel, key in ((-1, 60), (0, -1)):
+            with self.subTest(channel=channel, key=key):
+                bad = midi_run([[96, 0, "note-on", -1, channel, key, 0.5]])
+                self.assertEqual(gate([bad], [bad], "midi-output"), "INCONCLUSIVE")
 
     def test_ports_are_compared_in_exact_and_range_paths(self):
         layout = dict(MIDI_LAYOUT, note_out=2)
@@ -1787,6 +1883,35 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate([a, b], [a], "midi-output"), "INCONCLUSIVE")
         self.assertEqual(gate([midi_run(early)], [b], "midi-output"), "pass")
         self.assertEqual(gate([midi_run(early)], [midi_run(early, frames=1024)], "midi-output"), "INCONCLUSIVE")
+
+    def test_shorter_run_cannot_hide_an_extra_event_in_a_longer_candidate(self):
+        early = [[10, 0x90, 60, 100]]
+        a = [midi_run(early)]
+        short = midi_run(early, frames=1984)
+        long = midi_run(early)
+        self.assertEqual(gate(a, [short, long], "midi-output"), "pass")
+        extra = midi_run(early + [[2000, 0xb0, 7, 90]])
+        self.assertEqual(gate(a, [short, extra], "midi-output"), "FAIL")
+        tail = midi_run(early + [[2000, 0x80, 60, 0]])
+        extra = midi_run(tail["midi_out"] + [[2010, 0xb0, 7, 90]])
+        self.assertEqual(gate([tail], [short, tail], "midi-output"), "INCONCLUSIVE")
+        self.assertEqual(gate([tail], [short, extra], "midi-output"), "FAIL")
+
+    def test_timing_tolerance_applies_beyond_the_reference_extent(self):
+        early = [[10, 0x90, 60, 100]]
+        a = [midi_run(early + [[1983, 0x80, 60, 0]], frames=1984)]
+        for frame, expected in ((1984, "pass"), (2047, "pass"), (2048, "FAIL")):
+            with self.subTest(frame=frame):
+                b = [midi_run(early + [[frame, 0x80, 60, 0]], frames=2112)]
+                self.assertEqual(gate(a, b, "midi-output"), expected)
+
+    def test_shortened_candidate_can_still_show_unmatched_material(self):
+        note = [10, 0x90, 60, 100]
+        a = [midi_run([note, [2000, 0x80, 60, 0]])]
+        short = midi_run([note], frames=1984)
+        moved = midi_run([[500, *note[1:]]], frames=1984)
+        self.assertEqual(gate(a, [short], "midi-output"), "INCONCLUSIVE")
+        self.assertEqual(gate(a, [moved], "midi-output"), "FAIL")
 
     def test_hybrid_audio_plugin_does_not_get_a_midi_gate(self):
         r = midi_run(layout=dict(MIDI_LAYOUT, audio_out=2, audio_outputs=[2]))
