@@ -16,6 +16,7 @@ Run:
 
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 import unittest
@@ -24,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
+from web_timeline_source_closure_check import arguments_for, cmake_commands, tokens
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -916,6 +918,212 @@ class ActionMajorPinTests(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", text)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", text)
         self.assertEqual(text.count("run_steward_with_retry()"), 1)
+
+
+WAM = "tools/cmake/PulpWam.cmake"
+WCLAP = "tools/cmake/PulpWclap.cmake"
+WEB_UI = "tools/cmake/PulpWebUi.cmake"
+GPU_DSP = "tools/cmake/PulpGpuWasm.cmake"
+FIND_SKIA = "tools/cmake/FindSkia.cmake"
+MANIFEST = "tools/deps/manifest.json"
+WEB_PLUGINS_WORKFLOW = ".github/workflows/web-plugins.yml"
+PORT = "--use-port=emdawnwebgpu"
+
+# Each entry keeps the dependency on the command and target that consume it.
+CMAKE_EDGES = {
+    WAM: [
+        ("add_library", "pulp-wam-dsp", "OBJECT", "${_PULP_WAM_CORE_SOURCES}"),
+        ("add_executable", "${NAME}-wam", "$<TARGET_OBJECTS:pulp-wam-dsp>"),
+    ],
+    WCLAP: [
+        ("add_library", "pulp-wclap-dsp", "OBJECT", "${_PULP_WCLAP_CORE_SOURCES}"),
+        ("add_executable", "${NAME}-wclap", "$<TARGET_OBJECTS:pulp-wclap-dsp>"),
+    ],
+    WEB_UI: [
+        ("find_package", "Skia", "REQUIRED"),
+        ("add_executable", "${NAME}", "${ARG_ENTRY}", "${_PULP_WEBUI_ALL_SOURCES}"),
+        ("set", "_PULP_WEBUI_ALL_SOURCES", "${_PULP_WEBUI_CANVAS_SOURCES}",
+         "${_PULP_WEBUI_VIEW_SOURCES}", "${_PULP_WEBUI_RENDER_SOURCES}",
+         "${_PULP_WEBUI_PLATFORM_SOURCES}"),
+        ("set", "_PULP_WEBUI_VIEW_SOURCES", "${_PULP_WEBUI_ROOT}/core/view/src/view.cpp",
+         "${_PULP_WEBUI_ROOT}/core/view/src/native_view_host.cpp"),
+        ("set", "_PULP_WEBUI_CANVAS_SOURCES", "${_PULP_WEBUI_ROOT}/core/canvas/src/skia_canvas.cpp"),
+        ("set", "_PULP_WEBUI_RENDER_SOURCES",
+         "${_PULP_WEBUI_ROOT}/core/render/src/skia_surface_ganesh.cpp",
+         "${_PULP_WEBUI_ROOT}/core/render/src/render_loop_emscripten.cpp"),
+        ("file", "GLOB", "_PULP_WEBUI_PLATFORM_SOURCES",
+         "${_PULP_WEBUI_ROOT}/integrations/legacy-platform-hosts/web/src/*.cpp"),
+        ("list", "APPEND", "_PULP_WEBUI_PLATFORM_SOURCES",
+         "${_PULP_WEBUI_ROOT}/core/platform/platform/web/clipboard_web.cpp"),
+        ("target_link_libraries", "${NAME}", "skia::skia", "yogacore", "pulp-bundled-fonts"),
+        ("set", "_link", "-sMIN_WEBGL_VERSION=2", "-sMAX_WEBGL_VERSION=2"),
+        ("string", "JOIN", " ", "_link_str", "${_link}"),
+        ("set_target_properties", "${NAME}", "LINK_FLAGS", "${_link_str}"),
+    ],
+    FIND_SKIA: [
+        ("set", "_skia_platform", "wasm"),
+        ("set", "_skia_backend_defs", "SK_GANESH;SK_GL;SK_TRIVIAL_ABI=[[clang::trivial_abi]]"),
+        ("add_library", "skia::skia", "INTERFACE", "IMPORTED"),
+        ("set_target_properties", "skia::skia", "INTERFACE_COMPILE_DEFINITIONS",
+         "${_skia_backend_defs}", "INTERFACE_LINK_LIBRARIES", "${SKIA_LIBRARIES}"),
+    ],
+    GPU_DSP: [
+        ("add_executable", "${NAME}", "${_PULP_GPU_DSP_SOURCES}", "${ARG_ENTRY}"),
+        ("set", "_PULP_GPU_DSP_SOURCES",
+         "${_PULP_GPU_DSP_ROOT}/core/render/src/gpu_compute.cpp",
+         "${_PULP_GPU_DSP_ROOT}/core/render/src/gpu_diagnostics.cpp",
+         "${_PULP_GPU_DSP_ROOT}/core/gpu_audio/src/web/web_gpu_convolver.cpp"),
+        ("set", "_PULP_GPU_DSP_DEFINES", "PULP_HAS_DAWN=1"),
+        ("target_compile_definitions", "${NAME}", "${_PULP_GPU_DSP_DEFINES}"),
+        ("target_compile_options", "${NAME}", PORT),
+        ("set", "_link", PORT),
+        ("string", "JOIN", " ", "_link_str", "${_link}"),
+        ("set_target_properties", "${NAME}", "LINK_FLAGS", "${_link_str}"),
+    ],
+    "examples/web-demos/wasm-build/CMakeLists.txt": [
+        ("include", "${PULP_ROOT}/tools/cmake/PulpWam.cmake"),
+        ("pulp_add_wam_plugin", "PulpGain"),
+        ("pulp_add_wam_plugin", "PulpGainWorklet", "SINGLE_FILE"),
+    ],
+    "examples/web-demos/wclap-build/CMakeLists.txt": [
+        ("include", "${PULP_ROOT}/tools/cmake/PulpWclap.cmake"),
+        ("pulp_add_wclap", "SuperConvolver"),
+        ("pulp_add_wclap", "SuperConvolverGpu", "ENTRY",
+         "${CMAKE_CURRENT_SOURCE_DIR}/plugins/super_convolver_gpu_wclap.cpp"),
+        ("target_compile_definitions", "SuperConvolverGpu-wclap", "PULP_WEB_GPU_AUDIO=1"),
+    ],
+    "examples/web-demos/super-convolver-ui/CMakeLists.txt": [
+        ("include", "${PULP_ROOT}/tools/cmake/PulpWebUi.cmake"),
+        ("pulp_add_web_ui", "PulpSuperConvolverUi", "ENTRY", "${CMAKE_CURRENT_SOURCE_DIR}/ui_entry.cpp"),
+    ],
+    "examples/web-demos/gpu-audio/CMakeLists.txt": [
+        ("include", "${PULP_ROOT}/tools/cmake/PulpGpuWasm.cmake"),
+        ("pulp_add_gpu_dsp_module", "pulp-gpu-dsp", "ENTRY", "${CMAKE_CURRENT_SOURCE_DIR}/gpu_worker_entry.cpp"),
+    ],
+}
+
+
+def check_web_build(read_text, is_file) -> list[str]:
+    failures = []
+    for path, edges in CMAKE_EDGES.items():
+        if not is_file(path):
+            failures.append(f"{path}: missing WASM build file")
+            continue
+        commands = cmake_commands(read_text(path))
+        for command, target, *required in edges:
+            if not any(set(required).issubset(args)
+                       for args in arguments_for(commands, command, target)):
+                failures.append(f"{path}: missing {command}({target} {' '.join(required)})")
+
+        if path in (WEB_UI, GPU_DSP):
+            prefix = "PULP_WEBUI" if path == WEB_UI else "PULP_GPU_DSP"
+            source_prefix = "${_" + prefix + "_ROOT}/"
+            sources = {
+                arg.removeprefix(source_prefix)
+                for command, body in commands if command in ("set", "list")
+                for arg in tokens(body)
+                if arg.startswith(source_prefix) and arg.endswith(".cpp")
+            }
+            for source in sorted(sources):
+                if not is_file(source):
+                    failures.append(f"{path}: source file missing: {source}")
+
+        if path == GPU_DSP:
+            native_targets = {"skia::skia", "skia::dawn", "gpu-runtime-dawn", "pulp::render", "pulp-render"}
+            for command, body in commands:
+                if command == "target_link_libraries" and native_targets.intersection(tokens(body)):
+                    failures.append(f"{path}: browser GPU audio links a native renderer")
+
+    for source in (
+        "integrations/legacy-platform-hosts/web/src/window_host_web.cpp",
+        "integrations/legacy-platform-hosts/web/src/web_input.cpp",
+        "examples/web-demos/super-convolver-ui/ui_entry.cpp",
+        "examples/web-demos/gpu-audio/gpu_worker_entry.cpp",
+        "examples/web-demos/wclap-build/plugins/super_convolver_gpu_wclap.cpp",
+    ):
+        if not is_file(source):
+            failures.append(f"{source}: missing browser entry point")
+
+    if is_file(MANIFEST):
+        dependencies = json.loads(read_text(MANIFEST))["dependencies"]
+        skia = next((dep for dep in dependencies if dep["name"] == "Skia"), {})
+        assets = skia.get("determinism", {}).get("release_assets", {})
+        wasm = assets.get("wasm-wasm32", {})
+        if (not wasm.get("url", "").startswith("https://")
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", wasm.get("sha256", ""))):
+            failures.append(f"{MANIFEST}: missing Skia wasm-wasm32 URL or SHA-256")
+    else:
+        failures.append(f"{MANIFEST}: missing dependency manifest")
+
+    # The Linux job builds all four artifacts together.
+    if not is_file(WEB_PLUGINS_WORKFLOW):
+        failures.append(f"{WEB_PLUGINS_WORKFLOW}: missing browser workflow")
+        return failures
+    workflow = yaml.safe_load(read_text(WEB_PLUGINS_WORKFLOW))
+    steps = workflow.get("jobs", {}).get("web-plugins", {}).get("steps", [])
+    lines = [line.strip() for step in steps for line in step.get("run", "").splitlines()]
+    for command in (
+        'dep = next(d for d in json.load(open("tools/deps/manifest.json"))',
+        'a = dep["determinism"]["release_assets"]["wasm-wasm32"]',
+        'PATH="$nm_dir:$PATH" python3 tools/scripts/verify_wasm_skia_slice.py "$root"',
+        "emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui",
+        "emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp",
+        "tools/ci/governed-build.sh cmake --build build-webui",
+        "tools/ci/governed-build.sh cmake --build build-gpu-dsp",
+        "node examples/web-demos/super-convolver-ui/browser-test/validate.mjs",
+        "node examples/web-demos/gpu-audio/browser-test/validate-gpu.mjs",
+    ):
+        if not any(line.startswith(command) for line in lines):
+            failures.append(f"{WEB_PLUGINS_WORKFLOW}: web-plugins job missing {command}")
+    build = 'bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build build'
+    for directory in ("examples/web-demos/wasm-build", "examples/web-demos/wclap-build"):
+        if not any(step.get("working-directory") == directory and any(
+            line.strip() == build for line in step.get("run", "").splitlines()
+        ) for step in steps):
+            failures.append(f"{WEB_PLUGINS_WORKFLOW}: web-plugins job missing build in {directory}")
+    return failures
+
+
+class WebWasmBuildContractTests(unittest.TestCase):
+    def check(self, replacements=None, deleted=()):
+        replacements = replacements or {}
+
+        def read_text(path):
+            if path in replacements:
+                return replacements[path]
+            return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+        return check_web_build(read_text, lambda path: path not in deleted and (REPO_ROOT / path).is_file())
+
+    def test_web_wasm_build_contract(self):
+        self.assertEqual(self.check(), [])
+
+    def test_web_wasm_build_contract_rejects_cutover_removals(self):
+        for path, old, new, expected in (
+            (WAM, "add_library(pulp-wam-dsp", "# add_library(pulp-wam-dsp", "add_library(pulp-wam-dsp"),
+            (WCLAP, "$<TARGET_OBJECTS:pulp-wclap-dsp>", "", "add_executable(${NAME}-wclap"),
+            (WEB_UI, "${_PULP_WEBUI_VIEW_SOURCES}", "", "_PULP_WEBUI_ALL_SOURCES"),
+            (WEB_UI, "PRIVATE skia::skia yogacore", "PRIVATE yogacore", "target_link_libraries"),
+            (FIND_SKIA, "SK_GANESH;SK_GL;", "SK_GRAPHITE;SK_DAWN;", "_skia_backend_defs"),
+            (GPU_DSP, f"PRIVATE {PORT} -O2", "PRIVATE -O2", "target_compile_options"),
+            (GPU_DSP, f'"{PORT}"', "", "set(_link"),
+            (GPU_DSP, "endfunction()", "target_link_libraries(${NAME} PRIVATE skia::dawn)\nendfunction()",
+             "browser GPU audio links a native renderer"),
+            (MANIFEST, '"wasm-wasm32": {', '"other-platform": {', "missing Skia wasm-wasm32"),
+            (WEB_PLUGINS_WORKFLOW, "emcmake cmake -S examples/web-demos/gpu-audio",
+             "# emcmake cmake -S examples/web-demos/gpu-audio", "web-plugins job missing emcmake"),
+        ):
+            with self.subTest(path=path, removal=old):
+                source = (REPO_ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                failures = self.check({path: source.replace(old, new, 1)})
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(expected, failures[0])
+
+        host = "integrations/legacy-platform-hosts/web/src/window_host_web.cpp"
+        self.assertEqual(self.check(deleted=(host,)), [f"{host}: missing browser entry point"])
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

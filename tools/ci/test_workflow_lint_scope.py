@@ -150,6 +150,23 @@ class PathsFileTests(unittest.TestCase):
                      "tools/ci/release_path_changed.py", ".github/workflows/workflow-lint.yml"):
             self.assertTrue(wls.decide([path], globs), path)
 
+    def test_wasm_guard_runs_when_web_build_inputs_change(self) -> None:
+        globs = wls.load_globs()
+        for path in (
+            "tools/scripts/web_timeline_source_closure_check.py",
+            "tools/deps/manifest.json",
+            "tools/cmake/PulpWebUi.cmake",
+            "tools/cmake/PulpGpuWasm.cmake",
+            "core/view/src/view.cpp",
+            "core/view/audio/src/eq_curve_view.cpp",
+            "core/render/src/skia_surface_ganesh.cpp",
+            "core/gpu_audio/src/web/web_gpu_convolver.cpp",
+            "examples/web-demos/gpu-audio/gpu_worker_entry.cpp",
+            "integrations/legacy-platform-hosts/web/src/window_host_web.cpp",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(wls.decide([path], globs))
+
 
 class ScopeTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -161,7 +178,7 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(wls.decide(["tools/ci/flake_exoneration.py"], self.globs))
 
     def test_negative_control_source_change_is_out_of_scope(self) -> None:
-        self.assertFalse(wls.decide(["core/view/src/widgets.cpp", "docs/guides/ci.md"], self.globs))
+        self.assertFalse(wls.decide(["core/midi/src/midi_file.cpp", "docs/guides/ci.md"], self.globs))
 
     def test_unread_diff_runs_every_suite(self) -> None:
         self.assertTrue(wls.decide(None, self.globs))
