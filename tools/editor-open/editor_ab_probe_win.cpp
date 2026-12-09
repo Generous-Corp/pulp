@@ -96,8 +96,8 @@ class Session {
         const auto* descriptor = factory->get_plugin_descriptor(factory, 0);
         if (!descriptor || !descriptor->id)
             return false;
-        timer_window_ = CreateWindowExW(0, kWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
-                                        nullptr, GetModuleHandleW(nullptr), nullptr);
+        timer_window_ = CreateWindowExW(0, kWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
+                                        GetModuleHandleW(nullptr), nullptr);
         if (!timer_window_)
             return false;
         plugin_ = factory->create_plugin(factory, &host_, descriptor->id);

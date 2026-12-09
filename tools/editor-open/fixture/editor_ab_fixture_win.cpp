@@ -176,8 +176,7 @@ bool CLAP_ABI plugin_init(const clap_plugin_t* plugin) {
     fixture.timers = static_cast<const clap_host_timer_support_t*>(
         fixture.host->get_extension(fixture.host, CLAP_EXT_TIMER_SUPPORT));
     clap_id cancelled = CLAP_INVALID_ID;
-    if (!fixture.timers ||
-        !fixture.timers->register_timer(fixture.host, 10, &cancelled) ||
+    if (!fixture.timers || !fixture.timers->register_timer(fixture.host, 10, &cancelled) ||
         cancelled == CLAP_INVALID_ID ||
         !fixture.timers->unregister_timer(fixture.host, cancelled) ||
         fixture.timers->unregister_timer(fixture.host, cancelled) ||

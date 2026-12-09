@@ -11,6 +11,8 @@ from pathlib import Path
 
 from editor_ab import SCHEMA_VERSION, median, robust_spread
 
+FIRST_CONTENT_VIA = "org.pulp.editor-ab-content/1"
+
 # Absolute thresholds (ms or MiB). Event time also has a 10% relative threshold.
 THRESHOLDS = {
     "editor_open_to_content_ms": 8.0,
@@ -69,6 +71,10 @@ def read_run(run):
     if (len(reopens) != 1 or reopens[0].get("ok") is not True
             or not numeric(reopens[0].get("first_content_ms"))):
         raise ValueError("reopen did not report content")
+    if run.get("first_content_via") != FIRST_CONTENT_VIA:
+        raise ValueError("invalid initial open first-content provenance")
+    if reopens[0].get("first_content_via") != FIRST_CONTENT_VIA:
+        raise ValueError("invalid reopen first-content provenance")
     path = receipt(run)
     if receipt(reopens[0]) != path:
         raise ValueError("render path or geometry changed on reopen")

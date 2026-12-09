@@ -96,7 +96,12 @@ bool check_slot(const PluginSlot& slot, const Fixture& fixture) {
 
 #if defined(_WIN32)
     using namespace pulp::test_fixtures;
-    const auto provider = fixture.module.parent_path() / kProviderFilename;
+    auto provider = fs::path((fixture.module.parent_path() / kProviderFilename).generic_wstring());
+    provider.make_preferred();
+    if (provider.native().find(L'/') != fs::path::string_type::npos) {
+        std::cerr << "Provider lookup requires native separators: " << provider << '\n';
+        return false;
+    }
     const auto loaded = ::GetModuleHandleW(provider.c_str());
     const auto marker = slot.get_parameter(kProviderMarkerParam);
     if (!loaded || marker != static_cast<float>(fixture.marker)) {

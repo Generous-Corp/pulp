@@ -24,6 +24,7 @@ def observation(**defects):
     return {
         "schema_version": 2, "platform": "win32", "architecture": "x64",
         "editor_first_content_ms": 10 + defects.get("editor_open_to_content_ms", 0),
+        "first_content_via": "org.pulp.editor-ab-content/1",
         "max_rss_bytes": (32 + defects.get("max_rss_mb", 0)) * 1048576,
         **copy.deepcopy(geometry),
         "steps": [{"name": "mouse_move", "events": 32, "event_ms_total": 32 * event,
@@ -31,6 +32,7 @@ def observation(**defects):
                   {"name": "editor_close", "close_ms": close},
                   {"name": "final_close", "close_ms": close}],
         "reopens": [{"ok": True, "first_content_ms": 10 + defects.get("reopen_to_content_ms", 0),
+                     "first_content_via": "org.pulp.editor-ab-content/1",
                      **copy.deepcopy(geometry)}],
     }
 
@@ -176,6 +178,23 @@ class WindowsJudgeTest(unittest.TestCase):
             path.write_text(json.dumps(saved), encoding="utf-8")
             code = editor_ab.main(["win32", "--evaluate", str(path)])
             return json.loads(output.getvalue()), code
+
+    def test_saved_content_requires_probe_provenance_on_both_opens(self):
+        report, code = self.evaluate_saved(saved_runs())
+        self.assertEqual((report["verdict"], code), ("smoke pass", 0))
+        for stage in ("initial open", "reopen"):
+            for via in ("host-attach", None):
+                with self.subTest(stage=stage, via=via):
+                    saved = saved_runs()
+                    run = saved["blocks"][0]["b"]
+                    obs = run if stage == "initial open" else run["reopens"][0]
+                    if via is None:
+                        del obs["first_content_via"]
+                    else:
+                        obs["first_content_via"] = via
+                    report, code = self.evaluate_saved(saved)
+                    self.assertEqual((report["verdict"], code), ("REFUSED", 2))
+                    self.assertIn(f"{stage} first-content provenance", report["reason"])
 
     def test_extra_input_record_cannot_dilute_saved_regression(self):
         saved = saved_runs({"main_ms_per_event": 0.4})
