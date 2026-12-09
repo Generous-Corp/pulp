@@ -898,7 +898,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             ]:
                 with self.subTest(platform=platform):
                     result = subprocess.run(
-                        ["bash", "-c", step["run"]], cwd=root, capture_output=True, text=True, timeout=30,
+                        ["bash", "-c", step["run"]], cwd=root, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30,
                         env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
                              "PLATFORM": platform, "CONFIGURE_ARGS": "-G\nNinja",
                              "SKIA_DIR": str(root / "Skia generation")},
