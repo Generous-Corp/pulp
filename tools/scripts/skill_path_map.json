@@ -388,7 +388,11 @@
         "core/host/**",
         "docs/guides/playback-monitor-click.md",
         "examples/plugin-host-demo/**",
-        "tools/cli/cmd_host.cpp"
+        "tools/cli/cmd_host.cpp",
+        "test/support/mixer_topology.hpp",
+        "test/test_graph_mixer_topology.cpp",
+        "docs/guides/latency-proof.md",
+        "docs/guides/multi-bus-audio.md"
       ]
     },
     "import-design": {

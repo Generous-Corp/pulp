@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <span>
 
@@ -14,39 +15,52 @@ using namespace pulp::test::mixer;
 using pulp::test::audio::best_fit_gain_null;
 using pulp::test::audio::make_sine_vec;
 
+constexpr int kFrames = 256;
 constexpr int kImpulse = 15;
 constexpr int kArrival = kImpulse + kMasterLatency;
 
 Signal impulse(int frame, float amplitude) {
-    Signal signal{};
+    Signal signal(kFrames);
     signal[frame] = amplitude;
     return signal;
 }
 
-Inputs solo_impulse(int track) {
-    Inputs input{};
-    input[track] = impulse(kImpulse, 1.0f);
+Planes silence(const Options& options) {
+    return Planes(options.track_buses.size() * options.channels, Signal(kFrames));
+}
+
+Planes solo_impulse(int track, const Options& options) {
+    auto input = silence(options);
+    input[track * options.channels] = impulse(kImpulse, 1.0f);
     return input;
 }
 
+int arrival(const Signal& signal) {
+    const auto onset = std::find_if(signal.begin(), signal.end(), [](float sample) {
+        return sample != 0.0f;
+    });
+    REQUIRE(onset != signal.end());
+    return static_cast<int>(onset - signal.begin());
+}
+
 Signal sidechain_interaction(MissingCompensation missing) {
-    auto both = solo_impulse(0);
-    const auto key = solo_impulse(2);
-    both[2] = key[2];
     const Options options{.stem = Stem::kDry, .missing = missing};
-    auto interaction = render(both, options);
-    const auto main_only = render(solo_impulse(0), options);
-    const auto key_only = render(key, options);
+    auto both = solo_impulse(0, options);
+    const auto key = solo_impulse(2, options);
+    both[2] = key[2];
+    auto interaction = render(both, options).front();
+    const auto main_only = render(solo_impulse(0, options), options).front();
+    const auto key_only = render(key, options).front();
     for (int i = 0; i < kFrames; ++i)
         interaction[i] -= main_only[i] + key_only[i];
     return interaction;
 }
 
-Inputs tones() {
-    Inputs inputs{};
-    for (int track = 0; track < kTracks; ++track) {
-        const auto tone = make_sine_vec(kFrames, 1500.0f * (track + 1), kSampleRate);
-        std::copy(tone.begin(), tone.end(), inputs[track].begin());
+Planes tones(const Options& options) {
+    auto inputs = silence(options);
+    for (std::size_t plane = 0; plane < inputs.size(); ++plane) {
+        const auto frequency = 1500.0f * static_cast<float>(plane + 1);
+        inputs[plane] = make_sine_vec(kFrames, frequency, options.sample_rate);
     }
     return inputs;
 }
@@ -62,66 +76,105 @@ bool matches_delayed_tone(const Signal& output, const Signal& tone, float expect
 
 TEST_CASE("Mixer buses and return deliver every path to the master on the same sample",
           "[host][graph][mixer][mixer-arrival]") {
+    constexpr std::array dry_gains{0.25f, 0.25f, 1.0f};
+    constexpr std::array return_gains{0.125f, 0.75f};
     for (const bool parallel : {false, true}) {
-        for (const auto stem : {Stem::kDry, Stem::kReturn}) {
-            const int tracks = stem == Stem::kDry ? kTracks : 2;
-            for (int track = 0; track < tracks; ++track) {
-                CAPTURE(parallel, static_cast<int>(stem), track);
-                const auto input = solo_impulse(track);
-                const float gain = track == 0 || (track == 1 && stem == Stem::kDry) ? 0.25f : 1.0f;
-                const auto expected = impulse(kArrival, gain);
-                CHECK(render(input, {.parallel = parallel, .stem = stem}) == expected);
-                if (stem == Stem::kDry) {
-                    const auto broken = render(input, {.parallel = parallel, .stem = stem,
-                                                        .missing = MissingCompensation::kReturn});
-                    CHECK(broken == impulse(kImpulse + 13, gain));
-                }
-            }
+        Options options{.parallel = parallel, .stem = Stem::kDry};
+        for (int track = 0; track < static_cast<int>(dry_gains.size()); ++track) {
+            CAPTURE(parallel, track);
+            const auto input = solo_impulse(track, options);
+            CHECK(render(input, options).front() == impulse(kArrival, dry_gains[track]));
+        }
+        for (int track = 0; track < static_cast<int>(return_gains.size()); ++track) {
+            CAPTURE(parallel, track);
+            const auto input = solo_impulse(track, options);
+            options.stem = Stem::kReturn;
+            CHECK(render(input, options).front() == impulse(kArrival, return_gains[track]));
+
+            // An unreported sample of physical return delay moves only the wet stem.
+            options.missing = MissingCompensation::kReturn;
+            CHECK(render(input, options).front() == impulse(kArrival + 1, return_gains[track]));
+            options.stem = Stem::kDry;
+            CHECK(render(input, options).front() == impulse(kArrival, dry_gains[track]));
+            options.missing = MissingCompensation::kNone;
         }
     }
 }
 
 TEST_CASE("Mixer return aligns both sends and follows only the post-fader tap",
           "[host][graph][mixer][mixer-sends]") {
-    const auto stimulus = tones();
     for (const float fader : {0.25f, 0.75f}) {
-        for (int track = 0; track < 2; ++track) {
-            CAPTURE(fader, track);
-            Inputs input{};
-            input[track] = stimulus[track];
-            const float expected_gain = track == 0 ? fader : 1.0f;
-            const auto wet = render(input, {.stem = Stem::kReturn, .fader = fader});
-            CHECK(matches_delayed_tone(wet, input[track], expected_gain));
+        for (const float send : {0.375f, 0.625f}) {
+            const Options options{
+                .stem = Stem::kReturn, .fader = fader, .post_send = send, .pre_send = 1.0f - send};
+            const auto stimulus = tones(options);
+            for (int track = 0; track < 2; ++track) {
+                CAPTURE(fader, send, track);
+                auto input = silence(options);
+                input[track] = stimulus[track];
+                const float expected_gain = track == 0 ? send * fader : 1.0f - send;
+                const auto wet = render(input, options);
+                CHECK(matches_delayed_tone(wet.front(), input[track], expected_gain));
+            }
         }
     }
 
-    Inputs input{};
-    input[0] = stimulus[0];
-    const auto mistimed_send =
-        render(input, {.stem = Stem::kReturn, .missing = MissingCompensation::kSend});
-    CHECK_FALSE(matches_delayed_tone(mistimed_send, input[0], 0.25f));
+    Options options{.stem = Stem::kReturn};
+    const auto post = solo_impulse(0, options);
+    const auto pre = solo_impulse(1, options);
+    const int post_arrival = arrival(render(post, options).front());
+    const int pre_arrival = arrival(render(pre, options).front());
+    CHECK(pre_arrival == post_arrival);
+    CHECK(post_arrival == kArrival);
 
-    // Dropping the return's declaration advances the dry reference while the
-    // physical wet delay stays put. The two paths can no longer sum in phase.
-    const auto mixed = render(input);
-    CHECK(matches_delayed_tone(mixed, input[0], 0.5f));
-    const auto broken = render(input, {.missing = MissingCompensation::kReturn});
-    CHECK_FALSE(matches_delayed_tone(broken, input[0], 0.5f));
+    options.missing = MissingCompensation::kSend;
+    const int broken_post = arrival(render(post, options).front());
+    const int broken_pre = arrival(render(pre, options).front());
+    CHECK(broken_pre != broken_post);
+    CHECK(broken_pre - broken_post == 2);
 }
 
 TEST_CASE("Mixer sidechain key reaches the insert on its target sample", "[host][graph][mixer]") {
-    // Subtracting the two solo renders isolates the keyed insert's product.
-    // The dry sum alone could look aligned even if the key missed the target.
+    // The product term isolates the key interaction from the dry sum.
     CHECK(sidechain_interaction(MissingCompensation::kNone) == impulse(kArrival, 0.25f));
-    const Signal silence{};
-    CHECK(sidechain_interaction(MissingCompensation::kKey) == silence);
+    CHECK(sidechain_interaction(MissingCompensation::kKey) == Signal(kFrames));
 }
 
 TEST_CASE("Mixer serial and parallel routing render identical samples", "[host][graph][mixer]") {
-    const auto input = tones();
-    const auto serial = render(input);
-    const auto parallel = render(input, {.parallel = true});
-    CHECK(serial == parallel);
-    const auto broken = render(input, {.parallel = true, .missing = MissingCompensation::kReturn});
-    CHECK(serial != broken);
+    Options options;
+    const auto input = tones(options);
+    const auto serial = render(input, options);
+    options.parallel = true;
+    CHECK(render(input, options) == serial);
+
+    // Three independent master inputs expose a change in reduction order:
+    // (large + -large) + 1 preserves the unit sample.
+    // Use an extra dry track for the unit sample so the key track stays silent.
+    Options ordered{.stem = Stem::kDry, .buses = 3, .track_buses = {0, 1, 2, 2}};
+    auto cancellation = silence(ordered);
+    cancellation[0] = impulse(kImpulse, 4.0e8f);
+    cancellation[1] = impulse(kImpulse, -4.0e8f);
+    cancellation[3] = impulse(kImpulse, 1.0f);
+    const auto reference = render(cancellation, ordered);
+    REQUIRE(reference.front() == impulse(kArrival, 1.0f));
+    ordered.parallel = true;
+    CHECK(render(cancellation, ordered) == reference);
+
+    // Change the canonical sum order by assigning bus IDs in reverse.
+    ordered.reverse_bus_order = true;
+    const auto reordered = render(cancellation, ordered);
+    CHECK(reordered.front() == Signal(kFrames));
+    CHECK(reordered != reference);
+}
+
+TEST_CASE("Mixer routes additional stereo tracks through their assigned buses",
+          "[host][graph][mixer]") {
+    Options options{.stem = Stem::kDry, .channels = 2, .buses = 3, .track_buses = {0, 1, 1, 2},
+                    .sample_rate = 44100.0, .block_frames = 32};
+    auto input = solo_impulse(3, options);
+    input[7] = impulse(kImpulse + 1, 0.5f);
+    const Planes expected{impulse(kArrival, 1.0f), impulse(kArrival + 1, 0.5f)};
+    CHECK(render(input, options) == expected);
+    options.parallel = true;
+    CHECK(render(input, options) == expected);
 }

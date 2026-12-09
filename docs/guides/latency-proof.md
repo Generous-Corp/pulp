@@ -224,6 +224,29 @@ that genuinely buffers and reconstructs a signal, not just on a delay line — a
 a companion test deliberately misreports by one analysis hop and confirms it is
 caught.
 
+### Measuring alignment inside a mixer graph
+
+The `pulp-test-graph-mixer-topology` suite renders a prepared `SignalGraph`.
+It sends solo impulses through dry subgroup buses and through the return,
+then checks the master sample of each arrival. Stem gain isolates each path
+while preserving the edges used by plug-in delay compensation. An extra
+unreported sample in the return moves the wet stem while the dry stem stays
+at the expected sample. Under-reporting an insert on a send separates the
+pre- and post-fader arrivals, so the check can catch relative misalignment
+even if the total reported graph latency changes.
+
+The suite also subtracts solo main and key renders from a combined render to
+isolate the sidechain interaction, and checks sample equality between the
+serial and parallel routed executors. Run it from a checkout with the test
+target built.
+
+```sh
+ctest --test-dir build --output-on-failure --no-tests=error -R '^Mixer '
+```
+
+The CLI `pulp audio render` and MCP `pulp_audio_render` latency options cover
+individual plugin renders. The mixer fixture runs through CTest.
+
 ### From an agent (MCP)
 
 `pulp_audio_render` takes `latency: true`, plus `latency_policy`,

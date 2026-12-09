@@ -874,6 +874,16 @@ save/reopen render proof beside the legacy caller-owned route controls.
   A node exceeding
   `kMaxParamsPerNode` (64) distinct sparse OR dense params is kept on the legacy
   walk.
+  - **Mixer topology conformance.** Build `pulp-test-graph-mixer-topology` and
+    run `ctest --test-dir build --output-on-failure --no-tests=error -R '^Mixer '`.
+    The fixture routes track inserts into subgroup gains, taps pre- and
+    post-fader sends through independent gains, mixes a latent return, and
+    feeds a key through `SignalGraph::connect_sidechain`. Isolate dry and return
+    stems with gain so the delay compensation topology survives each render.
+    Check relative send arrival separately from master latency. Use
+    `pulp audio render --latency-report` or MCP `pulp_audio_render` for
+    single-plugin latency evidence. The graph fixture is owned by Hosting
+    and is exempt from Forge exposure because it is a checkout-only CTest.
   - **Where the walk lives.** The legacy serial reference walk is no longer
     inline in `process_impl`; it lives in
     `core/host/src/signal_graph_reference_walk.cpp` and is entered via
