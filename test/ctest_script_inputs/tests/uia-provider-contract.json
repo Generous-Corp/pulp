@@ -1,0 +1,10 @@
+{
+ "name": "uia-provider-contract",
+ "record": {
+  "entry": "integrations/legacy-platform-hosts/tests/test_uia_provider_contract.py",
+  "inputs": [
+   "integrations/legacy-platform-hosts/tests/test_uia_provider_contract.py"
+  ],
+  "kind": "python"
+ }
+}
