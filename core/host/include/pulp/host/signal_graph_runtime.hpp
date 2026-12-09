@@ -921,15 +921,13 @@ class SignalGraph : public format::AudioWorkgroupClient {
         return canonical_executor_routing_enabled_.load(std::memory_order_relaxed);
     }
 
-    // Enable before prepare() to build the levelized path. If unavailable,
-    // process() falls back to the selected serial route or reference walk.
+    // Enable before prepare(); unavailable parallel execution uses the selected serial route or reference walk.
     void set_parallel_routing_enabled(bool enabled) noexcept;
     bool parallel_routing_enabled() const noexcept {
         return parallel_routing_enabled_.load(std::memory_order_relaxed);
     }
-    // Control thread, before the pool starts. Zero selects the host default.
-    // Counts 1–16 include the render caller. One runs every level inline.
-    // Once started, a conflicting request is refused for this graph's lifetime.
+    // Control thread, before pool startup: zero uses the host default; counts 1-16 include the render caller.
+    // One runs every level inline. After startup, conflicting requests are refused for this graph's lifetime.
     bool set_parallel_routing_worker_count(std::uint32_t count) noexcept;
     std::uint32_t parallel_routing_worker_count() const noexcept;
     // Publish the native device or AU render workgroup to the persistent
