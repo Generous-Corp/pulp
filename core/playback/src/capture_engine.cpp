@@ -31,7 +31,8 @@ bool add_allocation_bytes(std::uint64_t count, std::uint64_t element_size,
 
 } // namespace
 
-bool CaptureEngine::valid_config(const CaptureEngineConfig& config) noexcept {
+bool CaptureEngine::valid_config(const CaptureEngineConfig& config,
+                                 std::uint64_t storage_bytes) noexcept {
     if (!config.sample_rate.valid() || config.maximum_block_size == 0 ||
         config.maximum_take_frames == 0 || config.take_slots_per_track == 0 ||
         config.take_slots_per_track > kMaximumTakeSlotsPerTrack ||
@@ -50,7 +51,6 @@ bool CaptureEngine::valid_config(const CaptureEngineConfig& config) noexcept {
         config.tracks.size() > std::vector<TrackRuntime>{}.max_size() ||
         config.midi_events_per_take > std::vector<CapturedMidiEvent>{}.max_size())
         return false;
-    std::uint64_t storage_bytes = 0;
     if (!add_allocation_bytes(config.tracks.size(), sizeof(CaptureTrackConfig),
                               config.maximum_preallocated_bytes, storage_bytes) ||
         !add_allocation_bytes(config.tracks.size(), sizeof(TrackRuntime),
@@ -110,7 +110,11 @@ timebase::SamplePosition CaptureEngine::add_frames(timebase::SamplePosition star
 
 bool CaptureEngine::prepare(const CaptureEngineConfig& config) {
     release();
-    if (!valid_config(config))
+    std::uint64_t retained_bytes = 0;
+    // CHOC's FIFO reserves one extra ring element beyond its usable capacity.
+    if (!add_allocation_bytes(EventQueue::capacity() + 1, sizeof(CaptureEvent),
+                              config.maximum_preallocated_bytes, retained_bytes) ||
+        !valid_config(config, retained_bytes))
         return false;
 
     CaptureEngineConfig prepared_config;
@@ -134,7 +138,6 @@ bool CaptureEngine::prepare(const CaptureEngineConfig& config) {
                 slot.midi.reserve(config.midi_events_per_take);
             }
         }
-        std::uint64_t retained_bytes = 0;
         if (!add_allocation_bytes(prepared_config.tracks.capacity(), sizeof(CaptureTrackConfig),
                                   config.maximum_preallocated_bytes, retained_bytes) ||
             !add_allocation_bytes(track_runtime.capacity(), sizeof(TrackRuntime),
@@ -571,7 +574,15 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
     apply_commands();
     monitor_inputs(input, monitor_output, transport.frame_count);
     render_metronome(monitor_output, transport);
-    if (!recording_ || !transport.is_playing)
+    if (!recording_)
+        return CaptureProcessResult::Ok;
+    // Check once per callback, before a marked loop wrap can complete a partial take.
+    if (has_previous_range_ && transport.block_index != previous_block_index_ + 1) {
+        cancel_active_takes();
+        has_previous_range_ = false;
+    }
+    previous_block_index_ = transport.block_index;
+    if (!transport.is_playing)
         return CaptureProcessResult::Ok;
     for (std::uint8_t range_index = 0; range_index < transport.range_count; ++range_index)
         process_range(input, midi_input, transport.ranges[range_index], *transport.tempo_map);

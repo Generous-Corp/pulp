@@ -61,10 +61,12 @@ TransportSnapshot next_block(MasterTransport& transport, std::uint32_t frames) {
 }
 
 TransportSnapshot host_capture_block(const CompiledTempoMap& map, std::uint32_t first_frame,
-                                     std::uint32_t frames, double ticks_per_frame) {
+                                     std::uint32_t frames, double ticks_per_frame,
+                                     std::uint64_t block_index = 0) {
     TransportSnapshot snapshot;
     snapshot.tempo_map = &map;
     snapshot.sample_rate = map.sample_rate();
+    snapshot.block_index = block_index;
     snapshot.frame_count = frames;
     snapshot.range_count = 1;
     snapshot.is_playing = true;
@@ -460,7 +462,7 @@ TEST_CASE("capture host punch remains one take across irregular blocks", "[captu
         fill_absolute(input, first_frame);
         auto output = monitor.view();
         REQUIRE(engine.process(read_view(input), output, midi,
-                               host_capture_block(map, first_frame, frames, 32.0)) ==
+                               host_capture_block(map, first_frame, frames, 32.0, index)) ==
                 CaptureProcessResult::Ok);
         first_frame += frames;
     }
@@ -557,6 +559,87 @@ TEST_CASE("capture follows transport continuity across rounded host timestamps",
     }
 }
 
+TEST_CASE("capture cancels a take after rejecting an intervening host block",
+          "[capture-missing-block]") {
+    constexpr std::uint32_t frames = 64;
+    constexpr std::int32_t note_frame = 7;
+    constexpr std::array<std::int64_t, 4> host_times{0, 1'333, 2'667, 4'000};
+    const bool reject_middle = GENERATE(false, true);
+    CAPTURE(reject_middle);
+    const auto map = constant_map();
+    RoundedHostClock host;
+    MasterTransport transport;
+    MasterTransportConfig transport_config;
+    transport_config.max_buffer_size = frames;
+    transport_config.tempo_sync_source = &host;
+    REQUIRE(transport.prepare(map, transport_config) == TransportError::None);
+
+    auto config = capture_config(frames);
+    config.maximum_take_frames = 3 * frames;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command(CaptureCommand{}));
+    audio::Buffer<float> input(1, frames), monitor(1, frames);
+    const audio::Buffer<float> short_input(1, frames - 1);
+    midi::MidiBuffer midi;
+    auto output = monitor.view();
+    std::array<TransportSnapshot, 3> snapshots;
+    for (std::uint32_t block = 0; block < snapshots.size(); ++block) {
+        auto& snapshot = snapshots[block];
+        REQUIRE(transport.begin_block(frames, host.time(host_times[block]), snapshot) ==
+                TransportError::None);
+        REQUIRE(snapshot.block_index == block);
+        REQUIRE(snapshot.range_count == 1);
+        REQUIRE(snapshot.ranges[0].host_beat_mapping);
+        fill_absolute(input, block * frames);
+        midi.clear();
+        auto note = midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + block), 100);
+        note.sample_offset = note_frame;
+        midi.add(note);
+        const bool reject = reject_middle && block == 1;
+        test::ScopedRtProcessProbe probe;
+        REQUIRE(engine.process(read_view(reject ? short_input : input), output, midi, snapshot) ==
+                (reject ? CaptureProcessResult::InvalidBuffers : CaptureProcessResult::Ok));
+        CHECK(probe.allocation_count() == 0);
+    }
+    REQUIRE_FALSE(snapshots[2].ranges[0].discontinuity);
+    REQUIRE(snapshots[2].playback_epoch == snapshots[0].playback_epoch);
+    REQUIRE(snapshots[2].ranges[0].loop_pass_index == snapshots[0].ranges[0].loop_pass_index);
+
+    REQUIRE(engine.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    TransportSnapshot stopped;
+    REQUIRE(transport.begin_block(frames, host.time(host_times.back()), stopped) ==
+            TransportError::None);
+    REQUIRE(engine.process(read_view(input), output, midi, stopped) == CaptureProcessResult::Ok);
+
+    const auto events = drain(engine);
+    REQUIRE(events.size() == (reject_middle ? 4 : 3));
+    REQUIRE(events.front().type == CaptureEventType::Started);
+    if (reject_middle) {
+        REQUIRE(events[1].type == CaptureEventType::TakeCancelled);
+        REQUIRE(events[1].frame_count == frames);
+    }
+    REQUIRE(events.back().type == CaptureEventType::Stopped);
+    const auto& take = events[events.size() - 2];
+    const auto kept_blocks = reject_middle ? 1u : 3u;
+    const auto first_block = reject_middle ? 2u : 0u;
+    REQUIRE(take.type == CaptureEventType::TakeCompleted);
+    REQUIRE(take.placement_start == snapshots[first_block].ranges[0].timeline_sample_start);
+    REQUIRE(take.frame_count == kept_blocks * frames);
+    audio::Buffer<float> captured(1, kept_blocks * frames);
+    REQUIRE(engine.copy_audio(take.take, captured.view()));
+    for (std::uint32_t frame = 0; frame < kept_blocks * frames; ++frame)
+        REQUIRE(captured.channel(0)[frame] == static_cast<float>(first_block * frames + frame));
+    std::array<CapturedMidiEvent, 3> notes;
+    std::size_t copied = 0;
+    REQUIRE(engine.copy_midi(take.take, notes, copied));
+    REQUIRE(copied == kept_blocks);
+    for (std::size_t block = 0; block < copied; ++block) {
+        CHECK(notes[block].take_frame == block * frames + note_frame);
+        CHECK(notes[block].event.data()[1] == 60 + first_block + block);
+    }
+}
+
 TEST_CASE("capture preserves host loop takes and cancels a seeked take", "[capture-host-punch]") {
     const auto map =
         require_compiled_tempo_map(std::array{TempoPoint{{0}, 60.0}}, RationalRate{44'100, 1});
@@ -575,7 +658,7 @@ TEST_CASE("capture preserves host loop takes and cancels a seeked take", "[captu
     fill_absolute(input, 0);
     REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 0, 239, 32.0)) ==
             CaptureProcessResult::Ok);
-    auto wrapped = host_capture_block(map, 239, 17, 32.0);
+    auto wrapped = host_capture_block(map, 239, 17, 32.0, 1);
     wrapped.frame_count = 257;
     wrapped.range_count = 2;
     wrapped.ranges[1] = host_capture_block(map, 0, 240, 32.0).ranges[0];
@@ -585,7 +668,7 @@ TEST_CASE("capture preserves host loop takes and cancels a seeked take", "[captu
     fill_absolute(input, 239);
     REQUIRE(engine.process(read_view(input), output, midi, wrapped) == CaptureProcessResult::Ok);
 
-    auto seeked = host_capture_block(map, 32, 17, 32.0);
+    auto seeked = host_capture_block(map, 32, 17, 32.0, 2);
     seeked.playback_epoch = 1;
     seeked.ranges[0].playback_epoch = 1;
     seeked.ranges[0].discontinuity = true;
@@ -594,8 +677,8 @@ TEST_CASE("capture preserves host loop takes and cancels a seeked take", "[captu
     CaptureCommand stop;
     stop.type = CaptureCommandType::Stop;
     REQUIRE(engine.enqueue_command(stop));
-    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 49, 17, 32.0)) ==
-            CaptureProcessResult::Ok);
+    REQUIRE(engine.process(read_view(input), output, midi,
+                           host_capture_block(map, 49, 17, 32.0, 3)) == CaptureProcessResult::Ok);
 
     const auto events = drain(engine);
     REQUIRE(events.size() == 5);
@@ -630,17 +713,17 @@ TEST_CASE("capture refuses imprecise host timing without losing an active take",
     auto output = monitor.view();
     REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 0, 32, 29.4)) ==
             CaptureProcessResult::Ok);
-    auto imprecise = host_capture_block(map, 32, 32, 29.4);
+    const auto retry = host_capture_block(map, 32, 32, 29.4, 1);
+    auto imprecise = retry;
     imprecise.ranges[0].has_precise_host_ticks = false;
     REQUIRE(engine.process(read_view(input), output, midi, imprecise) ==
             CaptureProcessResult::InvalidTransport);
-    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 32, 32, 29.4)) ==
-            CaptureProcessResult::Ok);
+    REQUIRE(engine.process(read_view(input), output, midi, retry) == CaptureProcessResult::Ok);
     CaptureCommand stop;
     stop.type = CaptureCommandType::Stop;
     REQUIRE(engine.enqueue_command(stop));
-    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 64, 32, 29.4)) ==
-            CaptureProcessResult::Ok);
+    REQUIRE(engine.process(read_view(input), output, midi,
+                           host_capture_block(map, 64, 32, 29.4, 2)) == CaptureProcessResult::Ok);
     const auto events = drain(engine);
     REQUIRE(events.size() == 3);
     CHECK(events[0].type == CaptureEventType::Started);
@@ -815,6 +898,7 @@ TEST_CASE("capture engine finalizes a fractional host-loop pass at its explicit 
             CaptureProcessResult::Ok);
 
     TransportSnapshot after_wrap = before_wrap;
+    after_wrap.block_index = 1;
     after_wrap.ranges[0].frame_count = 1;
     after_wrap.frame_count = 1;
     after_wrap.ranges[0].timeline_sample_start = {0};
@@ -1016,6 +1100,17 @@ TEST_CASE("capture engine rejects aggregate preallocation beyond its explicit bu
     excessive_tracks.tracks.resize(CaptureEngine::kMaximumTracks + 1,
                                    excessive_tracks.tracks.front());
     REQUIRE_FALSE(engine.prepare(excessive_tracks));
+}
+
+TEST_CASE("capture preallocation budget includes the completion FIFO", "[capture-fifo-budget]") {
+    CaptureEngine engine;
+    auto config = capture_config(1, 1);
+    config.maximum_take_frames = 1;
+    config.midi_events_per_take = 0;
+    REQUIRE(engine.prepare(config));
+
+    config.maximum_preallocated_bytes = 64u * 1024u;
+    REQUIRE_FALSE(engine.prepare(config));
 }
 
 TEST_CASE("capture engine rejects overflowing channel ranges before indexing") {

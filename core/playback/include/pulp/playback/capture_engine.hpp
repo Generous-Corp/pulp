@@ -36,6 +36,7 @@ struct CaptureEngineConfig {
     std::uint64_t maximum_take_frames = 0;
     std::uint32_t take_slots_per_track = 0;
     std::uint32_t midi_events_per_take = 0;
+    /// Budget for storage reserved by prepare(), including the event queue.
     std::uint64_t maximum_preallocated_bytes = kDefaultMaximumPreallocatedBytes;
     std::vector<CaptureTrackConfig> tracks;
 };
@@ -144,6 +145,7 @@ class CaptureEngine {
 
     /// Host-beat-mapped ranges require precise tick endpoints. Invalid timing
     /// leaves queued commands and any active take unchanged.
+    /// Resuming capture after a skipped block cancels the interrupted take.
     CaptureProcessResult process(const audio::BufferView<const float>& input,
                                  audio::BufferView<float>& monitor_output,
                                  const midi::MidiBuffer& midi_input,
@@ -159,6 +161,7 @@ class CaptureEngine {
 
   private:
     static constexpr std::size_t kCompletionReserve = kMaximumTracks * kMaximumTakeSlotsPerTrack;
+    using EventQueue = runtime::SpscQueue<CaptureEvent, kEventQueueCapacity + kCompletionReserve>;
 
     enum class SlotState : std::uint8_t { Free, Recording, Completed };
 
@@ -180,7 +183,8 @@ class CaptureEngine {
         bool capture_disabled = false;
     };
 
-    static bool valid_config(const CaptureEngineConfig& config) noexcept;
+    static bool valid_config(const CaptureEngineConfig& config,
+                             std::uint64_t storage_bytes) noexcept;
     static bool valid_session(const CaptureSession& session) noexcept;
     static timebase::SamplePosition add_frames(timebase::SamplePosition start,
                                                std::uint32_t frames) noexcept;
@@ -216,11 +220,11 @@ class CaptureEngine {
     std::vector<TakeSlot> slots_;
     std::array<std::atomic<float>, kMaximumTracks> input_peaks_{};
     runtime::SpscQueue<CaptureCommand, kCommandQueueCapacity> commands_;
-    std::optional<runtime::SpscQueue<CaptureEvent, kEventQueueCapacity + kCompletionReserve>>
-        events_;
+    std::optional<EventQueue> events_;
     CaptureSession session_;
     std::uint64_t active_sequence_ = 0;
     timebase::SamplePosition expected_timeline_sample_;
+    std::uint64_t previous_block_index_ = 0;
     std::uint64_t previous_playback_epoch_ = 0;
     std::uint64_t previous_loop_pass_index_ = 0;
     bool previous_host_beat_mapping_ = false;
