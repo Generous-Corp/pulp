@@ -206,6 +206,16 @@ class SharedCacheInspection(unittest.TestCase):
             self.assertEqual(cs.unique_disk_image("@rpath/" + absent.name, [absent, installed]), installed.resolve())
             self.assertEqual(cs.unique_disk_image("@rpath/" + present.name, [present, installed]), present)
 
+    @unittest.skipUnless(sys.platform == "darwin", "requires the running macOS shared cache")
+    def test_native_cache_alias_identity(self):
+        alias = Path("/System/Library/Frameworks/Foundation.framework/Foundation")
+        canonical = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+        self.assertTrue(cs.shared_cache_contains(alias))
+        self.assertTrue(cs.shared_cache_contains(canonical))
+        self.assertEqual(cs.shared_cache_identity(alias), cs.shared_cache_identity(canonical))
+        other = Path("/usr/lib/libSystem.B.dylib")
+        self.assertNotEqual(cs.shared_cache_identity(alias), cs.shared_cache_identity(other))
+
 
 class MachOBindingCensus(unittest.TestCase):
     # Constructor variants with identical demangled names.
@@ -256,6 +266,7 @@ class MachOBindingCensus(unittest.TestCase):
         self.load_kinds = {}
         self.legacy_bind_row = ""
         self.legacy_export_range = False
+        self.platforms = {}
         self.export_blob = None
         self.per_thread_exports = set()
         self.ui_libs = [str(self.provider)]
@@ -358,6 +369,7 @@ class MachOBindingCensus(unittest.TestCase):
                                                for image in images)
             if flags in (["-l"], ["-arch", "arm64", "-l"]):
                 rows = [f"cmd LC_ID_DYLIB\n name {install_name} (offset 24)"] if install_name else []
+                rows.append(f"cmd LC_BUILD_VERSION\n platform {self.platforms.get(image, 1)}")
                 rows += [f"cmd LC_RPATH\n path {entry} (offset 12)" for entry in rpaths]
                 if image == self.ui and self.lazy_library:
                     rows.append(f"cmd LC_LAZY_LOAD_DYLIB\n name {self.lazy_library} (offset 24)")
@@ -423,6 +435,7 @@ class MachOBindingCensus(unittest.TestCase):
             patch.object(cs.subprocess, "run", side_effect=self.demangle),
             patch.object(cs, "mirror_spelling", return_value=getattr(self, "spelling", "vellum")),
             patch.object(cs, "shared_cache_contains", return_value=getattr(self, "cached", True)),
+            patch.object(cs, "shared_cache_identity", create=True, side_effect=lambda path: getattr(self, "cache_aliases", {}).get(path, path)),
             patch.object(cs, "census_executable"),
             patch.object(cs, "map_objects", return_value=["knob_panel.o"]),
             patch.object(cs, "objc_classes", side_effect=lambda path: {"Class"} if path.resolve() in (self.ui, self.ui_argument) else set()),
@@ -476,7 +489,7 @@ class MachOBindingCensus(unittest.TestCase):
         self.ui_libs[:] = [f"@loader_path/{self.provider.name}"]
         self.provider = alias.parent / self.provider.name
         self.sdk = alias.parent
-        self.assert_census_fails(self.BINDING_FAILURE)
+        self.assert_census_fails("cannot verify dependency")
 
     def test_transitive_install_name_collision_makes_runpath_binding_unverified(self):
         sibling = self.root / "sibling.dylib"
@@ -698,7 +711,7 @@ class MachOBindingCensus(unittest.TestCase):
         self.exe_rpaths = ["/System/Library/Frameworks"]
         self.assert_census_passes()
         self.cached = False
-        self.assert_census_fails("cannot verify direct dependency")
+        self.assert_census_fails("cannot verify dependency")
 
     @unittest.skipUnless(sys.platform == "darwin", "requires the running macOS shared cache")
     def test_native_cache_identity_and_required_absence(self):
@@ -724,6 +737,130 @@ class MachOBindingCensus(unittest.TestCase):
                 cs.verify_load_identities(self.exe, "arm64")
                 del self.load_kinds[str(missing)]
                 libs.remove(str(missing))
+
+    def test_tls_and_reference_temporaries_keep_their_owner(self):
+        for spelling, encoded in (("vellum", "6vellum"), ("pulp", "4pulp")):
+            self.spelling = spelling
+            correct = self.IMPORT.replace("6vellum", encoded)
+            for special in ("TW", "TH", "GR"):
+                raw = f"__Z{special}N{encoded}4view5valueE" + ("_" if special == "GR" else "")
+                name = cs.demangle([raw])[raw]
+                self.assertNotEqual(name, raw)
+                self.NAMES = {**self.NAMES, raw: name, correct: f"{spelling}::view::View::View()"}
+                with self.subTest(raw=raw):
+                    self.imports = {correct: 1, raw: 1}
+                    self.exports = set(self.imports)
+                    self.assert_census_passes()
+                    self.imports[raw] = -3
+                    self.assert_census_fails(self.BINDING_FAILURE)
+                    self.imports[raw] = 1
+                    self.ui_exports[raw] = name
+                    self.assert_census_fails("exports no mirrored UI symbol")
+                    del self.ui_exports[raw]
+                    other = f"__Z{special}N5other5valueE" + ("_" if special == "GR" else "")
+                    self.assertIsNone(cs.ui_namespace(other, cs.demangle([other])[other]))
+
+    def test_chain_only_import_satisfies_the_top_level_receipt(self):
+        for spelling, encoded in (("vellum", "6vellum"), ("pulp", "4pulp")):
+            raw = self.IMPORT.replace("6vellum", encoded)
+            self.spelling = spelling
+            self.NAMES = {**self.NAMES, raw: f"{spelling}::view::View::View()"}
+            self.imports = {}
+            self.fixup_targets = [(raw, 1)]
+            self.exports = {raw}
+            self.assert_census_passes()
+            self.spelling = "pulp" if spelling == "vellum" else "vellum"
+            self.assert_census_fails("wrong mirror spelling")
+
+    def test_provider_platform_is_checked_before_export_attribution(self):
+        self.assert_census_passes()
+        for platform in (2, 7, "IOSSIMULATOR"):
+            self.platforms[self.provider] = platform
+            self.assert_census_fails("cannot verify dependency")
+        self.platforms[self.provider] = "MACOS"
+        self.assert_census_passes()
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_native_tools_read_provider_platform_and_identical_exports(self):
+        # Encode metadata directly: these fixtures are inspected, never linked or loaded.
+        self.sdk.mkdir()
+        payload = self.export_payload()
+        for platform in (1, 7):
+            path = self.sdk / f"provider-{platform}.dylib"
+            commands = (struct.pack("<6I", 0x32, 24, platform, 0x000D0000, 0x000D0000, 0)
+                        + struct.pack("<4I", 0x80000033, 16, 72, len(payload)))
+            header = struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 6, 2, len(commands), 0x80, 0)
+            path.write_bytes(header + commands + payload)
+            self.assertEqual(cs.strong_exports(path, "arm64"), self.exports)
+            self.assertEqual(cs.image_supports_macos(path, "arm64"), platform == 1)
+            self.assertFalse(cs.image_supports_macos(path, "x86_64"))
+        mac = self.sdk / "provider-1.dylib"
+        simulator = self.sdk / "provider-7.dylib"
+        self.assertEqual(cs.unique_disk_image("@rpath/provider.dylib", [simulator, mac], "arm64"), mac)
+        self.assertIsNone(cs.unique_disk_image("@rpath/provider.dylib", [simulator], "arm64"))
+        # A universal file must be judged on the requested slice only.
+        x86 = bytearray(simulator.read_bytes())
+        struct.pack_into("<2I", x86, 4, 0x01000007, 3)
+        universal = self.sdk / "universal.dylib"
+        fat = (struct.pack(">2I", 0xCAFEBABE, 2)
+               + struct.pack(">5I", 0x0100000C, 0, 4096, mac.stat().st_size, 12)
+               + struct.pack(">5I", 0x01000007, 3, 8192, len(x86), 12))
+        universal.write_bytes(fat.ljust(4096, b"\0") + mac.read_bytes().ljust(4096, b"\0") + x86)
+        self.assertTrue(cs.image_supports_macos(universal, "arm64"))
+        self.assertFalse(cs.image_supports_macos(universal, "x86_64"))
+
+    def test_immediate_dependencies_are_registered_before_children(self):
+        sibling = self.root / "sibling.dylib"
+        self.plant(sibling)
+        request = "@rpath/loaded.dylib"
+        self.extra_images[sibling] = (request, [], [])
+        self.extra_images[self.provider] = (str(self.provider), [request], [])
+        self.exe_libs.append(str(sibling))
+        self.assert_census_passes()
+        self.exe_libs.remove(str(sibling))
+        self.assert_census_fails("cannot verify dependency")
+
+    def test_ineligible_platform_does_not_hide_later_runpath(self):
+        wrong = self.root / "simulator" / self.provider.name
+        self.plant(wrong)
+        self.extra_images[wrong] = ("@rpath/" + self.provider.name, [], [])
+        self.platforms[wrong] = 7
+        self.ui_libs = ["@rpath/" + self.provider.name]
+        self.ui_rpaths = [str(wrong.parent), str(self.sdk)]
+        self.assert_census_passes()
+        self.platforms[wrong] = 1
+        self.assert_census_fails("outside the installed SDK")
+
+    def test_cache_aliases_share_one_image_identity(self):
+        canonical = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+        alias = Path("/System/Library/Frameworks/Foundation.framework/Foundation")
+        self.cache_aliases = {alias: canonical}
+        request = "@rpath/Foundation"
+        first = self.root / "first.dylib"
+        second = self.root / "second.dylib"
+        for path in (first, second):
+            self.plant(path)
+        self.extra_images[first] = (str(first), [request], [str(alias.parent)])
+        self.extra_images[second] = (str(second), [request], [str(canonical.parent)])
+        self.exe_libs += [str(first), str(second)]
+        self.assert_census_passes()
+        competing = self.root / "competing" / "Foundation"
+        self.plant(competing)
+        self.extra_images[competing] = (request, [], [])
+        self.extra_images[second] = (str(second), [request], [str(competing.parent)])
+        self.assert_census_fails("ambiguous Mach-O load identity")
+
+    def test_required_runpath_reuses_prior_install_name(self):
+        sibling = self.root / "sibling.dylib"
+        self.plant(sibling)
+        request = "@rpath/" + self.provider.name
+        self.extra_images[sibling] = (str(sibling), [request], [])
+        self.exe_libs.append(str(sibling))
+        self.assert_census_passes()
+        self.exe_libs = [str(sibling), str(self.ui)]
+        self.assert_census_fails("cannot verify dependency")
+        self.load_kinds[request] = "LC_LOAD_WEAK_DYLIB"
+        self.assert_census_passes()
 
     def test_xcode_15_bind_indexes_are_hexadecimal(self):
         for row in (
@@ -857,13 +994,13 @@ class MachOBindingCensus(unittest.TestCase):
         alias = self.root / "different-name.dylib"
         alias.hardlink_to(self.provider)
         self.exe_libs.append(str(alias))
-        self.assert_census_fails(self.DIRECT_FAILURE)
+        self.assert_census_fails("cannot verify loader paths through hard links")
 
     def test_unresolved_direct_dependency_is_unverified(self):
         self.exe_libs.append("/usr/lib/libSystem.B.dylib")
         self.assert_census_passes()
         self.exe_libs.append("@rpath/unavailable.dylib")
-        self.assert_census_fails("cannot verify direct dependency @rpath/unavailable.dylib")
+        self.assert_census_fails("cannot verify dependency @rpath/unavailable.dylib")
 
     def test_demangled_constructor_match_does_not_satisfy_raw_import(self):
         self.exports = {self.OTHER_CTOR}

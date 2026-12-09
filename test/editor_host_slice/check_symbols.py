@@ -34,7 +34,7 @@ from pathlib import Path
 # The owner is the first scope in the encoding, before template arguments,
 # return types or local entities. Local names embed their enclosing encoding.
 CALL_OFFSET = r"(?:h[n]?\d+_|v[n]?\d+_[n]?\d+_)"
-SPECIAL_NAME = re.compile(rf"(?:Tc{CALL_OFFSET}{CALL_OFFSET}|T{CALL_OFFSET}|GV|T[VISTC])")
+SPECIAL_NAME = re.compile(rf"(?:Tc{CALL_OFFSET}{CALL_OFFSET}|T{CALL_OFFSET}|G[VR]|T[VISTCWH])")
 NAME_QUALIFIERS = re.compile(r"[rVK]*[RO]?")
 UI_SCOPE = re.compile(r"(4pulp|6vellum)(?:4view|6canvas|6render)(?=[^EI])")
 DEMANGLED_UI = re.compile(
@@ -243,17 +243,19 @@ def dependency_candidates(install_name: str, loader: Path, executable: Path,
     return [expand_load_path(install_name, loader, executable)]
 
 
-def unique_disk_image(install_name: str, candidates: list[Path]) -> Path | None:
+def unique_disk_image(install_name: str, candidates: list[Path], arch: str | None = None) -> Path | None:
     """Resolve the first disk or proven cache candidate in runpath order."""
     for candidate in candidates:
         if candidate.is_file():
-            return candidate.resolve()
+            if arch is None or image_supports_macos(candidate, arch):
+                return candidate.resolve()
+            continue
         if system_library(str(candidate)):
             cached = shared_cache_contains(candidate)
             if cached is None:
                 raise ValueError(f"{install_name}: cannot inspect dyld shared cache candidate {candidate}")
             if cached:
-                return candidate
+                return shared_cache_identity(candidate)
     return None
 
 
@@ -270,6 +272,35 @@ def shared_cache_contains(path: Path) -> bool | None:
         return None
 
 
+def shared_cache_identity(path: Path) -> Path:
+    """Ask dyld for the cache image's canonical name without loading it."""
+    try:
+        real_path = ctypes.CDLL(None)._dyld_shared_cache_real_path
+        real_path.argtypes = [ctypes.c_char_p]
+        real_path.restype = ctypes.c_char_p
+        canonical = real_path(str(path).encode("utf-8"))
+    except (AttributeError, OSError) as error:
+        raise ValueError(f"cannot inspect dyld shared cache identity for {path}") from error
+    if not canonical:
+        raise ValueError(f"cannot inspect dyld shared cache identity for {path}")
+    return Path(canonical.decode("utf-8"))
+
+
+def image_supports_macos(path: Path, arch: str) -> bool:
+    """Read the selected architecture's platform, not the filename or CPU alone."""
+    if arch not in run("xcrun", "lipo", "-archs", str(path)).split():
+        return False
+    commands = run("otool", "-arch", arch, "-l", str(path))
+    for block in re.split(r"^Load command \d+$", commands, flags=re.MULTILINE)[1:]:
+        if re.search(r"^\s*cmd LC_VERSION_MIN_MACOSX$", block, re.MULTILINE):
+            return True
+        if re.search(r"^\s*cmd LC_BUILD_VERSION$", block, re.MULTILINE):
+            platform = re.search(r"^\s*platform (\S+)$", block, re.MULTILINE)
+            if platform and platform[1] in ("1", "MACOS", "macos"):
+                return True
+    return False
+
+
 def system_library(path: str) -> bool:
     original = Path(path)
     if not original.is_absolute():
@@ -283,55 +314,79 @@ def system_library(path: str) -> bool:
                for root in (Path("/usr/lib"), Path("/System/Library")))
 
 
-def verify_load_identities(executable: Path, arch: str) -> None:
+def verify_load_identities(executable: Path, arch: str) -> dict[Path, dict[str, Path | None]]:
     """Reject competing image identities at startup, assuming the stock system cache."""
     claims: dict[str, set[Path]] = defaultdict(set)
     lookups: list[tuple[str, set[str], Path]] = []
-    visited: set[tuple[Path, tuple[Path, ...]]] = set()
+    visited: set[Path] = set()
     images_by_file: dict[tuple[int, int], Path] = {}
+    dependencies: dict[Path, dict[str, Path | None]] = {}
+    metadata: dict[Path, tuple[list[str], list[str], set[str]]] = {}
 
-    def visit(loader: Path, inherited: tuple[Path, ...], ancestors: frozenset[Path]) -> None:
-        if loader in ancestors or (loader, inherited) in visited:
+    def register(image: Path) -> None:
+        if image in metadata or system_library(str(image)):
             return
-        visited.add((loader, inherited))
-        if images_by_file.setdefault(file_identity(loader), loader) != loader:
-            raise ValueError(f"cannot verify loader paths through hard links to {loader}")
-        weak_loads: set[str] = set()
+        if not image_supports_macos(image, arch):
+            raise ValueError(f"cannot verify macOS platform for {image}")
+        if images_by_file.setdefault(file_identity(image), image) != image:
+            raise ValueError(f"cannot verify loader paths through hard links to {image}")
+        weak: set[str] = set()
         libs, rpaths, install_name = load_command_paths(
-            run("otool", "-arch", arch, "-l", str(loader)), weak_loads=weak_loads)
-        if loader != executable:
+            run("otool", "-arch", arch, "-l", str(image)), weak_loads=weak)
+        metadata[image] = libs, rpaths, weak
+        if image != executable:
             if install_name is None:
-                raise ValueError(f"cannot read LC_ID_DYLIB from {loader}")
-            claims[install_name].add(loader)
-            claims[str(loader)].add(loader)
+                raise ValueError(f"cannot read LC_ID_DYLIB from {image}")
+            claims[install_name].add(image)
+            claims[str(image)].add(image)
+
+    def visit(loader: Path, inherited: tuple[Path, ...]) -> None:
+        if loader in visited:
+            return
+        visited.add(loader)
+        register(loader)
+        libs, rpaths, weak_loads = metadata[loader]
+        dependencies[loader] = {}
         local = [expand_load_path(entry, loader, executable, rpath=True) for entry in rpaths]
         search = list(dict.fromkeys([*local, *inherited]))
+        children = []
         for lib in libs:
+            # Snapshot loaded install names before considering a new candidate.
+            prior = claims.get(lib, set()).copy() if lib.startswith("@rpath/") else set()
             candidates = dependency_candidates(lib, loader, executable, search)
-            image = unique_disk_image(lib, candidates)
+            image = unique_disk_image(lib, candidates, arch)
+            if len(prior) > 1 or (image is not None and prior - {image}):
+                raise ValueError(f"ambiguous Mach-O load identity for {lib}")
+            if prior:
+                image = next(iter(prior))
+            dependencies[loader][lib] = image
             if image is None:
                 if lib in weak_loads:
                     continue
                 raise ValueError(f"cannot verify dependency {lib} of {loader}")
-            # Only candidates through the selected image participated in this lookup.
             keys = set()
             for candidate in candidates:
                 keys.update((str(candidate), str(candidate.resolve())))
-                if candidate == image or candidate.resolve() == image:
+                if (candidate == image or candidate.resolve() == image
+                        or (system_library(str(candidate)) and shared_cache_contains(candidate)
+                            and shared_cache_identity(candidate) == image)):
                     break
             if lib.startswith("@rpath/"):
-                # dyld can reuse an already loaded install name before searching LC_RPATH.
                 keys.add(lib)
                 claims[lib].add(image)
             lookups.append((lib, keys, image))
-            if system_library(str(image)):
-                continue
-            visit(image, tuple(search), ancestors | {loader})
+            if not system_library(str(image)):
+                register(image)
+                children.append(image)
+        # dyld registers each immediate dependency before traversing its children.
+        for image in children:
+            visit(image, tuple(search))
 
-    visit(executable, (), frozenset())
+    visit(executable, ())
     for lib, keys, image in lookups:
         if any(claims[key] - {image} for key in keys):
             raise ValueError(f"ambiguous Mach-O load identity for {lib}")
+    return dependencies
 
 
 def sdk_image(path: Path | None, sdk_root: Path) -> bool:
@@ -535,7 +590,7 @@ def strong_exports(binary: Path, arch: str) -> set[str]:
         return direct_trie_exports(image.read(size))
 
 
-def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix: Path) -> None:
+def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix: Path) -> dict[str, str]:
     executable = executable.resolve()
     archs = run("xcrun", "lipo", "-archs", str(executable)).split()
     if len(archs) != 1 or run("xcrun", "lipo", "-archs", str(ui)).split() != archs:
@@ -547,11 +602,10 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
         raise ValueError("expected two-level namespace bindings for the UI library")
 
     weak_loads: set[str] = set()
-    exe_libs, exe_rpaths, _ = load_command_paths(
+    load_command_paths(
         run("otool", "-l", str(executable)), weak_loads=weak_loads)
-    exe_search = [expand_load_path(entry, executable, executable, rpath=True) for entry in exe_rpaths]
-    direct = {lib: unique_disk_image(lib, dependency_candidates(lib, executable, executable, exe_search))
-              for lib in exe_libs}
+    dependencies = verify_load_identities(executable, arch)
+    direct = dependencies[executable]
     ui_identity = file_identity(ui)
     ui_paths = {path for path in direct.values()
                 if path is not None and path.is_file() and file_identity(path) == ui_identity}
@@ -560,9 +614,7 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     ui = ui_paths.pop()
 
     ui_commands = run("otool", "-l", str(ui))
-    ui_libs, ui_rpaths, _ = load_command_paths(ui_commands)
-    # Each LC_RPATH expands relative to the image that contributed it.
-    search = [expand_load_path(entry, ui, executable, rpath=True) for entry in ui_rpaths] + exe_search
+    ui_libs, _, _ = load_command_paths(ui_commands)
     fixups = chained_bindings(ui, arch, ui_commands)
     bindings = fixup_load_commands(fixups, ui_libs)
     # The undefined symbol table helps detect missing fixup evidence. It can
@@ -571,19 +623,17 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     undefined = demangle(list(raw_names))
     bound_images = {bindings.get(raw) for raw, name in undefined.items()
                     if ui_namespace(raw, name)}
-    resolved = {lib: unique_disk_image(lib, dependency_candidates(lib, ui, executable, search))
-                for lib in bound_images if lib is not None}
+    resolved = {lib: dependencies[ui].get(lib) for lib in bound_images if lib is not None}
     sdk_root = sdk_prefix.resolve()
     exports = {path: strong_exports(path, arch)
                for path in set(resolved.values()) if sdk_image(path, sdk_root)}
 
     binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
     direct_check = direct_provider_check(direct, providers, weak_loads)
-    if all(ok for ok, _ in binding) and direct_check[0]:
-        verify_load_identities(executable, arch)
     for ok, what in binding:
         check(ok, what)
     check(*direct_check)
+    return undefined
 
 
 def linked_libraries(binary: Path) -> list[str]:
@@ -669,18 +719,16 @@ def main() -> int:
         spelling = ""
     else:
         check(True, f"vellum-ui: the SDK's mirror is spelled {spelling}::")
-    ui_undefined = symbols(args.vellum_ui, defined=False)
     ui_exported = symbols(args.vellum_ui, defined=True, exported_only=True)
     check(any(s.startswith("slice_vellum_ui::") for s in ui_exported.values()),
           "vellum-ui: control - it exports its own boundary")
     # Inline mirror functions it instantiates are local (hidden) copies; what
     # must not happen is exporting one, which another image could bind to.
     if spelling:
-        for ok, what in vellum_ui_checks(spelling, ui_undefined, ui_exported):
-            check(ok, what)
-    if spelling:
         try:
-            audit_mirror_bindings(spelling, args.vellum_ui, args.vellum, args.vellum_prefix)
+            ui_undefined = audit_mirror_bindings(spelling, args.vellum_ui, args.vellum, args.vellum_prefix)
+            for ok, what in vellum_ui_checks(spelling, ui_undefined, ui_exported):
+                check(ok, what)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             check(False, f"vellum-ui: cannot verify Mach-O bindings ({error})")
     ui_objects = map_objects(args.map_dir / f"{args.vellum_ui.name}.map")
