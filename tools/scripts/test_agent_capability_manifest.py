@@ -1175,7 +1175,7 @@ def exercise_surface_mutations() -> int:
         for include in surface.REVIEWED_TIMELINE_HEADERS:
             header = root / "core/timeline/include" / include
             header.parent.mkdir(parents=True, exist_ok=True)
-            header.write_text("#pragma once\n")
+            header.write_text("#pragma once\n", encoding="utf-8")
         directory = root / "core/signal/include/pulp/signal"
         legacy = directory / "legacy.hpp"
         legacy.write_text("#pragma once\nstruct Existing {};\n")

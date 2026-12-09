@@ -97,7 +97,7 @@
           "kind": "cli_definition",
           "path": "docs/status/cli-commands.yaml",
           "needles": [
-            "Render a canonical timeline project's arrangement audio"
+            "Bounce a canonical timeline's root sequence to a Float32 master WAV"
           ]
         },
         {
