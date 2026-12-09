@@ -3305,6 +3305,81 @@ class ArchiveFramingRegression(unittest.TestCase):
                     with self.assertRaises(rac.ContentError):
                         self._validate(path, "zip")
 
+    def test_zip_type_and_permission_extra_fields_are_refused(self):
+        # ASi carries st_mode and a link target; the other fields can carry
+        # links, device metadata or ACLs that external_attr does not describe.
+        asi = (0o120777).to_bytes(2, "little") + (6).to_bytes(4, "little") + bytes(4) + b"target"
+        fields = {
+            0x756E: zlib.crc32(asi).to_bytes(4, "little") + asi,
+            0x000D: bytes(12) + b"target",
+            0x4453: b"security descriptor",
+            0x4C41: b"ACL",
+            0x5356: b"ACL",
+        }
+        for name in ("file", "extra/"):
+            for tag, payload in fields.items():
+                for record in ("local", "central"):
+                    with self.subTest(name=name, tag=hex(tag), record=record), tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / "archive.zip"
+                        info = zipfile.ZipInfo(name)
+                        info.external_attr = (0o040755 if name.endswith("/") else 0o100644) << 16
+                        info.extra = tag.to_bytes(2, "little") + len(payload).to_bytes(2, "little") + payload
+                        with zipfile.ZipFile(path, "w") as archive:
+                            archive.writestr(info, b"")
+                        raw = path.read_bytes()
+                        # Remove the field from one record, adjusting the
+                        # directory's size/offset so only metadata is invalid.
+                        data = bytearray(raw)
+                        central = data.index(b"PK\x01\x02")
+                        end = data.index(b"PK\x05\x06")
+                        length = len(info.extra)
+                        if record == "local":
+                            extra = central + 46 + len(name)
+                            data[central + 30:central + 32] = bytes(2)
+                            size = int.from_bytes(data[end + 12:end + 16], "little")
+                            data[end + 12:end + 16] = (size - length).to_bytes(4, "little")
+                        else:
+                            extra = 30 + len(name)
+                            data[28:30] = bytes(2)
+                            data[end + 16:end + 20] = (central - length).to_bytes(4, "little")
+                        del data[extra:extra + length]
+                        path.write_bytes(self._zip_bytes(((name, b""),)))
+                        self._validate(path, "zip")
+                        path.write_bytes(data)
+                        with self.assertRaisesRegex(rac.ContentError, "unsupported ZIP extra field"):
+                            self._validate(path, "zip")
+
+    def test_zip_supported_extra_fields_preserve_safe_metadata(self):
+        fields = {
+            0x000A: bytes(4) + b"\x01\x00\x18\x00" + bytes(24),
+            0x5455: b"\x01" + bytes(4),
+            0x5855: bytes(12),
+            0x7855: bytes(4),
+            0x7875: b"\x01\x04" + bytes(4) + b"\x04" + bytes(4),
+            0x6375: b"\x01" + bytes(4) + b"release",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            for tag, payload in fields.items():
+                with self.subTest(tag=hex(tag)):
+                    info = zipfile.ZipInfo("file")
+                    info.extra = tag.to_bytes(2, "little") + len(payload).to_bytes(2, "little") + payload
+                    with zipfile.ZipFile(path, "w") as archive:
+                        archive.writestr(info, b"x")
+                    self._validate(path, "zip")
+
+    def test_zip_ntfs_extra_fields_allow_only_timestamps(self):
+        for payload in (bytes(4) + b"\x02\x00\x04\x00" + bytes(4),
+                        bytes(4) + b"\x01\x00\x18\x00" + bytes(24) + b"\x02\x00\x00\x00"):
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.zip"
+                info = zipfile.ZipInfo("file")
+                info.extra = b"\x0a\x00" + len(payload).to_bytes(2, "little") + payload
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr(info, b"x")
+                with self.assertRaisesRegex(rac.ContentError, "unsupported ZIP NTFS metadata"):
+                    self._validate(path, "zip")
+
     def test_tar_headers_padding_and_terminators_are_complete(self):
         raw = self._tar_bytes()
         cases = {
@@ -3401,6 +3476,25 @@ class ArchiveFramingRegression(unittest.TestCase):
                             self._validate(path, "tar")
                         else:
                             with self.assertRaisesRegex(rac.ContentError, "conflicting TAR pathname extensions"):
+                                self._validate(path, "tar")
+
+    def test_tar_pax_conflicting_repeated_path_and_size_are_refused(self):
+        for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
+            for key, safe, different in (("path", "file", "../hidden"),
+                                         ("path", "file", "other"),
+                                         ("path", "file", ""),
+                                         ("size", "1", "0"),
+                                         ("size", "1", "")):
+                with self.subTest(kind=kind, key=key, different=different), tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "archive.tar.gz"
+                    control = self._pax_record(kind, [(key, safe), (key, safe)])
+                    path.write_bytes(gzip.compress(control + self._tar_bytes()))
+                    self._validate(path, "tar")
+                    for values in ((different, safe), (safe, different)):
+                        with self.subTest(values=values):
+                            extension = self._pax_record(kind, [(key, value) for value in values])
+                            path.write_bytes(gzip.compress(extension + self._tar_bytes()))
+                            with self.assertRaisesRegex(rac.ContentError, "conflicting duplicate TAR PAX"):
                                 self._validate(path, "tar")
 
     def test_tar_pax_permission_metadata_is_refused(self):
@@ -3545,6 +3639,79 @@ class ArchiveFramingRegression(unittest.TestCase):
                         self.assertEqual(archive.getnames(), ["safe/file"])
                     with self.assertRaisesRegex(rac.ContentError, "unsafe archive member path"):
                         self._validate(path, "tar")
+
+    @classmethod
+    def _tar_path_extension(cls, kind, name):
+        if kind != tarfile.GNUTYPE_LONGNAME:
+            return cls._pax_record(kind, [("path", name)])
+        payload = name.encode() + b"\0"
+        info = tarfile.TarInfo("././@LongLink")
+        info.type = kind
+        info.size = len(payload)
+        return info.tobuf(format=tarfile.GNU_FORMAT) + payload + bytes(-len(payload) % 512)
+
+    @staticmethod
+    def _windows_sdk_tar_prefix(root):
+        _cli, sdk = make_platform(root, "windows-x64")
+        path = root / rac.sdk_asset_name("windows-x64")
+        write_archive(path, sdk, as_zip=False, platform="windows-x64")
+        rac.verify_sdk_archive(path, "windows-x64", VERSION, SOURCE_SHA)
+        with tarfile.open(path, "r:gz") as archive:
+            last = archive.getmembers()[-1]
+            end = last.offset_data + (last.size + 511) // 512 * 512
+        return path, gzip.decompress(path.read_bytes())[:end]
+
+    def test_windows_sdk_tar_name_overrides_validate_every_stored_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            path, prefix = self._windows_sdk_tar_prefix(Path(td))
+            for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE,
+                         tarfile.GNUTYPE_LONGNAME):
+                extension = self._tar_path_extension(kind, "extra/")
+                for base in ("valid/", "CON/", "bad?/", "NUL/" + "prefix/" * 20 + "leaf/"):
+                    with self.subTest(kind=kind, base=base):
+                        info = tarfile.TarInfo(base)
+                        info.type = tarfile.DIRTYPE
+                        raw = prefix + extension + info.tobuf(format=tarfile.USTAR_FORMAT) + bytes(1024)
+                        path.write_bytes(gzip.compress(raw))
+                        with tarfile.open(path, "r:gz") as archive:
+                            self.assertEqual(archive.getnames()[-1], "extra")
+                        if base == "valid/":
+                            rac.verify_sdk_archive(path, "windows-x64", VERSION, SOURCE_SHA)
+                        else:
+                            with self.assertRaisesRegex(rac.ContentError, "unsafe Windows archive member path"):
+                                rac.verify_sdk_archive(path, "windows-x64", VERSION, SOURCE_SHA)
+            # A local PAX path can hide a global path from the effective
+            # inventory without making the stored global name extractable.
+            for alternate in ("valid/", "CON/", "bad?/", "a" * 256 + "/"):
+                with self.subTest(global_path=alternate):
+                    extensions = (self._tar_path_extension(tarfile.XGLTYPE, alternate)
+                                  + self._tar_path_extension(tarfile.XHDTYPE, "extra/"))
+                    info = tarfile.TarInfo("placeholder/")
+                    info.type = tarfile.DIRTYPE
+                    path.write_bytes(gzip.compress(prefix + extensions + info.tobuf() + bytes(1024)))
+                    if alternate == "valid/":
+                        rac.verify_sdk_archive(path, "windows-x64", VERSION, SOURCE_SHA)
+                    else:
+                        with self.assertRaisesRegex(rac.ContentError, "unsafe Windows archive member path"):
+                            rac.verify_sdk_archive(path, "windows-x64", VERSION, SOURCE_SHA)
+
+    def test_windows_component_length_counts_utf16_units(self):
+        with tempfile.TemporaryDirectory() as td:
+            path, prefix = self._windows_sdk_tar_prefix(Path(td))
+            for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE,
+                         tarfile.GNUTYPE_LONGNAME):
+                for component, units in (("a" * 255, 255), ("a" * 256, 256),
+                                         ("\U0001f600" * 127 + "a", 255), ("\U0001f600" * 128, 256)):
+                    with self.subTest(kind=kind, units=units, component=component):
+                        info = tarfile.TarInfo("placeholder/")
+                        info.type = tarfile.DIRTYPE
+                        extension = self._tar_path_extension(kind, component + "/")
+                        path.write_bytes(gzip.compress(prefix + extension + info.tobuf() + bytes(1024)))
+                        if units == 255:
+                            rac.verify_sdk_archive(path, "windows-x64", VERSION, SOURCE_SHA)
+                        else:
+                            with self.assertRaisesRegex(rac.ContentError, "Windows.*component.*255"):
+                                rac.verify_sdk_archive(path, "windows-x64", VERSION, SOURCE_SHA)
 
     def test_archive_path_node_budget_bounds_distinct_deep_paths(self):
         # Scale down the total budget, retaining the attack's maximum depth

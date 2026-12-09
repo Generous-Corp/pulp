@@ -99,6 +99,16 @@ The contract is deliberately exact where stale build output is dangerous:
 - Darwin re-signs installed Mach-O files after CMake's install-time RPATH rewrite
   and runs `codesign --verify --strict` on every shipped executable and dylib.
 
+TAR pathname and size records must agree when repeated within one PAX header.
+Windows path rules apply to the raw TAR names and every GNU or PAX pathname
+override, including the 255 UTF-16 code-unit limit for each component. Checking
+only the effective inventory would let an override hide an invalid stored name.
+
+ZIP extra fields are limited to ZIP64, timestamps, UID/GID, and Unicode
+path/comment metadata. NTFS metadata may contain only its timestamp attribute.
+Both local and central records reject other extensions, including alternate
+Unix types, modes, and ACLs that the central external attributes cannot describe.
+
 The negative controls in `test_release_artifact_contents.py` remove the format
 library, inject a retired target, add an unexpected CLI payload, substitute the
 wrong version, and force code-signature verification to fail. The watchdog is

@@ -689,8 +689,14 @@ _WINDOWS_INVALID_CHARS = frozenset('<>"|?*')
 def windows_entry_path(name: str) -> str:
     """`name` (already a safe POSIX path), or ContentError when a Windows
     extraction could not create it: a segment that names a device (CON, NUL,
-    COM1, "aux.h" and so on) or holds a character Windows forbids."""
+    COM1, "aux.h" and so on), holds a character Windows forbids, or exceeds
+    the 255 UTF-16 code-unit component limit."""
     for segment in name.split("/"):
+        if sum(2 if ord(char) > 0xFFFF else 1 for char in segment) > 255:
+            raise ContentError(
+                f"unsafe archive member path for Windows: {name!r} has a component "
+                "exceeding 255 UTF-16 code units"
+            )
         bad = sorted(set(segment) & _WINDOWS_INVALID_CHARS)
         if bad:
             raise ContentError(
@@ -859,7 +865,7 @@ def _require_zip_directory(path: Path) -> None:
                 raise ContentError(f"{path.name}: invalid ZIP central record extent")
             raw_name = _read_exact(handle, name_size)
             _zip_name(raw_name, flags)
-            _validate_zip_extra_name(_read_exact(handle, extra_size), raw_name, flags)
+            _validate_zip_extra(_read_exact(handle, extra_size), raw_name, flags)
             handle.seek(comment_size, 1)
         if handle.tell() != boundary or actual_count != count:
             raise ContentError(f"{path.name}: ZIP central entry count mismatch")
@@ -878,12 +884,21 @@ def _zip_extra_fields(extra: bytes):
         offset += length
 
 
-def _validate_zip_extra_name(extra: bytes, raw_name: bytes, flags: int) -> None:
+def _validate_zip_extra(extra: bytes, raw_name: bytes, flags: int) -> None:
     # A Unicode Path field can replace ZipInfo.filename after its constructor
     # sanitizes NULs/separators. Permit it only when both interpretations name
     # the same safe path, including on readers that ignore the extra field.
     seen = False
     for tag, data in _zip_extra_fields(extra):
+        # ZIP64, timestamps, UID/GID and Unicode names/comments are supported.
+        # Other extensions can override type/mode or install ACLs even when
+        # the central external attributes describe a plain regular file.
+        if tag not in (0x0001, 0x000A, 0x5455, 0x5855, 0x7855, 0x7875, 0x7075, 0x6375):
+            raise ContentError(f"unsupported ZIP extra field: 0x{tag:04x}")
+        # NTFS is an extensible namespace too; only its timestamp attribute
+        # is supported, not arbitrary attributes under an otherwise safe tag.
+        if tag == 0x000A and (len(data) != 32 or data[:8] != b"\0\0\0\0\x01\0\x18\0"):
+            raise ContentError("unsupported ZIP NTFS metadata: only timestamps are accepted")
         if tag != 0x7075:
             continue
         if seen or len(data) < 5 or data[0] != 1 or int.from_bytes(data[1:5], "little") != zlib.crc32(raw_name):
@@ -958,7 +973,7 @@ def _require_contiguous_zip_records(path: Path, archive: zipfile.ZipFile) -> Non
                 raise ContentError(f"{path.name}: ZIP entry {name!r} not readable as listed (local name/flags/compression)")
             zip64 = size == 0xFFFFFFFF or compressed == 0xFFFFFFFF
             extra = _read_exact(handle, extra_length)
-            _validate_zip_extra_name(extra, raw_name, flags)
+            _validate_zip_extra(extra, raw_name, flags)
             size, compressed = _zip64_local_sizes(extra, size, compressed)
             expected = (info.CRC, info.compress_size, info.file_size)
             observed = (crc, compressed, size)
@@ -1021,6 +1036,7 @@ class Archive:
             raise ContentError(f"{path.name}: unknown archive format {fmt!r}")
         self._zip: zipfile.ZipFile | None = None
         self._tar: tarfile.TarFile | None = None
+        self.stored_paths: list[str] = []
         # Every entry is (raw name, kind, mode), classified from the format's own
         # metadata, then checked by one validator for both formats.
         entries: list[tuple[str, str, int]] = []
@@ -1045,7 +1061,7 @@ class Archive:
                 entries.append((info.filename, _zip_entry_kind(info),
                                 (info.external_attr >> 16) & 0o7777))
         else:
-            _require_tar_framing(path)
+            self.stored_paths = _require_tar_framing(path)
             try:
                 self._tar = tarfile.open(path, "r:gz")
             except (tarfile.TarError, OSError) as exc:
@@ -1185,12 +1201,15 @@ def _tar_pax_fields(data: bytes) -> dict[str, str]:
         if (key.startswith("GNU.sparse") or key == "SCHILY.realsize"
                 or (key == "SCHILY.filetype" and value == b"sparse")):
             raise ContentError("unsupported archive entry: sparse or special TAR PAX metadata")
-        fields[key] = value.decode("utf-8", "surrogateescape")
+        decoded = value.decode("utf-8", "surrogateescape")
+        if key in ("path", "size") and key in fields and fields[key] != decoded:
+            raise ContentError(f"conflicting duplicate TAR PAX field {key!r}")
+        fields[key] = decoded
         offset += length
     return fields
 
 
-def _require_tar_framing(path: Path) -> None:
+def _require_tar_framing(path: Path) -> list[str]:
     """Walk physical headers, data and zero padding through decompressed EOF.
     tarfile intentionally stops at a single zero block or a bad next header;
     neither proves that the bytes after its inventory are a valid TAR ending.
@@ -1202,6 +1221,9 @@ def _require_tar_framing(path: Path) -> None:
     pending_paths: list[str] = []
     pending_longnames: list[str] = []
     pending_extension = False
+    # Preserve fallback and extension names for target-specific validation;
+    # tarfile exposes only the effective name after applying overrides.
+    stored_paths: list[str] = []
     try:
         with gzip.open(path, "rb") as handle:
             while True:
@@ -1216,7 +1238,7 @@ def _require_tar_framing(path: Path) -> None:
                             raise ContentError(f"{path.name}: invalid TAR trailing padding")
                     if padding % 512:
                         raise ContentError(f"{path.name}: partial TAR trailing block")
-                    return
+                    return stored_paths
                 count += 1
                 if count > MAX_ARCHIVE_ENTRIES:
                     raise ContentError(f"{path.name}: {count} entries exceeds the {MAX_ARCHIVE_ENTRIES} limit")
@@ -1243,11 +1265,11 @@ def _require_tar_framing(path: Path) -> None:
                             (bool(pending_paths) or "path" in global_pax)
                             and b"\0" not in header[:100]
                         )
-                        archive_entry_path(raw_name, info.isdir() or truncated_override)
+                        stored_paths.append(archive_entry_path(raw_name, info.isdir() or truncated_override))
                     for stored_path in pending_paths:
-                        archive_entry_path(stored_path, info.isdir())
+                        stored_paths.append(archive_entry_path(stored_path, info.isdir()))
                     if "path" in global_pax:
-                        archive_entry_path(global_pax["path"], info.isdir())
+                        stored_paths.append(archive_entry_path(global_pax["path"], info.isdir()))
                     pending_paths = []
                     # tarfile computes its data offset before applying global
                     # size. Only a matching global size has one interpretation.
@@ -1866,11 +1888,12 @@ def installed_pulp_libraries(names: set[str], platform: str) -> set[str]:
 def require_windows_member_paths(archive: Archive, platform: str) -> None:
     if not platform.startswith("windows-"):
         return
-    for name in archive.entry_modes:
-        try:
-            windows_entry_path(name)
-        except ContentError as exc:
-            raise ContentError(f"{archive.path.name}: unsafe Windows archive member path: {name!r}: {exc}") from exc
+    for names in (archive.entry_modes, archive.stored_paths):
+        for name in names:
+            try:
+                windows_entry_path(name)
+            except ContentError as exc:
+                raise ContentError(f"{archive.path.name}: unsafe Windows archive member path: {name!r}: {exc}") from exc
 
 
 def require_product_access(
