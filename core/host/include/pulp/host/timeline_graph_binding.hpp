@@ -24,17 +24,15 @@ struct TimelineGraphBindingState;
 struct TimelineGraphPreparedCandidate;
 } // namespace detail
 
-/// One phase-1 track's lowering into the desktop SignalGraph adapter.
-/// `audio_destination` is required and receives arrangement audio directly
-/// when an explicit post-device route exists; otherwise it receives the stable
-/// mixer node's output. `midi_destination == 0` keeps the separately-rendered
-/// note stream available at the track's MidiInput node without connecting it
-/// onward.
+/// One device placement's lowering into the desktop SignalGraph adapter.
 struct TimelineDeviceGraphRoute {
     timeline::ItemId device_placement_id;
     NodeId plugin_node = 0;
 };
 
+/// A track's audio and MIDI destinations in the desktop SignalGraph adapter.
+/// `audio_destination` is required. `midi_destination == 0` leaves notes at
+/// the track's MidiInput node without connecting them onward.
 struct TimelineTrackGraphRoute {
     timeline::ItemId track_id;
     NodeId audio_destination = 0;
@@ -42,10 +40,12 @@ struct TimelineTrackGraphRoute {
     NodeId midi_destination = 0;
     std::span<const TimelineDeviceGraphRoute> device_routes{};
     /// Optional explicit end of a hosted device chain. When both nodes are
-    /// nonzero, arrangement audio still enters `audio_destination`, then this
-    /// source feeds the track mixer and `post_mixer_audio_destination` receives
-    /// its output. With both zero, the binding inserts the mixer directly
-    /// between arrangement audio and `audio_destination`.
+    /// nonzero, this source feeds the track mixer. Arrangement audio enters
+    /// `audio_destination`; when that is the same node and first port as the
+    /// final destination, it joins the device output at the mixer instead.
+    /// Other paths must reach the final destination through this mixer.
+    /// With both zero, the mixer sits between arrangement audio and
+    /// `audio_destination`.
     NodeId post_device_audio_source = 0;
     PortIndex post_device_audio_source_first_port = 0;
     NodeId post_mixer_audio_destination = 0;

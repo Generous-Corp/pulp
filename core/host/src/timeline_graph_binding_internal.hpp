@@ -252,16 +252,17 @@ TimelineGraphAdmission validate_timeline_graph_routes(
     const SignalGraph& graph, const SignalGraph::PreparedTopologyEdit& edit,
     const playback::PlaybackProgram& program, std::span<const TimelineTrackGraphRoute> ordered,
     const TimelineGraphBindingConfig& config, std::vector<NodeId>& claimed_device_nodes,
-    std::vector<std::vector<TimelineAutomationRouteMetadata>>& route_metadata,
-    std::vector<timeline::ItemId>& event_only_routed_track_ids);
+    std::vector<std::vector<TimelineAutomationRouteMetadata>>& route_metadata);
 
 bool prepared_mixer_covers_devices(const TimelineGraphBindingState& state, timeline::ItemId id,
                                    const timeline::Track* authored) noexcept;
 
 TimelineGraphAdmission
 validate_post_device_audio_paths(const SignalGraph::PreparedTopologyEdit& edit,
+                                 const playback::PlaybackProgram& program,
                                  std::span<const TimelineTrackGraphRoute> routes,
-                                 std::span<const std::shared_ptr<TimelineGraphBoundTrack>> tracks);
+                                 std::span<const std::shared_ptr<TimelineGraphBoundTrack>> tracks,
+                                 std::vector<timeline::ItemId>& event_only_routed_track_ids);
 
 TimelineGraphAdmission
 reconcile_track_connections(const std::unique_ptr<SignalGraph::PreparedTopologyEdit>& edit,

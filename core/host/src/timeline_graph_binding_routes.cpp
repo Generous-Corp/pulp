@@ -11,6 +11,31 @@ namespace pulp::host::detail::timeline_graph_binding {
 
 namespace {
 
+std::unordered_set<NodeId> nodes_reaching_audio_sinks(const SignalGraph::PreparedTopologyEdit& edit,
+                                                      NodeId destination, NodeId mixer = 0) {
+    // MIDI can drive an instrument whose audio reaches a sink. Follow every
+    // directed dependency, cutting only this track's mixer, not shared buses.
+    std::unordered_multimap<NodeId, NodeId> predecessors;
+    for (const auto& edge : edit.connections())
+        predecessors.emplace(edge.dest_node, edge.source_node);
+    std::vector<NodeId> pending{destination};
+    for (const auto& node : edit.nodes()) {
+        if (node.type == NodeType::AudioOutput)
+            pending.push_back(node.id);
+    }
+    std::unordered_set<NodeId> reachable;
+    while (!pending.empty()) {
+        const auto node = pending.back();
+        pending.pop_back();
+        if (node == mixer || !reachable.insert(node).second)
+            continue;
+        const auto [first, last] = predecessors.equal_range(node);
+        for (auto edge = first; edge != last; ++edge)
+            pending.push_back(edge->second);
+    }
+    return reachable;
+}
+
 bool is_event_only(std::span<const timeline::DevicePlacement> chain) noexcept {
     return !chain.empty() && std::ranges::all_of(chain, [](const auto& placement) {
         return placement.configuration.slot_kind == timeline::DeviceSlotKind::EventToEvent;
@@ -22,12 +47,11 @@ bool is_event_only_route(const SignalGraph::PreparedTopologyEdit& edit,
                          std::span<const timeline::DevicePlacement> chain) {
     if (!is_event_only(chain) || route.device_routes.size() != chain.size())
         return false;
-    const auto* midi_destination = edit.node(route.midi_destination);
-    if (midi_destination && midi_destination->num_output_ports != 0)
+    const auto reachable = nodes_reaching_audio_sinks(edit, route.audio_destination);
+    if (route.midi_destination != 0 && reachable.contains(route.midi_destination))
         return false;
     return std::ranges::all_of(route.device_routes, [&](const auto& device) {
-        const auto* node = edit.node(device.plugin_node);
-        return node && node->num_input_ports == 0 && node->num_output_ports == 0;
+        return edit.node(device.plugin_node) && !reachable.contains(device.plugin_node);
     });
 }
 
@@ -37,8 +61,7 @@ TimelineGraphAdmission validate_timeline_graph_routes(
     const SignalGraph& graph, const SignalGraph::PreparedTopologyEdit& edit,
     const playback::PlaybackProgram& program, std::span<const TimelineTrackGraphRoute> ordered,
     const TimelineGraphBindingConfig& config, std::vector<NodeId>& claimed_device_nodes,
-    std::vector<std::vector<TimelineAutomationRouteMetadata>>& route_metadata,
-    std::vector<timeline::ItemId>& event_only_routed_track_ids) {
+    std::vector<std::vector<TimelineAutomationRouteMetadata>>& route_metadata) {
     const auto& project = program.project_owner();
     const auto* sequence = project ? project->find_sequence(program.sequence_id()) : nullptr;
     for (std::size_t index = 0; index < ordered.size(); ++index) {
@@ -76,13 +99,6 @@ TimelineGraphAdmission validate_timeline_graph_routes(
             route.midi_destination == 0 && std::ranges::all_of(chain, [](const auto& placement) {
                 return placement.configuration.device_kind == timeline::DeviceKind::BuiltIn;
             });
-        // A declared event-only chain still needs its concrete node mappings
-        // to prove that the normal arrangement mixer covers all track audio.
-        const bool event_only_route = !has_post_source && is_event_only_route(edit, route, chain);
-        if (!program_track->ordered_device_placement_ids().empty() &&
-            !program_track->mixer().transparent() && !has_post_source &&
-            !resolver_owned_candidate && !event_only_route)
-            return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1, route.track_id);
         if (has_post_source) {
             const auto* source = edit.node(route.post_device_audio_source);
             const auto* post_destination = edit.node(route.post_mixer_audio_destination);
@@ -115,8 +131,6 @@ TimelineGraphAdmission validate_timeline_graph_routes(
             if (!automation_admission)
                 return automation_admission;
         }
-        if (event_only_route)
-            event_only_routed_track_ids.push_back(route.track_id);
     }
 
     return {};
@@ -137,40 +151,32 @@ bool prepared_mixer_covers_devices(const TimelineGraphBindingState& state, timel
 
 TimelineGraphAdmission
 validate_post_device_audio_paths(const SignalGraph::PreparedTopologyEdit& edit,
+                                 const playback::PlaybackProgram& program,
                                  std::span<const TimelineTrackGraphRoute> routes,
-                                 std::span<const std::shared_ptr<TimelineGraphBoundTrack>> tracks) {
-    if (std::ranges::none_of(routes, &TimelineTrackGraphRoute::post_device_audio_source))
-        return {};
-
-    std::unordered_multimap<NodeId, NodeId> audio_predecessors;
-    for (const auto& edge : edit.connections()) {
-        if (!edge.midi)
-            audio_predecessors.emplace(edge.dest_node, edge.source_node);
-    }
-    std::vector<NodeId> outputs;
-    for (const auto& node : edit.nodes()) {
-        if (node.type == NodeType::AudioOutput)
-            outputs.push_back(node.id);
-    }
-
+                                 std::span<const std::shared_ptr<TimelineGraphBoundTrack>> tracks,
+                                 std::vector<timeline::ItemId>& event_only_routed_track_ids) {
+    const auto& project = program.project_owner();
+    const auto* sequence = project ? project->find_sequence(program.sequence_id()) : nullptr;
     for (std::size_t index = 0; index < routes.size(); ++index) {
         const auto& route = routes[index];
-        if (route.post_device_audio_source == 0)
+        if (route.post_device_audio_source == 0) {
+            // Certify the completed candidate, after every track's connections
+            // are installed. Another route can connect a downstream instrument.
+            const auto* authored = sequence ? sequence->find_track(route.track_id) : nullptr;
+            const auto chain =
+                authored ? authored->device_chain() : std::span<const timeline::DevicePlacement>{};
+            const bool event_only_route = is_event_only_route(edit, route, chain);
+            const auto* track = program.find_track(route.track_id);
+            if (!track->ordered_device_placement_ids().empty() && !track->mixer().transparent() &&
+                !event_only_route)
+                return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1,
+                              route.track_id);
+            if (event_only_route)
+                event_only_routed_track_ids.push_back(route.track_id);
             continue;
-        // Walk upstream from the sinks with this track's mixer as a cut.
-        // A device reached by that walk can affect a sink outside its mixer.
-        auto pending = outputs;
-        pending.push_back(route.post_mixer_audio_destination);
-        std::unordered_set<NodeId> reachable;
-        while (!pending.empty()) {
-            const auto node = pending.back();
-            pending.pop_back();
-            if (node == tracks[index]->mixer_node || !reachable.insert(node).second)
-                continue;
-            const auto [first, last] = audio_predecessors.equal_range(node);
-            for (auto edge = first; edge != last; ++edge)
-                pending.push_back(edge->second);
         }
+        const auto reachable = nodes_reaching_audio_sinks(edit, route.post_mixer_audio_destination,
+                                                          tracks[index]->mixer_node);
         if (reachable.contains(route.post_device_audio_source))
             return reject(TimelineGraphAdmissionCode::PostDeviceAudioBypass, 0, 0, route.track_id,
                           route.post_device_audio_source);
@@ -182,6 +188,11 @@ validate_post_device_audio_paths(const SignalGraph::PreparedTopologyEdit& edit,
                 return reject(TimelineGraphAdmissionCode::PostDeviceAudioBypass, 0, 0,
                               route.track_id, device.plugin_node);
         }
+        // Prove the route even with no current clips: adoption can add audio
+        // without preparing another topology.
+        if (reachable.contains(tracks[index]->audio_node))
+            return reject(TimelineGraphAdmissionCode::PostDeviceAudioBypass, 0, 0, route.track_id,
+                          tracks[index]->audio_node);
     }
     return {};
 }
@@ -197,17 +208,21 @@ reconcile_track_connections(const std::unique_ptr<SignalGraph::PreparedTopologyE
     const auto mixer_destination_first_port = explicit_post
                                                   ? route.post_mixer_audio_destination_first_port
                                                   : route.audio_destination_first_port;
+    // A final-bus destination has no pre-device audio path. Sum arrangement
+    // audio with the device output before the one track mixer instead.
+    const bool arrangement_at_mixer =
+        !explicit_post || (route.audio_destination == mixer_destination &&
+                           route.audio_destination_first_port == mixer_destination_first_port);
+    const auto pre_dest_node = arrangement_at_mixer ? track->mixer_node : route.audio_destination;
+    const auto pre_dest_first_port = arrangement_at_mixer ? 0 : route.audio_destination_first_port;
     for (const auto& connection : std::vector<Connection>(edit->connections())) {
         bool desired = false;
         if (connection.source_node == track->audio_node && !connection.midi &&
             !connection.feedback && !connection.automation && !connection.audio_rate_modulation &&
             !connection.sidechain && connection.source_port < config.audio_channels) {
-            desired = connection.dest_node ==
-                          (explicit_post ? route.audio_destination : track->mixer_node) &&
+            desired = connection.dest_node == pre_dest_node &&
                       connection.dest_port ==
-                          static_cast<PortIndex>(
-                              (explicit_post ? route.audio_destination_first_port : 0) +
-                              connection.source_port);
+                          static_cast<PortIndex>(pre_dest_first_port + connection.source_port);
         } else if (connection.dest_node == track->mixer_node && !connection.midi &&
                    !connection.feedback && !connection.automation &&
                    !connection.audio_rate_modulation && !connection.sidechain &&
@@ -246,9 +261,7 @@ reconcile_track_connections(const std::unique_ptr<SignalGraph::PreparedTopologyE
     };
     for (std::uint32_t channel = 0; channel < config.audio_channels; ++channel) {
         const auto source_port = static_cast<PortIndex>(channel);
-        const auto pre_dest_node = explicit_post ? route.audio_destination : track->mixer_node;
-        const auto pre_dest_port = static_cast<PortIndex>(
-            (explicit_post ? route.audio_destination_first_port : 0) + channel);
+        const auto pre_dest_port = static_cast<PortIndex>(pre_dest_first_port + channel);
         if (!has_audio_edge(track->audio_node, source_port, pre_dest_node, pre_dest_port) &&
             !edit->connect(track->audio_node, source_port, pre_dest_node, pre_dest_port))
             return reject(TimelineGraphAdmissionCode::GraphMutationFailed, channel, 0,
