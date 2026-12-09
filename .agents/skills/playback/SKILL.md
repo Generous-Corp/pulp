@@ -129,7 +129,13 @@ tick endpoints through every callback and nested `ProcessContext` projection;
 integer `timeline_tick_*` fields remain compatibility metadata and must not
 drive host-mapped interpolation, loop admission, note scheduling, automation
 refinement, MIDI clock, or metronome enumeration. A precise host-mapping
-rejection must not fall back to document-tempo placement. For musical audio,
+rejection must not fall back to document-tempo placement. Host ranges can carry
+`host_sample_tick_start` and `host_ticks_per_frame` separately from the half-open
+event window. Use the transport mapping helpers for MIDI offsets and document
+sample projection: a fractional loop crossing clips the event window without
+stretching the sample clock, and a deferred wrap retains its event prefix in
+the next callback. Rounded host timestamps retain one sample-time anchor across
+tempo changes; exact producer endpoints remain authoritative. For musical audio,
 derive the
 effective source-position step per output frame. A converter prepared only for
 the asset-rate/timeline-rate ratio cannot anti-alias faster host playback, so

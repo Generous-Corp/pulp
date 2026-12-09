@@ -92,9 +92,14 @@ class RoundedClock final : public TempoSyncSource {
             anchor = request.output_host_time_micros;
             beat = request.command.beat;
         }
-        state.beat_start = beat + (request.output_host_time_micros - anchor) / 500'000.0;
-        state.beat_end = beat + (end - anchor) / 500'000.0;
-        state.tempo_bpm = 120.0;
+        if (request.command.request_tempo) {
+            beat += (request.output_host_time_micros - anchor) / (60'000'000.0 / tempo);
+            anchor = request.output_host_time_micros;
+            tempo = request.command.tempo_bpm;
+        }
+        state.beat_start = beat + (request.output_host_time_micros - anchor) / (60'000'000.0 / tempo);
+        state.beat_end = beat + (end - anchor) / (60'000'000.0 / tempo);
+        state.tempo_bpm = tempo;
         state.is_playing = true;
         return TempoSyncError::None;
     }
@@ -102,6 +107,7 @@ class RoundedClock final : public TempoSyncSource {
   private:
     std::int64_t anchor = 1'000'000;
     double beat = 0.0;
+    double tempo = 120.0;
 };
 
 MasterTransportConfig config(FakeTempoSyncSource& source, std::uint32_t maximum = 4'800) {
@@ -694,4 +700,37 @@ TEST_CASE("tempo sync preserves a first wrap from a distinct near-edge start",
     CHECK(snapshot.ranges[1].frame_count == 63);
     CHECK(snapshot.ranges[1].loop_pass_index == 1);
     CHECK(snapshot.ranges[1].discontinuity);
+}
+
+TEST_CASE("tempo changes preserve the host loop pass on the sample clock",
+          "[playback][tempo-sync][host-loop-tempo]") {
+    const auto map = constant_map();
+    RoundedClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 64,
+                                    .loop = {true, {0}, {9'408}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+    TransportSnapshot snapshot;
+    for (const auto time : {0, 1'333, 2'666, 4'000, 5'333}) {
+        REQUIRE(transport.begin_block(64, source.time(time), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].loop_pass_index == 0);
+    }
+    const auto epoch = snapshot.playback_epoch;
+    const auto tempo = GENERATE(60.0, 120.0, 240.0);
+    REQUIRE(transport.set_tempo_sync_tempo(tempo) == TransportError::None);
+    for (const auto time : {6'666, 8'000}) {
+        CAPTURE(tempo, time);
+        REQUIRE(transport.begin_block(64, source.time(time), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].loop_pass_index == 1);
+        CHECK(snapshot.ranges[0].discontinuity == (time == 6'666));
+        CHECK(snapshot.playback_epoch == epoch);
+        CHECK_FALSE(snapshot.reset_requested);
+        const auto frames_into_pass = time == 6'666 ? 64 : 128;
+        CHECK(snapshot.ranges[0].host_tick_end ==
+              Catch::Approx(frames_into_pass * tempo * kTicksPerQuarter / (60.0 * 48'000)));
+        if (time == 6'666)
+            CHECK(snapshot.ranges[0].host_tick_start == 0.0);
+    }
 }

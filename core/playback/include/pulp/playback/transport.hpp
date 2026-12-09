@@ -66,6 +66,11 @@ struct TransportRange {
     /// Transport producers own this state so newly attached renderers and
     /// renderers that skip a callback observe the same pass.
     std::uint64_t loop_pass_index = 0;
+    /// Affine sample clock, independent of the half-open event tick window.
+    /// A fractional loop crossing clips that window but does not change the
+    /// clock slope. Zero step retains endpoint interpolation for older producers.
+    double host_sample_tick_start = 0.0;
+    double host_ticks_per_frame = 0.0;
 };
 
 struct TransportSnapshot {
@@ -348,10 +353,15 @@ class MasterTransport {
     struct TempoSyncFrameAnchor {
         std::int64_t host_time_micros = 0;
         std::int64_t frames = 0;
-        double beat = 0.0;
+        std::int64_t source_end_host_time_micros = 0;
+        double source_beat_end = 0.0;
+        double tempo_bpm = 120.0;
+        std::int64_t tempo_frame = 0;
+        long double tempo_tick = 0.0L;
+        long double tick_end = 0.0L;
 
-        void project(const TempoSyncBlockRequest& request, TempoSyncBlockState& state,
-                     bool reanchor) noexcept;
+        void project(const TempoSyncBlockRequest& request, const TempoSyncBlockState& state,
+                     bool reanchor, long double& start, long double& end) noexcept;
     } tempo_sync_frame_anchor_;
 };
 
