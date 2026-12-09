@@ -7,10 +7,10 @@
 
 #include <algorithm>
 #include <array>
-#include <numeric>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -49,32 +49,56 @@ class KeyedInsert final : public host::PluginSlot {
         info_.num_outputs = 1;
     }
 
-    const host::PluginInfo& info() const override { return info_; }
-    bool is_loaded() const override { return true; }
-    bool prepare(double, int) override { return true; }
+    const host::PluginInfo& info() const override {
+        return info_;
+    }
+    bool is_loaded() const override {
+        return true;
+    }
+    bool prepare(double, int) override {
+        return true;
+    }
     void release() override {}
 
-    void process(::pulp::audio::BufferView<float>& out, const ::pulp::audio::BufferView<const float>& in,
-                 const midi::MidiBuffer&, midi::MidiBuffer&, const host::ParameterEventQueue&,
-                 int frames) override {
+    void process(::pulp::audio::BufferView<float>& out,
+                 const ::pulp::audio::BufferView<const float>& in, const midi::MidiBuffer&,
+                 midi::MidiBuffer&, const host::ParameterEventQueue&, int frames) override {
         const auto main = in.channel(0);
         const auto key = in.channel(1);
         for (int i = 0; i < frames; ++i)
             out.channel(0)[i] = main[i] * (1.0f + key[i]);
     }
 
-    std::vector<host::HostParamInfo> parameters() const override { return {}; }
-    float get_parameter(std::uint32_t) const override { return 0.0f; }
+    std::vector<host::HostParamInfo> parameters() const override {
+        return {};
+    }
+    float get_parameter(std::uint32_t) const override {
+        return 0.0f;
+    }
     void set_parameter(std::uint32_t, float) override {}
     void set_bypass(bool) override {}
-    bool is_bypassed() const override { return false; }
-    std::vector<std::uint8_t> save_state() const override { return {}; }
-    bool restore_state(const std::vector<std::uint8_t>&) override { return true; }
-    bool has_editor() const override { return false; }
-    void* create_editor_view() override { return nullptr; }
+    bool is_bypassed() const override {
+        return false;
+    }
+    std::vector<std::uint8_t> save_state() const override {
+        return {};
+    }
+    bool restore_state(const std::vector<std::uint8_t>&) override {
+        return true;
+    }
+    bool has_editor() const override {
+        return false;
+    }
+    void* create_editor_view() override {
+        return nullptr;
+    }
     void destroy_editor_view() override {}
-    int latency_samples() const override { return 0; }
-    int tail_samples() const override { return 0; }
+    int latency_samples() const override {
+        return 0;
+    }
+    int tail_samples() const override {
+        return 0;
+    }
 
   private:
     host::PluginInfo info_{};
@@ -141,8 +165,10 @@ inline void build_channel(host::SignalGraph& graph, const Options& options, int 
     for (int track = 0; track < static_cast<int>(sources.size()); ++track)
         REQUIRE(graph.connect(input, input_port(track), sources[track], 0));
 
-    const auto insert_a = delay("Insert A", 4, options.missing == MissingCompensation::kKey ? 0 : 4);
-    const auto insert_b = delay("Insert B", 2, options.missing == MissingCompensation::kSend ? 0 : 2);
+    const auto insert_a =
+        delay("Insert A", 4, options.missing == MissingCompensation::kKey ? 0 : 4);
+    const auto insert_b =
+        delay("Insert B", 2, options.missing == MissingCompensation::kSend ? 0 : 2);
     const auto insert_c = delay("Insert C", 1, 1);
     connect(sources[0], insert_a);
     connect(sources[1], insert_b);

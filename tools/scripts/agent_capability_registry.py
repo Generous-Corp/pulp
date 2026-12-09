@@ -213,7 +213,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/panner.hpp",
-        "fingerprint": "sha256:00a5a7cf62dc4e9bd349b96586041da03fe92d8c0fb2902877d0609853ea9a27",
+        "fingerprint": "sha256:1abc51794f7eaf3b80c343fee98c4db3d711c4fad36018d0423a9a84d0998664",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Stereo pan-law gains and their application; the pure evaluator shares the existing panner law. Mixer authoring utility owned by hosting.",

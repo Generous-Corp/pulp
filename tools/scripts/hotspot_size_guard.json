@@ -77,7 +77,7 @@
     },
     {
       "path": "core/host/src/signal_graph_compile_routed.cpp",
-      "max_loc": 306,
+      "max_loc": 299,
       "note": "Routed-executor snapshot build, PDC execution-domain choice and anticipation splice for one compiled snapshot"
     },
     {
@@ -102,7 +102,7 @@
     },
     {
       "path": "core/host/src/signal_graph_prepared_topology_edit.cpp",
-      "max_loc": 2659,
+      "max_loc": 2651,
       "note": "Prepared-topology transaction lifecycle; prepared-description capture and other prepare() phases belong in focused signal_graph_prepared_*.cpp units"
     },
     {

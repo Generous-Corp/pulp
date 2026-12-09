@@ -6,9 +6,9 @@
 #include <pulp/host/graph_serializer.hpp>
 #include <pulp/host/mixer_routing.hpp>
 #include <pulp/host/plugin_slot.hpp>
+#include <pulp/host/signal_graph_executor_routing.hpp>
 #include <pulp/host/signal_graph_prepared_topology_edit.hpp>
 #include <pulp/signal/panner.hpp>
-#include <pulp/host/signal_graph_executor_routing.hpp>
 
 #include <algorithm>
 #include <array>
@@ -70,7 +70,6 @@ struct Mixer {
                     kLevelWidths[level]);
         }
     }
-
 };
 
 constexpr int kInsertLatency = 37;
@@ -78,7 +77,7 @@ constexpr int kInsertLatency = 37;
 // The delay insert moves real audio by its advertised latency. The other
 // insert reads both main and sidechain ports so the output exposes both edges.
 class MixerInsert final : public pulp::host::PluginSlot {
-public:
+  public:
     explicit MixerInsert(bool delayed) : delayed_(delayed) {
         info_.name = delayed ? "Delay insert" : "Sidechain insert";
         info_.format = pulp::host::PluginFormat::CLAP;
@@ -86,8 +85,12 @@ public:
         info_.num_outputs = 2;
     }
 
-    const pulp::host::PluginInfo& info() const override { return info_; }
-    bool is_loaded() const override { return true; }
+    const pulp::host::PluginInfo& info() const override {
+        return info_;
+    }
+    bool is_loaded() const override {
+        return true;
+    }
     bool prepare(double, int) override {
         ring_ = {};
         cursor_ = 0;
@@ -95,9 +98,9 @@ public:
     }
     void release() override {}
     void process(pulp::audio::BufferView<float>& out,
-                 const pulp::audio::BufferView<const float>& in,
-                 const pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
-                 const pulp::host::ParameterEventQueue&, int frames) override {
+                 const pulp::audio::BufferView<const float>& in, const pulp::midi::MidiBuffer&,
+                 pulp::midi::MidiBuffer&, const pulp::host::ParameterEventQueue&,
+                 int frames) override {
         for (int frame = 0; frame < frames; ++frame) {
             for (int channel = 0; channel < 2; ++channel) {
                 const auto sample = in.channel_ptr(channel)[frame];
@@ -113,20 +116,38 @@ public:
         }
     }
 
-    std::vector<pulp::host::HostParamInfo> parameters() const override { return {}; }
-    float get_parameter(std::uint32_t) const override { return 0.0f; }
+    std::vector<pulp::host::HostParamInfo> parameters() const override {
+        return {};
+    }
+    float get_parameter(std::uint32_t) const override {
+        return 0.0f;
+    }
     void set_parameter(std::uint32_t, float) override {}
     void set_bypass(bool) override {}
-    bool is_bypassed() const override { return false; }
-    std::vector<std::uint8_t> save_state() const override { return {}; }
-    bool restore_state(const std::vector<std::uint8_t>&) override { return true; }
-    int latency_samples() const override { return delayed_ ? kInsertLatency : 0; }
-    int tail_samples() const override { return 0; }
-    bool has_editor() const override { return false; }
-    void* create_editor_view() override { return nullptr; }
+    bool is_bypassed() const override {
+        return false;
+    }
+    std::vector<std::uint8_t> save_state() const override {
+        return {};
+    }
+    bool restore_state(const std::vector<std::uint8_t>&) override {
+        return true;
+    }
+    int latency_samples() const override {
+        return delayed_ ? kInsertLatency : 0;
+    }
+    int tail_samples() const override {
+        return 0;
+    }
+    bool has_editor() const override {
+        return false;
+    }
+    void* create_editor_view() override {
+        return nullptr;
+    }
     void destroy_editor_view() override {}
 
-private:
+  private:
     pulp::host::PluginInfo info_{};
     bool delayed_;
     std::array<std::array<float, kInsertLatency>, 2> ring_{};
@@ -140,8 +161,8 @@ struct WorkerAdmissions {
                        void* context) noexcept {
         if (receipt.phase == GraphRuntimeWorkerPool::SchedulingReceiptPhase::WorkerAdmission) {
             // Only membership matters. The fork/join barrier orders the read after the writes.
-            static_cast<WorkerAdmissions*>(context)->mask.fetch_or(
-                1u << receipt.worker_index, std::memory_order_relaxed);
+            static_cast<WorkerAdmissions*>(context)->mask.fetch_or(1u << receipt.worker_index,
+                                                                   std::memory_order_relaxed);
         }
     }
 };
@@ -160,7 +181,9 @@ struct TimingDelta {
     double ns;
     double floor_ns;
 
-    bool resolved() const { return std::abs(ns) > floor_ns; }
+    bool resolved() const {
+        return std::abs(ns) > floor_ns;
+    }
 };
 
 TimingDelta measure_delta(const BatchTimes& baseline, const BatchTimes& candidate) {
@@ -176,9 +199,8 @@ TimingDelta measure_delta(const BatchTimes& baseline, const BatchTimes& candidat
 }
 
 void report_delta(const char* label, TimingDelta delta) {
-    std::cout << ' ' << label << "_delta_ns=" << delta.ns
-              << ' ' << label << "_floor_ns=" << delta.floor_ns
-              << ' ' << label << "_resolved=" << delta.resolved();
+    std::cout << ' ' << label << "_delta_ns=" << delta.ns << ' ' << label
+              << "_floor_ns=" << delta.floor_ns << ' ' << label << "_resolved=" << delta.resolved();
 }
 
 } // namespace
@@ -194,8 +216,8 @@ TEST_CASE("Mixer routing is bit-identical across executor worker counts and bloc
         const std::uint64_t blocks = (kSamples + frames - 1) / frames;
         for (const auto participants : kParticipants) {
             CAPTURE(frames, participants);
-            RoutedHarness serial(kSampleRate, frames, {test_signal(frames, 0.67f),
-                                                       test_signal(frames, -0.39f)}, 2);
+            RoutedHarness serial(kSampleRate, frames,
+                                 {test_signal(frames, 0.67f), test_signal(frames, -0.39f)}, 2);
             RoutedHarness parallel(kSampleRate, frames, serial.ins, 2);
             GraphRuntimeExecutor serial_executor, parallel_executor;
             WorkerAdmissions admissions;
@@ -216,8 +238,10 @@ TEST_CASE("Mixer routing is bit-identical across executor worker counts and bloc
                     std::copy_n(serial.ins[channel].data(), frames, parallel.ins[channel].data());
 
                 REQUIRE(serial.run(serial_executor, mixer.serial.snapshot, mixer.serial.pool).ok());
-                REQUIRE(parallel_executor.process_parallel(parallel.block, mixer.parallel,
-                            mixer.levels, mixer.parallel_pool, workers).ok());
+                REQUIRE(parallel_executor
+                            .process_parallel(parallel.block, mixer.parallel, mixer.levels,
+                                              mixer.parallel_pool, workers)
+                            .ok());
                 if (offset == 0)
                     REQUIRE(std::abs(serial.outs[0][0]) > 0.01f);
                 const int count = std::min(frames, kSamples - offset);
@@ -261,8 +285,8 @@ TEST_CASE("Mixer routing through SignalGraph preserves compensated sends and sid
             const auto fader = graph.add_gain_node("Fader");
             const auto send = graph.add_gain_node("Send");
             const auto ret = graph.add_gain_node("Return");
-            const auto delay = graph.add_plugin_node(std::make_unique<MixerInsert>(true), 2, 2,
-                                                     "Delay insert");
+            const auto delay =
+                graph.add_plugin_node(std::make_unique<MixerInsert>(true), 2, 2, "Delay insert");
             const auto side = graph.add_plugin_node(std::make_unique<MixerInsert>(false), 4, 2,
                                                     "Sidechain insert");
             const auto master = graph.add_gain_node("Master");
@@ -374,9 +398,9 @@ TEST_CASE("Mixer worker count applies when the first graph is prepared as an edi
 
 TEST_CASE("Mixer gain and solo policies can be evaluated without rendering",
           "[host][graph][mixer-parity]") {
-    using pulp::host::MixerSendTap;
     using pulp::host::mixer_send_gain;
     using pulp::host::mixer_track_audible;
+    using pulp::host::MixerSendTap;
     const auto center = pulp::signal::Panner::pan_gains(0.0f, pulp::signal::PanLaw::EqualPower);
     CHECK(std::abs(center.left * center.left + center.right * center.right - 1.0f) < 1e-6f);
     const auto left = pulp::signal::Panner::pan_gains(-2.0f, pulp::signal::PanLaw::Linear);
@@ -452,16 +476,18 @@ TEST_CASE("Mixer routing measures level dispatch costs and executor speedup",
             executor.set_node_load_timing(false);
             GraphRuntimeWorkerPool workers;
             REQUIRE(workers.start(participants));
-            const std::array<std::uint64_t, kModeCount> thresholds{0, track_work + 1, bus_work + 1, 0, 0};
+            const std::array<std::uint64_t, kModeCount> thresholds{0, track_work + 1, bus_work + 1,
+                                                                   0, 0};
             std::array<BatchTimes, kModeCount> timings{};
 
             const auto render = [&](unsigned mode, int blocks) {
                 bool ok = true;
                 for (int i = 0; i < blocks; ++i) {
-                    const auto result = (mode == kRouted || mode == kRoutedControl)
-                        ? io.run(executor, mixer.serial.snapshot, mixer.serial.pool)
-                        : executor.process_parallel(io.block, mixer.parallel,
-                                                    mixer.levels, mixer.parallel_pool, workers);
+                    const auto result =
+                        (mode == kRouted || mode == kRoutedControl)
+                            ? io.run(executor, mixer.serial.snapshot, mixer.serial.pool)
+                            : executor.process_parallel(io.block, mixer.parallel, mixer.levels,
+                                                        mixer.parallel_pool, workers);
                     ok &= result.ok();
                 }
                 return ok;
@@ -479,7 +505,10 @@ TEST_CASE("Mixer routing measures level dispatch costs and executor speedup",
                     const auto elapsed = Clock::now() - start;
                     REQUIRE(ok);
                     REQUIRE(executor.stats().parallel_levels_dispatched - before ==
-                            (mode == kAll ? 2u : mode == kTracksOnly ? 1u : 0u) * kBlocksPerBatch);
+                            (mode == kAll          ? 2u
+                             : mode == kTracksOnly ? 1u
+                                                   : 0u) *
+                                kBlocksPerBatch);
                     timings[mode][batch] =
                         std::chrono::duration<double, std::nano>(elapsed).count() / kBlocksPerBatch;
                 }

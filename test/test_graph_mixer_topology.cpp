@@ -36,9 +36,8 @@ Planes solo_impulse(int track, const Options& options) {
 }
 
 int arrival(const Signal& signal) {
-    const auto onset = std::find_if(signal.begin(), signal.end(), [](float sample) {
-        return sample != 0.0f;
-    });
+    const auto onset =
+        std::find_if(signal.begin(), signal.end(), [](float sample) { return sample != 0.0f; });
     REQUIRE(onset != signal.end());
     return static_cast<int>(onset - signal.begin());
 }
@@ -169,8 +168,12 @@ TEST_CASE("Mixer serial and parallel routing render identical samples", "[host][
 
 TEST_CASE("Mixer routes additional stereo tracks through their assigned buses",
           "[host][graph][mixer]") {
-    Options options{.stem = Stem::kDry, .channels = 2, .buses = 3, .track_buses = {0, 1, 1, 2},
-                    .sample_rate = 44100.0, .block_frames = 32};
+    Options options{.stem = Stem::kDry,
+                    .channels = 2,
+                    .buses = 3,
+                    .track_buses = {0, 1, 1, 2},
+                    .sample_rate = 44100.0,
+                    .block_frames = 32};
     auto input = solo_impulse(3, options);
     input[7] = impulse(kImpulse + 1, 0.5f);
     const Planes expected{impulse(kArrival, 1.0f), impulse(kArrival + 1, 0.5f)};

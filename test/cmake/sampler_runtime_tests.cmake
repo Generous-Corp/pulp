@@ -277,6 +277,8 @@ pulp_add_test_suite(pulp-test-signal-graph-mixer-parallel
 target_compile_definitions(pulp-test-signal-graph-mixer-parallel
     PRIVATE PULP_GRAPH_RUNTIME_WORKER_POOL_TEST_HOOKS=1
     PULP_TEST_MIXER_GRAPH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mixer-routing.pulpgraph")
+pulp_test_data(pulp-test-signal-graph-mixer-parallel
+    PATHS test/fixtures/mixer-routing.pulpgraph)
 catch_discover_tests(pulp-test-signal-graph-mixer-parallel
     TEST_SPEC "[bench]"
     TEST_PREFIX "bench::"

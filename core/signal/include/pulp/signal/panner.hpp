@@ -82,34 +82,30 @@ public:
         SampleType r_gain = 0;
         constexpr SampleType kHalfPi = SampleType{1.57079632679489661923f};
         const SampleType position =
-            (pan + SampleType{1.0f}) * SampleType{0.5f}; // [0, 1] : 0 = full L, 1 = full R
+            (pan + SampleType{1.0f}) * SampleType{0.5f};  // [0, 1] : 0 = full L, 1 = full R
         const SampleType theta = position * kHalfPi;      // [0, pi/2]
         switch (law) {
-            case PanLaw::Linear:
-                l_gain = SampleType{1.0f} - position;
-                r_gain = position;
-                break;
-            case PanLaw::Balanced:
-                l_gain = pan <= SampleType{0.0f}
-                    ? SampleType{1.0f}
-                    : (SampleType{1.0f} - pan);
-                r_gain = pan >= SampleType{0.0f}
-                    ? SampleType{1.0f}
-                    : (SampleType{1.0f} + pan);
-                break;
-            case PanLaw::Sin3dB: // == EqualPower
-                l_gain = std::cos(theta);
-                r_gain = std::sin(theta);
-                break;
-            case PanLaw::Sin4_5dB: {
-                // Clamp before pow to guard against tiny negative
-                // floating-point residue at the endpoints (cos(pi/2)).
-                const SampleType c = std::max(SampleType{0.0f}, std::cos(theta));
-                const SampleType s = std::max(SampleType{0.0f}, std::sin(theta));
-                l_gain = std::pow(c, SampleType{1.5f});
-                r_gain = std::pow(s, SampleType{1.5f});
-                break;
-            }
+        case PanLaw::Linear:
+            l_gain = SampleType{1.0f} - position;
+            r_gain = position;
+            break;
+        case PanLaw::Balanced:
+            l_gain = pan <= SampleType{0.0f} ? SampleType{1.0f} : (SampleType{1.0f} - pan);
+            r_gain = pan >= SampleType{0.0f} ? SampleType{1.0f} : (SampleType{1.0f} + pan);
+            break;
+        case PanLaw::Sin3dB: // == EqualPower
+            l_gain = std::cos(theta);
+            r_gain = std::sin(theta);
+            break;
+        case PanLaw::Sin4_5dB: {
+            // Clamp before pow to guard against tiny negative
+            // floating-point residue at the endpoints (cos(pi/2)).
+            const SampleType c = std::max(SampleType{0.0f}, std::cos(theta));
+            const SampleType s = std::max(SampleType{0.0f}, std::sin(theta));
+            l_gain = std::pow(c, SampleType{1.5f});
+            r_gain = std::pow(s, SampleType{1.5f});
+            break;
+        }
             case PanLaw::Sin6dB:
                 l_gain = std::cos(theta) * std::cos(theta);
                 r_gain = std::sin(theta) * std::sin(theta);
@@ -125,11 +121,11 @@ public:
                 l_gain = std::pow(SampleType{1.0f} - position, SampleType{0.75f});
                 r_gain = std::pow(position, SampleType{0.75f});
                 break;
-        }
-        return {l_gain, r_gain};
+            }
+            return {l_gain, r_gain};
     }
 
-private:
+  private:
     void update_gains() {
         if (law_ < PanLaw::Linear || law_ > PanLaw::Sqrt4_5dB)
             return;
