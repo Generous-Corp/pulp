@@ -7,6 +7,7 @@
     "inspector_sdk_floor": "0.772.0",
     "control_broker_floor": "0.795.0",
     "control_standalone_host_floor": "0.803.1",
+    "cli_ui_mode_floor": "1.288.3",
     "node_runtime_floor": "0.813.1",
     "illustrator_import_floor": "1.12.0",
     "materialized_binding_contract_floor": "0.918.0",

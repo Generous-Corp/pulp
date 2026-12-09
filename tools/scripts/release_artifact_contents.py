@@ -330,7 +330,7 @@ def cli_ui_mode_required(
 ) -> bool:
     """Whether the CLI archive must record the UI mode of its own build."""
     return (
-        control_standalone_host_required(platform, matrix, version)
+        platform in matrix.platforms
         and version is not None
         and version_tuple(version) >= version_tuple(matrix.cli_ui_mode_floor)
     )
@@ -1327,8 +1327,11 @@ def verify_cli_archive(
     with Archive(path) as archive:
         expected = cli_members(platform, matrix, version)
         actual = set(archive.members)
+        # A backfill can use a newer packager than its source version.
+        mode_required = cli_ui_mode_required(platform, matrix, version)
+        optional = set() if mode_required else {CLI_UI_MODE_MEMBER}
         missing = sorted(expected - actual)
-        unexpected = sorted(actual - expected)
+        unexpected = sorted(actual - expected - optional)
         if missing or unexpected:
             raise ContentError(
                 f"{path.name}: CLI product matrix mismatch; missing={missing}, "
@@ -1342,8 +1345,10 @@ def verify_cli_archive(
             )
         # From the floor on, the CLI records the mode its own build used and
         # its host is judged by that; before it, by the mode the caller passes.
-        if cli_ui_mode_required(platform, matrix, version):
-            ui_from_vellum = cli_recorded_ui_from_vellum(archive)
+        if CLI_UI_MODE_MEMBER in actual:
+            recorded_ui_from_vellum = cli_recorded_ui_from_vellum(archive)
+            if mode_required:
+                ui_from_vellum = recorded_ui_from_vellum
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MEMBER, 0o700)
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MANIFEST, 0o600)
