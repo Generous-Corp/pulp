@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 import contextlib
 import io
+import struct
 import sys
 import tempfile
 import unittest
@@ -163,14 +164,20 @@ class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
     PROVIDER = Path("/sdk/lib/libvellum-skia-dawn-provider.dylib")
 
     def test_loading_only_the_ui_library_passes(self):
-        ok, _ = cs.direct_provider_check(
-            {"@rpath/libpulp-slice-vellum-ui.dylib": Path("/build/libpulp-slice-vellum-ui.dylib")},
-            {self.PROVIDER})
-        self.assertTrue(ok)
+        with tempfile.TemporaryDirectory() as directory:
+            provider = Path(directory) / self.PROVIDER.name
+            ui = Path(directory) / "libpulp-slice-vellum-ui.dylib"
+            provider.touch()
+            ui.touch()
+            ok, _ = cs.direct_provider_check({f"@rpath/{ui.name}": ui}, {provider})
+            self.assertTrue(ok)
 
     def test_a_direct_dependency_on_the_combined_provider_fails(self):
-        ok, what = cs.direct_provider_check({f"@rpath/{self.PROVIDER.name}": self.PROVIDER}, {self.PROVIDER})
-        self.assertFalse(ok, what)
+        with tempfile.TemporaryDirectory() as directory:
+            provider = Path(directory) / self.PROVIDER.name
+            provider.touch()
+            ok, what = cs.direct_provider_check({f"@rpath/{provider.name}": provider}, {provider})
+            self.assertFalse(ok, what)
 
     def test_a_direct_dependency_on_a_mirror_library_fails(self):
         ok, _ = cs.direct_provider_check({"@rpath/libvellum-mirror-view-core.dylib": None}, set())
@@ -182,10 +189,14 @@ class MachOBindingCensus(unittest.TestCase):
     IMPORT = "__ZN6vellum4view4ViewC1Ev"
     OTHER_CTOR = "__ZN6vellum4view4ViewC2Ev"
     UNATTRIBUTED = "__ZTVN6vellum4view4ViewE"
+    TEMPLATE = "__ZN6vellum4view4makeIiEEvT_"
+    OTHER_TEMPLATE = "__ZN5other4makeIiEEN6vellum4view4ViewET_"
     NAMES = {
         IMPORT: "vellum::view::View::View()",
         OTHER_CTOR: "vellum::view::View::View()",
         UNATTRIBUTED: "vtable for vellum::view::View",
+        TEMPLATE: "void vellum::view::make<int>(int)",
+        OTHER_TEMPLATE: "vellum::view::View other::make<int>(int)",
     }
     BINDING_FAILURE = "FAIL: vellum-ui: every mirrored import binds"
     DIRECT_FAILURE = "FAIL: vellum: loads no mirror provider directly"
@@ -203,17 +214,53 @@ class MachOBindingCensus(unittest.TestCase):
         self.ui_libs = [str(self.provider)]
         self.ui_rpaths = []
         self.imports = {self.IMPORT: 1}
+        self.fixup_targets = None
+        self.fixup_indexes = None
+        self.import_format = 1
+        self.has_chained_fixups = True
+        self.weak_exports = set()
+        self.ui_exports = BOUNDARY
         self.exports = {self.IMPORT}
 
     def plant(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
 
+    def chained_payload(self):
+        targets = self.fixup_targets if self.fixup_targets is not None else list(self.imports.items())
+        names = bytearray()
+        entries = bytearray()
+        for raw, ordinal in targets:
+            if self.import_format == 1:
+                entries += struct.pack("<I", (len(names) << 9) | (ordinal & 0xff))
+            elif self.import_format == 2:
+                entries += struct.pack("<Ii", (len(names) << 9) | (ordinal & 0xff), 0)
+            else:
+                entries += struct.pack("<Qq", (len(names) << 32) | (ordinal & 0xffff), 0)
+            names += raw.encode() + b"\0"
+        starts = struct.pack("<I", 0)
+        imports_offset = 28 + len(starts)
+        return (struct.pack("<7I", 0, 28, imports_offset, imports_offset + len(entries),
+                            len(targets), self.import_format, 0) + starts + entries + names)
+
     def tool_output(self, *args):
         command, *flags, target = args
         path = Path(target)
         if command == "xcrun" and flags == ["lipo", "-archs"]:
             return "arm64\n"
+        if command == "xcrun" and flags == ["dyld_info", "-arch", "arm64", "-fixup_chain_details"]:
+            self.assertEqual(path, self.ui)
+            targets = self.fixup_targets if self.fixup_targets is not None else list(self.imports.items())
+            indexes = self.fixup_indexes if self.fixup_indexes is not None else range(len(targets))
+            return (f"{path} [arm64]:\n    -fixup_chain_details:\n"
+                    + "".join(f"  0x{address:08x}:  raw: 0x8000000000000000         "
+                              f"bind: (next: 000, bindOrdinal: 0x{index:06x})\n"
+                              for address, index in enumerate(indexes, start=0x1000)))
+        if command == "xcrun" and flags == ["dyld_info", "-arch", "arm64", "-exports"]:
+            self.assertEqual(path, self.provider)
+            lines = [f"        0x00001000  {name}" + (" [weak-def]" if name in self.weak_exports else "")
+                     for name in sorted(self.exports)]
+            return "\n".join([f"{path} [arm64]:", "    -exports:", "        offset      symbol", *lines])
         if command == "otool":
             if flags == ["-hv"]:
                 return "MH_MAGIC_64 ARM64 ALL 0x00 DYLIB 20 1712 DYLDLINK TWOLEVEL\n"
@@ -231,6 +278,9 @@ class MachOBindingCensus(unittest.TestCase):
                 rows = ["cmd LC_ID_DYLIB\n name @rpath/libpulp-slice-vellum-ui.dylib (offset 24)"]
                 rows += [f"cmd LC_RPATH\n path {entry} (offset 12)" for entry in rpaths]
                 rows += [f"cmd LC_LOAD_DYLIB\n name {lib} (offset 24)" for lib in libs]
+                if path == self.ui and self.has_chained_fixups:
+                    rows.append("cmd LC_DYLD_CHAINED_FIXUPS\n cmdsize 16\n dataoff 32\n"
+                                f" datasize {len(self.chained_payload())}")
                 return f"{path}:\n" + "".join(f"Load command {i}\n {row}\n"
                                                for i, row in enumerate(rows))
         if command == "nm" and path == self.ui:
@@ -252,7 +302,7 @@ class MachOBindingCensus(unittest.TestCase):
 
     def symbol_names(self, path, *, defined, exported_only=False):
         if path == self.ui:
-            return BOUNDARY if defined else [self.NAMES[raw] for raw in self.imports]
+            return self.ui_exports if defined else [self.NAMES[raw] for raw in self.imports]
         if path == self.provider:
             return [self.NAMES[raw] for raw in sorted(self.exports)]
         return ["pulp::slice::run()"]
@@ -265,6 +315,8 @@ class MachOBindingCensus(unittest.TestCase):
     def census(self):
         self.plant(self.exe)
         self.plant(self.ui)
+        # Store the import table only. The chain walk is injected as tool metadata.
+        self.ui.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(28) + self.chained_payload())
         self.plant(self.provider)
         argv = ["check_symbols.py", "--vellum", str(self.exe), "--vellum-ui", str(self.ui),
                 "--vellum-prefix", str(self.sdk), "--headless", str(self.root / "headless"),
@@ -294,11 +346,64 @@ class MachOBindingCensus(unittest.TestCase):
         status, output = self.census()
         self.assertEqual(status, 0, output)
 
-    def test_ordinal_selects_outside_sdk_among_same_named_loads(self):
+    def test_ordinal_two_selects_sdk_in_fixed_same_basename_order(self):
         outside = self.root / "outside" / self.provider.name
         self.plant(outside)
-        self.ui_libs.insert(0, str(outside))
+        self.ui_libs = [str(outside), str(self.provider)]
+        # Hold the display label, nlist ordinal and load order fixed.
+        self.imports[self.IMPORT] = 2
+        self.fixup_targets = [(self.IMPORT, 2)]
+        self.assert_census_passes()
+        self.fixup_targets = [(self.IMPORT, 1)]
         self.assert_census_fails(self.BINDING_FAILURE)
+
+    def test_weak_lookup_fixup_refuses_nominal_sdk_ordinal(self):
+        for form in (1, 2, 3):
+            with self.subTest(import_format=form):
+                self.import_format = form
+                self.fixup_targets = [(self.IMPORT, 1), (self.IMPORT, -3)]
+                self.fixup_indexes = [0]
+                self.assert_census_passes()
+                self.fixup_indexes = [0, 1]
+                self.assert_census_fails("no unique positive dylib ordinal in dyld fixups")
+                self.fixup_indexes = [1]
+                self.assert_census_fails("no unique positive dylib ordinal in dyld fixups")
+
+    def test_unused_table_entry_does_not_prove_a_binding(self):
+        self.fixup_indexes = []
+        self.assert_census_fails(self.BINDING_FAILURE)
+
+    def test_fixups_without_nlist_entries_are_checked(self):
+        self.fixup_targets = [(self.IMPORT, 1), (self.UNATTRIBUTED, -3)]
+        self.assert_census_fails(self.BINDING_FAILURE)
+
+    def test_missing_chain_metadata_is_unverified(self):
+        self.has_chained_fixups = False
+        self.assert_census_fails("cannot verify Mach-O bindings")
+
+    def test_invalid_fixup_target_index_is_unverified(self):
+        self.fixup_indexes = [1]
+        self.assert_census_fails("invalid dyld_info bind target index")
+
+    def test_weak_sdk_export_does_not_prove_provider(self):
+        self.weak_exports = {self.IMPORT}
+        self.assert_census_fails(self.BINDING_FAILURE)
+
+    def test_template_import_with_return_type_is_checked(self):
+        self.imports[self.TEMPLATE] = 0
+        self.assert_census_fails(self.BINDING_FAILURE)
+        self.imports[self.TEMPLATE] = 1
+        self.exports.add(self.TEMPLATE)
+        self.assert_census_passes()
+
+    def test_mirrored_template_export_with_return_type_fails(self):
+        self.ui_exports = BOUNDARY + [self.NAMES[self.TEMPLATE]]
+        self.assert_census_fails("FAIL: vellum-ui: exports no mirrored UI symbol")
+
+    def test_other_template_returning_mirror_type_passes(self):
+        self.imports[self.OTHER_TEMPLATE] = 0
+        self.ui_exports = BOUNDARY + [self.NAMES[self.OTHER_TEMPLATE]]
+        self.assert_census_passes()
 
     def test_a_valid_import_does_not_mask_an_unattributed_import(self):
         self.imports[self.UNATTRIBUTED] = 0
@@ -308,6 +413,19 @@ class MachOBindingCensus(unittest.TestCase):
         self.exe_rpaths = ["@executable_path/../sdk"]
         self.ui_libs = [f"@rpath/{self.provider.name}"]
         self.assert_census_passes()
+
+    def test_bare_loader_path_is_a_valid_runpath(self):
+        self.ui = self.sdk / self.ui.name
+        self.exe_libs = [str(self.ui)]
+        self.ui_rpaths = ["@loader_path"]
+        self.ui_libs = [f"@rpath/{self.provider.name}"]
+        self.assert_census_passes()
+
+    def test_invalid_load_paths_remain_unverified(self):
+        for entry in ("@loader_path_extra", f"@loader_path/{self.provider}", "@rpath/"):
+            with self.subTest(entry=entry):
+                self.ui_libs = [entry]
+                self.assert_census_fails("unsupported Mach-O load path")
 
     def test_ui_runpath_preserves_spaces(self):
         self.provider = self.sdk / "with spaces" / self.provider.name
@@ -325,6 +443,19 @@ class MachOBindingCensus(unittest.TestCase):
         alias.symlink_to(self.provider)
         self.exe_libs.append(str(alias))
         self.assert_census_fails(self.DIRECT_FAILURE)
+
+    def test_direct_dependency_through_provider_hard_link_fails(self):
+        self.plant(self.provider)
+        alias = self.root / "different-name.dylib"
+        alias.hardlink_to(self.provider)
+        self.exe_libs.append(str(alias))
+        self.assert_census_fails(self.DIRECT_FAILURE)
+
+    def test_unresolved_direct_dependency_is_unverified(self):
+        self.exe_libs.append("/usr/lib/libSystem.B.dylib")
+        self.assert_census_passes()
+        self.exe_libs.append("@rpath/unavailable.dylib")
+        self.assert_census_fails("cannot verify direct dependency @rpath/unavailable.dylib")
 
     def test_demangled_constructor_match_does_not_satisfy_raw_import(self):
         self.exports = {self.OTHER_CTOR}

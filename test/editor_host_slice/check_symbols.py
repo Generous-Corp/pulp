@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import struct
 import subprocess
 import sys
 from collections import defaultdict
@@ -49,6 +50,29 @@ def mirror_ui(spelling: str) -> re.Pattern:
     return re.compile(_QUALIFIED + re.escape(spelling) + r"::(view|canvas|render)::")
 
 
+def qualified_symbol(name: str) -> str:
+    """Find the qualified name when a demangled function template includes its return type."""
+    angle_depth = paren_depth = start = 0
+    for index, char in enumerate(name):
+        if char == "(" and angle_depth == paren_depth == 0:
+            candidate = name[start:index]
+            if start and candidate.endswith(">"):
+                return candidate
+            if candidate != "decltype":
+                break
+        if char == "<" and not paren_depth:
+            angle_depth += 1
+        elif char == ">" and angle_depth and not paren_depth:
+            angle_depth -= 1
+        elif char == "(":
+            paren_depth += 1
+        elif char == ")" and paren_depth:
+            paren_depth -= 1
+        elif char.isspace() and angle_depth == paren_depth == 0:
+            start = index + 1
+    return name
+
+
 def mirror_spelling(prefix: Path) -> str:
     """The spelling of the SDK's mirror, read from the headers it installs."""
     found = [s for s in MIRROR_SPELLINGS
@@ -66,13 +90,13 @@ def vellum_ui_checks(spelling: str, undefined: list[str], exported: list[str]) -
     SDK any pulp:: UI reference is Pulp's own and fails. It must export no
     mirrored UI symbol in either spelling.
     """
-    checks = [(any(mirror_ui(spelling).search(s) for s in undefined),
+    checks = [(any(mirror_ui(spelling).search(qualified_symbol(s)) for s in undefined),
                f"vellum-ui: control - it references mirrored {spelling}::view names")]
     if spelling != "pulp":
-        pulp_refs = [s for s in undefined if IN_TREE_UI.search(s)]
+        pulp_refs = [s for s in undefined if IN_TREE_UI.search(qualified_symbol(s))]
         checks.append((not pulp_refs, "vellum-ui: references no pulp::view/canvas/render name"
                        + (f" (first: {pulp_refs[0]})" if pulp_refs else "")))
-    leaked = [s for s in exported if MIRROR_UI_ANY.search(s)]
+    leaked = [s for s in exported if MIRROR_UI_ANY.search(qualified_symbol(s))]
     checks.append((not leaked, "vellum-ui: exports no mirrored UI symbol in either spelling"
                    + (f" (first: {leaked[0]})" if leaked else "")))
     return checks
@@ -98,29 +122,98 @@ def load_command_paths(output: str) -> tuple[list[str], list[str]]:
     return dylibs, rpaths
 
 
-def import_load_commands(nlist: str, dylibs: list[str]) -> dict[str, str | None]:
-    """Map raw undefined names to full install names via n_desc's library ordinal."""
-    ordinals: dict[str, set[int]] = defaultdict(set)
-    for line in nlist.splitlines():
-        fields = line.split(maxsplit=5)
-        if len(fields) == 6:
-            _, kind, _, desc, _, name = fields
-            if kind in ("01", "11"):  # External N_UNDF, with or without N_PEXT.
-                ordinals[name].add(int(desc, 16) >> 8)
+def chained_imports(data: bytes) -> list[tuple[str, int]]:
+    """Read raw symbol names and library ordinals from the chained import table."""
+    header = struct.Struct("<7I")
+    if len(data) < header.size:
+        raise ValueError("truncated chained fixups header")
+    version, starts, imports, symbols, count, form, compression = header.unpack_from(data)
+    record = {1: "<I", 2: "<Ii", 3: "<Qq"}.get(form)
+    if version != 0 or compression != 0 or record is None:
+        raise ValueError("unsupported chained fixup import format")
+    row = struct.Struct(record)
+    if not header.size <= starts < imports <= imports + count * row.size <= symbols <= len(data):
+        raise ValueError("invalid chained fixup import table bounds")
 
-    bindings = {}
-    for name, values in ordinals.items():
-        ordinal = next(iter(values))
-        # Zero is self, 0xfe is dynamic lookup, and 0xff is the main executable.
-        bindings[name] = dylibs[ordinal - 1] if len(values) == 1 and 0 < ordinal < 0xfe \
-            and ordinal <= len(dylibs) else None
+    targets = []
+    for fields in row.iter_unpack(data[imports:imports + count * row.size]):
+        bits = fields[0]
+        # The 8- and 16-bit formats reserve the high values for special ordinals.
+        width = 16 if form == 3 else 8
+        ordinal = bits & ((1 << width) - 1)
+        if ordinal > (1 << width) - 16:
+            ordinal -= 1 << width
+        name_offset = bits >> (32 if form == 3 else 9)
+        start = symbols + name_offset
+        end = data.find(b"\0", start)
+        if end <= start:
+            raise ValueError("invalid chained fixup symbol name")
+        targets.append((data[start:end].decode("utf-8"), ordinal))
+    return targets
+
+
+CHAINED_FIXUPS_COMMAND = re.compile(
+    r"^\s*cmd LC_DYLD_CHAINED_FIXUPS\n\s*cmdsize 16\n"
+    r"\s*dataoff (\d+)\n\s*datasize (\d+)$", re.MULTILINE)
+CHAIN_DETAIL = re.compile(
+    r"\s*0x[0-9a-fA-F]+:\s+raw: 0x[0-9a-fA-F]+\s+"
+    r"(rebase|auth-rebase|bind|auth-bind): \((.*)\)")
+
+
+def chained_bindings(binary: Path, arch: str, load_commands: str) -> dict[str, set[int]]:
+    """Use dyld_info to walk the live chains, then map target indexes to numeric ordinals."""
+    commands = CHAINED_FIXUPS_COMMAND.findall(load_commands)
+    if len(commands) != 1 or re.search(r"^\s*cmd LC_DYLD_INFO(?:_ONLY)?$", load_commands, re.MULTILINE):
+        raise ValueError("expected standalone LC_DYLD_CHAINED_FIXUPS metadata")
+    offset, size = map(int, commands[0])
+    with binary.open("rb") as image:
+        if image.read(4) != b"\xcf\xfa\xed\xfe":
+            raise ValueError("expected a thin little-endian 64-bit Mach-O image")
+        if offset < 32 or size > image.seek(0, 2) - offset:
+            raise ValueError("invalid chained fixup data range")
+        image.seek(offset)
+        targets = chained_imports(image.read(size))
+
+    lines = run("xcrun", "dyld_info", "-arch", arch, "-fixup_chain_details", str(binary)).splitlines()
+    if len(lines) < 2 or lines[0] != f"{binary} [{arch}]:" or lines[1].strip() != "-fixup_chain_details:":
+        raise ValueError("unrecognized dyld_info chained fixup output")
+    bindings: dict[str, set[int]] = defaultdict(set)
+    for line in lines[2:]:
+        if not line.strip():
+            continue
+        match = CHAIN_DETAIL.fullmatch(line)
+        if match is None:
+            raise ValueError(f"unrecognized dyld_info fixup row: {line.strip()}")
+        if match[1] in ("bind", "auth-bind"):
+            target = re.search(r"(?:^|, )bindOrdinal: (0x[0-9a-fA-F]+)(?:,|$)", match[2])
+            if target is None or (index := int(target[1], 16)) >= len(targets):
+                raise ValueError("invalid dyld_info bind target index")
+            name, ordinal = targets[index]
+            bindings[name].add(ordinal)
     return bindings
 
 
-def expand_load_path(entry: str, loader: Path, executable: Path) -> Path:
-    for token, image in (("@loader_path/", loader), ("@executable_path/", executable)):
-        if entry.startswith(token):
-            return image.absolute().parent / entry.removeprefix(token)
+def fixup_load_commands(fixups: dict[str, set[int]], dylibs: list[str]) -> dict[str, str | None]:
+    bindings = {}
+    for name, ordinals in fixups.items():
+        ordinal = next(iter(ordinals))
+        bindings[name] = dylibs[ordinal - 1] if len(ordinals) == 1 and 0 < ordinal <= len(dylibs) else None
+    return bindings
+
+
+def load_path_suffix(entry: str, token: str) -> Path:
+    suffix = entry.removeprefix(token + "/")
+    if not suffix or suffix.startswith(("/", "@")):
+        raise ValueError(f"unsupported Mach-O load path {entry!r}")
+    return Path(suffix)
+
+
+def expand_load_path(entry: str, loader: Path, executable: Path, *, rpath: bool = False) -> Path:
+    for token, image in (("@loader_path", loader), ("@executable_path", executable)):
+        if rpath and entry == token:
+            return image.absolute().parent
+        if entry.startswith(token + "/"):
+            return image.absolute().parent / load_path_suffix(entry, token)
     path = Path(entry)
     if not path.is_absolute():
         raise ValueError(f"unsupported Mach-O load path {entry!r} in {loader}")
@@ -130,7 +223,7 @@ def expand_load_path(entry: str, loader: Path, executable: Path) -> Path:
 def resolve_dependency(install_name: str, loader: Path, executable: Path,
                        runpaths: list[Path]) -> Path | None:
     if install_name.startswith("@rpath/"):
-        leaf = install_name.removeprefix("@rpath/")
+        leaf = load_path_suffix(install_name, "@rpath")
         candidates = [entry / leaf for entry in runpaths]
     else:
         candidates = [expand_load_path(install_name, loader, executable)]
@@ -151,18 +244,26 @@ def mirror_binding_checks(
 ) -> tuple[list[tuple[bool, str]], set[Path]]:
     """Check every mirrored undefined name against the exports of its bound file."""
     pattern = mirror_ui(spelling)
-    control = any(pattern.search(name) for name in undefined.values())
+    control = any(pattern.search(qualified_symbol(name)) for name in undefined.values())
     bad = []
     providers = set()
     for raw, name in undefined.items():
-        if not MIRROR_UI_ANY.search(name):
+        if not MIRROR_UI_ANY.search(qualified_symbol(name)):
             continue
         image = bindings.get(raw)
         path = resolved.get(image) if image is not None else None
-        if path is not None and sdk_image(path, sdk_root) and raw in exports.get(path, set()):
-            providers.add(path)
+        if image is None:
+            reason = "no unique positive dylib ordinal in dyld fixups"
+        elif path is None:
+            reason = f"{image} could not be resolved"
+        elif not sdk_image(path, sdk_root):
+            reason = f"{path} is outside the installed SDK"
+        elif raw not in exports.get(path, set()):
+            reason = f"{path} has no direct strong export for it"
         else:
-            bad.append(f"{name} [{raw}] from {image or 'no verified load command'}")
+            providers.add(path)
+            continue
+        bad.append(f"{name} [{raw}]: {reason}")
     return [
         (control, f"vellum-ui: control - it imports mirrored {spelling}:: names"),
         (
@@ -173,12 +274,25 @@ def mirror_binding_checks(
     ], providers
 
 
+def file_identity(path: Path) -> tuple[int, int]:
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
 def direct_provider_check(executable_libraries: dict[str, Path | None],
                           providers: set[Path]) -> tuple[bool, str]:
+    identities = {file_identity(path) for path in providers}
     direct = [lib for lib, path in executable_libraries.items()
-              if "vellum-mirror" in lib or path in providers]
-    return (not direct, "vellum: loads no mirror provider directly"
-            + (f" (first: {direct[0]})" if direct else ""))
+              if "vellum-mirror" in lib or (path is not None and file_identity(path) in identities)]
+    if direct:
+        return False, f"vellum: loads no mirror provider directly (first: {direct[0]})"
+    # System libraries can exist only in the dyld shared cache. An unresolved
+    # non-system path leaves an alias to an SDK image unverified.
+    unresolved = [lib for lib, path in executable_libraries.items()
+                  if path is None and not lib.startswith(("/usr/lib/", "/System/Library/"))]
+    if unresolved:
+        return False, f"vellum: cannot verify direct dependency {unresolved[0]}"
+    return True, "vellum: loads no mirror provider directly"
 
 
 UI_STACK = re.compile(r"vellum|\bRml::|\bSk[A-Z]\w*|\bsk_|\bwgpu|\bdawn", re.IGNORECASE)
@@ -224,6 +338,15 @@ def demangle(names: list[str]) -> dict[str, str]:
     return dict(zip(names, output, strict=True))
 
 
+def strong_exports(binary: Path, arch: str) -> set[str]:
+    """Check dyld's exports for direct definitions with no weak or re-export flags."""
+    lines = run("xcrun", "dyld_info", "-arch", arch, "-exports", str(binary)).splitlines()
+    if len(lines) < 3 or lines[0] != f"{binary} [{arch}]:" or lines[1].strip() != "-exports:":
+        raise ValueError(f"unrecognized dyld_info exports for {binary}")
+    return {match[1] for line in lines[3:]
+            if (match := re.fullmatch(r"\s*0x[0-9a-fA-F]+\s+(\S+)\s*", line))}
+
+
 def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix: Path) -> None:
     archs = run("xcrun", "lipo", "-archs", str(executable)).split()
     if len(archs) != 1 or run("xcrun", "lipo", "-archs", str(ui)).split() != archs:
@@ -235,21 +358,28 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
         raise ValueError("expected two-level namespace bindings for the UI library")
 
     exe_libs, exe_rpaths = load_command_paths(run("otool", "-l", str(executable)))
-    exe_search = [expand_load_path(entry, executable, executable) for entry in exe_rpaths]
+    exe_search = [expand_load_path(entry, executable, executable, rpath=True) for entry in exe_rpaths]
     direct = {lib: resolve_dependency(lib, executable, executable, exe_search) for lib in exe_libs}
-    if ui.resolve() not in direct.values():
+    ui_identity = file_identity(ui)
+    if not any(path is not None and file_identity(path) == ui_identity for path in direct.values()):
         raise ValueError(f"{ui} is not a resolved direct dependency of {executable}")
 
-    ui_libs, ui_rpaths = load_command_paths(run("otool", "-l", str(ui)))
+    ui_commands = run("otool", "-l", str(ui))
+    ui_libs, ui_rpaths = load_command_paths(ui_commands)
     # Each LC_RPATH expands relative to the image that contributed it.
-    search = [expand_load_path(entry, ui, executable) for entry in ui_rpaths] + exe_search
-    bindings = import_load_commands(run("nm", "-x", str(ui)), ui_libs)
-    undefined = demangle(run("nm", "-u", str(ui)).splitlines())
-    bound_images = {bindings.get(raw) for raw, name in undefined.items() if MIRROR_UI_ANY.search(name)}
+    search = [expand_load_path(entry, ui, executable, rpath=True) for entry in ui_rpaths] + exe_search
+    fixups = chained_bindings(ui, arch, ui_commands)
+    bindings = fixup_load_commands(fixups, ui_libs)
+    # The undefined symbol table helps detect missing fixup evidence. It can
+    # also omit names that are still present in dyld's chains.
+    raw_names = dict.fromkeys(run("nm", "-u", str(ui)).splitlines() + list(fixups))
+    undefined = demangle(list(raw_names))
+    bound_images = {bindings.get(raw) for raw, name in undefined.items()
+                    if MIRROR_UI_ANY.search(qualified_symbol(name))}
     resolved = {lib: resolve_dependency(lib, ui, executable, search)
                 for lib in bound_images if lib is not None}
     sdk_root = sdk_prefix.resolve()
-    exports = {path: set(run("nm", "-arch", arch, "-gjU", str(path)).splitlines())
+    exports = {path: strong_exports(path, arch)
                for path in set(resolved.values()) if sdk_image(path, sdk_root)}
 
     binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
@@ -287,10 +417,10 @@ def census_executable(name: str, exe: Path, link_map: Path) -> None:
           f"{name}: control - the census sees pulp::format symbols")
     check(any(MENTIONS_UI.search(s) for s in defined),
           f"{name}: control - the census sees view types in Processor's legacy UI virtuals")
-    offenders = [s for s in defined if IN_TREE_UI.search(s)]
+    offenders = [s for s in defined if IN_TREE_UI.search(qualified_symbol(s))]
     check(not offenders, f"{name}: defines no pulp::view/canvas/render symbol"
           + (f" (first: {offenders[0]})" if offenders else ""))
-    check(not any(IN_TREE_UI.search(s) for s in undefined),
+    check(not any(IN_TREE_UI.search(qualified_symbol(s)) for s in undefined),
           f"{name}: references no pulp::view/canvas/render symbol")
     objects = map_objects(link_map)
     check(any("pulp-format-core" in o for o in objects),
@@ -352,7 +482,7 @@ def main() -> int:
     if spelling:
         try:
             audit_mirror_bindings(spelling, args.vellum_ui, args.vellum, args.vellum_prefix)
-        except (ValueError, subprocess.CalledProcessError) as error:
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
             check(False, f"vellum-ui: cannot verify Mach-O bindings ({error})")
     ui_objects = map_objects(args.map_dir / f"{args.vellum_ui.name}.map")
     check(any("knob_panel" in o for o in ui_objects), "vellum-ui: control - its link map lists knob_panel")
