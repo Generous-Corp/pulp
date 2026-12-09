@@ -233,6 +233,8 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
 
     reference = read_bins("expected-magnitude.f32")
     errors = read_bins("absolute-error.f32")
+    stored_max = max(errors)
+    max_allowed_at_stored_max = 0.0
     for index, (expected, error) in enumerate(zip(reference, errors)):
         if not math.isfinite(expected) or expected < 0:
             raise ValueError(f"GPU audio STFT bin {index} has an invalid expected magnitude")
@@ -244,12 +246,17 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
         # Rounding is monotonic, so an in-tolerance error cannot round any higher.
         if not 0 <= error <= round_float32(allowed):
             raise ValueError(f"GPU audio STFT bin {index} exceeds the recipe tolerance")
+        if error == stored_max:
+            max_allowed_at_stored_max = max(max_allowed_at_stored_max, allowed)
 
     # The recipe takes the maximum of the same errors it serializes per bin.
     aggregate = report["passes"][-1]["observed"]
     if (aggregate > float.fromhex("0x1.fffffep127") or
-            round_float32(aggregate) != max(errors)):
+            round_float32(aggregate) != stored_max):
         raise ValueError("GPU audio STFT receipt disagrees with the per-bin errors")
+    # The producer records the double maximum, so a tied bin must admit it before rounding.
+    if aggregate > max_allowed_at_stored_max:
+        raise ValueError("GPU audio STFT receipt maximum exceeds every tied bin's recipe tolerance")
 
 
 def run_gpu_probe(cli: Path, destination: Path, *, disabled: bool = False) -> str:

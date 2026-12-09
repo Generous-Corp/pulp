@@ -974,21 +974,29 @@ class VellumProductSmokeTests(unittest.TestCase):
                 self.assertIn("SKIP (UNMEASURED)", result)
 
     def test_stft_receipts_enforce_the_recipe_oracle_tolerance(self) -> None:
+        rounded_max = 0.030000001192092896
+        receipt_max = 0.030000002
+        maximum_failure = "STFT receipt maximum exceeds.*recipe tolerance"
         for receipt, returncode, verdict in (
             (self.probe, 0, "4/4"),
             (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
         ):
-            for error, aggregate, failure in (
-                (2.8e-6, 2.8e-6, None),
-                (0.03, 0.03, None),
+            for bins, aggregate, failure in (
+                ([(2.0, 2.8e-6)], 2.8e-6, None),
+                ([(2.0, 0.03)], 0.03, None),
                 # The rounded bin can exceed the tolerance at the stored expected 2.0.
-                (0.030000001192092896, 0.0300000011, None),
-                (0.030000003054738045, 0.030000003054738045, "STFT.*tolerance"),
-                (2.80000017482962e-6, 2.8e-6, "STFT.*disagrees"),
-                (0.030001, 0.030001, "STFT.*tolerance"),
-                (1.0, 1.0, "STFT.*tolerance"),
+                ([(2.0, rounded_max)], 0.0300000011, None),
+                ([(2.0, rounded_max)], receipt_max, maximum_failure),
+                # Only the bin with expected 3.0 can admit the original maximum.
+                ([(2.0, rounded_max), (3.0, rounded_max)], receipt_max, None),
+                ([(3.0, rounded_max), (2.0, rounded_max)], receipt_max, None),
+                ([(2.0, rounded_max), (3.0, 0.02)], receipt_max, maximum_failure),
+                ([(2.0, 0.030000003054738045)], 0.030000003054738045, "STFT.*tolerance"),
+                ([(2.0, 2.80000017482962e-6)], 2.8e-6, "STFT.*disagrees"),
+                ([(2.0, 0.030001)], 0.030001, "STFT.*tolerance"),
+                ([(2.0, 1.0)], 1.0, "STFT.*tolerance"),
             ):
-                with self.subTest(returncode=returncode, error=error, aggregate=aggregate):
+                with self.subTest(returncode=returncode, bins=bins, aggregate=aggregate):
                     receipt["tolerance"] = {"absolute": 0.01, "relative": 0.01}
                     receipt["passes"][-1].update(observed=aggregate, absolute_error=aggregate)
 
@@ -996,11 +1004,13 @@ class VellumProductSmokeTests(unittest.TestCase):
                         stdout.write(json.dumps(receipt).encode())
                         payload = Path(args[args.index("--artifacts") + 1])
                         payload.mkdir()
+                        expected, errors = zip(*bins)
+                        padding = (0.0,) * (1024 - len(bins))
                         for name, values in (
-                            ("expected-magnitude.f32", [2.0] + [0.0] * 1023),
-                            ("absolute-error.f32", [error] + [0.0] * 1023),
+                            ("expected-magnitude.f32", expected),
+                            ("absolute-error.f32", errors),
                         ):
-                            (payload / name).write_bytes(struct.pack("<1024f", *values))
+                            (payload / name).write_bytes(struct.pack("<1024f", *(values + padding)))
                         return subprocess.CompletedProcess(args, returncode)
 
                     with (tempfile.TemporaryDirectory() as tmp,
