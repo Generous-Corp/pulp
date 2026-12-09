@@ -192,7 +192,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
         'include': 'pulp/host/timeline_monitor_session.hpp',
-        'fingerprint': 'sha256:287787637d22f2bf9bbbeeef7d79affd0d1f45bbbe0a6f092c5bcf06646d498c',
+        'fingerprint': 'sha256:75bb4944cc34423e0d75743797b51ef6f1f02c11be7b520dd709879f2ab4931c',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'TimelineMonitorSession owns canonical state controls and adds click only to its separate live monitor output.',
@@ -206,7 +206,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         'include': 'pulp/playback/metronome.hpp',
-        'fingerprint': 'sha256:9d7003d7877d2d5c73c5ec1a3b67f7441d97a536d7d23bf0c792567569e0077c',
+        'fingerprint': 'sha256:f6362731e2d972428e7488123636c87eb3edcb8f604a37646ec10c8fd459d35b',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Transport scheduling and monitor rendering for a caller-owned output route.',
