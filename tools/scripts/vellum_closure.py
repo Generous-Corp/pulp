@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -1446,6 +1447,9 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
         args = shlex.split(flags)
     except ValueError:
         return True
+    # Clang expands response files before consuming option operands.
+    if any(arg.startswith("@") or arg == "-I-" for arg in args):
+        return True
     # Parse only known driver options. Unknown options may consume later tokens,
     # so accepting them could turn an include path into false target evidence.
     operands = {"-arch", "-isysroot", "-I", "-F", "-D", "-U", "-isystem",
@@ -1453,7 +1457,10 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
     joined = ("-isysroot", "-I", "-F", "-D", "-U")
     switches = {"-g", "-g0", "-gline-tables-only", "-fPIC", "-fpic", "-fPIE", "-fpie",
                 "-fvisibility-inlines-hidden", "-fno-exceptions", "-fexceptions",
-                "-fno-rtti", "-frtti", "-fno-omit-frame-pointer", "-pthread"}
+                "-fno-rtti", "-frtti", "-fno-omit-frame-pointer", "-pthread",
+                "-Werror=reorder-init-list", "-ffp-contract=on"}
+    deployment = {"iphoneos": "-miphoneos-version-min=",
+                  "iphonesimulator": "-mios-simulator-version-min="}
     architectures, sysroots = [], []
     index = 0
     while index < len(args):
@@ -1472,6 +1479,9 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
                               r"|-fvisibility=(?:hidden|default|protected)"
                               r"|-m(?:iphoneos|ios-simulator)-version-min=[0-9.]+"
                               r"|-W(?:all|extra|pedantic|error|no-unused-parameter)", arg)):
+            if arg.startswith(("-miphoneos-version-min=", "-mios-simulator-version-min=")):
+                if not arg.startswith(deployment[sdk]):
+                    return True
             continue
         else:
             return True
@@ -1479,9 +1489,38 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
             architectures.append(value)
         elif option == "-isysroot":
             sysroots.append(value)
-    return (any(ios_sdk_family(root) != sdk for root in sysroots)
+    invalid = (any(ios_sdk_family(root) != sdk for root in sysroots)
             or any(arch != "arm64" for arch in architectures)
             or (require_arch and (not architectures or not sysroots)))
+    if invalid or not require_arch:
+        return invalid
+    return ios_driver_violation(tuple(args), sdk)
+
+
+@lru_cache(maxsize=256)
+def ios_driver_violation(args: tuple[str, ...], sdk: str) -> bool:
+    """Dry-run only allowlisted recipes; never execute their compiler or outputs."""
+    try:
+        result = subprocess.run(
+            ["/usr/bin/clang++", "-###", *args, "-x", "c++", "-c", "/dev/null"],
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/",
+            capture_output=True, text=True, encoding="utf-8", timeout=10)
+        if result.returncode or "Apple clang version" not in result.stderr:
+            return True
+        commands = [shlex.split(line) for line in result.stderr.splitlines()
+                    if line.lstrip().startswith('"')]
+        frontends = [command for command in commands if "-cc1" in command]
+        if len(frontends) != 1:
+            return True
+        command = frontends[0]
+        triples = [command[i + 1] for i, arg in enumerate(command) if arg == "-triple"]
+        roots = [command[i + 1] for i, arg in enumerate(command) if arg == "-isysroot"]
+        suffix = "-simulator" if sdk == "iphonesimulator" else ""
+        return (len(triples) != 1
+                or not re.fullmatch(r"arm64-apple-ios[0-9]+(?:\.[0-9]+)*" + suffix, triples[0])
+                or len(roots) != 1 or ios_sdk_family(roots[0]) != sdk)
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return True
 
 
 def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[str]:
@@ -1521,6 +1560,20 @@ def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[
                 or setting.startswith("OTHER_") and "FLAGS" in setting
                 and ios_target_flags_violation(" ".join(value) if isinstance(value, list) else str(value), sdk)):
                 violations.append(f"{name}: Xcode {key}={value!r} conflicts with the arm64 {sdk} target")
+    for name in sorted(target_names):
+        for phase_id in targets[name].get("buildPhases", []):
+            phase = objects[phase_id]
+            if phase.get("isa") != "PBXSourcesBuildPhase":
+                continue
+            for file_id in phase.get("files", []):
+                source = objects[file_id]
+                settings = source.get("settings", {})
+                for key, value in settings.items():
+                    if key.split("[", 1)[0] != "COMPILER_FLAGS":
+                        continue
+                    flags = " ".join(value) if isinstance(value, list) else str(value)
+                    if ios_target_flags_violation(flags, sdk):
+                        violations.append(f"{name}: Xcode source {file_id} {key} conflicts with the arm64 {sdk} target")
     return violations
 
 
