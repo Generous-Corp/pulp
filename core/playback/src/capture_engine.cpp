@@ -398,26 +398,43 @@ void CaptureEngine::append_audio(TakeSlot& slot, const CaptureTrackConfig& track
     }
 }
 
-void CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
-                                std::uint32_t source_offset, std::uint32_t frames) noexcept {
+std::size_t CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
+                                     std::uint32_t source_offset, std::uint32_t frames,
+                                     MidiAppendCache& cache) noexcept {
     if (slot.midi_capacity_reported)
-        return;
+        return 0;
     const auto end = source_offset + frames;
     const auto base = slot.frame_count - frames;
+    const auto report_overflow = [&] {
+        slot.midi_capacity_reported = true;
+        capacity_failures_.fetch_add(1, std::memory_order_relaxed);
+        CaptureEvent overflow;
+        overflow.type = CaptureEventType::MidiCapacityExceeded;
+        overflow.sequence = active_sequence_;
+        overflow.track_id = config_.tracks[slot.track_index].track_id;
+        overflow.take_lane_id = config_.tracks[slot.track_index].take_lane_id;
+        push_event(overflow);
+    };
+    if (cache.complete && cache.base == base && cache.frames == frames) {
+        const auto count = std::min(cache.events.size(),
+                                    config_.midi_events_per_take - slot.midi.size());
+        if (count != 0)
+            slot.midi.insert(slot.midi.end(), cache.events.begin(), cache.events.begin() + count);
+        if (count != cache.events.size())
+            report_overflow();
+        slot.midi_event_count = static_cast<std::uint32_t>(slot.midi.size());
+        return 0;
+    }
+    const auto first = slot.midi.size();
+    std::size_t visits = 0;
     for (const auto& event : input) {
+        ++visits;
         if (event.sample_offset < 0 ||
             static_cast<std::uint32_t>(event.sample_offset) < source_offset ||
             static_cast<std::uint32_t>(event.sample_offset) >= end)
             continue;
         if (slot.midi.size() >= config_.midi_events_per_take) {
-            slot.midi_capacity_reported = true;
-            capacity_failures_.fetch_add(1, std::memory_order_relaxed);
-            CaptureEvent overflow;
-            overflow.type = CaptureEventType::MidiCapacityExceeded;
-            overflow.sequence = active_sequence_;
-            overflow.track_id = config_.tracks[slot.track_index].track_id;
-            overflow.take_lane_id = config_.tracks[slot.track_index].take_lane_id;
-            push_event(overflow);
+            report_overflow();
             break;
         }
         auto captured = event;
@@ -426,6 +443,10 @@ void CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
             {captured, base + static_cast<std::uint32_t>(event.sample_offset) - source_offset});
     }
     slot.midi_event_count = static_cast<std::uint32_t>(slot.midi.size());
+    // A truncated donor cannot establish the full range or absence of overflow.
+    if (!slot.midi_capacity_reported)
+        cache = {std::span<const CapturedMidiEvent>{slot.midi}.subspan(first), base, frames, true};
+    return visits;
 }
 
 void CaptureEngine::process_range(const audio::BufferView<const float>& input,
@@ -444,6 +465,7 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
         const auto capture_start = std::max(range.timeline_sample_start, session_.punch_in);
         const auto source_offset = range.sample_offset + first_frame;
         const auto frames = end_frame - first_frame;
+        MidiAppendCache midi_cache;
         for (std::size_t track_index = 0; track_index < config_.tracks.size(); ++track_index) {
             const auto& track = config_.tracks[track_index];
             auto& runtime = track_runtime_[track_index];
@@ -460,7 +482,7 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
             append_audio(*slot, track, input, source_offset, frames);
             const auto copied = static_cast<std::uint32_t>(slot->frame_count - before);
             if (track.capture_midi && copied != 0)
-                append_midi(*slot, midi_input, source_offset, copied);
+                append_midi(*slot, midi_input, source_offset, copied, midi_cache);
         }
     }
     expected_timeline_sample_ = range_end;

@@ -23,6 +23,23 @@ using namespace pulp::timebase;
 namespace pulp::playback {
 
 struct CaptureEngineTestAccess {
+    using MidiAppendCache = CaptureEngine::MidiAppendCache;
+
+    static std::size_t append_midi(CaptureEngine& engine, std::size_t track,
+                                  const midi::MidiBuffer& input, std::uint32_t offset,
+                                  std::uint32_t frames, std::uint64_t base,
+                                  MidiAppendCache& cache) {
+        auto& runtime = engine.track_runtime_[track];
+        auto* slot = runtime.active_slot < 0
+                         ? engine.begin_take(track, {})
+                         : &engine.slots_[static_cast<std::size_t>(runtime.active_slot)];
+        REQUIRE(slot != nullptr);
+        slot->frame_count = base + frames;
+        return engine.append_midi(*slot, input, offset, frames, cache);
+    }
+
+    static void finish(CaptureEngine& engine) { engine.finalize_active_takes(); }
+
     template <typename Refill>
     static void drain_with_refill(CaptureEngine& engine, Refill&& refill) {
         engine.drain_commands([&](const CaptureCommand& command) {
@@ -1483,6 +1500,178 @@ TEST_CASE("capture reports only the first in-window MIDI overflow", "[capture-mi
     REQUIRE(copied == 1);
     CHECK(notes[0].take_frame == 7);
     CHECK(notes[0].event.data()[1] == 60);
+}
+
+TEST_CASE("capture scans each shared MIDI window once across all tracks", "[capture-midi-cost]") {
+    constexpr auto tracks = CaptureEngine::kMaximumTracks;
+    constexpr auto count = CaptureEngine::kMaximumMidiEventsPerBlock;
+    auto config = capture_config();
+    config.midi_events_per_take = count;
+    config.tracks.resize(tracks, config.tracks.front());
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    midi::MidiBuffer midi;
+    midi.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        auto event = midi::MidiEvent::note_on(0, 60, 100);
+        event.sample_offset = static_cast<int>(i % 32);
+        midi.add(event);
+    }
+    std::size_t visits = 0;
+    for (const auto offset : {0u, 16u}) {
+        CaptureEngineTestAccess::MidiAppendCache cache;
+        for (std::size_t track = 0; track < tracks; ++track)
+            visits += CaptureEngineTestAccess::append_midi(engine, track, midi, offset, 16,
+                                                           offset, cache);
+    }
+    CHECK(visits == 2 * count);
+    CaptureEngineTestAccess::finish(engine);
+    const auto completed = drain(engine);
+    REQUIRE(completed.size() == tracks);
+    for (const auto& event : completed)
+        CHECK(event.midi_event_count == count);
+}
+
+TEST_CASE("capture MIDI reuse preserves unsorted loop delivery at full capacity",
+          "[capture-midi-cost][capture-midi-delivery]") {
+    constexpr std::uint32_t frames = 32;
+    constexpr auto count = CaptureEngine::kMaximumMidiEventsPerBlock;
+    const bool reverse = GENERATE(false, true);
+    const auto map = constant_map();
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = frames,
+                                    .loop = {true, {0}, map.samples_to_ticks({frames})},
+                                    .initial_position = map.samples_to_ticks({frames / 2}),
+                                    .initially_playing = true}) == TransportError::None);
+    auto config = capture_config(frames, 2);
+    config.maximum_take_frames = frames;
+    config.midi_events_per_take = count;
+    config.tracks.resize(CaptureEngine::kMaximumTracks, config.tracks.front());
+    for (std::size_t track = 0; track < config.tracks.size(); ++track)
+        config.tracks[track].track_id = {track + 1};
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command({.session = {.loop_enabled = true, .loop_end = {frames}}}));
+    midi::MidiBuffer midi;
+    midi.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto index = reverse ? count - i - 1 : i;
+        auto event = midi::MidiEvent::note_on(index % 16, index % 128, 100);
+        event.sample_offset = static_cast<int>(index % frames);
+        event.timestamp = static_cast<double>(index) + 0.125;
+        midi.add(event);
+    }
+    audio::Buffer<float> input(1, frames), monitor(1, frames);
+    auto output = monitor.view();
+    std::vector<CapturedMidiEvent> notes(count);
+    for (std::uint32_t block = 0; block < 3; ++block) {
+        const auto snapshot = next_block(transport, frames);
+        REQUIRE(snapshot.range_count == 2);
+        CaptureProcessResult status;
+        std::size_t allocations = 0;
+        {
+            test::ScopedRtProcessProbe probe;
+            status = engine.process(read_view(input), output, midi, snapshot);
+            allocations = probe.allocation_count();
+        }
+        REQUIRE(status == CaptureProcessResult::Ok);
+        REQUIRE(allocations == 0);
+        const auto events = drain(engine);
+        REQUIRE(events.size() == config.tracks.size() + (block == 0 ? 1 : 0));
+        for (std::size_t track = 0; track < config.tracks.size(); ++track) {
+            const auto& event = events[track + (block == 0 ? 1 : 0)];
+            REQUIRE(event.type == CaptureEventType::TakeCompleted);
+            REQUIRE(event.track_id == config.tracks[track].track_id);
+            CHECK(event.frame_count == (block == 0 ? frames / 2 : frames));
+            std::size_t copied = 0;
+            REQUIRE(engine.copy_midi(event.take, notes, copied));
+            REQUIRE(copied == (block == 0 ? count / 2 : count));
+            std::size_t next = 0;
+            // A later take begins in the preceding block's second half.
+            for (const auto half : {1, 0}) {
+                if (block == 0 && half == 1)
+                    continue;
+                for (const auto& source : midi) {
+                    if (source.sample_offset / 16 != half)
+                        continue;
+                    const auto& captured = notes[next++];
+                    CHECK(captured.event.message == source.message);
+                    CHECK(captured.event.timestamp == source.timestamp);
+                    CHECK(captured.event.sample_offset == 0);
+                    CHECK(captured.take_frame == static_cast<std::uint64_t>(
+                              source.sample_offset % 16 + (block != 0 && half == 0 ? 16 : 0)));
+                }
+            }
+            REQUIRE(next == copied);
+            REQUIRE(engine.enqueue_command({.type = CaptureCommandType::ReleaseTake,
+                                            .take = event.take}));
+        }
+    }
+    CHECK(engine.stats().capacity_failures == 0);
+    CHECK(engine.stats().dropped_events == 0);
+    CHECK(engine.stats().dropped_commands == 0);
+}
+
+TEST_CASE("capture MIDI reuse respects differing take windows and overflow",
+          "[capture-midi-cost][capture-midi-overflow]") {
+    auto config = capture_config();
+    config.midi_events_per_take = 3;
+    config.tracks.resize(6, config.tracks.front());
+    for (std::size_t track = 0; track < config.tracks.size(); ++track)
+        config.tracks[track].track_id = {track + 1};
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    midi::MidiBuffer prefix;
+    prefix.add(midi::MidiEvent::note_off(0, 61));
+    prefix.add(midi::MidiEvent::note_off(0, 62));
+    CaptureEngineTestAccess::MidiAppendCache prefix_cache;
+    REQUIRE(CaptureEngineTestAccess::append_midi(engine, 5, prefix, 0, 8, 0, prefix_cache) == 2);
+    midi::MidiBuffer midi;
+    for (const auto offset : {17, -1, 4, 32, 4, 0}) {
+        auto event = midi::MidiEvent::note_on(0, 60, 100);
+        event.sample_offset = offset;
+        midi.add(event);
+    }
+    CaptureEngineTestAccess::MidiAppendCache cache;
+    // A truncated donor must not hide the fourth in-window event from later tracks.
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 0, midi, 0, 32, 0, cache) == 6);
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 1, midi, 0, 32, 0, cache) == 6);
+    // Shorter audio capacity changes the MIDI window. Its three events fit exactly.
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 2, midi, 0, 16, 0, cache) == 6);
+    // A different take base requires new take_frame values even for the same input window.
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 3, midi, 0, 16, 8, cache) == 6);
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 4, midi, 0, 16, 8, cache) == 0);
+    auto overflow = drain(engine);
+    REQUIRE(overflow.size() == 2);
+    CHECK(overflow[0].track_id == config.tracks[0].track_id);
+    CHECK(overflow[1].track_id == config.tracks[1].track_id);
+    // Reuse against an already full destination reports once and preserves its prefix.
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 2, midi, 0, 16, 8, cache) == 0);
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 2, midi, 0, 16, 8, cache) == 0);
+    CHECK(CaptureEngineTestAccess::append_midi(engine, 5, midi, 0, 16, 8, cache) == 0);
+    overflow = drain(engine);
+    REQUIRE(overflow.size() == 2);
+    CHECK(overflow[0].type == CaptureEventType::MidiCapacityExceeded);
+    CHECK(overflow[0].track_id == config.tracks[2].track_id);
+    CHECK(overflow[1].type == CaptureEventType::MidiCapacityExceeded);
+    CHECK(overflow[1].track_id == config.tracks[5].track_id);
+    CaptureEngineTestAccess::finish(engine);
+    const auto completed = drain(engine);
+    REQUIRE(completed.size() == 6);
+    for (std::size_t track = 0; track < completed.size(); ++track) {
+        std::array<CapturedMidiEvent, 3> notes;
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(completed[track].take, notes, copied));
+        REQUIRE(copied == 3);
+        const std::array<std::uint64_t, 3> expected =
+            track < 2 ? std::array<std::uint64_t, 3>{17, 4, 4}
+                      : track == 2 ? std::array<std::uint64_t, 3>{4, 4, 0}
+                      : track == 5 ? std::array<std::uint64_t, 3>{0, 0, 12}
+                                   : std::array<std::uint64_t, 3>{12, 12, 8};
+        for (std::size_t index = 0; index < notes.size(); ++index)
+            CHECK(notes[index].take_frame == expected[index]);
+    }
+    CHECK(engine.stats().capacity_failures == 4);
 }
 
 TEST_CASE("capture engine rejects aggregate preallocation beyond its explicit budget") {

@@ -188,6 +188,14 @@ class CaptureEngine {
         bool capture_disabled = false;
     };
 
+    // Borrowed only within one process_range call; each track still owns its copy.
+    struct MidiAppendCache {
+        std::span<const CapturedMidiEvent> events;
+        std::uint64_t base = 0;
+        std::uint32_t frames = 0;
+        bool complete = false;
+    };
+
     static bool valid_config(const CaptureEngineConfig& config,
                              std::uint64_t storage_bytes) noexcept;
     static bool valid_session(const CaptureSession& session) noexcept;
@@ -224,8 +232,10 @@ class CaptureEngine {
     void append_audio(TakeSlot& slot, const CaptureTrackConfig& track,
                       const audio::BufferView<const float>& input, std::uint32_t source_offset,
                       std::uint32_t frames) noexcept;
-    void append_midi(TakeSlot& slot, const midi::MidiBuffer& input, std::uint32_t source_offset,
-                     std::uint32_t frames) noexcept;
+    // Returns input visits for deterministic work tests, without persistent counters.
+    std::size_t append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
+                           std::uint32_t source_offset, std::uint32_t frames,
+                           MidiAppendCache& cache) noexcept;
     bool valid_handle(CaptureTakeHandle take) const noexcept;
 
     CaptureEngineConfig config_;
