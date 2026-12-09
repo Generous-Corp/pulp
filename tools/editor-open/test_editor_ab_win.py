@@ -3,13 +3,16 @@ import copy
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from contextlib import redirect_stdout
 from decimal import Decimal
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import editor_ab
 import editor_ab_win as win
@@ -648,6 +651,11 @@ class WindowsJudgeTest(unittest.TestCase):
                     self.assertEqual(editor_ab.main(args), 2)
                 create.assert_called_once()
                 reason = json.loads(report.getvalue())["reason"]
+                if redirect == "move" and os.name == "nt" and b.exists():
+                    self.assertEqual(b.read_bytes(), originals[b])
+                    self.assertFalse(output.exists())
+                    self.assertFalse(destination.exists())
+                    continue
                 if redirect == "move" and os.name == "nt":
                     self.assertIn(str(b), reason)
                 else:
@@ -685,6 +693,10 @@ class WindowsJudgeTest(unittest.TestCase):
                 temporary_file = tempfile.NamedTemporaryFile
 
                 def rebuild_then_create(**kwargs):
+                    if os.name == "nt":
+                        with self.assertRaises(OSError):
+                            rebuilt.replace(b)
+                        raise OSError("input replacement denied")
                     rebuilt.replace(b)
                     self.assertFalse(os.path.samestat(b.stat(), original))
                     if redirect:
@@ -700,6 +712,13 @@ class WindowsJudgeTest(unittest.TestCase):
                       as create):
                     code = editor_ab.main(args)
                 create.assert_called_once()
+                if os.name == "nt":
+                    self.assertEqual(code, 2)
+                    self.assertEqual(b.read_bytes(), b.name.encode())
+                    self.assertEqual(json.loads(report.getvalue())["reason"], "input replacement denied")
+                    self.assertEqual(set(destination.iterdir()), set())
+                    self.assertEqual(set(measured.iterdir()), {b, rebuilt})
+                    continue
                 self.assertEqual(b.read_bytes(), b"rebuilt input")
                 self.assertEqual(code, 2)
                 reason = json.loads(report.getvalue())["reason"]
@@ -816,6 +835,246 @@ class WindowsJudgeTest(unittest.TestCase):
                 str(path.resolve()): win.hashlib.sha256(path.name.encode()).hexdigest()
                 for path in (probe, a, b)
             })
+
+    def test_collector_serializes_identically_across_hash_seeds(self):
+        program = textwrap.dedent('''\
+            import json
+            import sys
+            from pathlib import Path
+            from subprocess import CompletedProcess
+            from unittest.mock import patch
+            import editor_ab_win as win
+            from test_editor_ab_win import observation
+
+            root = Path(sys.argv[1])
+            def run(argv, **kwargs):
+                Path(argv[6]).write_text(json.dumps(observation()), encoding="utf-8")
+                return CompletedProcess(argv, 0)
+
+            with patch.object(win.subprocess, "run", side_effect=run):
+                saved = win.collect(root / "probe.exe", root / "a.clap", root / "b.clap",
+                                    {"close_ms": root / "close.clap",
+                                     "max_rss_mb": root / "rss.clap"}, 2, calibrate=lambda: 10)
+            sys.stdout.buffer.write((win.saved_json(saved) + "\\n").encode("utf-8"))
+            ''')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for name in ("probe.exe", "a.clap", "b.clap", "close.clap", "rss.clap"):
+                (root / name).write_bytes(name.encode())
+            payloads = []
+            for seed in ("1", "2", "42", "12345"):
+                result = subprocess.run(
+                    [sys.executable, "-c", program, str(root)],
+                    cwd=Path(__file__).resolve().parent,
+                    env={**os.environ, "PYTHONHASHSEED": seed},
+                    capture_output=True, check=True, timeout=10,
+                )
+                payloads.append(result.stdout)
+            self.assertTrue(all(payload == payloads[0] for payload in payloads))
+            digests = json.loads(payloads[0])["sha256"]
+            self.assertEqual(list(digests), sorted(digests))
+            self.assertEqual(len(digests), 5)
+
+    def test_collector_pins_every_input_before_hashing_and_releases_on_failure(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                probe, a, b, control = (
+                    root / name for name in ("probe.exe", "a.clap", "b.clap", "slow.clap")
+                )
+                inputs = (probe, a, b, control)
+                for path in inputs:
+                    path.write_bytes(path.name.encode())
+                opened = {}
+
+                def pin(path):
+                    opened[path] = path.open("rb")
+                    return opened[path]
+
+                def assert_pinned():
+                    self.assertEqual(set(opened), set(inputs))
+                    self.assertTrue(all(not handle.closed for handle in opened.values()))
+
+                hasher = win.hashlib.sha256
+
+                def digest(*args):
+                    assert_pinned()
+                    return hasher(*args)
+
+                def run(argv, **kwargs):
+                    assert_pinned()
+                    Path(argv[6]).write_text(json.dumps(observation()), encoding="utf-8")
+                    return CompletedProcess(argv, 1 if fail else 0, stderr=b"failed observation")
+
+                windows_os = Mock(wraps=os)
+                windows_os.name = "nt"
+                with (patch.object(win, "os", windows_os),
+                      patch.object(win, "open_pinned_input", side_effect=pin),
+                      patch.object(win.hashlib, "sha256", side_effect=digest),
+                      patch.object(win.subprocess, "run", side_effect=run)):
+                    if fail:
+                        with self.assertRaisesRegex(ValueError, "failed observation"):
+                            win.collect(probe, a, b, {"close_ms": control}, 2, calibrate=lambda: 10)
+                    else:
+                        win.collect(probe, a, b, {"close_ms": control}, 2, calibrate=lambda: 10)
+                self.assertTrue(all(handle.closed for handle in opened.values()))
+
+    def test_windows_pinning_denies_write_and_delete_sharing(self):
+        import ctypes
+        from ctypes import wintypes
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.clap"
+            path.write_bytes(b"binary")
+            kernel = Mock()
+            kernel.CreateFileW.return_value = 123
+            crt = Mock()
+            crt.open_osfhandle.side_effect = lambda *_: os.open(path, os.O_RDONLY)
+            windows_os = Mock(wraps=os)
+            windows_os.O_RDONLY = os.O_RDONLY
+            windows_os.O_BINARY = 0x8000
+            with (patch.object(ctypes, "WinDLL", return_value=kernel, create=True),
+                  patch.dict(sys.modules, msvcrt=crt), patch.object(win, "os", windows_os)):
+                with win.open_pinned_input(path) as handle:
+                    self.assertEqual(handle.read(), b"binary")
+                self.assertTrue(handle.closed)
+                kernel.CreateFileW.assert_called_once_with(
+                    str(path), 0x80000000, 0x00000001, None, 3, 0x80, None)
+                kernel.CloseHandle.assert_not_called()
+                crt.open_osfhandle.side_effect = OSError("descriptor conversion failed")
+                with self.assertRaisesRegex(OSError, "descriptor conversion failed"):
+                    win.open_pinned_input(path)
+                kernel.CloseHandle.assert_called_once_with(123)
+                kernel.CreateFileW.return_value = wintypes.HANDLE(-1).value
+                with (patch.object(ctypes, "get_last_error", return_value=32, create=True),
+                      patch.object(ctypes, "WinError", return_value=OSError("sharing violation"), create=True)):
+                    with self.assertRaisesRegex(OSError, "sharing violation"):
+                        win.open_pinned_input(path)
+                self.assertEqual(crt.open_osfhandle.call_count, 2)
+
+    def test_main_keeps_collection_pins_until_publication_and_closes_after_failure(self):
+        for fail in (False, True):
+            with (self.subTest(fail=fail), tempfile.TemporaryDirectory() as directory,
+                  redirect_stdout(io.StringIO())):
+                root = Path(directory).resolve()
+                probe, a, b, control, output = (
+                    root / name for name in ("probe.exe", "a.clap", "b.clap", "slow.clap", "runs.json")
+                )
+                inputs = (probe, a, b, control)
+                for path in inputs:
+                    path.write_bytes(path.name.encode())
+                output.write_bytes(b"previous observations")
+                opened = {path: [] for path in inputs}
+                outer = {}
+
+                def pin(path):
+                    handle = path.open("rb")
+                    opened[path].append(handle)
+                    outer.setdefault(path, handle)
+                    return handle
+
+                def run(argv, **kwargs):
+                    self.assertTrue(all(not handle.closed for handle in outer.values()))
+                    Path(argv[6]).write_text(json.dumps(observation()), encoding="utf-8")
+                    return CompletedProcess(argv, 0)
+
+                replace = Path.replace
+
+                def publish(source, target):
+                    self.assertEqual(set(outer), set(inputs))
+                    self.assertTrue(all(not handle.closed for handle in outer.values()))
+                    self.assertTrue(all(len(handles) == 3 for handles in opened.values()))
+                    if fail:
+                        raise OSError("publication failed")
+                    return replace(source, target)
+
+                windows_os = Mock(wraps=os)
+                windows_os.name = "nt"
+                args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b),
+                        "--control", f"close_ms={control}", "--out", str(output)]
+                collect = win.collect
+
+                def collect_with_fixed_calibration(*args):
+                    return collect(*args, calibrate=lambda: 10)
+
+                with (patch.object(win, "os", windows_os),
+                      patch.object(win, "open_pinned_input", side_effect=pin),
+                      patch.object(win, "collect", side_effect=collect_with_fixed_calibration),
+                      patch.object(win.subprocess, "run", side_effect=run),
+                      patch.object(Path, "replace", autospec=True, side_effect=publish) as move):
+                    self.assertEqual(editor_ab.main(args), 2 if fail else 3)
+                move.assert_called_once()
+                self.assertTrue(all(handle.closed for handles in opened.values() for handle in handles))
+                if fail:
+                    self.assertEqual(output.read_bytes(), b"previous observations")
+                else:
+                    self.assertIn("sha256", json.loads(output.read_text(encoding="utf-8")))
+                self.assertEqual(set(root.iterdir()), {*inputs, output})
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
+    def test_collection_denies_change_and_restore_between_blocks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            probe, a, b, control = (
+                root / name for name in ("probe.exe", "a.clap", "b.clap", "slow.clap")
+            )
+            inputs = (probe, a, b, control)
+            for path in inputs:
+                path.write_bytes(path.name.encode())
+            replacement = root / "replacement"
+            replacement.write_bytes(b"different binary")
+            calibrations = 0
+
+            def calibrate():
+                nonlocal calibrations
+                calibrations += 1
+                if calibrations == 3:
+                    for path in inputs:
+                        original = path.read_bytes()
+                        with self.assertRaises(OSError):
+                            path.write_bytes(b"different binary")
+                        with self.assertRaises(OSError):
+                            replacement.replace(path)
+                        self.assertEqual(path.read_bytes(), original)
+                return 10
+
+            def run(argv, **kwargs):
+                Path(argv[6]).write_text(json.dumps(observation()), encoding="utf-8")
+                return CompletedProcess(argv, 0)
+
+            with patch.object(win.subprocess, "run", side_effect=run):
+                saved = win.collect(probe, a, b, {"close_ms": control}, 2, calibrate=calibrate)
+            self.assertEqual(calibrations, 4)
+            for path in inputs:
+                self.assertEqual(saved["sha256"][str(path)], win.hashlib.sha256(path.name.encode()).hexdigest())
+                path.write_bytes(b"different binary")
+                path.write_bytes(path.name.encode())
+                replacement.write_bytes(path.name.encode())
+                replacement.replace(path)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
+    def test_failed_observation_releases_inputs_without_publishing(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as report:
+            root = Path(directory).resolve()
+            probe, a, b, control, output = (
+                root / name for name in ("probe.exe", "a.clap", "b.clap", "slow.clap", "runs.json")
+            )
+            inputs = (probe, a, b, control)
+            for path in inputs:
+                path.write_bytes(path.name.encode())
+            output.write_bytes(b"previous observations")
+            args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b),
+                    "--control", f"close_ms={control}", "--out", str(output)]
+            with patch.object(win.subprocess, "run", return_value=CompletedProcess([], 1, stderr=b"bad run")):
+                self.assertEqual(editor_ab.main(args), 2)
+            self.assertIn("bad run", json.loads(report.getvalue())["reason"])
+            self.assertEqual(output.read_bytes(), b"previous observations")
+            for path in inputs:
+                path.write_bytes(b"replacement")
+                replacement = root / "replacement"
+                replacement.write_bytes(path.name.encode())
+                replacement.replace(path)
+            self.assertEqual(set(root.iterdir()), {*inputs, output})
 
 
 if __name__ == "__main__":

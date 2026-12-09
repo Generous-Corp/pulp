@@ -150,7 +150,10 @@ python tools/editor-open/editor_ab.py win32 --evaluate windows-runs.json
 
 Controls are copies of the editor build with one fault each, at the relevant threshold.
 The judge compares fresh A, A' and B processes in rotating order and hashes the supplied
-binaries before and after collection. Use fixed dependencies alongside each binary. Supply
+binaries before and after collection. On Windows it holds read-only sharing handles for the
+probe, A, B and controls from before hashing through publication, denying writes and replacement.
+Digest entries are sorted so identical observations serialize to identical JSON bytes.
+Use fixed dependencies alongside each binary. Supply
 the same binary as A and B to exercise the A/A collection path. Choose an output file separate
 from the probe and all plug-ins. Replay reads the saved file without writing it.
 

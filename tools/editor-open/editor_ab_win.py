@@ -8,7 +8,7 @@ import platform
 import subprocess
 import tempfile
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -223,11 +223,57 @@ def calibration_ms():
     return (time.perf_counter() - start) * 1000
 
 
+def open_pinned_input(path):
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    # FILE_SHARE_READ permits probe loads but denies writes and replacement,
+    # including a writer that was already open before collection started.
+    native = create(str(path), 0x80000000, 0x00000001, None, 3, 0x80, None)
+    if native == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        descriptor = msvcrt.open_osfhandle(native, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        close(native)
+        raise
+    try:
+        return os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+@contextmanager
+def pin_inputs(inputs):
+    with ExitStack() as handles:
+        if os.name == "nt":
+            for path, identity in inputs.items():
+                handle = handles.enter_context(open_pinned_input(path))
+                if not os.path.samestat(os.fstat(handle.fileno()), identity):
+                    raise ValueError(f"input file changed before publication: {path}")
+        yield
+
+
 def collect(probe, a, b, controls, count, calibrate=calibration_ms):
     probe, a, b = (path.resolve() for path in (probe, a, b))
     controls = {name: path.resolve() for name, path in controls.items()}
-    files = {probe, a, b, *controls.values()}
+    files = sorted({probe, a, b, *controls.values()}, key=str)
+    inputs = {path: path.stat() for path in files}
+    with pin_inputs(inputs):
+        return collect_pinned(probe, a, b, controls, count, calibrate, files)
 
+
+def collect_pinned(probe, a, b, controls, count, calibrate, files):
     def digest(path):
         hasher = hashlib.sha256()
         with path.open("rb") as handle:
@@ -319,14 +365,7 @@ def publish(output, saved, inputs):
         ) as handle:
             temporary = Path(handle.name)
             handle.write(saved_json(saved) + "\n")
-        with ExitStack() as handles:
-            if os.name == "nt":
-                # The Windows CRT opens these files without FILE_SHARE_DELETE.
-                # Keep the measured files open across the path-based replacement.
-                for path, identity in inputs.items():
-                    handle = handles.enter_context(path.open("rb"))
-                    if not os.path.samestat(os.fstat(handle.fileno()), identity):
-                        raise ValueError(f"input file changed before publication: {path}")
+        with pin_inputs(inputs):
             check_output(output, inputs)
             temporary.replace(output)
         temporary = None
@@ -361,9 +400,10 @@ def main(argv=None):
             output = args.out.resolve()
             inputs = {path: path.stat() for path in (probe, a, b, *controls.values())}
             check_output(output, inputs)
-            saved = collect(probe, a, b, controls, args.runs)
-            check_output(output, inputs)
-            publish(output, saved, inputs)
+            with pin_inputs(inputs):
+                saved = collect(probe, a, b, controls, args.runs)
+                check_output(output, inputs)
+                publish(output, saved, inputs)
         report, code = evaluate(saved)
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"verdict": "REFUSED", "reason": str(exc)}))
