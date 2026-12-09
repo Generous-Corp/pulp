@@ -373,11 +373,11 @@ void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
     for (std::size_t track_index = 0; track_index < config_.tracks.size(); ++track_index) {
         const auto& track = config_.tracks[track_index];
         auto& runtime = track_runtime_[track_index];
-        const bool monitor = track.monitor &&
-                             (!runtime.monitor_mode ||
-                              monitor_track_input(*runtime.monitor_mode, runtime.armed,
-                                                  transport.is_playing,
-                                                  recording_ && stop_tail_remaining_ == 0));
+        const bool monitor =
+            track.monitor &&
+            (!runtime.monitor_mode ||
+             monitor_track_input(*runtime.monitor_mode, runtime.armed, transport.is_playing,
+                                 recording_ && stop_tail_remaining_ == 0));
         const float target = monitor ? 1.0f : 0.0f;
         const float initial = runtime.monitor_gain < 0.0f ? target : runtime.monitor_gain;
         // Keep the transition duration in frames even when the host changes block size.
@@ -394,13 +394,12 @@ void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
             auto destination =
                 output.channel(static_cast<std::size_t>(track.output_channel) + channel);
             for (std::uint32_t frame = 0; frame < frames; ++frame) {
-                const auto gain = std::clamp(initial + step * static_cast<float>(frame + 1),
-                                             0.0f, 1.0f);
+                const auto gain =
+                    std::clamp(initial + step * static_cast<float>(frame + 1), 0.0f, 1.0f);
                 destination[frame] += source[frame] * gain;
             }
         }
-        runtime.monitor_gain = std::clamp(initial + step * static_cast<float>(frames),
-                                          0.0f, 1.0f);
+        runtime.monitor_gain = std::clamp(initial + step * static_cast<float>(frames), 0.0f, 1.0f);
         input_peaks_[track_index].store(peak, std::memory_order_release);
     }
 }
@@ -408,8 +407,7 @@ void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
 void CaptureEngine::render_metronome(audio::BufferView<float>& output,
                                      const TransportSnapshot& transport) noexcept {
     if (!recording_ || stop_tail_remaining_ != 0 || !session_.metronome_enabled ||
-        !transport.is_playing ||
-        transport.tempo_map == nullptr ||
+        !transport.is_playing || transport.tempo_map == nullptr ||
         session_.metronome_output_channel >= output.num_channels())
         return;
     const auto interval = session_.metronome_interval.value;
@@ -584,9 +582,9 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
 }
 
 void CaptureEngine::process_delayed(const audio::BufferView<const float>& input,
-                                    const midi::MidiBuffer& midi_input,
-                                    std::uint32_t source_offset, std::uint32_t frames,
-                                    const TransportRange* range, bool loop_wrap) noexcept {
+                                    const midi::MidiBuffer& midi_input, std::uint32_t source_offset,
+                                    std::uint32_t frames, const TransportRange* range,
+                                    bool loop_wrap) noexcept {
     std::uint32_t run_start = 0;
     std::uint32_t run_frames = 0;
     timebase::SamplePosition run_position;
@@ -621,8 +619,8 @@ void CaptureEngine::process_delayed(const audio::BufferView<const float>& input,
 }
 
 void CaptureEngine::capture_range(const audio::BufferView<const float>& input,
-                                  const midi::MidiBuffer& midi_input,
-                                  std::uint32_t source_offset, std::uint32_t range_frames,
+                                  const midi::MidiBuffer& midi_input, std::uint32_t source_offset,
+                                  std::uint32_t range_frames,
                                   timebase::SamplePosition timeline_start) noexcept {
     if (range_frames == 0)
         return;

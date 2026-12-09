@@ -473,8 +473,8 @@ TEST_CASE("recording coordinator publishes three loop passes into separate lanes
         auto append = request;
         append.take_lane_id = {101};
         append.create_take_lane = false;
-        auto refused = coordinator.commit_take(event, append, config.current_audio_timing,
-                                               stager, *session, writer);
+        auto refused = coordinator.commit_take(event, append, config.current_audio_timing, stager,
+                                               *session, writer);
         REQUIRE_FALSE(refused);
         REQUIRE(refused.error() == RecordingCoordinatorError::InvalidTake);
         if (pass != 0) {
@@ -493,8 +493,8 @@ TEST_CASE("recording coordinator publishes three loop passes into separate lanes
         auto committed = coordinator.commit_take(event, request, config.current_audio_timing,
                                                  stager, *session, writer);
         REQUIRE(committed);
-        auto media = read_blob(package.path, {BlobStore::Media, committed->asset.content_hash},
-                               4096);
+        auto media =
+            read_blob(package.path, {BlobStore::Media, committed->asset.content_hash}, 4096);
         REQUIRE(media);
         for (std::uint32_t frame = 0; frame < 16; ++frame)
             REQUIRE(wave_sample(*media, frame) == static_cast<float>(16 * pass + frame));
@@ -578,12 +578,11 @@ TEST_CASE("recording coordinator aligns a delayed impulse using device round tri
     auto package_writer = PackageWriter::create(package.path, std::move(registry).value());
     REQUIRE(package_writer);
     PackageMediaStager stager(*package_writer);
-    const auto committed = coordinator.commit_take(event, commit_request(),
-                                                    config.current_audio_timing, stager,
-                                                    *session, writer);
+    const auto committed = coordinator.commit_take(
+        event, commit_request(), config.current_audio_timing, stager, *session, writer);
     REQUIRE(committed);
-    const auto media = read_blob(package.path, {BlobStore::Media, committed->asset.content_hash},
-                                 4096);
+    const auto media =
+        read_blob(package.path, {BlobStore::Media, committed->asset.content_hash}, 4096);
     REQUIRE(media);
     REQUIRE(committed->take.media().frame_count == 8);
     REQUIRE(committed->take.placement_start() == SamplePosition{impulse_position});
@@ -617,11 +616,11 @@ TEST_CASE("track monitor modes gate software input by arm and transport state",
     RecordingCoordinator coordinator;
     REQUIRE(coordinator.prepare(config));
     state::StateStore state;
-    auto controls = host::RecordingTrackParameters::bind(state, 1, 2, {10}, false,
-                                                          TrackMonitorMode::Auto);
+    auto controls =
+        host::RecordingTrackParameters::bind(state, 1, 2, {10}, false, TrackMonitorMode::Auto);
     REQUIRE(controls);
-    REQUIRE_FALSE(host::RecordingTrackParameters::bind(state, 1, 3, {11}, true,
-                                                        TrackMonitorMode::Auto));
+    REQUIRE_FALSE(
+        host::RecordingTrackParameters::bind(state, 1, 3, {11}, true, TrackMonitorMode::Auto));
     REQUIRE_FALSE(state.param_reader(3).valid());
     REQUIRE(controls->sync(coordinator));
 

@@ -71,8 +71,8 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
     if (config.placement_reference == RecordingPlacementReference::RoundTrip) {
         // A loopback spans both device paths. A graph's processing delay is
         // independent of the hardware round trip.
-        const auto device_latency = audio::make_latency_snapshot(
-            config.current_audio_timing, 0, config.latency.sample_rate_hz);
+        const auto device_latency = audio::make_latency_snapshot(config.current_audio_timing, 0,
+                                                                 config.latency.sample_rate_hz);
         if (!device_latency || !device_latency->monitoring_latency_frames)
             return false;
         placement_offset = device_latency->monitoring_latency_frames;
@@ -270,10 +270,10 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
         return failure(RecordingCoordinatorError::SealFailed);
     const auto capabilities = session.writer_capabilities(writer.provenance());
     if (!capabilities || !std::all_of(sealed->commands.begin(), sealed->commands.end(),
-                                     [&](const timeline::Command& command) {
-                                         return timeline::allows(*capabilities,
-                                                                 timeline::command_authority(command));
-                                     }))
+                                      [&](const timeline::Command& command) {
+                                          return timeline::allows(
+                                              *capabilities, timeline::command_authority(command));
+                                      }))
         return failure(RecordingCoordinatorError::DocumentCommitFailed);
     const auto current = session.current();
     auto transaction = make_transaction(writer, current.revision, std::move(sealed->commands));

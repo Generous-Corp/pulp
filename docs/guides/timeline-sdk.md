@@ -684,8 +684,8 @@ capturing. Keep callbacks running after requesting Stop until the coordinator
 reports `Stopped`. Cancel discards the active take and its pending tail.
 
 Commit each loop completion with `create_take_lane` and fresh lane, take, and
-asset IDs. Each successful commit is a separate undo step. Invalid document
-edits detected by transaction reduction are refused before staging. If the
+asset IDs. Each successful commit is a separate undo step. Writer authority,
+per-transaction limits, and document edits are checked before staging. If the
 subsequent submit fails, the application must retain the blob until it can
 reconcile package reachability against the current project and durable journal.
 A blob hash may already be referenced by another asset or by recoverable history.

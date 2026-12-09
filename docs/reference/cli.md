@@ -2188,7 +2188,11 @@ pulp export-tokens --dry-run
 
 Inspect and edit canonical timeline project JSON through the same registry,
 decoder, immutable model, and `DocumentSession` transaction path used by the
-engine.
+engine. Live loop recording runs in the application that owns device input
+and the recording session. See the Timeline SDK recording guide for the
+coordinator and its live control requirements.
+
+[Timeline SDK recording](../guides/timeline-sdk.md#recording-takes-and-monitoring)
 
 ```bash
 pulp seq schema

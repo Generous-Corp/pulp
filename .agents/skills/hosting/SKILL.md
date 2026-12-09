@@ -3862,3 +3862,12 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+
+## Recording track controls
+
+Register arm and monitor parameters with `RecordingTrackParameters` using
+stable host-assigned IDs. Relay StateStore values from the coordinator's
+single command-producer thread. Route the coordinator's software monitor
+buffer to the track's SignalGraph input to include its inserts. Prepare the
+software route with known monitoring latency before enabling Input or Auto.

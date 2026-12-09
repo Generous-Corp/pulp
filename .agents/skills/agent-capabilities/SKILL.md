@@ -1141,6 +1141,12 @@ alone, so discard the history hunk unless the change is one whose lineage the
 history is meant to carry. Confirm with `--check` rather than assuming either
 way.
 
+Recording capture, publication, and the host's StateStore parameter relay
+are reviewed infrastructure. The relay registers SDK parameters without
+granting access to live sessions. Register its header in
+`REVIEWED_HOST_HEADERS` and keep each reviewed disposition and its fragment
+in sync with the exact header bytes.
+
 ### An infrastructure header has no `--accept-fingerprint` path
 
 `--accept-fingerprint <include>` refuses a header whose `REVIEWED_HEADERS` row
