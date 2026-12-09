@@ -3027,12 +3027,15 @@ class VellumModeSdkArchive(unittest.TestCase):
     def test_a_matrix_without_the_mode_data_leaves_the_rule_inert(self) -> None:
         doc = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
         doc.pop("cli_ui_mode_floor", None)
+        doc.pop("ui_from_vellum_platforms", None)
         doc.pop("ui_from_vellum_absent_library_stems", None)
+        doc["platform_library_stems"]["darwin-arm64"] = doc.pop("ui_from_vellum_library_stems")
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "matrix.json"
             path.write_text(json.dumps(doc), encoding="utf-8")
             matrix = rac.ProductMatrix.load(path)
         self.assertEqual(matrix.ui_from_vellum_absent_library_stems, frozenset())
+        self.assertIn("pulp-vellum", rac.expected_pulp_libraries("darwin-arm64", matrix))
         self.assertFalse(rac.cli_ui_mode_required(self.PLATFORM, matrix, VERSION))
         self.assertEqual(
             rac.expected_pulp_libraries(self.PLATFORM, matrix, True),
@@ -3077,6 +3080,18 @@ class ProductionVellumModeSdk(unittest.TestCase):
 
     def test_production_matrix_lists_the_vellum_mode_absent_stems(self) -> None:
         self.assertEqual(set(rac.DEFAULT_MATRIX.ui_from_vellum_absent_library_stems), self.STEMS)
+
+    def test_windows_sdk_contract_requires_vellum_bridges_only_in_vellum_mode(self) -> None:
+        platform = "windows-x64"
+        bridges = {
+            "pulp-sdk/lib/pulp-vellum.lib", "pulp-sdk/lib/pulp-vellum-audio.lib",
+            "pulp-sdk/lib/pulp-vellum-components.lib", "pulp-sdk/lib/pulp-vellum-scripted.lib",
+        }
+        enabled = rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION, True)
+        disabled = rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION, False)
+        self.assertLessEqual(bridges, enabled)
+        self.assertFalse(bridges & disabled)
+        self.assertIn("pulp-sdk/lib/pulp-native.lib", enabled & disabled)
 
     def test_a_vellum_mode_sdk_without_exactly_those_archives_verifies(self) -> None:
         members = self.members()

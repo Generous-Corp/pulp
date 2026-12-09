@@ -65,6 +65,7 @@ REPLAYED_STEPS = (
     "Ensure a working Rust toolchain on PATH",
     "Provide the pinned Rust toolchain",
     "Prepare pinned Node runtime for design import",
+    "Fetch the pinned Vellum SDK archive",
     "Configure (CLI, no WebView on Linux)",
     "Prepare SDK build dir (Linux)",
     "Prepare SDK build dir (macOS)",
@@ -491,12 +492,11 @@ def release_tag() -> str:
 
 
 def _leg_ui_policy(platform: str) -> str:
-    from release_build_matrix import BUILD_LEGS
+    from release_build_matrix import BUILD_LEGS, DEFAULT_MATRIX_PATH, ProductMatrix
 
-    leg = BUILD_LEGS.get(platform)
-    if leg is None or leg.get("ui_from_vellum") not in ("ON", "OFF"):
-        raise PlanError(f"release_build_matrix.py has no ON/OFF ui_from_vellum for {platform}")
-    return leg["ui_from_vellum"]
+    if platform not in BUILD_LEGS:
+        raise PlanError(f"release_build_matrix.py has no leg for {platform}")
+    return ProductMatrix.load(DEFAULT_MATRIX_PATH).vellum_ui_mode(platform)
 
 
 class Context:

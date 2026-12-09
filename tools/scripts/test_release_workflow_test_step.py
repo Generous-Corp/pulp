@@ -43,6 +43,7 @@ Run:
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -721,6 +722,120 @@ class BuildWorkflowReleaseGate(unittest.TestCase):
     def test_windows_release_gate_ships_inspector_sdk(self) -> None:
         run_block = self._find_step_run("Configure (matches release-cli.yml)")
         self.assertIn("-DPULP_ENABLE_INSPECTOR=ON", run_block)
+
+
+class ReleaseVellumUiPolicy(unittest.TestCase):
+    def test_enabled_windows_leg_fetches_its_own_archive_and_configures_vellum(self) -> None:
+        from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
+        from release_build_matrix import build_include
+
+        job = yaml.safe_load(RELEASE_CLI.read_text(encoding="utf-8"))["jobs"]["build-cli"]
+        steps = {step.get("name"): step for step in job["steps"]}
+        archive_step = steps["Fetch the pinned Vellum SDK archive"]["run"]
+        configure_step = steps["Configure (CLI, no WebView on Linux)"]["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools/scripts").mkdir(parents=True)
+            matrix_path = root / "tools/scripts/release_product_matrix.json"
+            matrix_doc = json.loads(DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+            matrix_doc["ui_from_vellum_platforms"] = ["darwin-arm64", "windows-x64"]
+            matrix_path.write_text(json.dumps(matrix_doc), encoding="utf-8")
+            mode = next(
+                leg["ui_from_vellum"] for leg in build_include(ProductMatrix.load(matrix_path))
+                if leg["platform"] == "windows-x64"
+            )
+            url = "https://example.test/vellum-windows-x64.tar.gz"
+            lock = {"schema": "pulp.lock.v2", "vellum": {"sdk": {
+                "darwin-arm64": {"url": "https://example.test/vellum-darwin.tar.gz", "digest": "a" * 64},
+                "windows-x64": {"url": url, "digest": hashlib.sha256(b"windows archive").hexdigest()},
+            }}}
+            (root / "pulp.lock").write_text(json.dumps(lock), encoding="utf-8")
+            env_file = root / "github-env"
+            env = dict(os.environ, MATRIX_PLATFORM="windows-x64", RUNNER_TEMP=tmp,
+                       GITHUB_ENV=str(env_file), PULP_RELEASE_LEG_UI_POLICY=mode,
+                       RUNNER_OS="Windows", RELEASE_TAG="v1.300.0")
+            subprocess.run(
+                ["bash", "-e", "-c", steps["Read the source's release UI contract"]["run"]],
+                cwd=root, env=env, check=True, capture_output=True, encoding="utf-8",
+            )
+            env.update(line.split("=", 1) for line in env_file.read_text(encoding="utf-8").splitlines())
+            curl_stub = """
+            curl() {
+              while [ "$1" != --retry-all-errors ]; do shift; done
+              shift
+              printf '%s\\n' "$1" > fetched-url
+              [ "$2" = --output ] || return 1
+              printf 'windows archive' > "$3"
+            }
+            """
+            subprocess.run(["bash", "-e", "-c", curl_stub + archive_step],
+                           cwd=root, env=env, check=True, capture_output=True, encoding="utf-8")
+            self.assertEqual((root / "fetched-url").read_text(encoding="utf-8").strip(), url)
+            env.update(line.split("=", 1) for line in env_file.read_text(encoding="utf-8").splitlines())
+            configure_step = configure_step.replace("${{ matrix.platform }}", "windows-x64").replace(
+                "${{ runner.os == 'Linux' && '-DPULP_BUILD_WEBVIEW=OFF' || '-DPULP_BUILD_WEBVIEW=ON' }}",
+                "-DPULP_BUILD_WEBVIEW=ON",
+            )
+            cmake_stub = """cmake() { printf '%s\\n' "$@"; }
+"""
+            configured = subprocess.run(
+                ["bash", "-e", "-c", cmake_stub + configure_step],
+                cwd=root, env=env, check=True, capture_output=True, encoding="utf-8",
+            )
+            self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", configured.stdout.splitlines())
+            self.assertIn("-DPULP_ENABLE_PULP_VELLUM_GRAPH=ON", configured.stdout.splitlines())
+
+            (root / "fetched-url").unlink()
+            off = subprocess.run(
+                ["bash", "-e", "-c", curl_stub + archive_step], cwd=root,
+                env=dict(env, PULP_RELEASE_UI_FROM_VELLUM="OFF"), check=True,
+            )
+            self.assertEqual(off.returncode, 0)
+            self.assertFalse((root / "fetched-url").exists())
+
+            bad_digest = subprocess.run(
+                ["bash", "-e", "-c", curl_stub.replace("windows archive", "wrong archive") + archive_step],
+                cwd=root, env=env, capture_output=True, encoding="utf-8",
+            )
+            self.assertNotEqual(bad_digest.returncode, 0)
+            self.assertIn("archive digest disagrees with pulp.lock", bad_digest.stderr)
+
+            del lock["vellum"]["sdk"]["windows-x64"]
+            (root / "pulp.lock").write_text(json.dumps(lock), encoding="utf-8")
+            missing = subprocess.run(
+                ["bash", "-e", "-c", curl_stub + archive_step], cwd=root, env=env,
+                capture_output=True, encoding="utf-8",
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("no Vellum SDK for windows-x64", missing.stderr)
+
+
+class BuildVellumUiPolicy(unittest.TestCase):
+    def test_build_configure_reads_runner_ui_policy(self) -> None:
+        from release_artifact_contents import DEFAULT_MATRIX_PATH
+
+        workflow = yaml.safe_load(BUILD_WORKFLOW.read_text(encoding="utf-8"))
+        configure = next(
+            step["run"] for job in workflow["jobs"].values() for step in job.get("steps", [])
+            if step.get("name") == "Configure" and "PULP_UI_FROM_VELLUM_IN_TREE" in step.get("run", "")
+        )
+        self.assertIn('--runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"', configure)
+        self.assertIn('-DPULP_UI_FROM_VELLUM_IN_TREE=$ui_mode', configure)
+        matrix_doc = json.loads(DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+        matrix_doc["ui_from_vellum_platforms"] = ["darwin-arm64", "windows-x64", "linux-arm64"]
+        cases = [("macOS", "ARM64", "ON"), ("macOS", "X64", "OFF"), ("Windows", "X64", "ON"),
+                 ("Windows", "ARM64", "OFF"), ("Linux", "ARM64", "ON"), ("Linux", "X64", "OFF")]
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix_path = Path(tmp) / "matrix.json"
+            matrix_path.write_text(json.dumps(matrix_doc), encoding="utf-8")
+            for os_name, arch, expected in cases:
+                with self.subTest(os_name=os_name, arch=arch):
+                    result = subprocess.run(
+                        [sys.executable, REPO_ROOT / "tools/scripts/release_build_matrix.py",
+                         "--matrix", matrix_path, "--runner-ui-mode", os_name, arch],
+                        check=True, capture_output=True, encoding="utf-8",
+                    )
+                    self.assertEqual(result.stdout.strip(), expected)
 
 
 class SdkSymbolGateBehavior(unittest.TestCase):

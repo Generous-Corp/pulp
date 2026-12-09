@@ -947,6 +947,73 @@ jobs:
             --platform "${{ matrix.platform }}" --output "$node_path"
           echo "PULP_NODE_RUNTIME_EXECUTABLE=$node_path" >> "$GITHUB_ENV"
 
+      - name: Fetch the pinned Vellum SDK archive
+        shell: bash
+        env:
+          MATRIX_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          # Old sources used the flat Apple Silicon pin for their bridge SDK.
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" != ON ] &&
+             { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" != 1 ] || [ "$MATRIX_PLATFORM" != darwin-arm64 ]; }; then
+            exit 0
+          fi
+          py="$(command -v python3 || command -v python)"
+          pin="$("$py" -I - "$MATRIX_PLATFORM" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          def sdk_pin(lock, platform):
+              vellum = lock["vellum"]
+              if lock["schema"] == "pulp.lock.v1" and platform == "darwin-arm64":
+                  return vellum["sdk_url"], vellum["sdk_digest"]
+              if lock["schema"] == "pulp.lock.v2":
+                  sdk = vellum["sdk"].get(platform)
+                  if sdk is None:
+                      raise SystemExit(f"pulp.lock has no Vellum SDK for {platform}")
+                  return sdk["url"], sdk["digest"]
+              raise SystemExit(f"no supported Vellum lock schema for {platform}")
+
+          url, digest = sdk_pin(json.loads(Path("pulp.lock").read_text(encoding="utf-8")), sys.argv[1])
+          if not re.fullmatch(r"https://[^\s]+", url) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+              raise SystemExit("invalid Vellum SDK URL or SHA-256 in pulp.lock")
+          print(url)
+          print(digest)
+          PY
+          )"
+          if [ -f tools/deps/pulp_lock.py ]; then
+            "$py" -I tools/deps/pulp_lock.py
+          fi
+          archive="$RUNNER_TEMP/vellum-sdk.tar.gz"
+          curl --fail --location --silent --show-error --proto '=https' --retry 3 --retry-all-errors \
+            "${pin%%$'\n'*}" --output "$archive"
+          "$py" -I - "$archive" "${pin#*$'\n'}" <<'PY'
+          import hashlib
+          import sys
+
+          digest = hashlib.sha256()
+          with open(sys.argv[1], "rb") as archive:
+              for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+                  digest.update(chunk)
+          if digest.hexdigest() != sys.argv[2]:
+              raise SystemExit("Vellum SDK archive digest disagrees with pulp.lock")
+          PY
+          {
+            echo "PULP_RELEASE_VELLUM_ARCHIVE=$archive"
+            if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+              flags=(-DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+                -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+                -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON)
+              rm -rf "$RUNNER_TEMP/pulp-vellum-root" "$RUNNER_TEMP/pulp-vellum-cache"
+              echo "PULP_RELEASE_VELLUM_FLAGS=${flags[*]}"
+              echo "PULP_VELLUM=pinned"
+              echo "PULP_VELLUM_SDK_ROOT=$RUNNER_TEMP/pulp-vellum-root"
+              echo "PULP_VELLUM_SDK_CACHE=$RUNNER_TEMP/pulp-vellum-cache"
+            fi
+          } >> "$GITHUB_ENV"
+
       # Build the CLI binary WITHOUT WebView; the SDK build below
       # reconfigures with WebView=ON so plugin authors still get the
       # WebView code in the SDK tarball.
@@ -1000,6 +1067,11 @@ jobs:
           # --target: with them ON every leg compiled ~89 example executables
           # and discarded them. The inspector is version-gated above and
           # stays a per-site choice.
+          # Windows installs its SDK from the same build as the CLI.
+          VELLUM_FLAGS=()
+          if [ "$RUNNER_OS" = Windows ]; then
+            read -r -a VELLUM_FLAGS <<< "${PULP_RELEASE_VELLUM_FLAGS:-}"
+          fi
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_SKIA_AUTOFETCH=OFF \
@@ -1008,6 +1080,7 @@ jobs:
             $INSPECTOR \
             $REQUIRE_GPU \
             $SCENE3D \
+            ${VELLUM_FLAGS[@]+"${VELLUM_FLAGS[@]}"} \
             $EXTRA_ARCH \
             ${{ runner.os == 'Linux' && '-DPULP_BUILD_WEBVIEW=OFF' || '-DPULP_BUILD_WEBVIEW=ON' }}
         shell: bash
@@ -1249,6 +1322,7 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
+          read -r -a VELLUM_FLAGS <<< "${PULP_RELEASE_VELLUM_FLAGS:-}"
           cmake -S . -B build-sdk \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_PROFILE=release \
@@ -1257,6 +1331,7 @@ jobs:
             $INSPECTOR \
             $REQUIRE_GPU \
             -DPULP_ENABLE_PULP_NATIVE=ON \
+            ${VELLUM_FLAGS[@]+"${VELLUM_FLAGS[@]}"} \
             -DPULP_BUILD_WEBVIEW=ON
           # Build everything the SDK install step needs. This is a full
           # second build on Linux, but it's required to keep the CLI
@@ -1318,80 +1393,18 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          VELLUM_FLAGS=()
-          if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            python3 -I - "${{ matrix.platform }}" <<'PY'
-          import json
-          import os
-          import sys
-          from pathlib import Path
-
-          lock = json.loads(Path("pulp.lock").read_text(encoding="utf-8"))
-          vellum = lock["vellum"]
-          platform = sys.argv[1]
-          if lock["schema"] == "pulp.lock.v1" and platform == "darwin-arm64":
-              # Historical release checkouts still carry the flat Darwin pin.
-              sdk = {"url": vellum["sdk_url"], "digest": vellum["sdk_digest"]}
-          elif lock["schema"] == "pulp.lock.v2":
-              sdk = vellum["sdk"][platform]
-          else:
-              raise SystemExit(f"no supported Vellum lock schema for {platform}")
-          Path(os.environ["RUNNER_TEMP"], "pulp-vellum-sdk-url").write_text(
-              sdk["url"] + "\n", encoding="utf-8")
-          Path(os.environ["RUNNER_TEMP"], "pulp-vellum-sdk-digest").write_text(
-              sdk["digest"] + "\n", encoding="utf-8")
-          PY
-            VELLUM_URL="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-url")"
-            VELLUM_DIGEST="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-digest")"
-            VELLUM_ARCHIVE="$RUNNER_TEMP/vellum-sdk.tar.gz"
-            python3 -I tools/deps/pulp_lock.py
-            case "$VELLUM_DIGEST" in
-              *[!0-9a-f]*|"") echo "::error::vellum sdk_digest is not lowercase hex"; exit 1 ;;
-            esac
-            [ "${#VELLUM_DIGEST}" -eq 64 ] || { echo "::error::vellum sdk_digest is not 64 hex chars"; exit 1; }
-            case "$VELLUM_URL" in
-              https://*) ;;
-              *) echo "::error::vellum sdk_url is not https"; exit 1 ;;
-            esac
-            curl --fail --location --silent --show-error --proto '=https' --retry 3 --retry-all-errors \
-              "$VELLUM_URL" --output "$VELLUM_ARCHIVE"
-            printf '%s  %s\n' "$VELLUM_DIGEST" "$VELLUM_ARCHIVE" | shasum -a 256 -c -
-          fi
-          if [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
-            # The pre-cutover recipe, unchanged: the extracted pinned archive
-            # is the prefix for the Vellum bridge integrations.
+          read -r -a VELLUM_FLAGS <<< "${PULP_RELEASE_VELLUM_FLAGS:-}"
+          if [ "$SOURCE_PRE_CUTOVER" -eq 1 ] && [ -n "${PULP_RELEASE_VELLUM_ARCHIVE:-}" ]; then
+            # Old sources use the extracted archive as the integration prefix.
             VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
             rm -rf "$VELLUM_ROOT"
             mkdir -p "$VELLUM_ROOT"
-            tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
+            tar -xzf "$PULP_RELEASE_VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
             VELLUM_FLAGS=(
               "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
               -DPULP_ENABLE_PULP_VELLUM=ON
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
-            )
-          elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            # The configure resolves pulp.lock's pinned Vellum itself and
-            # stages it with bundle_vellum_sdk.py into a fresh root, so
-            # `cmake --install` records it as the verified pinned release.
-            # A CMAKE_PREFIX_PATH at the extracted archive would be recorded
-            # as an unverified local SDK, which bundle_vellum_sdk.py refuses.
-            # The archive above stays the reference for --archive below.
-            export PULP_VELLUM=pinned
-            export PULP_VELLUM_SDK_ROOT="$RUNNER_TEMP/pulp-vellum-root"
-            export PULP_VELLUM_SDK_CACHE="$RUNNER_TEMP/pulp-vellum-cache"
-            rm -rf "$PULP_VELLUM_SDK_ROOT" "$PULP_VELLUM_SDK_CACHE"
-            VELLUM_FLAGS=(
-              -DPULP_ENABLE_PULP_VELLUM=ON
-              -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
-              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON
-              -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
-              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
-              # The macOS SDK's UI comes from the pinned Vellum: Pulp's own UI
-              # libraries are not built, `cmake --install` stages that Vellum
-              # with its provenance record, and bundle_vellum_sdk.py below then
-              # only adds the integrations and the merged NOTICE.
-              -DPULP_UI_FROM_VELLUM_IN_TREE=ON
             )
           fi
           cmake -S . -B build-sdk \
@@ -1434,12 +1447,12 @@ jobs:
                 --expect-ui-from-vellum OFF
             fi
           fi
-          if [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ] || [ -n "${PULP_RELEASE_VELLUM_ARCHIVE:-}" ]; then
             python3 tools/scripts/bundle_vellum_sdk.py \
               --lock pulp.lock \
               --prefix sdk-staging \
-              --platform darwin-arm64 \
-              --archive "$RUNNER_TEMP/vellum-sdk.tar.gz" \
+              --platform "$MATRIX_PLATFORM" \
+              --archive "$PULP_RELEASE_VELLUM_ARCHIVE" \
               --integrations integrations
             # An SDK whose UI comes from Vellum must carry pulp.lock's pinned
             # Vellum, verified when it was installed (pulp-vellum-provenance.json);
@@ -1457,7 +1470,8 @@ jobs:
             fi
             python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \
               --expect-ui-from-vellum "$UI_FROM_VELLUM" \
-              --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"
+              --platform "$MATRIX_PLATFORM" \
+              --archive "$PULP_RELEASE_VELLUM_ARCHIVE"
             # Configure-level proof: a consumer given only the SDK prefix must
             # resolve both find_package(Pulp) and the staged Vellum package, the
             # way a `pulp create --ui vellum` project does.
@@ -1589,7 +1603,15 @@ jobs:
             if ($cacheLines.Count -ne 1 -or $cacheLines[0].Matches[0].Groups[1].Value -ne $env:PULP_RELEASE_UI_FROM_VELLUM) {
               throw "CMake cache UI mode is missing, duplicated, or disagrees with release policy"
             }
-            python tools/scripts/check_vellum_sdk_staging.py sdk-staging --mode-only --expect-ui-from-vellum $env:PULP_RELEASE_UI_FROM_VELLUM
+            if ($env:PULP_RELEASE_UI_FROM_VELLUM -eq 'ON') {
+              python tools/scripts/bundle_vellum_sdk.py --lock pulp.lock --prefix sdk-staging `
+                --platform '${{ matrix.platform }}' --archive $env:PULP_RELEASE_VELLUM_ARCHIVE --integrations integrations
+              if ($LASTEXITCODE -ne 0) { throw "Vellum SDK bundling failed" }
+              python tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock `
+                --platform '${{ matrix.platform }}' --archive $env:PULP_RELEASE_VELLUM_ARCHIVE --expect-ui-from-vellum ON
+            } else {
+              python tools/scripts/check_vellum_sdk_staging.py sdk-staging --mode-only --expect-ui-from-vellum OFF
+            }
             if ($LASTEXITCODE -ne 0) { throw "staging UI mode check failed" }
           }
           if ([string]::IsNullOrEmpty($env:SOURCE_REF)) {
@@ -1608,18 +1630,20 @@ jobs:
               throw 'Failed to stamp official SDK provenance'
             }
           }
-          if (!(Test-Path sdk-staging/lib/pulp-view.lib)) {
-            throw "sdk-staging/lib/pulp-view.lib missing"
+          if ($env:PULP_RELEASE_UI_FROM_VELLUM -ne 'ON') {
+            if (!(Test-Path sdk-staging/lib/pulp-view.lib)) {
+              throw "sdk-staging/lib/pulp-view.lib missing"
+            }
+            if (!(Test-Path sdk-staging/lib/pulp-view-core.lib)) {
+              throw "sdk-staging/lib/pulp-view-core.lib missing"
+            }
+            # WebView symbols live in pulp-view-webview.lib after the
+            # view-core/WebView split; old-tag backfills predate the split, so
+            # accept the symbols from either archive. Substring scan over
+            # concatenated archives: proves the SDK ships the symbols
+            # somewhere, not that they are in the correct archive.
+            python -c "from pathlib import Path; core = Path(r'sdk-staging/lib/pulp-view-core.lib').read_bytes(); wv = Path(r'sdk-staging/lib/pulp-view-webview.lib'); data = core + (wv.read_bytes() if wv.exists() else b''); assert b'WebViewPanel' in data, 'WebViewPanel symbol missing'; assert b'make_webview_embedded_resource_fetcher' in data, 'make_webview_embedded_resource_fetcher symbol missing'"
           }
-          if (!(Test-Path sdk-staging/lib/pulp-view-core.lib)) {
-            throw "sdk-staging/lib/pulp-view-core.lib missing"
-          }
-          # WebView symbols live in pulp-view-webview.lib after the
-          # view-core/WebView split; old-tag backfills predate the split, so
-          # accept the symbols from either archive. Substring scan over
-          # concatenated archives: proves the SDK ships the symbols
-          # somewhere, not that they are in the correct archive.
-          python -c "from pathlib import Path; core = Path(r'sdk-staging/lib/pulp-view-core.lib').read_bytes(); wv = Path(r'sdk-staging/lib/pulp-view-webview.lib'); data = core + (wv.read_bytes() if wv.exists() else b''); assert b'WebViewPanel' in data, 'WebViewPanel symbol missing'; assert b'make_webview_embedded_resource_fetcher' in data, 'make_webview_embedded_resource_fetcher symbol missing'"
           Rename-Item sdk-staging pulp-sdk
           $sourceEpoch = [int64](git show -s --format=%ct HEAD).Trim()
           python $env:PULP_SDK_ARCHIVE_HELPER `

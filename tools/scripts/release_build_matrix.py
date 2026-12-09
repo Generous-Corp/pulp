@@ -46,17 +46,16 @@ from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
 # Per-platform leg configuration, keyed by the platform names used in
 # release_product_matrix.json. Dict order is the canonical leg order.
 BUILD_LEGS: dict[str, dict[str, str]] = {
-    "darwin-arm64": {"os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"},
-    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "OFF"},
+    "darwin-arm64": {"os": "macos-15", "artifact": "pulp"},
+    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp"},
     "linux-x64": {
         "os": "ubuntu-24.04",
         "artifact": "pulp",
         "container": "ubuntu:22.04",
-        "ui_from_vellum": "OFF",
     },
-    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
-    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
-    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp"},
+    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe"},
+    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe"},
 }
 
 
@@ -84,7 +83,7 @@ def _legs(
     for platform, config in BUILD_LEGS.items():
         if platform not in active:
             continue
-        leg = {"platform": platform, **config}
+        leg = {"platform": platform, **config, "ui_from_vellum": matrix.vellum_ui_mode(platform)}
         if smoke:
             # The smoke job re-runs each artifact on a fresh runner; the
             # linux-x64 build container must NOT leak into it (see module
@@ -110,8 +109,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print key=value lines for $GITHUB_OUTPUT",
     )
+    parser.add_argument("--runner-ui-mode", nargs=2, metavar=("OS", "ARCH"))
     args = parser.parse_args(argv)
     matrix = ProductMatrix.load(args.matrix)
+    if args.runner_ui_mode is not None:
+        runner_os, runner_arch = args.runner_ui_mode
+        os_key = {"macOS": "darwin", "Windows": "windows", "Linux": "linux"}[runner_os]
+        print(matrix.vellum_ui_mode(f"{os_key}-{runner_arch.lower()}"))
+        return 0
     build = build_include(matrix)
     smoke = smoke_include(matrix)
     active = list(matrix.active_platforms)

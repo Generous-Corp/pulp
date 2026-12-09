@@ -2442,8 +2442,9 @@ the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 
 ## The required macOS gate builds in the Vellum UI mode
 
-On Apple Silicon the required `macos` gate configures with
-`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it needs,
+The build workflow maps the runner OS and architecture to a release platform
+and reads `ui_from_vellum_platforms` in `tools/scripts/release_product_matrix.json`.
+The current list enables `PULP_UI_FROM_VELLUM_IN_TREE` on Apple Silicon,
 the same way the darwin-arm64 release SDK is built. Pulp's UI target names
 (`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
 `pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
@@ -3710,8 +3711,9 @@ and `darwin-arm64`.
   read for same-repository events only, so a fork always gets `macos-15`.
 - **No copied flags.** `tools/ci/release_configure_matrix.py` reads
   `release-cli.yml`'s `build-cli` job and replays its steps by name, from the
-  dependency bootstrap and Skia fetch through every `cmake -S`, with the build
-  command inside the SDK configure steps replaced by an echo. Steps run as
+  dependency bootstrap and Skia fetch through every `cmake -S`, including the
+  per-platform Vellum archive fetch when enabled. It replaces the build
+  command inside the SDK configure steps with an echo. Steps run as
   GitHub runs `shell: bash` (`bash -eo pipefail`), and `GITHUB_ENV` /
   `GITHUB_PATH` carry between them. Every `build-cli` step must be classified
   as replayed, mirrored or skipped (with a reason); a new or renamed step fails

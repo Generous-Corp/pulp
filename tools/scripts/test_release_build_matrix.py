@@ -27,9 +27,13 @@ FULL_PLATFORMS = [
 ]
 
 
-def matrix_with(active: list[str] | None) -> ProductMatrix:
+def matrix_with(
+    active: list[str] | None, vellum_platforms: list[str] | None = None
+) -> ProductMatrix:
     doc = json.loads(DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
     doc["platforms"] = FULL_PLATFORMS
+    if vellum_platforms is not None:
+        doc["ui_from_vellum_platforms"] = vellum_platforms
     if active is None:
         doc.pop("active_platforms", None)
     else:
@@ -120,6 +124,34 @@ class ActiveSubsetFiltering(unittest.TestCase):
             self.assertIn("platform", leg)
             self.assertIn("os", leg)
             self.assertIn("artifact", leg)
+
+
+class VellumUiPolicy(unittest.TestCase):
+    def test_current_policy_reproduces_the_release_matrices(self) -> None:
+        matrix = matrix_with(FULL_PLATFORMS, ["darwin-arm64"])
+        expected = [
+            {"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"},
+            {"platform": "darwin-x64", "os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "OFF"},
+            {"platform": "linux-x64", "os": "ubuntu-24.04", "artifact": "pulp",
+             "container": "ubuntu:22.04", "ui_from_vellum": "OFF"},
+            {"platform": "linux-arm64", "os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
+            {"platform": "windows-x64", "os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+            {"platform": "windows-arm64", "os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+        ]
+        self.assertEqual(build_include(matrix), expected)
+        self.assertEqual(
+            smoke_include(matrix),
+            [{key: value for key, value in leg.items() if key != "container"} for leg in expected],
+        )
+
+    def test_adding_windows_x64_changes_only_its_ui_mode(self) -> None:
+        before = matrix_with(FULL_PLATFORMS, ["darwin-arm64"])
+        after = matrix_with(FULL_PLATFORMS, ["darwin-arm64", "windows-x64"])
+        for include in (build_include, smoke_include):
+            with self.subTest(include=include.__name__):
+                expected = include(before)
+                next(leg for leg in expected if leg["platform"] == "windows-x64")["ui_from_vellum"] = "ON"
+                self.assertEqual(include(after), expected)
 
 
 class GithubOutputFormat(unittest.TestCase):

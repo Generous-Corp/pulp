@@ -455,6 +455,11 @@ class ProductMatrix:
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
+    ui_from_vellum_platforms: frozenset[str] = frozenset()
+    ui_from_vellum_library_stems: frozenset[str] = frozenset()
+
+    def vellum_ui_mode(self, platform: str) -> str:
+        return "ON" if platform in self.ui_from_vellum_platforms else "OFF"
 
     @classmethod
     def load(cls, path: Path) -> ProductMatrix:
@@ -469,6 +474,12 @@ class ProductMatrix:
                     "CLI contract fields must be declared together"
                 )
             platforms = tuple(doc["platforms"])
+            vellum_platforms = doc.get("ui_from_vellum_platforms", [])
+            if not isinstance(vellum_platforms, list) or any(
+                not isinstance(platform, str) or platform not in platforms
+                for platform in vellum_platforms
+            ):
+                raise ValueError("ui_from_vellum_platforms must list release platform names")
             sdk_members = (
                 doc["platform_sdk_members"]
                 if "platform_sdk_members" in doc
@@ -570,6 +581,10 @@ class ProductMatrix:
                     for key, value in doc["platform_library_stems"].items()
                 },
                 common_sdk_members=frozenset(doc["common_sdk_members"]),
+                ui_from_vellum_platforms=frozenset(vellum_platforms),
+                ui_from_vellum_library_stems=frozenset(
+                    doc.get("ui_from_vellum_library_stems", ())
+                ),
                 platform_sdk_members=platform_member_map(
                     sdk_members, "platform_sdk_members", platforms
                 ),
@@ -951,6 +966,7 @@ def expected_pulp_libraries(
     expected.update(matrix.platform_library_stems.get(platform, ()))
     if ui_from_vellum:
         expected -= matrix.ui_from_vellum_absent_library_stems
+        expected.update(matrix.ui_from_vellum_library_stems)
     return frozenset(expected)
 
 

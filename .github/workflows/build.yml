@@ -2964,15 +2964,16 @@ jobs:
           # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
           # a physical GPU.
           #
-          # The required gate builds Pulp the way the macOS SDK ships: its UI
-          # target names come from the pulp.lock-pinned Vellum SDK, which
-          # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
-          # own UI directories are left out. Vellum ships a darwin-arm64 SDK
-          # only, so the mode is Apple Silicon's. The exact-provider proof
+          # Match the release SDK's UI policy for this runner's platform.
+          # PulpVellumResolve.cmake verifies the pinned SDK by digest.
+          # The exact-provider proof
           # binds GPU audio to Pulp's own Skia/Dawn, which this mode does not
           # link (Dawn is Vellum's provider library), so it is off here and
           # runs in a default build (PulpGpuAudioProviderIdentity.cmake).
-          if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
+          py="$(command -v python3 || command -v python)"
+          ui_mode="$("$py" tools/scripts/release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH")"
+          cmake_args+=("-DPULP_UI_FROM_VELLUM_IN_TREE=$ui_mode")
+          if [ "$ui_mode" = ON ]; then
             # Verified pinned resolution, keeping the shared staged SDK: in
             # pinned mode the resolver re-hashes an already-staged tree against
             # pulp.lock's manifest digest before configure loads it, so reuse
@@ -2983,13 +2984,14 @@ jobs:
             cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
               -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
-              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON)
+              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON)
           fi
           # Ask CMake for its codemodel: the pull-request step that runs the
           # tests a diff reaches maps changed files to targets through it.
           mkdir -p "$PULP_BUILD_DIR/.cmake/api/v1/query"
           : > "$PULP_BUILD_DIR/.cmake/api/v1/query/codemodel-v2"
           cmake -S . -B "$PULP_BUILD_DIR" "${gen[@]}" ${cmake_extra[@]+"${cmake_extra[@]}"} "${cmake_args[@]}"
+          echo "PULP_BUILD_UI_FROM_VELLUM=$ui_mode" >> "$GITHUB_ENV"
           # Mark the build in-progress; the Build step clears it on success, so a
           # build interrupted/cancelled before completion is detected next run
           # (ODR guard above). Harmless on github-hosted (fresh dir each run).
@@ -2999,7 +3001,7 @@ jobs:
         shell: bash
 
       - name: Verify GPU-audio proof targets are configured and never run
-        # This arm64 gate builds in the Vellum UI mode, which refuses the
+        # Vellum UI mode refuses the
         # exact-provider proof: the cache must say so exactly once each, the
         # SDK must be the pinned one the resolver verified, and no gpu-proof
         # test may be configured. The full reviewed roster
@@ -3007,7 +3009,7 @@ jobs:
         # that still configure the proof. ctest adds a required fixture's setup
         # even under -LE, so the selection this gate runs is checked too: it
         # must contain no gpu-proof test.
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        if: env.PULP_BUILD_UI_FROM_VELLUM == 'ON'
         shell: bash
         run: |
           set -euo pipefail
@@ -3019,7 +3021,7 @@ jobs:
           proof_on="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON$' "$cache" || true)"
           proof_off="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF$' "$cache" || true)"
           if [ "$ui_on" -ne 1 ] || [ "$ui_off" -ne 0 ] || [ "$proof_on" -ne 0 ] || [ "$proof_off" -ne 1 ]; then
-            echo "::error title=gpu-audio-proof::arm64 gate requires exactly one UI=ON and proof=OFF cache record"; exit 1
+            echo "::error title=gpu-audio-proof::Vellum UI mode requires exactly one UI=ON and proof=OFF cache record"; exit 1
           fi
           # The SDK this gate tested is the pinned one the resolver staged and
           # verified, not one a runner supplied.
