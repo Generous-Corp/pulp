@@ -774,7 +774,7 @@ EXPORTS = [
     ),
     capability(
         key="timeline.track-audibility",
-        contract_version={"major": 1, "minor": 1},
+        contract_version={"major": 1, "minor": 0},
         domain="timeline",
         summary="Resolve track mute, solo, solo-safe and polarity without running audio.",
         rt_class="control",
