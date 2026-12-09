@@ -12,10 +12,12 @@ publication.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tarfile
@@ -23,6 +25,7 @@ import tempfile
 import unicodedata
 import zlib
 import zipfile
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -632,6 +635,7 @@ def _zip_entry_kind(info: zipfile.ZipInfo) -> str:
 MAX_ARCHIVE_ENTRIES = 100_000
 MAX_ARCHIVE_ENTRY_BYTES = 4 * 1024**3
 MAX_ARCHIVE_TOTAL_BYTES = 16 * 1024**3
+MAX_ARCHIVE_METADATA_BYTES = 64 * 1024**2
 
 
 def fold_member_path(name: str) -> str:
@@ -667,15 +671,43 @@ def archive_entry_path(raw: str, is_dir: bool) -> str:
     return name
 
 
+# Names Windows maps to a device in any directory, with or without an
+# extension, and the characters no Windows filename may hold (the colon,
+# backslash and control characters are refused on every platform above).
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{device}{digit}" for device in ("COM", "LPT") for digit in "0123456789¹²³"}
+)
+_WINDOWS_INVALID_CHARS = frozenset('<>"|?*')
+
+
+def windows_entry_path(name: str) -> str:
+    """`name` (already a safe POSIX path), or ContentError when a Windows
+    extraction could not create it: a segment that names a device (CON, NUL,
+    COM1, "aux.h" and so on) or holds a character Windows forbids."""
+    for segment in name.split("/"):
+        bad = sorted(set(segment) & _WINDOWS_INVALID_CHARS)
+        if bad:
+            raise ContentError(
+                f"unsafe archive member path for Windows: {name!r} holds {''.join(bad)!r}"
+            )
+        if segment.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES:
+            raise ContentError(
+                f"unsafe archive member path for Windows: {name!r} names the reserved "
+                f"Windows device {segment!r}"
+            )
+    return name
+
+
 def validate_archive_entries(
-    archive_name: str, entries: list[tuple[str, str, int]]
+    archive_name: str, entries: list[tuple[str, str, int]], *, windows: bool = False
 ) -> dict[str, "Member"]:
     """Check every entry, then return the regular files as members.
 
-    An entry is a regular file or a directory, with a safe path. No path
-    appears twice, whatever the kinds, and no file is an ancestor of another
-    entry. All of it holds before any inventory check, so nothing is set aside
-    unchecked.
+    An entry is a regular file or a directory, with a safe path (on Windows,
+    also one Windows can create). No path appears twice, whatever the kinds,
+    and no file is an ancestor of another entry. All of it holds before any
+    inventory check, so nothing is set aside unchecked.
     """
     if len(entries) > MAX_ARCHIVE_ENTRIES:
         raise ContentError(
@@ -690,6 +722,11 @@ def validate_archive_entries(
                 "a release archive holds regular files and directories only"
             )
         name = archive_entry_path(raw_name, kind == "dir")
+        if windows:
+            try:
+                windows_entry_path(name)
+            except ContentError as exc:
+                raise ContentError(f"{archive_name}: {exc}") from exc
         # Paths are compared folded, so a case, Unicode-normalization or
         # trailing-dot variant counts as the same path.
         folded = fold_member_path(name)
@@ -709,34 +746,225 @@ def validate_archive_entries(
     return members
 
 
-def _require_contiguous_zip_records(path: Path, archive: zipfile.ZipFile) -> None:
-    """The local records are exactly the central directory's entries, back to
-    back from offset 0 up to the central directory: no local record (and so no
-    content another ZIP reader might list) hides between or before them."""
-    infos = sorted(archive.infolist(), key=lambda info: info.header_offset)
-    position = 0
+def _zip_name(raw: bytes, flags: int) -> str:
+    try:
+        name = raw.decode("utf-8" if flags & 0x800 else "cp437")
+    except UnicodeDecodeError as exc:
+        raise ContentError("invalid ZIP member name encoding") from exc
+    archive_entry_path(name, name.endswith("/"))
+    return name
+
+
+def _read_exact(handle, size: int) -> bytes:
+    data = handle.read(size)
+    if len(data) != size:
+        raise ContentError("truncated archive record")
+    return data
+
+
+def _require_zip_directory(path: Path) -> None:
+    """Bound the inventory before ZipFile materializes it, and account for
+    every central/end record through EOF (including ZIP64 and comments)."""
     with path.open("rb") as handle:
-        for info in infos:
+        size = handle.seek(0, 2)
+        start = max(0, size - 65535 - 22)
+        handle.seek(start)
+        tail = handle.read()
+        end = tail.rfind(b"PK\x05\x06")
+        # ZipFile also selects the last signature. Reject ambiguous comments
+        # rather than validating one record and letting it allocate from another.
+        if end >= 0:
+            if end + 22 > len(tail):
+                end = -1
+            else:
+                fields = struct.unpack_from("<4s4H2IH", tail, end)
+                if end + 22 + fields[-1] != len(tail):
+                    end = -1
+        if end < 0:
+            raise ContentError(f"{path.name}: invalid ZIP ending or comment length")
+        _, disk, cd_disk, disk_count, count, cd_size, cd_offset, _ = fields
+        boundary = start + end
+        if disk or cd_disk or disk_count != count:
+            raise ContentError(f"{path.name}: inconsistent or multi-disk ZIP ending")
+        if boundary >= 20:
+            handle.seek(boundary - 20)
+            locator = handle.read(20)
+            if locator[:4] == b"PK\x06\x07":
+                _, zip64_disk, offset, disks = struct.unpack("<4sIQI", locator)
+                if zip64_disk or disks != 1:
+                    raise ContentError(f"{path.name}: multi-disk ZIP64 archive")
+                # ZipFile reads a fixed 56-byte ZIP64 end record immediately
+                # before the locator; it cannot interpret extensible data.
+                if offset != boundary - 20 - 56:
+                    raise ContentError(f"{path.name}: unsupported ZIP64 end-record extent")
+                handle.seek(offset)
+                record = _read_exact(handle, 56)
+                (signature, length, _made, _needed, disk64, cd_disk64,
+                 disk_count64, count64, size64, offset64) = struct.unpack("<4sQ2H2I4Q", record)
+                if (signature != b"PK\x06\x06" or length != 44
+                        or offset + 12 + length != boundary - 20
+                        or disk64 or cd_disk64 or disk_count64 != count64):
+                    raise ContentError(f"{path.name}: invalid ZIP64 ending")
+                if any(old != sentinel and old != new for old, new, sentinel in (
+                    (count, count64, 0xFFFF), (cd_size, size64, 0xFFFFFFFF),
+                    (cd_offset, offset64, 0xFFFFFFFF),
+                )):
+                    raise ContentError(f"{path.name}: inconsistent ZIP64 ending")
+                count, cd_size, cd_offset = count64, size64, offset64
+                boundary = offset
+        if cd_offset + cd_size != boundary:
+            raise ContentError(f"{path.name}: unlisted data around ZIP central directory")
+        if cd_size > MAX_ARCHIVE_METADATA_BYTES:
+            raise ContentError(f"{path.name}: ZIP central metadata exceeds the limit")
+        if count > MAX_ARCHIVE_ENTRIES:
+            raise ContentError(f"{path.name}: {count} entries exceeds the {MAX_ARCHIVE_ENTRIES} limit")
+        handle.seek(cd_offset)
+        actual_count = 0
+        while handle.tell() < boundary:
+            actual_count += 1
+            if actual_count > MAX_ARCHIVE_ENTRIES:
+                raise ContentError(f"{path.name}: {actual_count} entries exceeds the {MAX_ARCHIVE_ENTRIES} limit")
+            header = _read_exact(handle, 46)
+            if header[:4] != b"PK\x01\x02":
+                raise ContentError(f"{path.name}: invalid ZIP central record")
+            flags = int.from_bytes(header[8:10], "little")
+            name_size, extra_size, comment_size, entry_disk = struct.unpack_from("<4H", header, 28)
+            if entry_disk or handle.tell() + name_size + extra_size + comment_size > boundary:
+                raise ContentError(f"{path.name}: invalid ZIP central record extent")
+            raw_name = _read_exact(handle, name_size)
+            _zip_name(raw_name, flags)
+            _validate_zip_extra_name(_read_exact(handle, extra_size), raw_name, flags)
+            handle.seek(comment_size, 1)
+        if handle.tell() != boundary or actual_count != count:
+            raise ContentError(f"{path.name}: ZIP central entry count mismatch")
+
+
+def _zip_extra_fields(extra: bytes):
+    offset = 0
+    while offset < len(extra):
+        if offset + 4 > len(extra):
+            raise ContentError("truncated ZIP extra field")
+        tag, length = struct.unpack_from("<HH", extra, offset)
+        offset += 4
+        if offset + length > len(extra):
+            raise ContentError("truncated ZIP extra field")
+        yield tag, extra[offset:offset + length]
+        offset += length
+
+
+def _validate_zip_extra_name(extra: bytes, raw_name: bytes, flags: int) -> None:
+    # A Unicode Path field can replace ZipInfo.filename after its constructor
+    # sanitizes NULs/separators. Permit it only when both interpretations name
+    # the same safe path, including on readers that ignore the extra field.
+    seen = False
+    for tag, data in _zip_extra_fields(extra):
+        if tag != 0x7075:
+            continue
+        if seen or len(data) < 5 or data[0] != 1 or int.from_bytes(data[1:5], "little") != zlib.crc32(raw_name):
+            raise ContentError("invalid ZIP Unicode path extra field")
+        seen = True
+        name = _zip_name(data[5:], 0x800)
+        if name != _zip_name(raw_name, flags):
+            raise ContentError("ZIP Unicode path disagrees with stored member name")
+
+
+def _zip64_local_sizes(extra: bytes, size: int, compressed: int) -> tuple[int, int]:
+    values = None
+    for tag, data in _zip_extra_fields(extra):
+        if tag == 1:
+            if values is not None:
+                raise ContentError("duplicate ZIP64 extra field")
+            values = data
+    sizes = [size, compressed]
+    offset = 0
+    for index, value in enumerate(sizes):
+        if value == 0xFFFFFFFF:
+            if values is None or offset + 8 > len(values):
+                raise ContentError("missing ZIP64 local size")
+            sizes[index] = int.from_bytes(values[offset:offset + 8], "little")
+            offset += 8
+    return sizes[0], sizes[1]
+
+
+def _check_zip_payload(handle, info: zipfile.ZipInfo, archive_name: str, total: int) -> int:
+    """Count the actual expansion: ZipExtFile truncates at the declared size,
+    which would conceal extra deflate output and defeat the byte budgets."""
+    remaining = info.compress_size
+    decoder = zlib.decompressobj(-zlib.MAX_WBITS) if info.compress_type == zipfile.ZIP_DEFLATED else None
+    actual = crc = 0
+    while remaining:
+        chunk = _read_exact(handle, min(remaining, 64 * 1024))
+        remaining -= len(chunk)
+        while chunk:
+            try:
+                data = decoder.decompress(chunk, 64 * 1024) if decoder else chunk
+            except zlib.error as exc:
+                raise ContentError(f"{archive_name}: invalid ZIP deflate payload") from exc
+            actual += len(data)
+            _count_entry_size(archive_name, info.filename, actual, 0)
+            total = _count_entry_size(archive_name, info.filename, len(data), total)
+            crc = zlib.crc32(data, crc)
+            if decoder and (decoder.unused_data or (decoder.eof and remaining)):
+                raise ContentError(f"{archive_name}: data follows ZIP deflate stream")
+            chunk = decoder.unconsumed_tail if decoder else b""
+    if (decoder and not decoder.eof) or actual != info.file_size or crc != info.CRC:
+        raise ContentError(f"{archive_name}: ZIP entry {info.filename!r} not readable as listed (size/CRC/stream mismatch)")
+    if info.is_dir() and actual:
+        raise ContentError(f"{archive_name}: nonempty ZIP directory payload")
+    return total
+
+
+def _require_contiguous_zip_records(path: Path, archive: zipfile.ZipFile) -> None:
+    """Reconcile every local record and payload with its central entry."""
+    position = total = 0
+    with path.open("rb") as handle:
+        for info in sorted(archive.infolist(), key=lambda info: info.header_offset):
             if info.header_offset != position:
-                raise ContentError(
-                    f"{path.name}: unlisted data before zip entry {info.filename!r}"
-                )
-            handle.seek(info.header_offset)
-            header = handle.read(30)
-            if len(header) != 30 or header[:4] != b"PK\x03\x04":
+                raise ContentError(f"{path.name}: unlisted data before zip entry {info.filename!r}")
+            header = _read_exact(handle, 30)
+            if header[:4] != b"PK\x03\x04":
                 raise ContentError(f"{path.name}: bad local header for {info.filename!r}")
-            name_length = int.from_bytes(header[26:28], "little")
-            extra_length = int.from_bytes(header[28:30], "little")
-            position = info.header_offset + 30 + name_length + extra_length + info.compress_size
-            if info.flag_bits & 0x08:
-                # A data descriptor follows: optional signature, CRC, then
-                # 4- or 8-byte sizes.
-                handle.seek(position)
-                head = handle.read(4)
-                position += 4 if head == b"PK\x07\x08" else 0
-                position += 4 + (16 if info.file_size >= 0xFFFFFFFF or info.compress_size >= 0xFFFFFFFF else 8)
-    if position != archive.start_dir:
-        raise ContentError(f"{path.name}: unlisted data before the zip central directory")
+            (_, _version, flags, method, _time, _date, crc, compressed,
+             size, name_length, extra_length) = struct.unpack("<4s5H3I2H", header)
+            raw_name = _read_exact(handle, name_length)
+            name = _zip_name(raw_name, flags)
+            if name != info.orig_filename or flags != info.flag_bits or method != info.compress_type:
+                raise ContentError(f"{path.name}: ZIP entry {name!r} not readable as listed (local name/flags/compression)")
+            zip64 = size == 0xFFFFFFFF or compressed == 0xFFFFFFFF
+            extra = _read_exact(handle, extra_length)
+            _validate_zip_extra_name(extra, raw_name, flags)
+            size, compressed = _zip64_local_sizes(extra, size, compressed)
+            expected = (info.CRC, info.compress_size, info.file_size)
+            observed = (crc, compressed, size)
+            if flags & 8:
+                consistent = all(value in (0, wanted) for value, wanted in zip(observed, expected))
+            else:
+                consistent = observed == expected
+            if not consistent:
+                raise ContentError(f"{path.name}: inconsistent ZIP local CRC or sizes")
+            if handle.tell() + info.compress_size > archive.start_dir:
+                raise ContentError(f"{path.name}: ZIP payload overlaps central directory")
+            total = _check_zip_payload(handle, info, path.name, total)
+            if flags & 8:
+                # A descriptor may omit its signature; CRC itself may equal
+                # that signature, so match the complete tuple, not just 4 bytes.
+                descriptor_start = handle.tell()
+                layout = "<IQQ" if zip64 else "<III"
+                length = struct.calcsize(layout)
+                descriptor = handle.read(length + 4)
+                matched = False
+                for skip in (0, 4):
+                    if skip and descriptor[:4] != b"PK\x07\x08":
+                        continue
+                    if len(descriptor) >= length + skip and struct.unpack_from(layout, descriptor, skip) == expected:
+                        handle.seek(descriptor_start + length + skip)
+                        matched = True
+                        break
+                if not matched:
+                    raise ContentError(f"{path.name}: inconsistent ZIP data descriptor")
+            position = handle.tell()
+        if position != archive.start_dir:
+            raise ContentError(f"{path.name}: unlisted data before the zip central directory")
 
 
 def _count_entry_size(archive_name: str, entry: str, size: int, total: int) -> int:
@@ -771,6 +999,7 @@ class Archive:
         # metadata, then checked by one validator for both formats.
         entries: list[tuple[str, str, int]] = []
         if fmt == "zip":
+            _require_zip_directory(path)
             try:
                 self._zip = zipfile.ZipFile(path)
             except (zipfile.BadZipFile, OSError) as exc:
@@ -779,6 +1008,8 @@ class Archive:
             for info in self._zip.infolist():
                 if info.flag_bits & 0x1:
                     raise ContentError(f"{path.name}: encrypted zip entry {info.filename!r}")
+                if info.flag_bits & ~(0x0006 | 0x0008 | 0x0800):
+                    raise ContentError(f"{path.name}: unsupported ZIP flags for {info.filename!r}")
                 if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                     raise ContentError(
                         f"{path.name}: zip entry {info.filename!r} uses compression "
@@ -788,12 +1019,15 @@ class Archive:
                 entries.append((info.filename, _zip_entry_kind(info),
                                 (info.external_attr >> 16) & 0o7777))
         else:
+            _require_tar_framing(path)
             try:
                 self._tar = tarfile.open(path, "r:gz")
             except (tarfile.TarError, OSError) as exc:
                 raise ContentError(f"{path.name}: not a readable gzip tar archive") from exc
             total = 0
-            for info in self._tar.getmembers():
+            for info in self._tar:
+                if len(entries) >= MAX_ARCHIVE_ENTRIES:
+                    raise ContentError(f"{path.name}: entries exceeds the {MAX_ARCHIVE_ENTRIES} limit")
                 # Only plain regular files: tarfile's isreg() also admits
                 # contiguous and GNU sparse entries, whose extracted bytes the
                 # reader would not read back the same way.
@@ -820,19 +1054,6 @@ class Archive:
         }
         if self._zip is not None:
             _require_contiguous_zip_records(path, self._zip)
-            # Open every entry, so a local header whose name differs from the
-            # central directory's, or bytes that fail their CRC, are refused
-            # here rather than only for the members something later reads.
-            for info in self._zip.infolist():
-                if info.is_dir():
-                    continue
-                try:
-                    self._zip.read(info)
-                except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
-                    raise ContentError(
-                        f"{path.name}: zip entry {info.filename!r} is not readable as "
-                        f"listed: {exc}"
-                    ) from exc
 
     def has_folded(self, name: str) -> bool:
         """Whether a member folds to the same path as `name`."""
@@ -883,23 +1104,144 @@ _GZIP_MAGIC = b"\x1f\x8b"
 
 
 def _require_single_gzip_member(path: Path) -> None:
-    """The file is exactly one gzip member that ends at the end of the file:
-    no concatenated members and no trailing bytes another reader could see."""
+    """One complete gzip member, with bounded expansion including TAR framing."""
     decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    expanded = 0
+    # Payload budgets exclude headers and block padding. Bound those too,
+    # without charging a valid archive's framing against its product bytes.
+    limit = MAX_ARCHIVE_TOTAL_BYTES + (MAX_ARCHIVE_ENTRIES + 1) * 1024 + tarfile.RECORDSIZE
     with path.open("rb") as handle:
-        while chunk := handle.read(1024 * 1024):
+        while chunk := handle.read(64 * 1024):
             if decompressor.eof:
                 raise ContentError(f"{path.name}: data follows the gzip stream")
             try:
-                decompressor.decompress(chunk, 64 * 1024 * 1024)
-                while decompressor.unconsumed_tail:
-                    decompressor.decompress(decompressor.unconsumed_tail, 64 * 1024 * 1024)
+                while chunk:
+                    expanded += len(decompressor.decompress(chunk, 64 * 1024))
+                    if expanded > limit:
+                        raise ContentError(f"{path.name}: total uncompressed size including TAR framing exceeds the limit")
+                    if decompressor.eof:
+                        if decompressor.unused_data or decompressor.unconsumed_tail:
+                            raise ContentError(f"{path.name}: data follows the gzip stream")
+                        break
+                    chunk = decompressor.unconsumed_tail
             except zlib.error as exc:
                 raise ContentError(f"{path.name}: not a valid gzip stream: {exc}") from exc
     if not decompressor.eof:
         raise ContentError(f"{path.name}: truncated gzip stream")
     if decompressor.unused_data:
         raise ContentError(f"{path.name}: data follows the gzip stream")
+
+
+def _tar_pax_fields(data: bytes) -> dict[str, str]:
+    fields = {}
+    offset = 0
+    while offset < len(data):
+        space = data.find(b" ", offset, offset + 21)
+        length_text = data[offset:space] if space >= 0 else b""
+        if not length_text or not length_text.isdigit():
+            raise ContentError("invalid TAR PAX record length")
+        length = int(length_text)
+        if offset + length > len(data) or length <= len(length_text) + 3:
+            raise ContentError("invalid TAR PAX record extent")
+        record = data[space + 1:offset + length]
+        key, separator, value = record[:-1].partition(b"=")
+        if not separator or not key or not record.endswith(b"\n"):
+            raise ContentError("invalid TAR PAX record")
+        key = key.decode("utf-8", "surrogateescape")
+        if (key.startswith("GNU.sparse") or key == "SCHILY.realsize"
+                or (key == "SCHILY.filetype" and value == b"sparse")):
+            raise ContentError("unsupported archive entry: sparse or special TAR PAX metadata")
+        fields[key] = value.decode("utf-8", "surrogateescape")
+        offset += length
+    return fields
+
+
+def _require_tar_framing(path: Path) -> None:
+    """Walk physical headers, data and zero padding through decompressed EOF.
+    tarfile intentionally stops at a single zero block or a bad next header;
+    neither proves that the bytes after its inventory are a valid TAR ending.
+    """
+    count = total = extensions = metadata = 0
+    global_pax: dict[str, str] = {}
+    local_pax: dict[str, str] = {}
+    pending_extension = False
+    try:
+        with gzip.open(path, "rb") as handle:
+            while True:
+                header = _read_exact(handle, 512)
+                if not any(header):
+                    if pending_extension or any(_read_exact(handle, 512)):
+                        raise ContentError(f"{path.name}: invalid TAR terminator")
+                    padding = 0
+                    while chunk := handle.read(64 * 1024):
+                        padding += len(chunk)
+                        if any(chunk) or padding > MAX_ARCHIVE_METADATA_BYTES:
+                            raise ContentError(f"{path.name}: invalid TAR trailing padding")
+                    if padding % 512:
+                        raise ContentError(f"{path.name}: partial TAR trailing block")
+                    return
+                count += 1
+                if count > MAX_ARCHIVE_ENTRIES:
+                    raise ContentError(f"{path.name}: {count} entries exceeds the {MAX_ARCHIVE_ENTRIES} limit")
+                try:
+                    info = tarfile.TarInfo.frombuf(header, "utf-8", "surrogateescape")
+                except tarfile.HeaderError as exc:
+                    raise ContentError(f"{path.name}: invalid TAR header: {exc}") from exc
+                if info.type == tarfile.GNUTYPE_SPARSE:
+                    raise ContentError(f"{path.name}: unsupported archive entry (GNU sparse)")
+                extension = info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
+                size = info.size
+                if not extension:
+                    # tarfile computes its data offset before applying global
+                    # size. Only a matching global size has one interpretation.
+                    if "size" in global_pax and global_pax["size"] != str(info.size):
+                        raise ContentError(f"{path.name}: conflicting global TAR PAX size")
+                    metadata += sum(len(key) + len(value) + 64 for key, value in global_pax.items())
+                    if metadata > MAX_ARCHIVE_METADATA_BYTES:
+                        raise ContentError(f"{path.name}: TAR metadata exceeds the limit")
+                    attributes = global_pax | local_pax
+                    extensions = 0
+                    if "size" in attributes:
+                        value = attributes["size"]
+                        if len(value) > 20 or not value.isascii() or not value.isdigit():
+                            raise ContentError(f"{path.name}: invalid TAR PAX size")
+                        size = int(value)
+                    local_pax = {}
+                    pending_extension = False
+                if size < 0:
+                    raise ContentError(f"{path.name}: negative TAR payload size")
+                total = _count_entry_size(path.name, info.name, size, total)
+                if info.isdir() and size:
+                    raise ContentError(f"{path.name}: nonempty TAR directory payload")
+                if extension:
+                    metadata += size
+                    if metadata > MAX_ARCHIVE_METADATA_BYTES:
+                        raise ContentError(f"{path.name}: TAR metadata exceeds the limit")
+                    extensions += 1
+                    if extensions > 8:
+                        raise ContentError(f"{path.name}: too many consecutive TAR metadata headers")
+                    # Metadata is parsed in memory, unlike product payloads.
+                    # Normal PAX/GNU paths are tiny; cap metadata separately.
+                    if size > 1024 * 1024:
+                        raise ContentError(f"{path.name}: TAR extended metadata exceeds the limit")
+                    data = _read_exact(handle, size)
+                    if info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
+                        fields = _tar_pax_fields(data)
+                        if info.type == tarfile.XGLTYPE:
+                            global_pax.update(fields)
+                        else:
+                            if any(key in local_pax and local_pax[key] != value for key, value in fields.items()):
+                                raise ContentError(f"{path.name}: conflicting local TAR PAX fields")
+                            local_pax.update(fields)
+                    pending_extension = True
+                else:
+                    remaining = size
+                    while remaining:
+                        remaining -= len(_read_exact(handle, min(remaining, 64 * 1024)))
+                if any(_read_exact(handle, -size % 512)):
+                    raise ContentError(f"{path.name}: nonzero TAR payload padding")
+    except (OSError, EOFError, zlib.error) as exc:
+        raise ContentError(f"{path.name}: invalid gzip TAR stream: {exc}") from exc
 
 
 def _archive_head(path: Path) -> bytes:
@@ -1373,7 +1715,12 @@ def library_inventory_mismatch(
     paths are, so a stem the matrix spells in mixed case must be too, or an
     archive that holds it reads as both missing and stale."""
     actual = installed_pulp_libraries(set(folded_names), platform)
-    expected = {fold_member_path(stem) for stem in expected_stems}
+    prefix = "pulp-sdk/lib/" if platform.startswith("windows-") else "pulp-sdk/lib/lib"
+    extension_length = 4 if platform.startswith("windows-") else 2
+    expected = {
+        fold_member_path(sdk_library_member(stem, platform))[len(prefix):-extension_length]
+        for stem in expected_stems
+    }
     return sorted(expected - actual), sorted(actual - expected)
 
 
@@ -1394,12 +1741,46 @@ def installed_pulp_libraries(names: set[str], platform: str) -> set[str]:
     return result
 
 
+def require_windows_member_paths(archive: Archive, platform: str) -> None:
+    if not platform.startswith("windows-"):
+        return
+    for name in archive.entry_modes:
+        try:
+            windows_entry_path(name)
+        except ContentError as exc:
+            raise ContentError(f"{archive.path.name}: unsafe Windows archive member path: {name!r}: {exc}") from exc
+
+
+def require_product_access(
+    archive: Archive, platform: str, required: frozenset[str], *, readable: bool = False
+) -> None:
+    if platform.startswith("windows-") or not archive.preserves_modes:
+        return
+    ancestors = {
+        "/".join(parts[:depth])
+        for name in required
+        for parts in [name.split("/")]
+        for depth in range(1, len(parts))
+    }
+    # An explicit parent can differ in case or normalization on the target
+    # filesystem; it still governs access to the product beneath it.
+    modes = {fold_member_path(name): mode for name, mode in archive.entry_modes.items()}
+    inaccessible = sorted(
+        name for name in ancestors
+        if fold_member_path(name) in modes and not modes[fold_member_path(name)] & 0o100
+    )
+    if inaccessible:
+        raise ContentError(f"{archive.path.name}: required product directory(s) lack owner search permission: {inaccessible}")
+    if readable:
+        unreadable = sorted(name for name in required if not archive.members[name].mode & 0o400)
+        if unreadable:
+            raise ContentError(f"{archive.path.name}: required SDK file(s) lack owner read permission: {unreadable}")
+
+
 def require_member_modes(archive: Archive, platform: str) -> None:
     """No member carries a setuid, setgid or sticky bit, and on Unix platforms
     none is group- or world-writable. Windows archives record 0o777 for
     everything (Windows has no such bits), so only the special bits apply."""
-    if not archive.preserves_modes:
-        return
     special = sorted(name for name, mode in archive.entry_modes.items() if mode & 0o7000)
     if special:
         raise ContentError(
@@ -1427,7 +1808,7 @@ def require_executable(archive: Archive, names: frozenset[str]) -> None:
     # executable bit contract. Unix tarballs do, and installers rely on it.
     if not archive.preserves_modes:
         return
-    bad = sorted(name for name in names if archive.members[name].mode & 0o111 == 0)
+    bad = sorted(name for name in names if archive.members[name].mode & 0o100 == 0)
     if bad:
         raise ContentError(f"{archive.path.name}: non-executable shipped binary(s): {bad}")
     special = sorted(name for name in names if archive.members[name].mode & 0o7000)
@@ -1587,9 +1968,13 @@ def verify_cli_archive(
     source_root: Path | None = None,
     *,
     ui_from_vellum: bool = False,
+    _archive: Archive | None = None,
 ) -> None:
-    fmt = require_archive_format(path, platform, sdk=False)
-    with Archive(path, fmt) as archive:
+    context = nullcontext(_archive) if _archive is not None else Archive(
+        path, require_archive_format(path, platform, sdk=False)
+    )
+    with context as archive:
+        require_windows_member_paths(archive, platform)
         require_member_modes(archive, platform)
         expected = cli_members(platform, matrix, version)
         actual = set(archive.members)
@@ -1600,6 +1985,7 @@ def verify_cli_archive(
                 f"{path.name}: CLI product matrix mismatch; missing={missing}, "
                 f"unexpected={unexpected}"
             )
+        require_product_access(archive, platform, expected)
         if source_root is not None:
             verify_cli_runtime_bytes(archive, expected, source_root)
         if not platform.startswith("windows-"):
@@ -1631,9 +2017,14 @@ def verify_sdk_archive(
     source_sha: str,
     matrix: ProductMatrix = DEFAULT_MATRIX,
     expected_registry_digest: str | None = None,
+    *,
+    _archive: Archive | None = None,
 ) -> None:
-    fmt = require_archive_format(path, platform, sdk=True)
-    with Archive(path, fmt) as archive:
+    context = nullcontext(_archive) if _archive is not None else Archive(
+        path, require_archive_format(path, platform, sdk=True)
+    )
+    with context as archive:
+        require_windows_member_paths(archive, platform)
         require_member_modes(archive, platform)
         names = set(archive.members)
         # Denylists compare folded paths, so a case or normalization variant of
@@ -1648,6 +2039,7 @@ def verify_sdk_archive(
         missing = sorted(required - names)
         if missing:
             raise ContentError(f"{path.name}: missing SDK product(s): {missing}")
+        require_product_access(archive, platform, required, readable=True)
         if ui_from_vellum:
             ui_archives, importer_members = ui_from_vellum_forbidden_members(
                 set(archive.folded_names), platform, matrix
@@ -1803,14 +2195,16 @@ def verify_sdk_archive(
                 if ui_from_vellum
                 else sdk_import_design_runtime_members(platform, matrix, version)
             )
+            runtime_prefixes = tuple(fold_member_path(p) for p in SDK_IMPORTER_RUNTIME_PREFIXES)
             actual_runtime = {
-                name for name in names if name.startswith(SDK_IMPORTER_RUNTIME_PREFIXES)
+                name for name in archive.folded_names if name.startswith(runtime_prefixes)
             }
-            if actual_runtime != expected_runtime:
+            folded_expected_runtime = {fold_member_path(name) for name in expected_runtime}
+            if actual_runtime != folded_expected_runtime:
                 raise ContentError(
                     f"{path.name}: importer runtime matrix mismatch; "
-                    f"missing={sorted(expected_runtime - actual_runtime)}, "
-                    f"stale_or_unexpected={sorted(actual_runtime - expected_runtime)}"
+                    f"missing={sorted(folded_expected_runtime - actual_runtime)}, "
+                    f"stale_or_unexpected={sorted(actual_runtime - folded_expected_runtime)}"
                 )
             try:
                 verify_capability_handoff_payload(
@@ -1867,12 +2261,13 @@ def verify_sdk_archive(
             )
 
         if not platform.startswith("darwin-"):
+            apple_libraries = {fold_member_path(name) for name in (
+                "pulp-sdk/lib/libausdk.a", "pulp-sdk/lib/ausdk.lib",
+            )}
+            apple_prefix = fold_member_path("pulp-sdk/external/AudioUnitSDK/")
             apple_only = sorted(
-                name
-                for name in names
-                if name == "pulp-sdk/lib/libausdk.a"
-                or name == "pulp-sdk/lib/ausdk.lib"
-                or name.startswith("pulp-sdk/external/AudioUnitSDK/")
+                name for name in archive.folded_names
+                if name in apple_libraries or name.startswith(apple_prefix)
             )
             if apple_only:
                 raise ContentError(f"{path.name}: stale Apple-only SDK products: {apple_only[:10]}")
@@ -1883,6 +2278,8 @@ def verify_native_macos_signatures(
     platform: str,
     version: str,
     matrix: ProductMatrix = DEFAULT_MATRIX,
+    *,
+    _archives: dict[str, Archive] | None = None,
 ) -> None:
     if not platform.startswith("darwin-"):
         return
@@ -1899,8 +2296,10 @@ def verify_native_macos_signatures(
         root = Path(td)
         for asset_name, members in targets.items():
             asset = asset_dir / asset_name
-            fmt = require_archive_format(asset, platform, sdk=asset_name.startswith("pulp-sdk-"))
-            with Archive(asset, fmt) as archive:
+            context = nullcontext(_archives[asset_name]) if _archives is not None else Archive(
+                asset, require_archive_format(asset, platform, sdk=asset_name.startswith("pulp-sdk-"))
+            )
+            with context as archive:
                 for member in sorted(members):
                     data = archive.read(member, limit=256 * 1024 * 1024)
                     target = root / asset_name / member
@@ -1945,20 +2344,32 @@ def verify_platform(
     # floor the CLI is judged as a build with Pulp's own UI: release-cli
     # configures build/ without the Vellum UI mode, so its Standalone host holds
     # the full composition even beside a Vellum-mode SDK.
-    verify_cli_archive(
-        cli,
-        platform,
-        version,
-        matrix,
-        expected_registry_digest,
-        source_root,
-        ui_from_vellum=False,
-    )
-    verify_sdk_archive(
-        sdk, platform, version, source_sha, matrix, expected_registry_digest
-    )
-    if native_signatures:
-        verify_native_macos_signatures(asset_dir, platform, version, matrix)
+    # Keep the checked readers alive for signature verification; calling the
+    # signature API directly still validates formats and framing itself.
+    with ExitStack() as stack:
+        archives = {
+            path.name: stack.enter_context(Archive(
+                path, require_archive_format(path, platform, sdk=path == sdk)
+            )) for path in (cli, sdk)
+        }
+        verify_cli_archive(
+            cli,
+            platform,
+            version,
+            matrix,
+            expected_registry_digest,
+            source_root,
+            ui_from_vellum=False,
+            _archive=archives[cli.name],
+        )
+        verify_sdk_archive(
+            sdk, platform, version, source_sha, matrix, expected_registry_digest,
+            _archive=archives[sdk.name],
+        )
+        if native_signatures:
+            verify_native_macos_signatures(
+                asset_dir, platform, version, matrix, _archives=archives
+            )
 
 
 def build_parser() -> argparse.ArgumentParser:

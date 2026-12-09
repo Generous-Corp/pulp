@@ -16,6 +16,7 @@ import tempfile
 import unittest
 import warnings
 import zipfile
+import zlib
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -2903,6 +2904,27 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
                 with self.assertRaisesRegex(rac.ContentError, "must be gzip tar data"):
                     rac.verify_native_macos_signatures(root, "darwin-arm64", VERSION)
 
+    def test_combined_signature_verification_reuses_validated_archives(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_platform(root, "darwin-arm64")
+            with mock.patch.object(rac.sys, "platform", "darwin"), mock.patch.object(
+                rac, "_require_single_gzip_member", wraps=rac._require_single_gzip_member
+            ) as precheck, mock.patch.object(
+                rac, "_require_tar_framing", wraps=getattr(rac, "_require_tar_framing", lambda *_args: None), create=True
+            ) as framing, mock.patch.object(
+                rac.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")
+            ) as codesign:
+                rac.verify_platform(root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=True)
+                self.assertEqual(precheck.call_count, 2)
+                self.assertEqual(framing.call_count, 2)
+                self.assertGreater(codesign.call_count, 0)
+                precheck.reset_mock()
+                framing.reset_mock()
+                rac.verify_native_macos_signatures(root, "darwin-arm64", VERSION)
+                self.assertEqual(precheck.call_count, 2)
+                self.assertEqual(framing.call_count, 2)
+
     def test_bundled_node_runtimes_take_the_executable_checks(self) -> None:
         for which, member in (("cli", "browser_capture/node"),
                               ("sdk", "pulp-sdk/bin/browser_capture-v1/node")):
@@ -2918,6 +2940,464 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
                                   mode_overrides={member: mode})
                     with self.assertRaisesRegex(rac.ContentError, expected):
                         self._verify(path, "linux-x64", which)
+
+
+    def test_windows_component_rules_cover_every_windows_archive(self) -> None:
+        bad_components = ("CON", "con.txt", "AUX .log", "LPT9.bin", "COM¹", "NUL ", "COM0", "LPT0") + tuple(
+            f"bad{char}name" for char in '<>"|?*'
+        )
+        for platform, which, fmt in self.LAYOUTS:
+            if not platform.startswith("windows-"):
+                continue
+            for component in bad_components:
+                with self.subTest(archive=which, fmt=fmt, component=component), tempfile.TemporaryDirectory() as td:
+                    path, _members = self._write(Path(td), platform, which, fmt)
+                    # Unused directories are legal inventory-wise, so a matrix
+                    # mismatch cannot mask the Windows-name check.
+                    name = f"extra/{component}/"
+                    if fmt == "tar":
+                        add_tar_entry(path, self._tar_entry(name, "dir"))
+                    else:
+                        with zipfile.ZipFile(path, "a") as archive:
+                            archive.writestr(self._zip_entry(name, 0o040755), b"")
+                    with self.assertRaisesRegex(rac.ContentError, "unsafe Windows archive member path"):
+                        self._verify(path, platform, which)
+
+    def test_zip_special_mode_bits_are_rejected_for_files_and_directories(self) -> None:
+        for which in ("cli", "sdk"):
+            for kind in ("file", "dir"):
+                for special in (0o4000, 0o2000, 0o1000):
+                    with self.subTest(archive=which, kind=kind, special=oct(special)), tempfile.TemporaryDirectory() as td:
+                        path, members = self._write(Path(td), "windows-x64", which, "zip")
+                        if kind == "file":
+                            write_archive(path, members, as_zip=True, platform="windows-x64",
+                                          mode_overrides={sorted(members)[0]: 0o755 | special})
+                        else:
+                            with zipfile.ZipFile(path, "a") as archive:
+                                archive.writestr(self._zip_entry("extra/", 0o040755 | special), b"")
+                        with self.assertRaisesRegex(rac.ContentError, "setuid, setgid or sticky"):
+                            self._verify(path, "windows-x64", which)
+
+    def test_sdk_exclusions_fold_apple_and_importer_paths(self) -> None:
+        cases = (
+            ("PULP-SDK/LIB/LIBAUSDK.A", "Apple-only"),
+            ("pulp-sdk/lib/AUSDK.LIB", "Apple-only"),
+            ("pulp-sdk/external/audiounitsdk/old.hpp", "Apple-only"),
+            ("PULP-SDK/BIN/BROWSER_CAPTURE-V1/old.js", "importer runtime matrix"),
+            ("pulp-sdk/bin/JSX-RUNTIME /old.mjs", "importer runtime matrix"),
+            ("pulp-sdk/bin/IMPORT-DESIGN./old.py", "importer runtime matrix"),
+        )
+        for member, error in cases:
+            with self.subTest(member=member), tempfile.TemporaryDirectory() as td:
+                path, _members = self._write(Path(td), "linux-x64", "sdk", "tar")
+                add_tar_entry(path, self._tar_entry(member, "file"))
+                with self.assertRaisesRegex(rac.ContentError, error):
+                    self._verify(path, "linux-x64", "sdk")
+        with tempfile.TemporaryDirectory() as td:
+            path, _members = self._write(Path(td), "linux-x64", "sdk", "tar")
+            with mock.patch.object(rac, "SDK_IMPORTER_RUNTIME_PREFIXES",
+                                   tuple(p.upper() for p in rac.SDK_IMPORTER_RUNTIME_PREFIXES)):
+                self._verify(path, "linux-x64", "sdk")
+
+    def test_shipped_binaries_require_owner_execute(self) -> None:
+        products = (("cli", "pulp"), ("cli", "browser_capture/node"),
+                    ("sdk", "pulp-sdk/bin/pulp"), ("sdk", "pulp-sdk/bin/browser_capture-v1/node"))
+        for which, member in products:
+            for mode in (0o654, 0o645):
+                with self.subTest(archive=which, member=member, mode=oct(mode)), tempfile.TemporaryDirectory() as td:
+                    path, members = self._write(Path(td), "linux-x64", which, "tar")
+                    self.assertIn(member, members)
+                    write_archive(path, members, as_zip=False, platform="linux-x64",
+                                  mode_overrides={member: mode})
+                    with self.assertRaisesRegex(rac.ContentError, "non-executable"):
+                        self._verify(path, "linux-x64", which)
+
+    def test_required_product_directories_require_owner_search(self) -> None:
+        for which, directory in (("cli", "browser_capture"), ("sdk", "pulp-sdk"),
+                                 ("sdk", "pulp-sdk/include"), ("sdk", "PULP-SDK/INCLUDE.")):
+            for mode in (0o755, 0o655):
+                with self.subTest(archive=which, directory=directory, mode=oct(mode)), tempfile.TemporaryDirectory() as td:
+                    path, _members = self._write(Path(td), "linux-x64", which, "tar")
+                    info = self._tar_entry(directory, "dir")
+                    info.mode = mode
+                    add_tar_entry(path, info)
+                    if mode == 0o755:
+                        self._verify(path, "linux-x64", which)
+                    else:
+                        with self.assertRaisesRegex(rac.ContentError, "owner search"):
+                            self._verify(path, "linux-x64", which)
+
+    def test_required_sdk_files_require_owner_read(self) -> None:
+        required = rac.required_sdk_members("linux-x64", rac.DEFAULT_MATRIX, VERSION)
+        products = (
+            next(name for name in sorted(required) if name.startswith("pulp-sdk/include/") and name.endswith(".hpp")),
+            next(name for name in sorted(required) if name.startswith("pulp-sdk/lib/") and name.endswith(".a")),
+        )
+        for member in products:
+            with self.subTest(member=member), tempfile.TemporaryDirectory() as td:
+                path, members = self._write(Path(td), "linux-x64", "sdk", "tar")
+                write_archive(path, members, as_zip=False, platform="linux-x64",
+                              mode_overrides={member: 0o044})
+                with self.assertRaisesRegex(rac.ContentError, "owner read"):
+                    self._verify(path, "linux-x64", "sdk")
+
+    def test_library_inventory_folds_complete_filenames(self) -> None:
+        for platform, fmt in (("linux-x64", "tar"), ("windows-x64", "zip"), ("windows-x64", "tar")):
+            for stem in ("pulp-punctuation.", "pulp-punctuation "):
+                with self.subTest(platform=platform, fmt=fmt, stem=stem), tempfile.TemporaryDirectory() as td:
+                    matrix = replace(rac.DEFAULT_MATRIX,
+                                     pulp_library_stems=rac.DEFAULT_MATRIX.pulp_library_stems | {stem})
+                    path, members = self._write(Path(td), platform, "sdk", fmt)
+                    members.add(rac.sdk_library_member(stem, platform))
+                    write_archive(path, members, as_zip=fmt == "zip", platform=platform)
+                    rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA, matrix=matrix)
+
+
+class ArchiveFramingRegression(unittest.TestCase):
+    """Exercise stored bytes that forgiving archive readers otherwise ignore."""
+
+    @staticmethod
+    def _zip_bytes(entries, *, streaming=False, force_zip64=False, comment=b""):
+        class NonSeekable(io.BytesIO):
+            def seek(self, *_args):
+                raise io.UnsupportedOperation("streaming archive")
+
+        buffer = NonSeekable() if streaming else io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.comment = comment
+            for name, payload in entries:
+                with archive.open(name, "w", force_zip64=force_zip64) as entry:
+                    entry.write(payload)
+        return buffer.getvalue()
+
+    @staticmethod
+    def _tar_bytes(entries=(("file", b"x"),), *, fmt=tarfile.USTAR_FORMAT):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w", format=fmt) as archive:
+            for name, payload in entries:
+                info = tarfile.TarInfo(name)
+                info.size = len(payload)
+                info.mode = 0o644
+                archive.addfile(info, io.BytesIO(payload))
+        return buffer.getvalue()
+
+    @staticmethod
+    def _validate(path, fmt):
+        platform = "windows-x64" if fmt == "zip" else "linux-x64"
+        decided = rac.require_archive_format(path, platform, sdk=True)
+        with rac.Archive(path, decided):
+            pass
+
+    @staticmethod
+    def _understate_last_zip_entry(raw):
+        # Both headers describe one byte whose CRC is valid. The compressed
+        # stream expands farther; ZipExtFile silently truncates it.
+        data = bytearray(raw)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            local = archive.infolist()[-1].header_offset
+        central = data.rfind(b"PK\x01\x02")
+        crc = zlib.crc32(b"x").to_bytes(4, "little")
+        data[local + 14:local + 18] = crc
+        data[local + 22:local + 26] = (1).to_bytes(4, "little")
+        data[central + 16:central + 20] = crc
+        data[central + 24:central + 28] = (1).to_bytes(4, "little")
+        return bytes(data)
+
+    def test_zip_local_metadata_agrees_for_files_and_directories(self):
+        for name, payload in (("file", b"payload"), ("extra/", b"")):
+            for offset, width in ((6, 2), (8, 2), (14, 4), (18, 4), (22, 4)):
+                with self.subTest(name=name, field=offset), tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "archive.zip"
+                    original = self._zip_bytes(((name, payload),))
+                    path.write_bytes(original)
+                    self._validate(path, "zip")
+                    data = bytearray(original)
+                    value = int.from_bytes(data[offset:offset + width], "little")
+                    data[offset:offset + width] = (value ^ 2).to_bytes(width, "little")
+                    path.write_bytes(data)
+                    with self.assertRaises(rac.ContentError):
+                        self._validate(path, "zip")
+
+    def test_zip_flags_remain_supported_in_both_records(self):
+        for name in ("file", "extra/"):
+            for flag in (0x20, 0x40, 0x2000):
+                with self.subTest(name=name, flag=flag), tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "archive.zip"
+                    data = bytearray(self._zip_bytes(((name, b""),)))
+                    central = data.index(b"PK\x01\x02")
+                    for offset in (6, central + 8):
+                        data[offset:offset + 2] = flag.to_bytes(2, "little")
+                    path.write_bytes(data)
+                    with self.assertRaises(rac.ContentError):
+                        self._validate(path, "zip")
+
+    def test_zip_directories_check_names_and_empty_payloads(self):
+        original = self._zip_bytes((("extra/", b""),))
+        renamed = bytearray(original)
+        renamed[30] = ord("Q")
+        cases = {
+            "different local name": bytes(renamed),
+            "nonempty payload": self._zip_bytes((("extra/", b"x"),)),
+        }
+        for label, data in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.zip"
+                path.write_bytes(original)
+                self._validate(path, "zip")
+                path.write_bytes(data)
+                with self.assertRaises(rac.ContentError):
+                    self._validate(path, "zip")
+
+    def test_zip_descriptors_match_crc_and_sizes(self):
+        original = self._zip_bytes((("file", b"payload"),), streaming=True)
+        descriptor = original.index(b"PK\x07\x08")
+        for field in (4, 8, 12):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.zip"
+                path.write_bytes(original)
+                self._validate(path, "zip")
+                data = bytearray(original)
+                data[descriptor + field] ^= 1
+                path.write_bytes(data)
+                with self.assertRaises(rac.ContentError):
+                    self._validate(path, "zip")
+
+    def test_original_zip_names_are_checked_before_sanitizing(self):
+        # Patch after writing: ZipInfo itself truncates NULs on construction.
+        for name in ("file_ignored", "extra/_ignored"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.zip"
+                original = self._zip_bytes(((name, b""),))
+                path.write_bytes(original)
+                self._validate(path, "zip")
+                raw_name = name.encode()
+                invalid = raw_name.replace(b"_", b"\0")
+                self.assertEqual(original.count(raw_name), 2)
+                path.write_bytes(original.replace(raw_name, invalid))
+                with self.assertRaisesRegex(rac.ContentError, "unsafe archive member path"):
+                    self._validate(path, "zip")
+
+    def test_zip_unicode_path_fields_cannot_override_safe_stored_names(self):
+        for alternate in (b"file", b"file\0hidden", b"other", b"dir\\file"):
+            with self.subTest(alternate=alternate), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.zip"
+                info = zipfile.ZipInfo("file")
+                field = b"\x01" + zlib.crc32(b"file").to_bytes(4, "little") + alternate
+                info.extra = b"\x75\x70" + len(field).to_bytes(2, "little") + field
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr(info, b"payload")
+                if alternate == b"file":
+                    self._validate(path, "zip")
+                else:
+                    with self.assertRaises(rac.ContentError):
+                        self._validate(path, "zip")
+
+    def test_tar_headers_padding_and_terminators_are_complete(self):
+        raw = self._tar_bytes()
+        cases = {
+            "missing terminator": raw[:1024],
+            "one zero block": raw[:1536],
+            "partial final block": raw[:2047],
+            "invalid next header": raw[:1024] + b"X" * 512 + raw[1536:],
+            "nonzero payload padding": raw[:513] + b"X" + raw[514:],
+            "data after terminator": raw + b"x",
+        }
+        for label, data in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.tar.gz"
+                path.write_bytes(gzip.compress(raw))
+                self._validate(path, "tar")
+                path.write_bytes(gzip.compress(data))
+                with self.assertRaises(rac.ContentError):
+                    self._validate(path, "tar")
+
+    def test_entry_count_limits_precede_inventory_materialization(self):
+        for fmt in ("zip", "tar"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / ("archive.zip" if fmt == "zip" else "archive.tar.gz")
+                entries = (("first", b"x"), ("second", b"x"))
+                raw = self._zip_bytes(entries) if fmt == "zip" else gzip.compress(self._tar_bytes(entries))
+                path.write_bytes(raw)
+                self._validate(path, fmt)
+                inventory = mock.patch.object(
+                    rac.zipfile, "ZipFile",
+                    side_effect=AssertionError("ZIP inventory constructed before count limit"),
+                ) if fmt == "zip" else mock.patch.object(
+                    rac.tarfile, "open",
+                    side_effect=AssertionError("TAR inventory constructed before count limit"),
+                )
+                with mock.patch.object(rac, "MAX_ARCHIVE_ENTRIES", 1), inventory:
+                    with self.assertRaisesRegex(rac.ContentError, "entries exceeds"):
+                        self._validate(path, fmt)
+
+    def test_zip_metadata_budget_precedes_library_allocation(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            path.write_bytes(self._zip_bytes((("file", b"payload"),)))
+            self._validate(path, "zip")
+            with mock.patch.object(rac, "MAX_ARCHIVE_METADATA_BYTES", 16, create=True), mock.patch.object(
+                rac.zipfile, "ZipFile", side_effect=AssertionError("central directory allocated before limit"),
+            ):
+                with self.assertRaisesRegex(rac.ContentError, "central metadata exceeds"):
+                    self._validate(path, "zip")
+
+    def test_tar_extension_chain_is_bounded_before_library_parsing(self):
+        for kind, payload in ((tarfile.GNUTYPE_LONGNAME, b"file\0"),
+                              (tarfile.SOLARIS_XHDTYPE, b"13 path=file\n")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.tar.gz"
+                extension = tarfile.TarInfo("././@LongLink")
+                extension.type = kind
+                extension.size = len(payload)
+                record = extension.tobuf(format=tarfile.GNU_FORMAT) + payload + bytes(-len(payload) % 512)
+                raw = record * 9 + self._tar_bytes()
+                path.write_bytes(gzip.compress(raw))
+                with mock.patch.object(rac.tarfile, "open", side_effect=AssertionError("extension recursion reached")):
+                    with self.assertRaisesRegex(rac.ContentError, "consecutive TAR metadata"):
+                        self._validate(path, "tar")
+
+    def test_tar_pax_sizes_and_global_metadata_are_bounded(self):
+        def record(kind, fields):
+            payload = b""
+            for key, value in fields:
+                text = f" {key}={value}\n".encode()
+                length = len(text) + 1
+                while len(str(length)) + len(text) != length:
+                    length = len(str(length)) + len(text)
+                payload += str(length).encode() + text
+            info = tarfile.TarInfo("pax")
+            info.type = kind
+            info.size = len(payload)
+            return info.tobuf() + payload + bytes(-len(payload) % 512)
+
+        cases = {
+            "conflicting local sizes": record(tarfile.XHDTYPE, [("size", "1")]) + record(tarfile.XHDTYPE, [("size", "2")]) + self._tar_bytes(),
+            "global size hides next header": record(tarfile.XGLTYPE, [("size", "513")]) + self._tar_bytes(),
+            "repeated global allocation": record(tarfile.XGLTYPE, [("comment", "x" * 100)]) + self._tar_bytes((("first", b"x"), ("second", b"x"))),
+        }
+        for label, raw in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.tar.gz"
+                path.write_bytes(gzip.compress(raw))
+                with mock.patch.object(rac, "MAX_ARCHIVE_METADATA_BYTES", 256, create=True), mock.patch.object(
+                    rac.tarfile, "open", side_effect=AssertionError("unsafe PAX inventory materialized"),
+                ):
+                    with self.assertRaises(rac.ContentError):
+                        self._validate(path, "tar")
+        # Global non-size metadata is a normal PAX feature and remains valid.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.tar.gz"
+            path.write_bytes(gzip.compress(record(tarfile.XGLTYPE, [("comment", "release")]) + self._tar_bytes()))
+            self._validate(path, "tar")
+
+    def test_gzip_precheck_bounds_actual_decompressed_bytes(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.tar.gz"
+            path.write_bytes(gzip.compress(bytes(100_000)))
+            with mock.patch.object(rac, "MAX_ARCHIVE_ENTRIES", 1), mock.patch.object(rac, "MAX_ARCHIVE_TOTAL_BYTES", 128):
+                with self.assertRaises(rac.ContentError):
+                    rac._require_single_gzip_member(path)
+
+    def test_zip_payload_validation_streams_without_whole_entry_reads(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            path.write_bytes(self._zip_bytes((("file", b"x" * 100_000),)))
+            with mock.patch.object(rac.zipfile.ZipFile, "read", side_effect=AssertionError("unbounded whole-entry read")):
+                self._validate(path, "zip")
+
+    def test_zip_actual_output_enforces_per_entry_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            path.write_bytes(self._understate_last_zip_entry(self._zip_bytes((("file", b"x" * 32),))))
+            with mock.patch.object(rac, "MAX_ARCHIVE_ENTRY_BYTES", 16), mock.patch.object(rac, "MAX_ARCHIVE_TOTAL_BYTES", 1000):
+                with self.assertRaisesRegex(rac.ContentError, "per-entry size limit"):
+                    self._validate(path, "zip")
+
+    def test_zip_actual_output_enforces_cumulative_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            path.write_bytes(self._understate_last_zip_entry(
+                self._zip_bytes((("first", b"x" * 12), ("second", b"x" * 12)))
+            ))
+            with mock.patch.object(rac, "MAX_ARCHIVE_ENTRY_BYTES", 20), mock.patch.object(rac, "MAX_ARCHIVE_TOTAL_BYTES", 20):
+                with self.assertRaisesRegex(rac.ContentError, "total uncompressed size"):
+                    self._validate(path, "zip")
+
+    def test_tar_entry_size_limit_precedes_inventory_materialization(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.tar.gz"
+            path.write_bytes(gzip.compress(self._tar_bytes((("file", b"x" * 32),))))
+            with mock.patch.object(rac, "MAX_ARCHIVE_ENTRY_BYTES", 16), mock.patch.object(
+                rac.tarfile, "open", side_effect=AssertionError("inventory constructed before size limit"),
+            ):
+                with self.assertRaisesRegex(rac.ContentError, "per-entry size limit"):
+                    self._validate(path, "tar")
+
+    def test_zip_end_records_account_for_every_remaining_byte(self):
+        original = self._zip_bytes((("file", b"payload"),), comment=b"comment")
+        count_mismatch = bytearray(original)
+        eocd = count_mismatch.rfind(b"PK\x05\x06")
+        count_mismatch[eocd + 8:eocd + 12] = b"\x02\0\x02\0"
+        cases = {
+            "trailing bytes": original + b"junk",
+            "truncated declared comment": original[:-1],
+            "wrong entry counts": bytes(count_mismatch),
+            "ambiguous comment": self._zip_bytes((("file", b"payload"),), comment=b"PK\x05\x06" + bytes(18)),
+        }
+        for label, data in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.zip"
+                path.write_bytes(original)
+                self._validate(path, "zip")
+                path.write_bytes(data)
+                with self.assertRaises(rac.ContentError):
+                    self._validate(path, "zip")
+
+    def test_zip64_end_records_match_the_library_extent(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            with mock.patch.object(zipfile, "ZIP64_LIMIT", 1):
+                original = self._zip_bytes((("file", b"payload"),), streaming=True, force_zip64=True)
+            path.write_bytes(original)
+            self._validate(path, "zip")
+            data = bytearray(original)
+            end64 = data.index(b"PK\x06\x06")
+            locator = data.index(b"PK\x06\x07")
+            # A padded ZIP64 end record has a different meaning to a reader
+            # that assumes its final 56 bytes contain the fixed end record.
+            data[end64 + 4:end64 + 12] = (45).to_bytes(8, "little")
+            data[locator:locator] = b"X"
+            path.write_bytes(data)
+            with mock.patch.object(rac.zipfile, "ZipFile", side_effect=AssertionError("ambiguous end record allocated")):
+                with self.assertRaises(rac.ContentError):
+                    self._validate(path, "zip")
+
+    def test_valid_streaming_zip64_and_extended_tar_archives(self):
+        for force_zip64 in (False, True):
+            with self.subTest(zip64=force_zip64), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.zip"
+                path.write_bytes(self._zip_bytes(
+                    (("extra/", b""), ("extra/file", b"payload")),
+                    streaming=True, force_zip64=force_zip64, comment=b"release",
+                ))
+                self._validate(path, "zip")
+                with rac.Archive(path, "zip") as archive:
+                    self.assertEqual(archive.read("extra/file"), b"payload")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            with mock.patch.object(zipfile, "ZIP64_LIMIT", 1):
+                raw = self._zip_bytes((("file", b"payload"),), streaming=True, force_zip64=True)
+            self.assertIn(b"PK\x06\x06", raw)
+            path.write_bytes(raw)
+            self._validate(path, "zip")
+        for fmt in (tarfile.GNU_FORMAT, tarfile.PAX_FORMAT):
+            with self.subTest(tar_format=fmt), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "archive.tar.gz"
+                name = "directory/" + "long-name-" * 20
+                path.write_bytes(gzip.compress(self._tar_bytes(((name, b"payload"),), fmt=fmt)))
+                self._validate(path, "tar")
+                with rac.Archive(path, "tar") as archive:
+                    self.assertEqual(archive.read(name), b"payload")
 
 
 class StandaloneHostCapabilityContract(unittest.TestCase):
