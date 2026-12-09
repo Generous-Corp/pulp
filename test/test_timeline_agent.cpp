@@ -16,7 +16,7 @@
 #include "linux_posix_acl_test_helpers.hpp"
 #endif
 
-#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -38,14 +38,19 @@ template <typename T, typename E> T take(runtime::Result<T, E> result) {
     return std::move(result).value();
 }
 
-// A directory no other test process or call is handed: CTest runs each case as its own process,
-// many at once, so a name from a clock reading alone is shared by two cases that read the same
-// tick. `tick` joins the name the way such a reading would, so a test can make two directories
-// "in the same tick"; it never decides uniqueness. Throws if none can be created.
+// The clock source is injectable so equal readings exercise the same allocation path as
+// ordinary callers. The shared allocator supplies uniqueness independently of the reading.
 class TempDirectory {
   public:
-    explicit TempDirectory(std::string_view tick = {})
-        : path_(pulp::test::make_unique_temp_dir("pulp-timeline-agent" + std::string(tick))) {}
+    TempDirectory() : TempDirectory(std::chrono::steady_clock::now) {}
+
+    template <typename Now>
+    explicit TempDirectory(Now now)
+        : path_(pulp::test::make_unique_temp_dir(
+              "pulp-timeline-agent-" + std::to_string(now().time_since_epoch().count()))) {}
+
+    TempDirectory(const TempDirectory&) = delete;
+    TempDirectory& operator=(const TempDirectory&) = delete;
 
     ~TempDirectory() {
         std::error_code error;
@@ -245,10 +250,14 @@ std::size_t count_occurrences(std::string_view text, std::string_view needle) {
 
 TEST_CASE("timeline agent temp directories made in the same clock tick are not shared",
           "[timeline-agent][temp-dir]") {
-    // Two test processes that read the same steady_clock value would build the same clock-keyed
-    // name; here both directories carry the same tick and are alive at once.
-    const TempDirectory first("-tick-42");
-    const TempDirectory second("-tick-42");
+    int clock_calls = 0;
+    const auto frozen_now = [&] {
+        ++clock_calls;
+        return std::chrono::steady_clock::time_point{std::chrono::steady_clock::duration{42}};
+    };
+    const TempDirectory first(frozen_now);
+    const TempDirectory second(frozen_now);
+    REQUIRE(clock_calls == 2);
     CHECK(first.path() != second.path());
     CHECK(std::filesystem::is_directory(first.path()));
     CHECK(std::filesystem::is_directory(second.path()));
@@ -256,27 +265,23 @@ TEST_CASE("timeline agent temp directories made in the same clock tick are not s
 
 TEST_CASE("timeline agent temp directories are never shared between concurrent callers",
           "[timeline-agent][temp-dir]") {
-    // Callers that start in the same clock tick must still get their own directory, so several
-    // threads create many at once and hold them all until every thread is done: a shared name
-    // shows up as a creation failure or as fewer distinct paths than directories.
+    // Keep every directory alive until all workers finish. A frozen clock makes collisions
+    // independent of scheduling, so workers need no start barrier.
     constexpr int kThreads = 8;
-    constexpr int kPerThread = 400;
+    constexpr int kPerThread = 50;
     std::vector<std::vector<std::unique_ptr<TempDirectory>>> held(kThreads);
-    std::atomic<int> failures{0};
-    std::atomic<int> ready{0};
-    std::vector<std::thread> workers;
+    std::vector<int> failures(kThreads);
+    std::vector<std::jthread> workers;
     for (int t = 0; t < kThreads; ++t) {
         workers.emplace_back([&, t] {
-            // Start together so the creations overlap, but give up the wait after a bounded
-            // number of polls: a slow thread start costs overlap, never a hang.
-            ready.fetch_add(1);
-            for (long polls = 0; ready.load() < kThreads && polls < 100'000'000; ++polls) {
-            }
             for (int i = 0; i < kPerThread; ++i) {
                 try {
-                    held[t].push_back(std::make_unique<TempDirectory>());
+                    held[t].push_back(std::make_unique<TempDirectory>([] {
+                        return std::chrono::steady_clock::time_point{
+                            std::chrono::steady_clock::duration{42}};
+                    }));
                 } catch (const std::exception&) {
-                    failures.fetch_add(1);
+                    ++failures[t];
                 }
             }
         });
@@ -288,7 +293,8 @@ TEST_CASE("timeline agent temp directories are never shared between concurrent c
     for (const auto& dirs : held)
         for (const auto& dir : dirs)
             distinct.insert(dir->path());
-    CHECK(failures.load() == 0);
+    for (const auto failure_count : failures)
+        CHECK(failure_count == 0);
     CHECK(distinct.size() == static_cast<std::size_t>(kThreads * kPerThread));
 }
 

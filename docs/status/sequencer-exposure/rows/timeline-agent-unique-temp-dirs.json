@@ -13,7 +13,9 @@
     {
       "path": "test/test_timeline_agent.cpp",
       "needles": [
-        "pulp::test::make_unique_temp_dir(\"pulp-timeline-agent\" + std::string(tick))",
+        "TempDirectory() : TempDirectory(std::chrono::steady_clock::now)",
+        "pulp::test::make_unique_temp_dir(",
+        "REQUIRE(clock_calls == 2)",
         "timeline agent temp directories made in the same clock tick are not shared",
         "timeline agent temp directories are never shared between concurrent callers"
       ]
@@ -21,7 +23,7 @@
     {
       "path": ".agents/skills/timeline/SKILL.md",
       "needles": [
-        "Timeline test temp directories come from the shared helper"
+        "Timeline-agent test temp directories come from the shared helper"
       ]
     }
   ],

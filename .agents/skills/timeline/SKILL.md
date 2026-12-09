@@ -839,17 +839,17 @@ join that list or every document carrying it fails to deserialize with
 gain the same spelling; the encoder's `switch` is exhaustive and will complain,
 but the decoder's `if`-chain silently returns a failure for the unknown name.
 
-### Timeline test temp directories come from the shared helper
+### Timeline-agent test temp directories come from the shared helper
 
-CTest runs each Catch2 case as its own process, many at once, so a temp
-directory named from a `steady_clock` reading alone is shared by two cases that
-read the same tick; the second `create_directories` then fails (or the cases
-delete each other's files), and the failure lands in a merge group rather than
-in the PR that wrote it. Timeline tests take temp directories from
-`test/support/unique_temp_dir.hpp` (`make_unique_temp_dir` / `ScopedTempDir`:
-process id plus a per-process serial, never reusing an existing name).
-`tools/scripts/clock_only_temp_key_guard.py` rejects a new clock-only key, and
-its allowlist only shrinks.
+The `TempDirectory` fixture in `test/test_timeline_agent.cpp` uses
+`pulp::test::make_unique_temp_dir` from `test/support/unique_temp_dir.hpp`.
+The shared allocator adds the process id and a per-process serial and skips
+existing directories, so equal clock readings cannot share a directory.
+The fixture accepts a clock callback; its regression tests supply a frozen
+reading to exercise repeated and concurrent allocations deterministically.
+This fixture no longer has an exception in
+`tools/scripts/clock_only_temp_key_guard.json`. Other timeline test fixtures
+have separate entries there.
 
 ## Editing contracts
 
