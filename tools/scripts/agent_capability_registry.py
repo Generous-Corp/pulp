@@ -191,6 +191,13 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
+        'include': 'pulp/host/timeline_monitor_session.hpp',
+        'fingerprint': 'sha256:287787637d22f2bf9bbbeeef7d79affd0d1f45bbbe0a6f092c5bcf06646d498c',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'TimelineMonitorSession owns canonical state controls and adds click only to its separate live monitor output.',
+    },
+    {
         'include': 'pulp/host/monitor_click_controls.hpp',
         'fingerprint': 'sha256:54c878e570489479e71190b26107179b56240f7e2124ee9c796770417d611b15',
         'disposition': 'infrastructure',
