@@ -68,13 +68,20 @@ TEST_CASE("timeline session excludes monitor click from recording and bounce",
     CHECK(fixture.program.storage == recording);
     CHECK(fixture.monitor.storage == recording);
 
-    const auto offline = render_timeline_offline(
-        fixture.graph, fixture.binding, *fixture.programs.store.read(), fixture.routes,
-        {.sample_rate = 48'000,
-         .block_frames = 256,
-         .output_channels = 2,
-         .max_output_frames = 256},
-        {.end_tick = fixture.tempo->samples_to_ticks({256})});
+    const auto published = fixture.programs.store.read();
+    SignalGraph bounce_graph;
+    TimelineGraphPlaybackBinding bounce_binding{bounce_graph, fixture.programs.store};
+    const auto topology = build_device_free_timeline_graph(bounce_graph, *published, 2);
+    REQUIRE(topology);
+    const auto offline =
+        render_timeline_offline(bounce_graph, bounce_binding, *published, topology.routes,
+                                {.sample_rate = 48'000,
+                                 .block_frames = 256,
+                                 .output_channels = 2,
+                                 .max_output_frames = 256},
+                                {.end_tick = fixture.tempo->samples_to_ticks({256})});
+    CAPTURE(static_cast<int>(offline.code), static_cast<int>(offline.admission.code),
+            static_cast<int>(offline.process.code), static_cast<int>(offline.transport_error));
     REQUIRE(offline);
     CHECK(offline.audio.channels == recording);
 }
