@@ -132,6 +132,135 @@ class GpuOnRequiresAsset(unittest.TestCase):
         )
 
 
+def _step_script(step_name: str) -> str:
+    """The run block of one release-cli.yml step, dedented."""
+    text = RELEASE_CLI.read_text(encoding="utf-8")
+    block = text.split(f"- name: {step_name}\n", 1)[1]
+    block = block.split("\n      - name: ", 1)[0]
+    body = []
+    for line in block.split("run: |\n", 1)[1].splitlines():
+        if line.strip() and not line.startswith(" " * 10):
+            break  # the run block ends where its indentation does
+        body.append(line[10:])
+    return "\n".join(body)
+
+
+def _between(script: str, first: str, last: str) -> str:
+    """The lines of `script` from the one starting with `first` up to and
+    including the next line equal to `last`."""
+    lines = script.splitlines()
+    begin = next(i for i, line in enumerate(lines) if line.startswith(first))
+    end = next(i for i in range(begin, len(lines)) if lines[i] == last)
+    return "\n".join(lines[begin:end + 1])
+
+
+class SourceCutoverRecipe(unittest.TestCase):
+    """The release recipe follows the checked-out source's release contract."""
+
+    def _run(self, platform, leg_policy, contract):
+        script = _step_script("Read the source's release UI contract")
+        with tempfile.TemporaryDirectory() as temp:
+            scripts = pathlib.Path(temp) / "tools" / "scripts"
+            scripts.mkdir(parents=True)
+            data = {"platforms": [platform]}
+            if contract is not None:
+                data["ui_from_vellum_platforms"] = contract
+            (scripts / "release_product_matrix.json").write_text(json.dumps(data), encoding="utf-8")
+            github_env = pathlib.Path(temp) / "github-env"
+            env = dict(os.environ, MATRIX_PLATFORM=platform, PULP_RELEASE_LEG_UI_POLICY=leg_policy,
+                       GITHUB_ENV=str(github_env))
+            result = subprocess.run(["bash", "-c", script], cwd=temp, env=env,
+                                    capture_output=True, text=True, encoding="utf-8")
+            exported = github_env.read_text(encoding="utf-8") if github_env.exists() else ""
+        return result, exported
+
+    def test_this_source_declares_the_arm64_cutover(self):
+        data = json.loads((RELEASE_CLI.parents[2] / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8"))
+        self.assertEqual(data.get("ui_from_vellum_platforms"), ["darwin-arm64"])
+
+    def test_recipe_follows_the_source_contract(self):
+        cases = [
+            # (platform, leg policy, source contract, expected mode, expected pre-cutover)
+            ("darwin-arm64", "ON", ["darwin-arm64"], "ON", "0"),   # a post-cutover source
+            ("darwin-arm64", "ON", None, "OFF", "1"),              # an older tag: its own recipe
+            ("darwin-x64", "OFF", ["darwin-arm64"], "OFF", "0"),   # another leg of a new source
+            ("linux-x64", "OFF", None, "OFF", "1"),
+        ]
+        for platform, policy, contract, mode, pre in cases:
+            with self.subTest(platform=platform, contract=contract):
+                result, exported = self._run(platform, policy, contract)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertIn(f"PULP_RELEASE_UI_FROM_VELLUM={mode}\n", exported)
+                self.assertIn(f"PULP_RELEASE_SOURCE_PRE_CUTOVER={pre}\n", exported)
+
+    def test_recipe_refuses_a_contract_it_cannot_honour(self):
+        cases = {
+            "source ON, policy OFF": ("darwin-arm64", "OFF", ["darwin-arm64"]),
+            "source OFF, policy ON": ("darwin-arm64", "ON", ["darwin-x64"]),
+            "malformed contract": ("darwin-arm64", "ON", "darwin-arm64"),
+            "malformed policy": ("darwin-arm64", "", ["darwin-arm64"]),
+        }
+        for name, (platform, policy, contract) in cases.items():
+            with self.subTest(case=name):
+                result, exported = self._run(platform, policy, contract)
+                self.assertNotEqual(result.returncode, 0, name)
+                self.assertEqual(exported, "")
+
+
+class TarballUiModeChecks(unittest.TestCase):
+    """The Unix tarball step's UI-mode checks, run on fixture staging trees."""
+
+    def _run(self, cache_lines, policy, pre_cutover, staged_view=None):
+        script = _step_script("Build SDK tarball (Unix)")
+        policy_block = _between(script, 'if [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 0 ]', "fi")
+        view_block = _between(script, 'SDK_UI_FROM_VELLUM="$(sed', "fi")
+        archive_block = _between(script, 'if [ "$SDK_UI_FROM_VELLUM" = "ON" ]; then', "fi")
+        body = "set -euo pipefail\n" + policy_block + "\n" + view_block + "\n" + archive_block + "\necho CHECKS-PASSED\n"
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "build-sdk").mkdir()
+            (root / "build-sdk" / "CMakeCache.txt").write_text("\n".join(cache_lines) + "\n", encoding="utf-8")
+            lib = root / "sdk-staging" / "lib"
+            lib.mkdir(parents=True)
+            for name in ("libpulp-view.a", "libpulp-view-core.a"):
+                if staged_view == "files":
+                    (lib / name).write_bytes(b"!<arch>\n")
+                elif staged_view == "dangling":
+                    (lib / name).symlink_to(root / "missing" / name)
+            stub = root / "tools" / "scripts"
+            stub.mkdir(parents=True)
+            (stub / "check_vellum_sdk_staging.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+            env = dict(os.environ, PULP_RELEASE_UI_FROM_VELLUM=policy,
+                       PULP_RELEASE_SOURCE_PRE_CUTOVER=pre_cutover)
+            return subprocess.run(["bash", "-c", body], cwd=temp, env=env, capture_output=True, text=True, encoding="utf-8")
+
+    def test_policy_and_cache_must_agree_on_a_post_cutover_source(self):
+        on = ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON"]
+        off = ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF"]
+        self.assertEqual(self._run(on, "ON", "0").returncode, 0)               # control
+        self.assertEqual(self._run(off, "OFF", "0", "files").returncode, 0)    # control
+        for name, cache, policy, view in (
+            ("ON cache on an OFF leg", on, "OFF", "files"),
+            ("OFF cache on an ON leg", off, "ON", "files"),
+            ("missing mode record", [], "ON", None),
+            ("duplicate mode record", on + on, "ON", None),
+        ):
+            with self.subTest(case=name):
+                self.assertNotEqual(self._run(cache, policy, "0", view).returncode, 0, name)
+
+    def test_a_pre_cutover_source_keeps_its_own_checks(self):
+        # An older source has no mode record at all; the new checks do not run.
+        result = self._run([], "OFF", "1", "files")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_dangling_view_archive_link_is_refused_in_vellum_mode(self):
+        on = ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON"]
+        self.assertEqual(self._run(on, "ON", "0").returncode, 0)               # control: none staged
+        result = self._run(on, "ON", "0", "dangling")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must not ship Pulp's own view archives", result.stdout)
+
+
 class SharedAudioSdkRecipe(unittest.TestCase):
     def test_mac_sdk_arguments_enable_only_arm64_explicit_capability(self):
         workflow = RELEASE_CLI.read_text()
@@ -148,8 +277,8 @@ class SharedAudioSdkRecipe(unittest.TestCase):
         )
         # Execute the actual recipe with command stubs: no build or configure.
         # This tests argument expansion/platform branching, not string presence.
-        for platform in ("darwin-arm64", "darwin-x64"):
-            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temp:
+        for platform, pre_cutover in (("darwin-arm64", "0"), ("darwin-arm64", "1"), ("darwin-x64", "0")):
+            with self.subTest(platform=platform, pre_cutover=pre_cutover), tempfile.TemporaryDirectory() as temp:
                 capture = pathlib.Path(temp) / "configure.args"
                 # The recipe now invokes governed-build.sh.  A shell function
                 # named cmake is not inherited by that child, so provide a
@@ -166,19 +295,36 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 )
                 fake_cmake.chmod(0o755)
                 env = dict(os.environ, RELEASE_TAG="v9.8.7", CAPTURE=str(capture),
+                           PULP_RELEASE_SOURCE_PRE_CUTOVER=pre_cutover,
                            NUMBER_OF_PROCESSORS="2",
                            HOME=temp, XDG_STATE_HOME=temp, RUNNER_TEMP=temp,
+                           GITHUB_ENV=str(pathlib.Path(temp) / "github-env"),
                            PATH=f"{temp}:{os.environ.get('PATH', '')}")
                 result = subprocess.run(
                     ["bash", "-c", script.replace("${{ matrix.platform }}", platform)],
-                    env=env, text=True, encoding="utf-8", capture_output=True,
+                    env=env, cwd=str(RELEASE_CLI.parents[2]), text=True, encoding="utf-8", capture_output=True,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = capture.read_text().splitlines()
-                state = "ON" if platform == "darwin-arm64" else "OFF"
+                # A post-cutover arm64 source builds the Vellum-mode recipe:
+                # both GPU-audio proof capabilities OFF, host GPU convolution
+                # ON. A pre-cutover arm64 source keeps its own recipe: both
+                # ON, host GPU convolution ON, the Vellum bridge from the
+                # extracted archive, and no Vellum UI mode.
+                arm64_pre = platform == "darwin-arm64" and pre_cutover == "1"
+                state = "ON" if arm64_pre else "OFF"
                 for name in ("EXACT_PROVIDER_PROOF", "ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER"):
                     self.assertIn(f"-DPULP_GPU_AUDIO_{name}={state}", args)
                     self.assertEqual(sum(arg.startswith(f"-DPULP_GPU_AUDIO_{name}=") for arg in args), 1)
+                if platform == "darwin-arm64":
+                    self.assertIn("-DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON", args)
+                    self.assertIn("-DPULP_ENABLE_PULP_VELLUM=ON", args)
+                if platform == "darwin-arm64" and not arm64_pre:
+                    self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", args)
+                else:
+                    self.assertNotIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", args)
+                if arm64_pre:
+                    self.assertTrue(any(a.startswith("-DCMAKE_PREFIX_PATH=") and a.endswith("/vellum-sdk/sdk") for a in args), args)
                 self.assertIn("-DPULP_PROFILE=release", args)
                 self.assertNotIn("-DPULP_ENABLE_AUDIO_PROBES=OFF", args)
                 self.assertNotIn("-DPULP_BUILD_TESTS=OFF", args)

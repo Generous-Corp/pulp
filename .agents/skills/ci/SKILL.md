@@ -412,16 +412,26 @@ graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
 ## GPU-audio proof targets are compiled, never run, by the macOS gate
 
-The arm64 macOS legs of `build.yml` and `build-macos.yml` configure
-`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`, so the full build compiles and links
-the GPU-audio hardware-evidence binaries against the pinned Dawn. Their ctest
+`build-macos.yml`'s arm64 leg configures `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`,
+so the full build compiles and links the GPU-audio hardware-evidence binaries
+against the pinned Dawn. `build.yml`'s required arm64 gate builds in the Vellum
+UI mode (`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options,
+with the pinned Vellum SDK fetched and verified at configure). The mode refuses
+the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn
+is Vellum's provider library, so the gate configures it OFF and its allowlist
+step expects no gpu-proof test at all, read from the build's own cache. Their ctest
 registrations carry the `gpu-proof` label, which `tools/ci/ctest_gate_args.py`
 excludes on every gate lane (the protected merge receipt's required selection
 carries the same literal; so do `changed_surface_inventory.EXCLUDED_LABEL_REGEX`
-and Shipyard's macOS test stage). A step after configure compares `ctest -N -L
+and Shipyard's macOS test stage). The default-mode build in `build-macos.yml`
+still configures the proof, and its step after configure compares `ctest -N -L
 gpu-proof` with the reviewed allowlist `tools/ci/gpu_proof_tests.txt`, so a
-dropped proof target cannot pass by absence and a new one is a reviewed diff,
-and fails if the gate's own `-LE` selection contains any of them: ctest adds a
+dropped proof target cannot pass by absence and a new one is a reviewed diff.
+The required arm64 gate in `build.yml` runs in the Vellum mode instead: it
+requires exactly one `PULP_UI_FROM_VELLUM_IN_TREE=ON` and one
+`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` cache record, requires `Vellum_DIR`
+to be the pinned SDK the resolver verified, and expects an empty roster. Both
+fail if the gate's own `-LE` selection contains a proof test: ctest adds a
 required fixture's setup test even under `-LE`, so no ordinary test may require
 a gpu-proof fixture. With the proof ON the gate selects exactly the tests it
 selects with it OFF. `pulp_gpu_proof_begin()`/`pulp_gpu_proof_end()` bracket

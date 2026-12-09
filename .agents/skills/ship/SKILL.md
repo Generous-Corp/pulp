@@ -1779,12 +1779,17 @@ mode does not build belongs in that list too.
 
 The CLI and the SDK are separate builds (`build/` and `build-sdk/` in
 release-cli), so they can differ in UI mode; on darwin-arm64 today the SDK is
-in the Vellum mode and the CLI is not. From the matrix's `cli_ui_mode_floor`
-on, the verifier requires `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) in
-the CLI archive and judges the CLI's Standalone host by that record, never by
-the SDK's `PulpConfig.cmake`; a CLI archive without it is refused. A matrix
-without `cli_ui_mode_floor` or `ui_from_vellum_absent_library_stems` leaves
-both rules inert.
+in the Vellum mode and the CLI is not. For a macOS CLI archive that must carry
+a Standalone host, from the matrix's `cli_ui_mode_floor` on, the verifier
+requires `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) in the archive (the
+floor alone does not apply it on other platforms) and judges the CLI's
+Standalone host by that record, never by the SDK's `PulpConfig.cmake`; a CLI
+archive without it is refused. Below the
+floor (and with no `cli_ui_mode_floor` at all) the CLI is judged as a build with
+Pulp's own UI, because release-cli configures `build/` without the Vellum UI
+mode. Judging it by the SDK's mode instead failed the first Vellum-default
+release: its CLI host rightly declared GPU health. A matrix without
+`ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
 
 ### Shipyard pin: one source of truth
 
@@ -2469,8 +2474,18 @@ a known-bad input proves nothing, so include the historical tags that failed
 
 ## Optional Vellum packages are built into the release SDK by flag
 
-`release-cli.yml` turns on `PULP_ENABLE_PULP_VELLUM`, `_AUDIO` and `_COMPONENTS`
-for the darwin-arm64 SDK leg. A new optional package must be listed in the same
+`release-cli.yml` turns on `PULP_ENABLE_PULP_VELLUM`, `_AUDIO`, `_SCRIPTED`,
+`_GRAPH` and `_COMPONENTS` and `PULP_UI_FROM_VELLUM_IN_TREE` for the
+darwin-arm64 SDK leg, so that SDK is a Vellum-mode SDK: it ships none of Pulp's
+own view archives (`libpulp-view.a`, `libpulp-view-core.a`), and the tarball
+step refuses one that does; the view-core symbol scans apply to the other
+platforms only. The mode refuses the exact GPU-audio provider proof (it binds
+to Pulp's own Skia/Dawn), and the experimental shared-I/O convolver requires
+the proof, so the arm64 leg sets both OFF and keeps
+`PULP_HOST_ENABLE_GPU_CONVOLUTION=ON`; `build-macos.yml`'s arm64 leg still
+builds the proof in Pulp's own UI mode. A downstream opt-in that needs the
+shared convolver from the release SDK (Spectr's experimental Tracking GPU)
+reports it unavailable against this SDK. A new optional package must be listed in the same
 flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
 conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
 archive silently omits it.

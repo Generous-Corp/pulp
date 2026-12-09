@@ -1936,7 +1936,8 @@ modification, are permitted provided that the following conditions are met:
    may be used to endorse or promote products derived from this software
    without specific prior written permission.
 
-Skia's `chrome/m158` static libraries package the following third-party code,
+Skia's m158 static libraries from `chrome/m158` and `chrome/m158-attested.2`
+package the following third-party code,
 which a plug-in or app that links Skia redistributes. The inventory is the
 builder's content-addressed legal manifest for the macOS universal artifact
 (also recorded in Vellum's `NOTICE.md` and `provenance/third-party-lock.json`);
