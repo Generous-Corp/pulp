@@ -118,6 +118,13 @@ def read_run(run):
     }
 
 
+def diagnostic(value):
+    try:
+        return float(value)
+    except OverflowError:
+        return None
+
+
 def evaluate(saved):
     """Refuse incomparable runs before applying per-metric sensitivity controls."""
     blocks = saved["blocks"]
@@ -129,7 +136,8 @@ def evaluate(saved):
         times = [block[key] for key in ("calibration_before_ms", "calibration_after_ms")]
         if not all(numeric(t) and t > 0 for t in times):
             raise ValueError("invalid calibration")
-        if float(max(times)) > 1.05 * float(min(times)):
+        before, after = map(exact, times)
+        if max(before, after) * 100 > min(before, after) * 105:
             continue
         runs = {arm: read_run(block[arm]) for arm in ("a", "aa", "b")}
         controls = block.get("controls", {})
@@ -184,9 +192,9 @@ def evaluate(saved):
         else:
             verdict = "pass" if all(delta < limit for delta in deltas) else "FAIL"
         result["metrics"][metric] = dict(
-            verdict=verdict, baseline=float(baseline), paired_deltas=list(map(float, deltas)),
-            aa_offset=float(offset), aa_iqr=float(floor),
-            threshold=float(threshold), regression_limit=float(limit),
+            verdict=verdict, baseline=diagnostic(baseline), paired_deltas=list(map(diagnostic, deltas)),
+            aa_offset=diagnostic(offset), aa_iqr=diagnostic(floor),
+            threshold=diagnostic(threshold), regression_limit=diagnostic(limit),
             control_hits=hits, control_count=control_count,
         )
     verdicts = {r["verdict"] for r in result["metrics"].values()}
@@ -267,6 +275,41 @@ def check_output(output, inputs):
             raise ValueError(f"output aliases an input: {path}")
 
 
+def saved_json(value, depth=0):
+    """Encode observations without rounding Decimal values to binary floats."""
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("non-finite observation")
+        return str(value)
+    indent = "  " * depth
+    if isinstance(value, dict) and value:
+        entries = (f"{json.dumps(key)}: {saved_json(item, depth + 1)}"
+                   for key, item in value.items())
+        opening, closing = "{", "}"
+    elif isinstance(value, list) and value:
+        entries = (saved_json(item, depth + 1) for item in value)
+        opening, closing = "[", "]"
+    else:
+        return json.dumps(value, allow_nan=False)
+    child_indent = indent + "  "
+    return opening + "\n" + child_indent + (",\n" + child_indent).join(entries) + "\n" + indent + closing
+
+
+def publish(output, saved):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=output.parent, prefix=".editor-ab-", delete=False
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(saved_json(saved) + "\n")
+        temporary.replace(output)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--probe", type=Path)
@@ -295,10 +338,10 @@ def main(argv=None):
             check_output(output, inputs)
             saved = collect(probe, a, b, controls, args.runs)
             check_output(output, inputs)
-            output.write_text(json.dumps(saved, indent=2, default=float) + "\n", encoding="utf-8")
+            publish(output, saved)
         report, code = evaluate(saved)
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"verdict": "REFUSED", "reason": str(exc)}))
         return 2
-    print(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2, allow_nan=False))
     return code

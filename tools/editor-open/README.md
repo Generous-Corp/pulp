@@ -159,8 +159,9 @@ time. Each metric reports the signed median of paired A' minus A as `aa_offset` 
 interquartile range as `aa_iqr`. An absolute offset above the budget makes the metric
 `INSENSITIVE`. An offset equal to the budget is allowed. The IQR must be at or below both the
 budget and median A.
-The judge uses the saved decimal values exactly when scoring metrics. The JSON report rounds
-metric values for display.
+Collection saves decimals as exact JSON numbers for replay. The judge uses these values exactly
+when scoring metrics. The JSON report rounds metric values for display and emits `null` for
+diagnostics outside the finite floating-point range.
 
 The regression limit is the larger of twice the paired IQR and the metric budget. A sensitive
 metric passes only when B minus the slower of A and A' is below that limit in every retained
@@ -175,8 +176,8 @@ Editors supply first-content and renderer evidence through the optional host ext
 GPU paths report the backend and adapter of the device that submitted the frame, including
 whether it used WARP, other software, or hardware. A missing receipt, render-path switch,
 or different path or editor geometry across runs refuses comparison. The probe records the
-loaded CLAP descriptor ID as `clap_id`. Every retained A, A', B, and control observation must
-report the same nonempty ID. A software adapter verdict covers the fallback path.
+loaded CLAP descriptor ID as `clap_id` after checking that it matches the ID requested from the
+factory. Every retained A, A', B, and control observation must report the same nonempty ID. A software adapter verdict covers the fallback path.
 Observations outside this smoke include display present
 pacing, frame intervals, GPU memory, DPI transitions, audio, and time spent painting outside
 the input handler.

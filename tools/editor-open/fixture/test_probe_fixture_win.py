@@ -53,6 +53,11 @@ def main():
         require(base_run.get("clap_id") == "org.pulp.editor-ab-fixture-win", base_run)
         base_path, base = win.read_run(base_run)
         require(base_path[:4] == ("gdi", "cpu-raster", "none", "none"), base_path)
+        invoke(args.fixture, "descriptor-mismatch", code=3, lifecycle=(
+            b"fixture: plugin initialized",
+            b"fixture: plugin destroyed",
+            b"fixture: entry deinitialized",
+        ))
         timer_path, _ = win.read_run(invoke(args.fixture, "timer"))
         require(timer_path == base_path, timer_path)
         invoke(args.fixture, "timer-init-fail", code=3, lifecycle=(

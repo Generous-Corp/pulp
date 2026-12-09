@@ -5,7 +5,9 @@ import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from decimal import Decimal
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import editor_ab
@@ -180,6 +182,80 @@ class WindowsJudgeTest(unittest.TestCase):
                 report, actual_code = self.evaluate_payload(payload.replace("105.6", total))
                 self.assertEqual((report["verdict"], actual_code), (verdict, code))
                 self.assertEqual(report["metrics"][metric]["threshold"], 0.3)
+
+    def test_collector_preserves_exact_candidate_when_saved_and_replayed(self):
+        metric = "main_ms_per_event"
+        lexeme = "105.599999999999999999"
+        runs = {f"{name}.clap": observation(**{name: threshold * 2})
+                for name, threshold in win.THRESHOLDS.items()}
+        runs.update({"a.clap": observation(), "b.clap": observation()})
+        for name, total in (("a.clap", 96), ("b.clap", 105.6), (f"{metric}.clap", 128)):
+            set_total(runs[name], total)
+        payloads = {name: json.dumps(run) for name, run in runs.items()}
+        payloads["b.clap"] = payloads["b.clap"].replace("105.6", lexeme)
+
+        def run(argv, **kwargs):
+            Path(argv[6]).write_text(payloads[Path(argv[4]).name], encoding="utf-8")
+            return CompletedProcess(argv, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            probe = root / "probe.exe"
+            out = root / "runs.json"
+            for path in (probe, *(root / name for name in runs)):
+                path.write_bytes(path.name.encode())
+            args = ["win32", "--probe", str(probe), "--a", str(root / "a.clap"),
+                    "--b", str(root / "b.clap"), "--out", str(out)]
+            for name in win.THRESHOLDS:
+                control = root / f"{name}.clap"
+                args.extend(("--control", f"{name}={control}"))
+
+            collected = io.StringIO()
+            collect = win.collect
+
+            def collect_with_fixed_calibration(*args):
+                return collect(*args, calibrate=lambda: 10)
+
+            with (patch.object(win.subprocess, "run", side_effect=run),
+                  patch.object(win, "collect", side_effect=collect_with_fixed_calibration),
+                  redirect_stdout(collected)):
+                self.assertEqual(editor_ab.main(args), 0)
+
+            payload = out.read_text(encoding="utf-8")
+            replay, code = self.evaluate_payload(payload)
+            self.assertEqual((replay["verdict"], code), ("smoke pass", 0))
+            self.assertEqual(replay, json.loads(collected.getvalue()))
+            saved = json.loads(payload, parse_float=Decimal)
+            self.assertEqual(saved["blocks"][0]["b"]["steps"][0]["event_ms_total"], Decimal(lexeme))
+            ordinary = json.loads(payload)
+            self.assertEqual(ordinary["blocks"][0]["b"]["clap_id"], "org.pulp.editor-ab-fixture-win")
+            self.assertEqual(set(ordinary), {"blocks", "host", "sha256"})
+
+    def test_drift_budget_is_inclusive_at_exact_five_percent(self):
+        saved = saved_runs()
+        for after, quiet, verdict, code in (("10.55145", 10, "smoke pass", 0),
+                                            ("10.551450000000000001", 0, "NOISY", 3)):
+            with self.subTest(after=after):
+                for block in saved["blocks"]:
+                    block.update(calibration_before_ms=10.049, calibration_after_ms=10.55145)
+                payload = json.dumps(saved).replace("10.55145", after)
+                report, actual_code = self.evaluate_payload(payload)
+                self.assertEqual((report["quiet_blocks"], report["verdict"], actual_code),
+                                 (quiet, verdict, code))
+
+    def test_finite_replay_scores_even_when_regression_limit_overflows_float(self):
+        metric = "editor_open_to_content_ms"
+        for spread, limit in ((8e307, 1.6e308), (1.7e308, None)):
+            with self.subTest(spread=spread):
+                saved = saved_runs()
+                for index, block in enumerate(saved["blocks"]):
+                    block["aa"]["editor_first_content_ms"] = spread if index >= 5 else 10
+                report, code = self.evaluate_saved(saved)
+                self.assertEqual((report["verdict"], code), ("INSENSITIVE", 3))
+                row = report["metrics"][metric]
+                self.assertEqual(row["aa_iqr"], spread)
+                self.assertEqual(row["regression_limit"], limit)
+                self.assertEqual(row["baseline"], 10)
 
     def test_each_injected_candidate_defect_fails_only_its_metric(self):
         for metric, threshold in win.THRESHOLDS.items():
@@ -418,6 +494,59 @@ class WindowsJudgeTest(unittest.TestCase):
                 self.assertEqual(editor_ab.main([*args, str(standalone)]), 0)
             collect.assert_called_once()
             self.assertEqual(json.loads(standalone.read_text(encoding="utf-8")), saved)
+
+    def test_publish_replaces_output_link_without_truncating_input(self):
+        for method in ("symlink_to", "hardlink_to"):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                probe, a, b, output = (root / name for name in ("probe.exe", "a.clap", "b.clap", "runs.json"))
+                originals = {path: path.name.encode() for path in (probe, a, b)}
+                for path, contents in originals.items():
+                    path.write_bytes(contents)
+                try:
+                    getattr(output, method)(b)
+                except (NotImplementedError, OSError) as exc:
+                    self.skipTest(f"{method} unavailable: {exc}")
+                output.unlink()
+                args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b), "--out", str(output)]
+                check = win.check_output
+                checks = 0
+
+                def swap_after_check(destination, inputs):
+                    nonlocal checks
+                    check(destination, inputs)
+                    checks += 1
+                    if checks == 2:
+                        getattr(destination, method)(b)
+
+                saved = saved_runs()
+                with patch.object(win, "collect", return_value=saved), redirect_stdout(io.StringIO()):
+                    with patch.object(win, "check_output", side_effect=swap_after_check):
+                        self.assertEqual(editor_ab.main(args), 0)
+                    self.assertEqual(checks, 2)
+                    for path, contents in originals.items():
+                        self.assertEqual(path.read_bytes(), contents)
+                    self.assertFalse(output.samefile(b))
+                    self.assertEqual(json.loads(output.read_text(encoding="utf-8")), saved)
+                    saved["host"] = {"system": "second collection"}
+                    self.assertEqual(editor_ab.main(args), 0)
+                self.assertEqual(json.loads(output.read_text(encoding="utf-8")), saved)
+                self.assertEqual(set(root.iterdir()), {*originals, output})
+
+    def test_publish_failure_keeps_existing_output_and_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as report:
+            root = Path(directory)
+            probe, a, b, output = (root / name for name in ("probe.exe", "a.clap", "b.clap", "runs.json"))
+            originals = {path: path.name.encode() for path in (probe, a, b, output)}
+            for path, contents in originals.items():
+                path.write_bytes(contents)
+            args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b), "--out", str(output)]
+            with (patch.object(win, "collect", return_value=saved_runs()),
+                  patch.object(Path, "replace", side_effect=OSError("replace failed"))):
+                self.assertEqual(editor_ab.main(args), 2)
+            self.assertEqual(json.loads(report.getvalue())["reason"], "replace failed")
+            self.assertEqual(set(root.iterdir()), set(originals))
+            self.assertEqual(output.read_bytes(), originals[output])
 
     def test_replay_never_overwrites_its_input(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):

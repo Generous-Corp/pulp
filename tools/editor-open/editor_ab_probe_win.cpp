@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -100,9 +101,12 @@ class Session {
                                         GetModuleHandleW(nullptr), nullptr);
         if (!timer_window_)
             return false;
-        plugin_ = factory->create_plugin(factory, &host_, descriptor->id);
-        if (!plugin_ || !plugin_->init(plugin_) || !plugin_->desc || !plugin_->desc->id ||
-            !*plugin_->desc->id)
+        const std::string requested_id = descriptor->id;
+        plugin_ = factory->create_plugin(factory, &host_, requested_id.c_str());
+        if (!plugin_ || !plugin_->init(plugin_))
+            return false;
+        const auto* loaded = plugin_->desc;
+        if (!loaded || !loaded->id || !*loaded->id || requested_id != loaded->id)
             return false;
         gui_ = static_cast<const clap_plugin_gui_t*>(plugin_->get_extension(plugin_, CLAP_EXT_GUI));
         timer_ = static_cast<const clap_plugin_timer_support_t*>(
@@ -200,7 +204,7 @@ class Session {
         return current_;
     }
 
-    const char* clap_id() const {
+    const char* descriptor_id() const {
         return plugin_->desc->id;
     }
 
@@ -391,7 +395,7 @@ int wmain(int argc, wchar_t** argv) {
         .str("platform", "win32")
         .str("architecture", kArchitecture)
         .str("format", "clap")
-        .str("clap_id", session.clap_id())
+        .str("clap_id", session.descriptor_id())
         .num("editor_open_ms", initial.attached_ms)
         .num("editor_first_content_ms", initial.first_content_ms)
         .str("first_content_via", initial.first_content_ms >= 0 ? EDITOR_AB_CONTENT_EXT : "")

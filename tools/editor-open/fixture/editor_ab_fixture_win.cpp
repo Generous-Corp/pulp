@@ -167,10 +167,18 @@ const clap_plugin_descriptor_t descriptor{
     .features = features,
 };
 
+const clap_plugin_descriptor_t unadvertised_descriptor = [] {
+    auto alternate = descriptor;
+    alternate.id = "org.pulp.editor-ab-fixture-win-unadvertised";
+    return alternate;
+}();
+
 bool CLAP_ABI plugin_init(const clap_plugin_t* plugin) {
     auto& fixture = self(plugin);
     fixture.probe = static_cast<const editor_ab_content_host_t*>(
         fixture.host->get_extension(fixture.host, EDITOR_AB_CONTENT_EXT));
+    if (mode == "descriptor-mismatch")
+        std::fputs("fixture: plugin initialized\n", stderr);
     if (mode != "timer" && mode != "timer-init-fail")
         return true;
     fixture.timers = static_cast<const clap_host_timer_support_t*>(
@@ -198,6 +206,8 @@ void CLAP_ABI plugin_destroy(const clap_plugin_t* plugin) {
     if (fixture.allocation)
         VirtualFree(fixture.allocation, 0, MEM_RELEASE);
     delete &fixture;
+    if (mode == "descriptor-mismatch")
+        std::fputs("fixture: plugin destroyed\n", stderr);
 }
 
 void CLAP_ABI on_timer(const clap_plugin_t* plugin, clap_id id) {
@@ -237,7 +247,7 @@ const clap_plugin_t* CLAP_ABI make(const clap_plugin_factory_t*, const clap_host
         return nullptr;
     fixture->host = host;
     fixture->plugin = {
-        .desc = &descriptor,
+        .desc = mode == "descriptor-mismatch" ? &unadvertised_descriptor : &descriptor,
         .plugin_data = fixture,
         .init = plugin_init,
         .destroy = plugin_destroy,
@@ -269,7 +279,7 @@ bool CLAP_ABI init(const char*) {
 
 void CLAP_ABI deinit() {
     UnregisterClassW(kClass, module);
-    if (mode == "timer-init-fail")
+    if (mode == "timer-init-fail" || mode == "descriptor-mismatch")
         std::fputs("fixture: entry deinitialized\n", stderr);
 }
 
