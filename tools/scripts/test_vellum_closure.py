@@ -1134,7 +1134,7 @@ class IosBuildTargetTests(unittest.TestCase):
     def test_cached_driver_output_rechecks_sdk_directory(self):
         from vellum_closure import ios_target_flags_violation, ios_driver_output
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(prefix="simulator-fixture-") as td:
             sdk = Path(td) / "iPhoneOS26.0.sdk"
             sdk.mkdir()
             flags = f"-arch arm64 -isysroot {sdk}"
@@ -1144,6 +1144,52 @@ class IosBuildTargetTests(unittest.TestCase):
                 sdk.rmdir()
                 self.assertTrue(ios_target_flags_violation(flags, "iphoneos", require_arch=True))
                 self.assertEqual(probe.call_count, 1)
+
+    def test_xcode_sdkroot_requires_matching_identifier_or_directory(self):
+        from vellum_closure import ios_xcode_violations
+
+        project = {"rootObject": "project", "objects": {
+            "project": {"targets": ["demo"], "buildConfigurationList": "project-configs"},
+            "demo": {"name": "demo", "buildConfigurationList": "demo-configs"},
+            "project-configs": {"buildConfigurations": ["project-release"]},
+            "demo-configs": {"buildConfigurations": ["demo-release"]},
+            "project-release": {"name": "Release", "buildSettings": {}},
+            "demo-release": {"name": "Release", "buildSettings": {}},
+        }}
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            pbxproj = build / "Demo.xcodeproj/project.pbxproj"
+            pbxproj.parent.mkdir()
+            pbxproj.touch()
+            other_directory = build / "MacOSX.sdk"
+            other_directory.mkdir()
+            for sdk, basename in (("iphonesimulator", "iPhoneSimulator"), ("iphoneos", "iPhoneOS")):
+                directory = build / f"{basename}26.0.sdk"
+                directory.mkdir()
+                alias = build / f"{basename}.sdk"
+                alias.symlink_to(directory, target_is_directory=True)
+                wrong_alias = build / f"{basename}24.0.sdk"
+                wrong_alias.symlink_to(other_directory, target_is_directory=True)
+                file = build / f"{basename}25.0.sdk"
+                file.touch()
+                missing = build / f"{basename}0.1.sdk"
+                for scope in ("project", "demo"):
+                    project_settings = project["objects"]["project-release"]["buildSettings"]
+                    project_settings.update(ARCHS="arm64", SDKROOT=sdk)
+                    project["objects"]["demo-release"]["buildSettings"].clear()
+                    settings = project["objects"][f"{scope}-release"]["buildSettings"]
+                    for value, accepted in ((sdk, True), (str(directory), True), (str(alias), True),
+                                            (str(missing), False), (str(file), False),
+                                            (str(wrong_alias), False), (f"SDKs/{basename}26.0.sdk", False)):
+                        settings["SDKROOT"] = value
+                        with self.subTest(sdk=sdk, scope=scope, value=value), \
+                             unittest.mock.patch.dict(os.environ, {"XCODE_XCCONFIG_FILE": ""}), \
+                             unittest.mock.patch("vellum_closure.subprocess.check_output",
+                                                 return_value=json.dumps(project)):
+                            violations = ios_xcode_violations(build, sdk, {"demo"})
+                            expected = [] if accepted else [
+                                f"{scope}: Xcode SDKROOT={value!r} conflicts with the arm64 {sdk} target"]
+                            self.assertEqual(violations, expected)
 
     def test_xcode_target_inherits_project_architecture_and_sdk(self):
         from vellum_closure import ios_build_violations

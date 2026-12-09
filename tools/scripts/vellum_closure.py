@@ -1549,6 +1549,20 @@ def ios_driver_violation(args: tuple[str, ...], sdk: str) -> bool:
         return True
 
 
+def ios_xcode_sdkroot_matches(value: str, sdk: str) -> bool:
+    identifier = IOS_SDK_NAME.fullmatch(value.lower())
+    if identifier:
+        return identifier[1] == sdk
+    path = Path(value)
+    if not path.is_absolute() or path.suffix.lower() != ".sdk" or ios_sdk_family(value) != sdk:
+        return False
+    try:
+        resolved = path.resolve(strict=True)
+        return resolved.is_dir() and resolved.suffix.lower() == ".sdk" and ios_sdk_family(str(resolved)) == sdk
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[str]:
     # An xcconfig can replace the project and target settings.
     if os.environ.get("XCODE_XCCONFIG_FILE"):
@@ -1583,7 +1597,7 @@ def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[
                 or setting == "EXCLUDED_ARCHS" and any(word == "arm64" or "$" in word for word in words)
                 or setting == "IPHONEOS_DEPLOYMENT_TARGET"
                 and not re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+){0,2}", str(value))
-                or setting == "SDKROOT" and ios_sdk_family(str(value)) != sdk
+                or setting == "SDKROOT" and not ios_xcode_sdkroot_matches(str(value), sdk)
                 or setting == "SUPPORTED_PLATFORMS" and sdk not in words
                 or setting.startswith("OTHER_") and "FLAGS" in setting
                 and ios_target_flags_violation(" ".join(value) if isinstance(value, list) else str(value), sdk)):

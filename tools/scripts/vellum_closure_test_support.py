@@ -3,6 +3,7 @@ import json
 import runpy
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 PULP_APPLE_FLAGS = ('-Werror=reorder-init-list -Werror=initializer-overrides '
@@ -17,7 +18,7 @@ def fixture_driver(command, **kwargs):
     args = command[2:-4]
     root = args[args.index('-isysroot') + 1] if '-isysroot' in args else next(
         arg[len('-isysroot'):] for arg in args if arg.startswith('-isysroot'))
-    suffix = '-simulator' if 'simulator' in root.lower() else ''
+    suffix = '-simulator' if Path(root).name.lower().startswith('iphonesimulator') else ''
     frontend = ['/fixture/clang', '-cc1', '-triple', 'arm64-apple-ios16.0' + suffix,
                 '-isysroot', root]
     output = 'Apple clang version 17.0.0\n' + ' '.join(map(json.dumps, frontend))
