@@ -61,8 +61,14 @@ class Session {
 
     ~Session() {
         close();
-        if (plugin_)
-            plugin_->destroy(plugin_);
+        timer_ = nullptr;
+        if (const auto* plugin = std::exchange(plugin_, nullptr))
+            plugin->destroy(plugin);
+        if (timer_window_) {
+            for (auto id : timers_)
+                KillTimer(timer_window_, id);
+            DestroyWindow(timer_window_);
+        }
         if (entry_initialized_)
             entry_->deinit();
         if (module_)
@@ -90,6 +96,10 @@ class Session {
         const auto* descriptor = factory->get_plugin_descriptor(factory, 0);
         if (!descriptor || !descriptor->id)
             return false;
+        timer_window_ = CreateWindowExW(0, kWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                        nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!timer_window_)
+            return false;
         plugin_ = factory->create_plugin(factory, &host_, descriptor->id);
         if (!plugin_ || !plugin_->init(plugin_))
             return false;
@@ -102,7 +112,7 @@ class Session {
     bool open() {
         window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kWindowClass, L"Editor A/B",
                                   WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr),
-                                  this);
+                                  nullptr);
         if (!window_)
             return false;
         started_ = Clock::now();
@@ -181,27 +191,12 @@ class Session {
             gui_->destroy(plugin_);
         const double ms = elapsed(start);
         shown_ = created_ = false;
-        timers_.clear();
         DestroyWindow(std::exchange(window_, nullptr));
         return ms;
     }
 
     const Open& observation() const {
         return current_;
-    }
-
-    static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-        if (msg == WM_NCCREATE) {
-            const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA,
-                              reinterpret_cast<LONG_PTR>(create->lpCreateParams));
-        }
-        auto* self = reinterpret_cast<Session*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        if (msg == WM_TIMER && self && self->timers_.contains(static_cast<clap_id>(wparam))) {
-            self->timer_->on_timer(self->plugin_, static_cast<clap_id>(wparam));
-            return 0;
-        }
-        return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
 
   private:
@@ -219,6 +214,13 @@ class Session {
             if (message.message == WM_QUIT) {
                 quit_ = true;
                 return false;
+            }
+            if (message.hwnd == timer_window_ && message.message == WM_TIMER) {
+                const auto id = static_cast<clap_id>(message.wParam);
+                // Dispatch only from the host pump after init, outside plug-in GUI calls.
+                if (timer_ && timers_.contains(id))
+                    timer_->on_timer(plugin_, id);
+                continue;
             }
             TranslateMessage(&message);
             DispatchMessageW(&message);
@@ -242,7 +244,7 @@ class Session {
         }
     }
 
-    static const void* CLAP_ABI extension(const clap_host_t* host, const char* id) {
+    static const void* CLAP_ABI extension(const clap_host_t*, const char* id) {
         static const editor_ab_content_host_t frames{content};
         static const clap_host_thread_check_t threads{is_main, is_audio};
         static const clap_host_timer_support_t timers{register_timer, unregister_timer};
@@ -250,10 +252,8 @@ class Session {
             return &frames;
         if (!std::strcmp(id, CLAP_EXT_THREAD_CHECK))
             return &threads;
-        if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) {
-            const auto& self = from(host);
-            return self.window_ && self.timer_ ? &timers : nullptr;
-        }
+        if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT))
+            return &timers;
         return nullptr;
     }
 
@@ -267,19 +267,25 @@ class Session {
 
     static bool CLAP_ABI register_timer(const clap_host_t* host, uint32_t period, clap_id* id) {
         auto& self = from(host);
-        if (!self.window_ || !self.timer_ || !id || self.next_timer_ == CLAP_INVALID_ID)
+        if (!is_main(host) || !self.plugin_ || !id || self.next_timer_ == CLAP_INVALID_ID)
             return false;
         const clap_id next = self.next_timer_++;
-        if (!SetTimer(self.window_, next, period, nullptr))
-            return false;
         self.timers_.insert(next);
+        if (!SetTimer(self.timer_window_, next, period, nullptr)) {
+            self.timers_.erase(next);
+            return false;
+        }
         *id = next;
         return true;
     }
 
     static bool CLAP_ABI unregister_timer(const clap_host_t* host, clap_id id) {
         auto& self = from(host);
-        return self.window_ && self.timers_.erase(id) && KillTimer(self.window_, id);
+        if (!is_main(host) || !self.timers_.contains(id) || !KillTimer(self.timer_window_, id))
+            return false;
+        // A queued WM_TIMER can still arrive after KillTimer. IDs are never reused.
+        self.timers_.erase(id);
+        return true;
     }
 
     static void CLAP_ABI ignore(const clap_host_t*) {}
@@ -295,7 +301,7 @@ class Session {
     const clap_plugin_t* plugin_ = nullptr;
     const clap_plugin_gui_t* gui_ = nullptr;
     const clap_plugin_timer_support_t* timer_ = nullptr;
-    HWND window_ = nullptr;
+    HWND window_ = nullptr, timer_window_ = nullptr;
     clap_id next_timer_ = 1;
     std::unordered_set<clap_id> timers_;
     std::atomic<bool> callback_requested_{false};
@@ -345,7 +351,7 @@ int wmain(int argc, wchar_t** argv) {
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
-    wc.lpfnWndProc = Session::window_proc;
+    wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = kWindowClass;
     if (!RegisterClassW(&wc))

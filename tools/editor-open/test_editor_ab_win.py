@@ -1,10 +1,14 @@
 """Synthetic controls for the HWND receipt, paired floor and comparison."""
 import copy
+import io
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import editor_ab
 import editor_ab_win as win
 from fixture.test_probe_fixture_win import check_planted_backend
 
@@ -165,6 +169,63 @@ class WindowsJudgeTest(unittest.TestCase):
         saved["blocks"][0]["b"]["steps"][0]["event_ms"].pop()
         with self.assertRaisesRegex(ValueError, "invalid HWND event timings"):
             win.evaluate(saved)
+
+    def evaluate_saved(self, saved):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as output:
+            path = Path(directory, "runs.json")
+            path.write_text(json.dumps(saved), encoding="utf-8")
+            code = editor_ab.main(["win32", "--evaluate", str(path)])
+            return json.loads(output.getvalue()), code
+
+    def test_extra_input_record_cannot_dilute_saved_regression(self):
+        saved = saved_runs({"main_ms_per_event": 0.4})
+        report, code = self.evaluate_saved(saved)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["metrics"]["main_ms_per_event"]["baseline"], 1.0)
+        self.assertEqual(report["metrics"]["main_ms_per_event"]["control_hits"], 10)
+        for block in saved["blocks"]:
+            block["b"]["steps"].append(
+                {"name": "extra", "events": 32, "event_ms_total": 0}
+            )
+        self.assertEqual(self.evaluate_saved(saved), (report, code))
+
+    def test_unrepresentable_saved_timing_is_refused(self):
+        saved = saved_runs()
+        saved["blocks"][0]["b"]["steps"][0]["event_ms"][0] = 10**400
+        report, code = self.evaluate_saved(saved)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["verdict"], "REFUSED")
+
+    def test_collector_runs_the_pinned_resolved_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            probe, a, b, replacement = (
+                root / name for name in ("probe.exe", "a.clap", "b.clap", "replacement.clap")
+            )
+            for path in (probe, a, b, replacement):
+                path.write_bytes(path.name.encode())
+            alias = root / "alias.clap"
+            target = b
+            real_resolve = Path.resolve
+
+            def resolve(path):
+                return real_resolve(target if path == alias else path)
+
+            def calibrate():
+                nonlocal target
+                target = replacement
+                return 10
+
+            def run(argv, **kwargs):
+                from subprocess import CompletedProcess
+
+                if Path(argv[4]).name != a.name:
+                    self.assertEqual(argv[4], str(b))
+                Path(argv[6]).write_text(json.dumps(observation()), encoding="utf-8")
+                return CompletedProcess(argv, 0)
+
+            with patch.object(Path, "resolve", resolve), patch.object(win.subprocess, "run", run):
+                win.collect(probe, a, alias, {}, 1, calibrate=calibrate)
 
     def test_collector_reuses_exact_reference_and_interleaves_fresh_processes(self):
         with tempfile.TemporaryDirectory() as directory:

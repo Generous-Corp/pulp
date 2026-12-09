@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from editor_ab import METRICS, SCHEMA_VERSION, median, robust_spread
+from editor_ab import SCHEMA_VERSION, median, robust_spread
 
 # Absolute thresholds (ms or MiB). Event time also has a 10% relative threshold.
 THRESHOLDS = {
@@ -19,7 +19,6 @@ THRESHOLDS = {
     "main_ms_per_event": 0.2,
     "max_rss_mb": 16.0,
 }
-READERS = {name: read for name, read, _, _ in METRICS if name in THRESHOLDS}
 UNMEASURED = [
     "display present pacing and frame intervals",
     "GPU memory",
@@ -90,7 +89,13 @@ def read_run(run):
         raise ValueError("invalid HWND event timings")
     if not numeric(run.get("max_rss_bytes")) or not run["max_rss_bytes"]:
         raise ValueError("missing peak working set")
-    return path + (architecture,), {name: read(run) for name, read in READERS.items()}
+    return path + (architecture,), {
+        "editor_open_to_content_ms": run["editor_first_content_ms"],
+        "reopen_to_content_ms": reopens[0]["first_content_ms"],
+        "close_ms": median([step["close_ms"] for step in closes]),
+        "main_ms_per_event": total / len(samples),
+        "max_rss_mb": run["max_rss_bytes"] / 1048576,
+    }
 
 
 def evaluate(saved):
@@ -108,7 +113,7 @@ def evaluate(saved):
             continue
         runs = {arm: read_run(block[arm]) for arm in ("a", "aa", "b")}
         controls = block.get("controls", {})
-        runs.update((metric, read_run(run)) for metric, run in controls.items() if metric in READERS)
+        runs.update((metric, read_run(run)) for metric, run in controls.items() if metric in THRESHOLDS)
         paths.update(path for path, _ in runs.values())
         quiet.append({arm: values for arm, (_, values) in runs.items()})
 
@@ -168,7 +173,9 @@ def calibration_ms():
 
 
 def collect(probe, a, b, controls, count, calibrate=calibration_ms):
-    files = {path.resolve() for path in (probe, a, b, *controls.values())}
+    probe, a, b = (path.resolve() for path in (probe, a, b))
+    controls = {name: path.resolve() for name, path in controls.items()}
+    files = {probe, a, b, *controls.values()}
 
     def digest(path):
         hasher = hashlib.sha256()
@@ -187,7 +194,7 @@ def collect(probe, a, b, controls, count, calibrate=calibration_ms):
         def run(plugin):
             out.unlink(missing_ok=True)
             result = subprocess.run(
-                [str(probe.resolve()), "--format", "clap", "--plugin", str(plugin.resolve()),
+                [str(probe), "--format", "clap", "--plugin", str(plugin),
                  "--out", str(out)],
                 capture_output=True, timeout=30, check=False,
             )
@@ -243,7 +250,7 @@ def main(argv=None):
             saved = collect(args.probe, args.a, args.b, controls, args.runs)
             args.out.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
         report, code = evaluate(saved)
-    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"verdict": "REFUSED", "reason": str(exc)}))
         return 2
     print(json.dumps(report, indent=2))

@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -22,10 +23,14 @@ struct Fixture {
     clap_plugin_t plugin{};
     const clap_host_t* host = nullptr;
     const editor_ab_content_host_t* probe = nullptr;
+    const clap_host_timer_support_t* timers = nullptr;
+    clap_id timer_id = CLAP_INVALID_ID;
     HWND view = nullptr;
     void* allocation = nullptr;
     unsigned opens = 0;
     bool handling_event = false;
+    bool timer_ready = false;
+    bool switched_backend = false;
 };
 
 Fixture& self(const clap_plugin_t* plugin) {
@@ -55,12 +60,21 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
             while (std::chrono::steady_clock::now() < end) {
             }
         }
-        const bool drawn = dc && FillRect(dc, &background, GetSysColorBrush(COLOR_WINDOW)) &&
-                           FillRect(dc, &control, GetSysColorBrush(COLOR_HIGHLIGHT));
+        if (mode == "switch" && fixture->handling_event)
+            fixture->switched_backend = true;
+        const bool alternate = mode == "different" || fixture->switched_backend;
+        const auto fill = [dc, alternate](const RECT& rect, int color) {
+            if (!alternate)
+                return FillRect(dc, &rect, GetSysColorBrush(color)) != 0;
+            return SetBkColor(dc, GetSysColor(color)) != CLR_INVALID &&
+                   ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &rect, L"", 0, nullptr);
+        };
+        const bool drawn = dc && fill(background, COLOR_WINDOW) && fill(control, COLOR_HIGHLIGHT);
         EndPaint(hwnd, &paint);
         if (drawn && fixture->probe && mode != "missing" &&
-            (mode != "input-content" || fixture->handling_event)) {
-            const char* backend = mode == "different" ? "fixture-other-gdi" : "gdi";
+            (mode != "input-content" || fixture->handling_event) &&
+            (mode != "timer" || fixture->timer_ready)) {
+            const char* backend = alternate ? "fixture-other-gdi" : "gdi";
             fixture->probe->frame(fixture->host, backend, "cpu-raster", "none", "none");
         }
         return 0;
@@ -77,14 +91,8 @@ bool CLAP_ABI create(const clap_plugin_t* plugin, const char* api, bool floating
         return false;
     auto& fixture = self(plugin);
     ++fixture.opens;
-    if (mode == "timer") {
-        const auto* timer = static_cast<const clap_host_timer_support_t*>(
-            fixture.host->get_extension(fixture.host, CLAP_EXT_TIMER_SUPPORT));
-        clap_id id = CLAP_INVALID_ID;
-        if (!timer || !timer->register_timer(fixture.host, 16, &id) || id == CLAP_INVALID_ID ||
-            !timer->unregister_timer(fixture.host, id))
-            return false;
-    }
+    fixture.timer_ready = false;
+    fixture.switched_backend = false;
     if ((mode == "open" && fixture.opens == 1) || (mode == "reopen" && fixture.opens == 2))
         Sleep(45);
     if (mode == "rss" && !fixture.allocation) {
@@ -163,22 +171,53 @@ bool CLAP_ABI plugin_init(const clap_plugin_t* plugin) {
     auto& fixture = self(plugin);
     fixture.probe = static_cast<const editor_ab_content_host_t*>(
         fixture.host->get_extension(fixture.host, EDITOR_AB_CONTENT_EXT));
-    return mode != "timer" ||
-           fixture.host->get_extension(fixture.host, CLAP_EXT_TIMER_SUPPORT) == nullptr;
+    if (mode != "timer" && mode != "timer-init-fail")
+        return true;
+    fixture.timers = static_cast<const clap_host_timer_support_t*>(
+        fixture.host->get_extension(fixture.host, CLAP_EXT_TIMER_SUPPORT));
+    clap_id cancelled = CLAP_INVALID_ID;
+    if (!fixture.timers ||
+        !fixture.timers->register_timer(fixture.host, 10, &cancelled) ||
+        cancelled == CLAP_INVALID_ID ||
+        !fixture.timers->unregister_timer(fixture.host, cancelled) ||
+        fixture.timers->unregister_timer(fixture.host, cancelled) ||
+        !fixture.timers->register_timer(fixture.host, 16, &fixture.timer_id) ||
+        fixture.timer_id == CLAP_INVALID_ID || fixture.timer_id == cancelled)
+        return false;
+    return mode == "timer";
 }
 
 void CLAP_ABI plugin_destroy(const clap_plugin_t* plugin) {
     auto& fixture = self(plugin);
+    if (fixture.timer_id != CLAP_INVALID_ID) {
+        const bool removed = fixture.timers->unregister_timer(fixture.host, fixture.timer_id);
+        if (!removed || fixture.timers->unregister_timer(fixture.host, fixture.timer_id))
+            std::fputs("fixture: timer cleanup failed\n", stderr);
+        else if (mode == "timer-init-fail")
+            std::fputs("fixture: init timer unregistered during destroy\n", stderr);
+    }
     if (fixture.allocation)
         VirtualFree(fixture.allocation, 0, MEM_RELEASE);
     delete &fixture;
 }
 
-void CLAP_ABI on_timer(const clap_plugin_t*, clap_id) {}
+void CLAP_ABI on_timer(const clap_plugin_t* plugin, clap_id id) {
+    auto& fixture = self(plugin);
+    if (id != fixture.timer_id || mode == "timer-init-fail") {
+        std::fputs("fixture: unexpected timer callback\n", stderr);
+        return;
+    }
+    if (fixture.view && IsWindowVisible(fixture.view) && !fixture.timer_ready) {
+        fixture.timer_ready = true;
+        InvalidateRect(fixture.view, nullptr, FALSE);
+        UpdateWindow(fixture.view);
+    }
+}
 
 const void* CLAP_ABI extension(const clap_plugin_t*, const char* id) {
     static const clap_plugin_timer_support_t timer{on_timer};
-    if (mode == "timer" && std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0)
+    if ((mode == "timer" || mode == "timer-init-fail") &&
+        std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0)
         return &timer;
     return std::strcmp(id, CLAP_EXT_GUI) == 0 ? &gui : nullptr;
 }
@@ -231,6 +270,8 @@ bool CLAP_ABI init(const char*) {
 
 void CLAP_ABI deinit() {
     UnregisterClassW(kClass, module);
+    if (mode == "timer-init-fail")
+        std::fputs("fixture: entry deinitialized\n", stderr);
 }
 
 const void* CLAP_ABI get_factory(const char* id) {
