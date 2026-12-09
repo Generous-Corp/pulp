@@ -1788,3 +1788,12 @@ frames of a file whose header declares more than it holds, and report
 file and returns `InvalidAsset`, because media metadata and the timeline
 assume the declared length. Keep that refusal in the decode call: after it,
 a cut-off asset is indistinguishable from a short one.
+
+## Capture monitor click and compensated sends
+
+The metronome in `CaptureSession` follows the recording transport and writes
+to the configured monitor channel. Use it for capture monitoring. When
+checking compensated playback, route pre-fader and post-fader sends as audio
+branches in `SignalGraph`. Test a reported insert delay across a block
+boundary with the dry output and both the return and sidechain audible. A
+gain-only mix has no delay history to expose a compensation error.
