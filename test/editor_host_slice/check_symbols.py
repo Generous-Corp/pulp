@@ -313,8 +313,24 @@ def macos_slice(commands: str, *, dylib: bool) -> bool | None:
     return False if platform_seen else None
 
 
+def image_magic(path: Path) -> bytes:
+    with path.open("rb") as image:
+        return image.read(4)
+
+
 def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
     """Check the exact slice and refuse uncertain compatible dylib selection."""
+    if dylib:
+        magic = image_magic(path)
+        # Leave thin, universal, and archive inspection to the native tools,
+        # including headers truncated within the magic bytes.
+        signatures = (
+            b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+            b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+            b"!<ar", b"!<th",
+        )
+        if not any(signature.startswith(magic) for signature in signatures):
+            return False
     slices = run("xcrun", "lipo", "-archs", str(path)).split()
     if dylib and arch == "arm64":
         for subtype in slices:
@@ -587,8 +603,7 @@ def direct_trie_exports(data: bytes) -> set[str]:
 
 
 def strong_exports(binary: Path, arch: str) -> set[str]:
-    with binary.open("rb") as image:
-        magic = image.read(4)
+    magic = image_magic(binary)
     if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
         with tempfile.TemporaryDirectory() as directory:
             thin = Path(directory) / binary.name

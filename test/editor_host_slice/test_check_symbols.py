@@ -344,7 +344,8 @@ class MachOBindingCensus(unittest.TestCase):
 
     def plant(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
+        if not path.exists():
+            path.write_bytes(b"\xcf\xfa\xed\xfe")
 
     def chained_payload(self):
         targets = self.fixup_targets if self.fixup_targets is not None else list(self.imports.items())
@@ -765,6 +766,72 @@ class MachOBindingCensus(unittest.TestCase):
         self.assert_census_fails("outside the installed SDK")
         self.cached = None
         self.assert_census_fails("cannot inspect dyld shared cache candidate")
+
+    def test_text_stub_reaches_cache_before_later_disk_candidate(self):
+        candidate = self.root / "system" / self.provider.name
+        candidate.parent.mkdir()
+        self.plant(self.provider)
+        request = f"@rpath/{candidate.name}"
+
+        def tool_output(*args):
+            if Path(args[-1]) == candidate:
+                raise cs.subprocess.CalledProcessError(1, args, stderr="not a mach-o")
+            return self.tool_output(*args)
+
+        with (
+            patch.object(cs, "run", side_effect=tool_output) as run,
+            patch.object(cs, "system_library", side_effect=lambda path: Path(path) == candidate),
+            patch.object(cs, "shared_cache_contains", return_value=False) as cache,
+            patch.object(cs, "shared_cache_identity", return_value=candidate) as identity,
+        ):
+            candidates = [candidate, self.provider]
+            self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), self.provider)
+            cache.assert_called_once_with(candidate, self.arch)
+            candidate.write_text("ordinary text stub\n", encoding="utf-8")
+            cache.reset_mock()
+            self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), self.provider)
+            cache.assert_called_once_with(candidate, self.arch)
+
+            run.reset_mock()
+            cache.return_value = True
+            self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), candidate)
+            identity.assert_called_once_with(candidate)
+            cache.return_value = None
+            with self.assertRaisesRegex(ValueError, "cannot inspect dyld shared cache candidate"):
+                cs.unique_disk_image(request, candidates, self.arch)
+            run.assert_not_called()
+
+    def test_disk_inspection_errors_stop_dependency_resolution(self):
+        candidate = self.root / self.provider.name
+        self.plant(self.provider)
+        candidates = [candidate, self.provider]
+        request = f"@rpath/{candidate.name}"
+        lipo = ("xcrun", "lipo", "-archs", str(candidate))
+        with (
+            patch.object(cs, "system_library", return_value=True),
+            patch.object(cs, "shared_cache_contains") as cache,
+        ):
+            for header in (b"\xcf\xfa\xed", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"!<arch>\n"):
+                candidate.write_bytes(header)
+                error = cs.subprocess.CalledProcessError(1, lipo, stderr="not a mach-o")
+                with self.subTest(header=header), patch.object(cs, "run", side_effect=error) as run:
+                    with self.assertRaises(cs.subprocess.CalledProcessError) as caught:
+                        cs.unique_disk_image(request, candidates, self.arch)
+                    self.assertIs(caught.exception, error)
+                    run.assert_called_once_with(*lipo)
+
+            with patch.object(cs, "run", side_effect=FileNotFoundError("xcrun")):
+                with self.assertRaisesRegex(FileNotFoundError, "xcrun"):
+                    cs.unique_disk_image(request, candidates, self.arch)
+
+            with (
+                patch.object(Path, "open", side_effect=PermissionError("unreadable disk candidate")),
+                patch.object(cs, "run") as run,
+            ):
+                with self.assertRaisesRegex(PermissionError, "unreadable disk candidate"):
+                    cs.unique_disk_image(request, candidates, self.arch)
+                run.assert_not_called()
+            cache.assert_not_called()
 
     def test_cache_only_runpath_dependency_resolves_in_search_order(self):
         cache_name = "@rpath/Foundation.framework/Versions/C/Foundation"
