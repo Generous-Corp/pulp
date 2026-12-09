@@ -16,7 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Iterable
 
 import vellum_policy
@@ -104,6 +104,16 @@ WINDOWS_ABSOLUTE_RE = re.compile(r"^[A-Za-z]:/")
 def is_host_absolute(path: str) -> bool:
     """True for a normalized absolute path outside the checkout, on POSIX or Windows."""
     return path.startswith("/") or WINDOWS_ABSOLUTE_RE.match(path) is not None
+
+
+def codemodel_path(raw: str, source: Path) -> Path:
+    path = Path(raw)
+    if path.is_absolute():
+        return path.resolve()
+    windows = PureWindowsPath(raw)
+    if windows.drive or windows.root:
+        raise SystemExit(f"CMake file-api path cannot be resolved on this host: {raw}")
+    return (source / path).resolve()
 
 
 def norm_path(raw: str, source: Path, build: Path) -> str:
@@ -612,6 +622,9 @@ class ExternalResolver:
         self.build = build.resolve() if build else None
         self.pins = fetchcontent_pins(source) if pins is None else pins
         cache = cmake_cache_entries(build) if build else {}
+        self.build_deps = self.build / "_deps" if self.build else None
+        configured_base = cache.get("FETCHCONTENT_BASE_DIR")
+        self.fetchcontent_base = Path(configured_base).resolve() if configured_base else self.build_deps
         self.roots: dict[Path, str] = {}
         for key, value in cache.items():
             if key.startswith("FETCHCONTENT_SOURCE_DIR_") and value:
@@ -681,21 +694,36 @@ class ExternalResolver:
         return state
 
     def _locate(self, path: Path) -> tuple[str, Path, str] | None:
-        if self.build:
+        for base in dict.fromkeys((self.fetchcontent_base, self.build_deps)):
+            if base is None:
+                continue
             try:
-                rel = path.relative_to(self.build / "_deps")
+                rel = path.relative_to(base)
             except ValueError:
                 rel = None
             if rel is not None and rel.parts:
                 match = re.fullmatch(r"(?:pulp-mutable-)?(?P<name>.+?)-src", rel.parts[0])
                 if match:
-                    return match.group("name"), self.build / "_deps" / rel.parts[0], Path(*rel.parts[1:]).as_posix() if len(rel.parts) > 1 else ""
+                    return match.group("name"), base / rel.parts[0], Path(*rel.parts[1:]).as_posix() if len(rel.parts) > 1 else ""
         for root, name in self.roots.items():
             try:
                 rel = path.relative_to(root)
             except ValueError:
                 continue
             return name, root, "" if rel.as_posix() == "." else rel.as_posix()
+        return None
+
+    def fetchcontent_build_relative(self, path: Path) -> str | None:
+        if self.fetchcontent_base is None:
+            return None
+        try:
+            rel = path.relative_to(self.fetchcontent_base)
+        except ValueError:
+            return None
+        # Keep the spelling the mirror uses for dependency-generated inputs,
+        # even when CMake puts their build trees outside the Pulp build.
+        if rel.parts and rel.parts[0].endswith("-build"):
+            return "@build/_deps/" + rel.as_posix()
         return None
 
     def _skia_root(self, path: Path) -> tuple[Path, str] | None:
@@ -787,10 +815,10 @@ class ExternalResolver:
         system = system_identity(raw.replace("\\", "/"), self.system_probe)
         if system:
             return system["path"]
-        path = Path(raw)
-        if not path.is_absolute():
-            path = self.source / path
-        path = path.resolve()
+        path = codemodel_path(raw, self.source)
+        fetchcontent_build = self.fetchcontent_build_relative(path)
+        if fetchcontent_build:
+            return fetchcontent_build
         if self.build:
             try:
                 return "@build/" + path.relative_to(self.build).as_posix()
@@ -1742,6 +1770,10 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
     # else generated is written by the configure itself.
     built_outputs: set[str] = set()
     resolver = ExternalResolver(source, build)
+
+    def normalized_path(path: Path) -> str:
+        return resolver.fetchcontent_build_relative(path) or norm_path(str(path), source, build)
+
     by_name = {data.get("name"): data for data in targets.values()}
     by_name.update(synthetic or {})
     optional = {n.removeprefix(OPTIONAL_PREFIX) for n in names if n.startswith(OPTIONAL_PREFIX)}
@@ -1761,7 +1793,7 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             if name not in optional:
                 missing.append(name)
             continue
-        target_files: set[Path] = set()
+        target_sources: set[str] = set()
         source_entries = data.get("sources", [])
         for group in data.get("sourceGroups", []):
             for index in group.get("sourceIndexes", []):
@@ -1771,15 +1803,13 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
                 # target's CMakeFiles stamp are CMake's own bookkeeping, not
                 # inputs.
                 if raw and not raw.endswith(".rule") and "/CMakeFiles/" not in raw.replace("\\", "/"):
-                    p = Path(raw)
-                    if not p.is_absolute():
-                        p = source / p
-                    p = p.resolve()
-                    target_files.add(p)
+                    p = codemodel_path(raw, source)
                     all_files.add(p)
-                    rel = norm_path(raw, source, build)
-                    if p.suffix.lower() in RESOURCE_EXTS:
+                    rel = normalized_path(p)
+                    if p.suffix.lower() in RESOURCE_EXTS and not is_host_absolute(rel):
                         resources.add(rel)
+                    if mirrorable_generated_source(rel) or (not is_host_absolute(rel) and not rel.startswith("@build/")):
+                        target_sources.add(rel)
                     if rel.startswith("@build/"):
                         generated.add(rel)
                         built_outputs.add(rel)
@@ -1793,10 +1823,7 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             for item in group.get("includes", []):
                 raw = item.get("path")
                 if raw:
-                    p = Path(raw)
-                    if not p.is_absolute():
-                        p = source / p
-                    p = p.resolve()
+                    p = codemodel_path(raw, source)
                     all_include_dirs.add(p)
                     includes.append(resolver.portable(raw))
                     link = resolver.external_link_input(p)
@@ -1814,14 +1841,14 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             if dep_name:
                 links.add(dep_name)
                 deps.append(dep_name)
-        selected.append({"name": name, "type": data.get("type"), "sources": sorted(rel for rel in (norm_path(str(p), source, build) for p in target_files) if (not rel.startswith(("@build/", "/")) or mirrorable_generated_source(rel))), "include_dirs": sorted(set(includes)), "compile_definitions": sorted(set(defines)), "link_targets": sorted(set(deps)), "external_link_inputs": external_links})
+        selected.append({"name": name, "type": data.get("type"), "sources": sorted(target_sources), "include_dirs": sorted(set(includes)), "compile_definitions": sorted(set(defines)), "link_targets": sorted(set(deps)), "external_link_inputs": external_links})
     public, declared = unit_public_headers(
         targets, names, source, header_manifests if header_manifests is not None else unit_header_manifests(build))
     for entry in selected:
         if entry["name"] in declared:
             entry["public_headers"] = declared[entry["name"]]
     all_files = collect_headers(all_files | public, sorted(all_include_dirs), source)
-    normalized = [norm_path(str(p), source, build) for p in all_files]
+    normalized = [normalized_path(p) for p in all_files]
     # File-api does not list configure-time generated headers when they are
     # consumed only through an include directory. Add the known generated
     # products for the selected unit so the receipt remains reproducible.
@@ -1873,7 +1900,7 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
                 external_paths.add(rel)
                 continue
         generated.add(rel)
-    external_paths.update(p for p in normalized if is_host_absolute(p) and not p.startswith(source.resolve().as_posix()))
+    external_paths.update(p for p in normalized if is_host_absolute(p))
     external = [resolver.identify(p) for p in sorted(external_paths)]
     # Keep the exact CMake/script producers of the generated inputs this
     # closure actually holds, so the receipt can prove which repository rules
@@ -1890,6 +1917,11 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
     generated_rows = []
     for rel in sorted(generated - external_paths):
         candidate = build / rel.removeprefix("@build/")
+        dependency = generated_dependency(rel, resolver)
+        if dependency and resolver.fetchcontent_base:
+            external_candidate = resolver.fetchcontent_base / rel.removeprefix("@build/_deps/")
+            if external_candidate.is_file():
+                candidate = external_candidate
         row = {"path": rel, "producer_paths": sorted(set(producer_map.get(rel) or []))}
         recipe = generated_digest(rel, candidate, source)
         if recipe:
@@ -1902,7 +1934,6 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             row["sha256"] = sha256(candidate)
         else:
             continue
-        dependency = generated_dependency(rel, resolver)
         if dependency:
             row["producer_dependency"] = dependency
         generated_rows.append(row)
@@ -2191,6 +2222,21 @@ def cmd_manifest(args: argparse.Namespace) -> int:
     targets = unit_manifest_targets(Path(args.unit_manifest), args.unit) if args.unit_manifest else args.target
     ensure_codemodel_reply(args.source_root, args.build_dir)
     result = target_manifest(Path(args.source_root).resolve(), Path(args.build_dir).resolve(), targets)
+    if args.portable:
+        violations = receipt_path_violations(result)
+        violations.extend(f"unresolved external input: {row['path']}" for row in result["external_inputs"]
+                          if row["pin"] == "unresolved")
+        if violations:
+            raise SystemExit("platform closure contains nonportable paths: " + "; ".join(violations))
+        result["source_root"] = result["build_dir"] = None
+        result["source_roots"] = {
+            "": "pulp-source",
+            "@build/": "pulp-build",
+            "@build/_deps/": "fetchcontent-build",
+            "@external/<dependency>/<pin>/": "fetchcontent-source",
+            "@external/skia/<pin>/": "renderer-archive",
+            "@system/<package>/<version>/": "system-package",
+        }
     Path(args.output).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"closure_manifest={args.output} files={len(result['files'])} missing={len(result['missing_targets'])}")
     return 0
@@ -3285,7 +3331,7 @@ def _include_edge(value: str) -> tuple[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--target", action="append"); p.add_argument("--unit-manifest"); p.add_argument("--unit"); p.add_argument("--output", required=True); p.set_defaults(func=cmd_manifest)
+    p = sub.add_parser("manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--target", action="append"); p.add_argument("--unit-manifest"); p.add_argument("--unit"); p.add_argument("--output", required=True); p.add_argument("--portable", action="store_true", help="declare path roots and refuse host paths in a platform export"); p.set_defaults(func=cmd_manifest)
     p = sub.add_parser("export-meta"); p.add_argument("--platform", required=True); p.add_argument("--renderer-asset", required=True); p.add_argument("--image-name", default=""); p.add_argument("--output", required=True); p.set_defaults(func=cmd_export_meta)
     p = sub.add_parser("web-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--executable", required=True); p.add_argument("--unit-manifest", required=True); p.add_argument("--output-dir", required=True); p.add_argument("--ownership-build-dir", required=True); p.add_argument("--entry-prefix", action="append"); p.add_argument("--kept-target", action="append"); p.set_defaults(func=cmd_web_manifest)
     p = sub.add_parser("js-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--unit", default="design-import"); p.add_argument("--output", required=True); p.set_defaults(func=cmd_js_manifest)
