@@ -480,7 +480,8 @@ TEST_CASE("capture follows transport continuity across rounded host timestamps",
     constexpr std::uint32_t frames = 64;
     constexpr std::int32_t note_frame = 7;
     const bool seek = GENERATE(false, true);
-    CAPTURE(seek);
+    const bool jitter = GENERATE(false, true);
+    CAPTURE(seek, jitter);
     const auto map = constant_map();
     RoundedHostClock host;
     MasterTransport transport;
@@ -513,8 +514,11 @@ TEST_CASE("capture follows transport continuity across rounded host timestamps",
 
     const auto first = process_at(0, 0);
     const auto second = process_at(1'333, 1);
-    const auto third = process_at(2'667, 2);
-    REQUIRE(second.ranges[0].host_tick_end < third.ranges[0].host_tick_start);
+    const auto third = process_at(jitter ? 2'668 : 2'667, 2);
+    if (jitter)
+        REQUIRE(second.ranges[0].host_tick_end < third.ranges[0].host_tick_start);
+    else
+        REQUIRE(second.ranges[0].host_tick_end == third.ranges[0].host_tick_start);
     REQUIRE_FALSE(third.ranges[0].discontinuity);
     REQUIRE(third.playback_epoch == first.playback_epoch);
     if (seek) {
