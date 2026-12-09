@@ -1024,8 +1024,22 @@ class MachOBindingCensus(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_unknown_platform_does_not_hide_later_sdk_dylib(self):
         self.check_earlier_slice(
-            recognized=(7, 24), unknown=(0, 25, 0xFFFFFFFF),
+            recognized=(7, 24, *range(25, 31)), unknown=(0, 2147483646, 0xFFFFFFFF),
             write_candidate=lambda path, value: self.write_slice(path, platform_id=value))
+
+    def test_kernelkit_platform_tokens_allow_later_sdk_dylib(self):
+        kernelkit_names = ("MACOS_KERNELKIT", "IOS_KERNELKIT", "TVOS_KERNELKIT",
+                           "WATCHOS_KERNELKIT", "VISIONOS_KERNELKIT", "BRIDGEOS_KERNELKIT")
+
+        def set_platform(path, token):
+            self.platforms[path] = token
+
+        with patch.object(cs, "run", side_effect=self.tool_output):
+            self.check_earlier_slice(
+                recognized=("7", "IOSSIMULATOR", *(str(value) for value in range(25, 31)),
+                            *kernelkit_names),
+                unknown=("0", "4294967295", "2147483646", "NEWOS"),
+                write_candidate=set_platform)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_unknown_filetype_does_not_hide_later_sdk_dylib(self):
@@ -1048,7 +1062,7 @@ class MachOBindingCensus(unittest.TestCase):
         for token in ("7", "IOSSIMULATOR", "IOSMAC", "xrOS", "XROS_SIMULATOR", "VISIONOS_EXCLAVEKIT"):
             with self.subTest(incompatible=token):
                 self.assertIs(classify(build(token)), False)
-        for token in ("0", "PLATFORM_UNKNOWN", "UNKNOWN", "25", "NEWOS",
+        for token in ("0", "PLATFORM_UNKNOWN", "UNKNOWN", "2147483646", "NEWOS",
                       "4294967295", "0xffffffff", "PLATFORM_ANY"):
             with self.subTest(unverified=token):
                 self.assertIsNone(classify(build(token)))
