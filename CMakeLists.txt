@@ -1654,3 +1654,10 @@ set(PULP_DESIGN_PANEL_PACK_CSS "" CACHE FILEPATH
     "Design-pack stylesheet for test/fixtures/agent-panels")
 set(PULP_DESIGN_PANEL_PACK_FONTS "" CACHE PATH
     "Directory of the design pack's @font-face files")
+
+# Inspect final native link closures after the formats and examples add links.
+include("${PULP_ROOT_DIR}/tools/cmake/PulpWebGpuLinkGuard.cmake")
+_pulp_vellum_skia_dawn_target(_pulp_vellum_dawn_target)
+if(PULP_ENABLE_GPU OR TARGET webgpu OR TARGET "${_pulp_vellum_dawn_target}")
+    _pulp_check_webgpu_link_providers("${PULP_ROOT_DIR}")
+endif()
