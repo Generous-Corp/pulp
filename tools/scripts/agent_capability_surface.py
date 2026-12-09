@@ -79,6 +79,7 @@ PUBLIC_ROOTS = (
 # added, and `--check` stays green while it is.
 REVIEWED_HOST_HEADERS = (
     'pulp/host/control_index_nodes.hpp',
+    'pulp/host/timeline_offline_renderer.hpp',
     'pulp/host/graph_patch.hpp',
     'pulp/host/graph_file_reload.hpp',
     'pulp/host/signal_graph_control.hpp',

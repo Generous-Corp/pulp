@@ -2194,6 +2194,7 @@ engine.
 pulp seq schema
 pulp seq validate song.pulpseq.json
 pulp seq explain song.pulpseq.json [--sample-rate 48000]
+pulp seq render song.pulpseq.json --out song.wav
 pulp seq apply song.pulpseq.json commands.json [--out changed.pulpseq.json] \
   [--writer-profile proposal|editor|trusted]
 pulp seq capabilities [--writer-profile proposal|editor|trusted]
@@ -2323,26 +2324,30 @@ ten-tool MCP flow.
 
 **Status**: experimental
 
-Render the root arrangement of a canonical timeline project to a Float32 WAV
-without opening an audio device.
+Render the root sequence of a canonical timeline project to Float32 WAV
+without opening an audio device. `pulp seq render` accepts the same options.
 
 ```bash
-pulp render song.pulpseq.json --out song.wav [--sample-rate 48000] [--tail-frames 24000]
+pulp render song.pulpseq.json --out song.wav
+pulp seq render song.pulpseq.json --stems stems --start-tick 2940 --end-tick 17640 --tail 24000
 ```
 
-`--tail-frames` renders that many extra frames after the sequence ends, so a
-delay, reverb, or release envelope still ringing past the last event is captured
-rather than cut at it. It defaults to `0`, which ends the file exactly at the
-sequence end — the length an unflagged render has always produced. The tail is
-counted against the same in-memory render budget as the sequence itself, and a
-tail that overruns that budget is refused rather than truncated. The emitted
-JSON reports the requested tail alongside the frames actually written.
+Choose `--out <file.wav>` for a master WAV or `--stems <new-directory>` for
+`master.wav` and one `track-<id>.wav` per track. The stems directory must be
+absent. Every stem contains the track's post-mixer contribution with the
+master's latency compensation and shares the master's sample rate, channel
+count, and frame count. Use `--sample-rate <hz>` to set the render rate.
 
-The renderer resolves local asset locators, compiles the immutable playback
-program, and processes it in bounded blocks. It currently renders arrangement
-audio only; MIDI instruments, hosted device chains, and their latency
-compensation require a host binding and are not silently simulated. Use
-`pulp audio compare` afterward for advisory before/after quality analysis.
+The region includes `--start-tick` and excludes `--end-tick`. They default to
+tick zero and the sequence end. Region renders process from tick zero to
+preserve device history and latency compensation, discarding audio before
+the requested start. `--tail <frames>` (also `--tail-frames <frames>`) keeps
+processing for exactly that many frames after the region ends. The default
+of zero cuts any remaining release, delay, or reverb. The PCM budget covers
+all requested files, including the tail.
+
+The offline graph resolves local media and built-in devices. An external
+device placement is refused with `unsupported_offline_device`.
 
 ### audio
 

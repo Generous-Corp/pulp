@@ -513,6 +513,51 @@ TEST_CASE("the device-free builder emits one route per track at the parity shape
     }
 }
 
+TEST_CASE("bounce stems retain compensation across pre-roll and tail") {
+    constexpr std::int64_t start = 1'000;
+    constexpr std::int64_t end = 1'200;
+    constexpr std::uint32_t tail = 80;
+    const auto map = tempo_map();
+    std::vector<float> source(1'400);
+    for (std::size_t i = 0; i < source.size(); ++i)
+        source[i] = static_cast<float>((i % 127) + 1) / 256.0f;
+    ProgramHarness programs;
+    programs.publish(parallel_audio_project(source.size()), map, asset_pool(source), 1);
+    auto program = programs.store.read();
+    REQUIRE(program);
+
+    SignalGraph graph;
+    auto topology = build_device_free_timeline_graph(graph, *program, 1);
+    REQUIRE(topology);
+    auto& delayed = topology.routes.front();
+    REQUIRE(delayed.track_id.value == 10);
+    const auto delay = graph.add_plugin_node(std::make_unique<HistoryDelaySlot>(), 1, 1);
+    REQUIRE(delay != 0);
+    delayed.audio_destination = delay;
+    delayed.post_device_audio_source = delay;
+    delayed.post_mixer_audio_destination = topology.output_node;
+
+    TimelineGraphPlaybackBinding binding(graph, programs.store);
+    auto config = render_config();
+    config.output_channels = 1;
+    const TimelineOfflineRenderOptions options{.start_tick = map->samples_to_ticks({start}),
+                                               .end_tick = map->samples_to_ticks({end}),
+                                               .tail_frames = tail};
+    const auto result = render_timeline_offline(graph, binding, *program, std::move(topology),
+                                                config, options, true);
+    REQUIRE(result);
+    REQUIRE(result.stems.size() == 2);
+    REQUIRE(result.stems[0].track_id.value == 10);
+    REQUIRE(result.stems[1].track_id.value == 11);
+    REQUIRE(result.audio.num_frames() == end - start + tail);
+    for (std::size_t i = 0; i < result.audio.num_frames(); ++i) {
+        const float expected = source[start + i - HistoryDelaySlot::kDelayFrames];
+        REQUIRE(result.stems[0].audio.channels[0][i] == expected);
+        REQUIRE(result.stems[1].audio.channels[0][i] == 0.5f * expected);
+        REQUIRE(result.audio.channels[0][i] == 1.5f * expected);
+    }
+}
+
 TEST_CASE("the device-free builder refuses a zero channel count and adds nothing") {
     const auto map = tempo_map();
     ProgramHarness programs;

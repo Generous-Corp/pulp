@@ -88,6 +88,16 @@ def main() -> int:
     # --- completeness against the committed artifact -----------------------
     committed = _ARTIFACT.read_text()
     check("committed artifact matches a fresh emission", committed == first)
+    check(
+        "the facade projects the host render request",
+        all(token in first for token in (
+            "export const timelineRenderInputSchema",
+            '"stems": Object.freeze({',
+            '"start_tick": Object.freeze({',
+            '"end_tick": Object.freeze({',
+            '"tail_frames": Object.freeze({',
+        )),
+    )
 
     all_types = True
     all_fields = True
@@ -175,9 +185,16 @@ def main() -> int:
         print("ok - node runtime check skipped (node not installed)")
     else:
         script = (
-            "import { timelineSchema, timelineSchemaTypeNames } from %s;"
+            "import { timelineRenderInputSchema, timelineSchema, timelineSchemaTypeNames } from %s;"
             "const names = timelineSchemaTypeNames;"
+            "const render = timelineRenderInputSchema;"
             "const ok = names.length > 0"
+            " && render.properties.stems.type === 'boolean'"
+            " && render.properties.stems.default === false"
+            " && render.properties.start_tick.type === 'integer'"
+            " && render.properties.end_tick.minimum === 0"
+            " && !render.required.includes('stems')"
+            " && Object.isFrozen(render.properties.stems)"
             " && names.every(n => timelineSchema[n] && timelineSchema[n].schemaType === n)"
             " && Object.isFrozen(timelineSchema)"
             " && names.every(n => Object.isFrozen(timelineSchema[n])"

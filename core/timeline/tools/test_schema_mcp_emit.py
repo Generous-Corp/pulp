@@ -129,6 +129,14 @@ def main() -> int:
         == ["pulp_timeline_render"],
     )
     render_schema = _tool(document, "pulp_timeline_render")["inputSchema"]
+    stems = render_schema["properties"].get("stems", {})
+    check(
+        "render accepts an optional boolean stems flag with a master-only default",
+        stems.get("type") == "boolean"
+        and stems.get("default") is False
+        and "stems" not in render_schema["required"]
+        and "new directory" in render_schema["properties"]["output"]["description"],
+    )
     check(
         "render tick bounds are optional non-negative integers",
         all(

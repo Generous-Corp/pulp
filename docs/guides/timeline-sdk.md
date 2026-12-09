@@ -501,13 +501,23 @@ across the retained source-window boundary stays available; the note rebases
 onto that widened anchor, and whether it sounds is decided afterwards by the
 clamp to the retained window.
 
-`pulp seq apply`, `pulp seq explain`, and `pulp render` expose the same
-load/edit/compile/render path for headless workflows. Their source-tree
-CLI/MCP facade uses `pulp::tools::timeline::ProjectSource` to distinguish
-inline JSON from native file paths; that tooling facade is not part of the
-installed SDK. Installed embedders should deserialize through
-`pulp::timeline`, compile through `pulp::playback`, and render through the
-public playback program APIs described above.
+`pulp seq apply`, `pulp seq explain`, and `pulp seq render` share the
+load, edit, compile, and render implementation with MCP. Render a half-open
+tick region using `--start-tick` and `--end-tick`. Use `--out` for a master
+WAV or `--stems` for a new directory containing the master and one
+latency-aligned WAV per track. `--tail` adds an exact number of frames beyond
+the region. With `pulp_timeline_render`, use `start_tick`, `end_tick`,
+`tail_frames`, and `stems: true` for directory output.
+
+The source-tree tooling facade distinguishes inline JSON from file paths with
+`pulp::tools::timeline::ProjectSource`. Installed embedders deserialize through
+`pulp::timeline` and compile through `pulp::playback`. Build a fresh
+`SignalGraph` with `build_device_free_timeline_graph()` and pass it with the
+program to `render_timeline_offline()` from
+`<pulp/host/timeline_offline_renderer.hpp>`. Set `capture_stems` to return
+track audio alongside the master. The offline graph resolves built-in devices.
+The renderer pre-rolls from tick zero so the region includes the effect of
+earlier playback on device state and latency compensation.
 
 ## Preview and commit pure note transforms
 

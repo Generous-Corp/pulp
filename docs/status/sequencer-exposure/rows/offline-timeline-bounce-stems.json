@@ -20,21 +20,39 @@
     "tools/timeline/include/pulp/tools/timeline/agent.hpp",
     "tools/timeline/src/timeline_playback.cpp",
     "tools/timeline/src/timeline_render.cpp",
-    "core/timeline/schema/timeline_mcp_tools.json"
+    "core/timeline/schema/timeline_mcp_tools.json",
+    ".agents/skills/hosting/SKILL.md",
+    "core/host/include/pulp/host/timeline_offline_graph.hpp",
+    "core/timeline/tools/schema_js_emit.py",
+    "core/timeline/tools/test_schema_js_emit.py",
+    "docs/guides/timeline-sdk.md",
+    "docs/reference/cli.md",
+    "docs/status/cli-commands.yaml",
+    "test/test_timeline_offline_renderer.cpp",
+    "test/ctest_script_inputs/executables/pulp-test-timeline-cli-offline-render.json"
   ],
   "evidence": [
     {
       "path": "test/test_timeline_cli_offline_render.cpp",
       "needles": [
         "bounce stems align to the independently rendered master",
-        "unsupported device at item 9"
+        "unsupported device at item 9",
+        "bounce stems publish all forty stereo tracks",
+        "shifted_residual > kNullFloor"
       ]
     },
     {
       "path": "test/test_mcp_timeline_tools.cpp",
       "needles": [
         "\"start_tick\":294",
-        "end_tick must be greater than start_tick"
+        "end_tick must be greater than start_tick",
+        "stems must be a boolean"
+      ]
+    },
+    {
+      "path": "test/test_timeline_offline_renderer.cpp",
+      "needles": [
+        "bounce stems retain compensation across pre-roll and tail"
       ]
     }
   ],
@@ -90,7 +108,7 @@
     },
     "offline_timeline_mcp": {
       "disposition": "exposed",
-      "rationale": "The master render accepts tick bounds and an exact tail in frames.",
+      "rationale": "The bounce accepts tick bounds and an exact tail, and can publish aligned stems and the master in a new directory.",
       "evidence": [
         {
           "kind": "mcp_definition",
@@ -98,7 +116,8 @@
           "needles": [
             "\"name\": \"pulp_timeline_render\"",
             "\"start_tick\"",
-            "\"end_tick\""
+            "\"end_tick\"",
+            "\"stems\""
           ]
         },
         {
@@ -106,7 +125,8 @@
           "path": "tools/mcp/mcp_timeline_tools.cpp",
           "needles": [
             "options.end_tick = tick",
-            "handle_timeline_render"
+            "handle_timeline_render",
+            "options.stems = stems->boolean"
           ]
         }
       ],
@@ -119,11 +139,12 @@
     },
     "live_product_control": {
       "disposition": "not_applicable",
-      "rationale": "The bounce opens a saved document and writes WAV artifacts through offline tools."
+      "rationale": "Bounce options are per-request offline inputs with no live StateStore controls."
     },
     "design_time_agent_manifest": {
       "disposition": "not_applicable",
-      "rationale": "The change projects offline render behavior through the Timeline MCP schema."
+      "rationale": "Forge exempt. Timeline tooling maintainers own this saved-project bounce through CLI and MCP. Its capture taps are private to the disposable host graph.",
+      "owner": "Timeline tooling maintainers"
     }
   }
 }

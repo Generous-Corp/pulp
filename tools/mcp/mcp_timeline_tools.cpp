@@ -47,6 +47,7 @@ struct TimelineArguments {
     const pulp::timeline::JsonValue* output = nullptr;
     const pulp::timeline::JsonValue* sample_rate = nullptr;
     const pulp::timeline::JsonValue* tail_frames = nullptr;
+    const pulp::timeline::JsonValue* stems = nullptr;
     const pulp::timeline::JsonValue* start_tick = nullptr;
     const pulp::timeline::JsonValue* end_tick = nullptr;
     const pulp::timeline::JsonValue* input = nullptr;
@@ -80,6 +81,7 @@ parse_timeline_arguments(const std::string& params_json) {
     result.output = root.find("output");
     result.sample_rate = root.find("sample_rate");
     result.tail_frames = root.find("tail_frames");
+    result.stems = root.find("stems");
     result.start_tick = root.find("start_tick");
     result.end_tick = root.find("end_tick");
     result.input = root.find("input");
@@ -344,6 +346,11 @@ std::string handle_timeline_render(const std::string& params_json) {
         return timeline_argument_error(tail_frames.error());
     pulp::tools::timeline::BounceOptions options{.sample_rate = sample_rate.value(),
                                                  .tail_frames = tail_frames.value()};
+    if (const auto* stems = arguments.value().stems) {
+        if (stems->kind != pulp::timeline::JsonValue::Kind::Boolean)
+            return timeline_argument_error("Error: stems must be a boolean");
+        options.stems = stems->boolean;
+    }
     if (const auto* start = arguments.value().start_tick) {
         if (!parse_timeline_integer(*start, options.start_tick) || options.start_tick < 0)
             return timeline_argument_error("Error: start_tick must be a non-negative integer tick");

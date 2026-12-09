@@ -8,16 +8,10 @@
 // subtly wrong renders silence rather than failing, so it belongs in one place
 // instead of being rediscovered per call site.
 //
-// "Device-free" is the whole contract: no device_routes, no plugin nodes, no
-// post-device or post-mixer overrides. The binding still creates the per-track
-// arrangement-audio and mixer nodes itself, so this topology is at exact parity
-// with ArrangementAudioRenderer over the same program - see the bit-exactness
-// assertion in test/test_timeline_graph_binding.cpp. Device chains are additive
-// work on top of this shape, not a different one.
-//
-// MIDI destinations are left unset. A device-free graph instantiates no
-// instrument, so there is nothing for note events to reach; routing them at a
-// node that does not exist would be a lie, not a capability.
+// The initial topology has no explicit device routes or MIDI destinations.
+// The binding adds arrangement audio, mixers, and any devices it can resolve,
+// including built-in instruments. Callers that supply explicit routes can also
+// connect their own device nodes.
 
 #include <pulp/host/signal_graph_runtime.hpp>
 #include <pulp/host/timeline_graph_binding.hpp>

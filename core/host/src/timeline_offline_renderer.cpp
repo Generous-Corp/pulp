@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace pulp::host {
@@ -38,14 +39,28 @@ bool sample_for_tick(const timebase::CompiledTempoMap& map, timebase::TickPositi
     return true;
 }
 
-using StemBlock = std::vector<std::vector<float>>;
+struct StemCapture {
+    NodeId node;
+    std::shared_ptr<std::vector<std::vector<float>>> block;
+};
+
+void copy_stem_channel(std::vector<float>& output, const std::vector<float>& block,
+                       std::uint64_t block_start, std::uint32_t frames, std::uint64_t region_start,
+                       std::uint64_t region_end) {
+    const auto first = std::max(block_start, region_start);
+    const auto last = std::min(block_start + frames, region_end);
+    if (first < last)
+        std::copy_n(block.data() + (first - block_start), last - first,
+                    output.data() + (first - region_start));
+}
 
 TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlaybackBinding& binding,
                                          const playback::PlaybackProgram& program,
                                          std::span<const TimelineTrackGraphRoute> routes,
                                          const TimelineOfflineRenderConfig& config,
                                          const TimelineOfflineRenderOptions& options,
-                                         const StemBlock& stem_block, bool allow_empty) {
+                                         std::span<const StemCapture> captures, NodeId output_node,
+                                         bool allow_empty) {
 
     // ---- Limits and program validity, before any allocation or graph work ----
     if (config.block_frames <= 0 || config.output_channels <= 0 || config.max_output_frames == 0 ||
@@ -160,7 +175,20 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
 
     for (auto& channel : result.audio.channels)
         channel.reserve(static_cast<std::size_t>(total_frames));
-    if (!stem_block.empty()) {
+    std::vector<std::uint64_t> stem_delays;
+    if (!captures.empty()) {
+        const auto latency = graph.prepared_latency_snapshot();
+        if (!latency)
+            return fail(Code::TopologyRejected);
+        stem_delays.reserve(captures.size() * channels);
+        for (const auto& capture : captures) {
+            for (PortIndex c = 0; c < channels; ++c) {
+                const auto delay = latency->connection_delay({capture.node, c, output_node, c});
+                if (!delay || *delay < 0)
+                    return fail(Code::TopologyRejected);
+                stem_delays.push_back(static_cast<std::uint64_t>(*delay));
+            }
+        }
         result.stems.reserve(routes.size());
         for (const auto& route : routes) {
             auto& stem = result.stems.emplace_back();
@@ -168,7 +196,7 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
             stem.audio.sample_rate = result.audio.sample_rate;
             stem.audio.channels.resize(channels);
             for (auto& channel : stem.audio.channels)
-                channel.reserve(static_cast<std::size_t>(total_frames));
+                channel.resize(static_cast<std::size_t>(total_frames));
         }
     }
 
@@ -178,6 +206,9 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
     bool transport_stopped = false;
     std::int64_t rendered = 0;              // absolute frames advanced from origin
     const std::int64_t stop_at = end_sample; // transport stops exactly here
+
+    const auto first_sample = static_cast<std::uint64_t>(start_sample);
+    const auto last_sample = static_cast<std::uint64_t>(end_sample) + options.tail_frames;
 
     // ---- Block loop: pre-roll, region, then the fixed pad ----
     while (rendered < stop_at || result.audio.channels[0].size() < total_frames) {
@@ -227,6 +258,23 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
             return failure;
         }
 
+        if (!captures.empty()) {
+            const auto block_start = in_pad ? first_sample + result.audio.channels[0].size()
+                                            : static_cast<std::uint64_t>(rendered);
+            // The master applies PDC on the edges leaving the taps. Place the
+            // captured samples at those same delayed positions, including any
+            // pre-roll samples whose delay carries them into the region.
+            for (std::size_t track = 0; track < captures.size(); ++track) {
+                for (std::size_t c = 0; c < channels; ++c) {
+                    const auto delay = stem_delays[track * channels + c];
+                    if (delay < last_sample - block_start)
+                        copy_stem_channel(result.stems[track].audio.channels[c],
+                                          (*captures[track].block)[c], block_start + delay, frames,
+                                          first_sample, last_sample);
+                }
+            }
+        }
+
         const bool keep = in_pad || rendered + static_cast<std::int64_t>(frames) > start_sample;
         if (keep) {
             // Discard the part of this block that precedes the region start, so
@@ -239,9 +287,6 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
             };
             for (std::size_t c = 0; c < channels; ++c)
                 append(result.audio.channels[c], block_storage[c]);
-            for (std::size_t track = 0; track < result.stems.size(); ++track)
-                for (std::size_t c = 0; c < channels; ++c)
-                    append(result.stems[track].audio.channels[c], stem_block[track * channels + c]);
         }
 
         if (!in_pad)
@@ -253,48 +298,46 @@ TimelineOfflineRenderResult render_graph(SignalGraph& graph, TimelineGraphPlayba
     return result;
 }
 
-// One common fan-in makes the graph compensate latency across the track inputs.
-// Capture those inputs at the summing point, after track mixing and before the
-// one master output. Only this node writes the preallocated block buffer.
+// One tap per track keeps node width independent of track count. Their outputs
+// still meet in the same master fan-in used by a bounce without stems.
 bool route_stems(SignalGraph& graph, TimelineDeviceFreeGraph& topology,
-                 const TimelineOfflineRenderConfig& config,
-                 const std::shared_ptr<StemBlock>& samples) {
-    const auto channels = static_cast<std::size_t>(config.output_channels);
-    if (topology.routes.size() >
-        static_cast<std::size_t>(std::numeric_limits<int>::max()) / channels)
-        return false;
-    const auto inputs = topology.routes.size() * channels;
-    samples->assign(inputs, std::vector<float>(static_cast<std::size_t>(config.block_frames)));
+                 const TimelineOfflineRenderConfig& config, std::vector<StemCapture>& captures) {
+    const auto channels = static_cast<PortIndex>(config.output_channels);
     std::sort(topology.routes.begin(), topology.routes.end(),
               [](const auto& a, const auto& b) { return a.track_id < b.track_id; });
-
-    CustomNodeType sum;
-    sum.type_id = "pulp.timeline.offline-stems";
-    sum.num_input_ports = static_cast<int>(inputs);
-    sum.num_output_ports = config.output_channels;
-    sum.process = [samples, channels](audio::BufferView<float>& output,
-                                      const audio::BufferView<const float>& input, int frames) {
-        output.clear();
-        for (std::size_t port = 0; port < samples->size(); ++port) {
-            const float* source = input.channel_ptr(port);
-            std::copy_n(source, frames, (*samples)[port].data());
-            float* master = output.channel_ptr(port % channels);
-            for (int frame = 0; frame < frames; ++frame)
-                master[frame] += source[frame];
-        }
-    };
-    if (!graph.register_custom_node_type(std::move(sum)))
-        return false;
-    const auto node = graph.add_custom_node("pulp.timeline.offline-stems");
-    if (node == 0)
-        return false;
-    for (PortIndex c = 0; c < static_cast<PortIndex>(channels); ++c)
-        if (!graph.connect(node, c, topology.output_node, c))
+    captures.reserve(topology.routes.size());
+    for (auto& route : topology.routes) {
+        auto block = std::make_shared<std::vector<std::vector<float>>>(
+            channels, std::vector<float>(static_cast<std::size_t>(config.block_frames)));
+        CustomNodeType tap;
+        tap.type_id = "pulp.timeline.offline-stems." + std::to_string(route.track_id.value);
+        tap.num_input_ports = config.output_channels;
+        tap.num_output_ports = config.output_channels;
+        tap.process = [block](audio::BufferView<float>& output,
+                              const audio::BufferView<const float>& input, int frames) {
+            for (std::size_t c = 0; c < block->size(); ++c) {
+                const auto* source = input.channel_ptr(c);
+                std::copy_n(source, frames, (*block)[c].data());
+                std::copy_n(source, frames, output.channel_ptr(c));
+            }
+        };
+        const auto type = tap.type_id;
+        if (!graph.register_custom_node_type(std::move(tap)))
             return false;
-    for (std::size_t track = 0; track < topology.routes.size(); ++track) {
-        auto& route = topology.routes[track];
-        route.audio_destination = node;
-        route.audio_destination_first_port = static_cast<PortIndex>(track * channels);
+        const auto node = graph.add_custom_node(type);
+        if (node == 0)
+            return false;
+        for (PortIndex c = 0; c < channels; ++c)
+            if (!graph.connect(node, c, topology.output_node, c))
+                return false;
+        if (route.post_device_audio_source != 0) {
+            route.post_mixer_audio_destination = node;
+            route.post_mixer_audio_destination_first_port = 0;
+        } else {
+            route.audio_destination = node;
+            route.audio_destination_first_port = 0;
+        }
+        captures.push_back({node, std::move(block)});
     }
     return true;
 }
@@ -307,7 +350,7 @@ TimelineOfflineRenderResult render_timeline_offline(SignalGraph& graph,
                                                     std::span<const TimelineTrackGraphRoute> routes,
                                                     const TimelineOfflineRenderConfig& config,
                                                     const TimelineOfflineRenderOptions& options) {
-    auto result = render_graph(graph, binding, program, routes, config, options, {}, false);
+    auto result = render_graph(graph, binding, program, routes, config, options, {}, 0, false);
     if (result.code == Code::OutputTooLong)
         return fail(Code::InvalidLimits);
     return result;
@@ -336,12 +379,12 @@ render_timeline_offline(SignalGraph& graph, TimelineGraphPlaybackBinding& bindin
     if (!topology)
         return fail(Code::TopologyRejected);
     if (!capture_stems || topology.routes.empty())
-        return render_graph(graph, binding, program, topology.routes, config, options, {}, true);
-    auto stem_block = std::make_shared<StemBlock>();
-    if (!route_stems(graph, topology, config, stem_block))
+        return render_graph(graph, binding, program, topology.routes, config, options, {}, 0, true);
+    std::vector<StemCapture> captures;
+    if (!route_stems(graph, topology, config, captures))
         return fail(Code::TopologyRejected);
-    return render_graph(graph, binding, program, topology.routes, config, options, *stem_block,
-                        true);
+    return render_graph(graph, binding, program, topology.routes, config, options, captures,
+                        topology.output_node, true);
 }
 
 } // namespace pulp::host

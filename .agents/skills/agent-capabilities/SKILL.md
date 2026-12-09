@@ -97,6 +97,11 @@ updated to the directories.
   same command once. `--write` never restamps a fingerprint, and drops the
   fragment of a header no binding names. `REVIEWED_HEADERS` rows in
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
+- **Installed host headers use an explicit inventory.** For an offline
+  orchestration API such as `pulp/host/timeline_offline_renderer.hpp`, add the
+  include to `REVIEWED_HOST_HEADERS` and record the reviewed header as
+  infrastructure in `REVIEWED_HEADERS`. Regenerate its surface fragment with
+  `agent_capability_manifest.py --write`.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by

@@ -3308,6 +3308,14 @@ Its loop is `MasterTransport::begin_block()` →
 quiesced graph because it prepares the binding and drives its own transport — a
 graph already bound to a live transport would be double-driven.
 
+For a stem bounce, the renderer registers private
+`pulp.timeline.offline-stems.<track-id>` taps on the disposable `SignalGraph`.
+The binding feeds each tap from its track mixer, and the renderer uses the
+master connection's prepared latency compensation when placing stem samples.
+These nodes are private to the bounce and unavailable in `.pulpgraph` files.
+Forge is exempt from exposing this operation. The Timeline tooling maintainers
+own its CLI and MCP interfaces.
+
 Two gotchas worth knowing before you debug an output that looks *almost* right:
 
 - **A region that does not start on a block boundary is pre-rolled from tick

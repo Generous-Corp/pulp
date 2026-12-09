@@ -373,6 +373,24 @@ TEST_CASE("timeline MCP operations edit and render inline projects", "[mcp][tool
     require_contains(invalid_range, R"JSON("isError":true)JSON");
     require_contains(invalid_range, "end_tick must be greater than start_tick");
 
+    const auto stems_path = temp.path / "stems";
+    auto stems_request = render_arguments(project, stems_path);
+    stems_request.pop_back();
+    const auto malformed_stems = handle_timeline_render(stems_request + R"(,"stems":"true"})");
+    require_contains(malformed_stems, R"JSON("isError":true)JSON");
+    require_contains(malformed_stems, "stems must be a boolean");
+    REQUIRE_FALSE(std::filesystem::exists(stems_path));
+    const auto stems = handle_timeline_render(
+        stems_request + R"(,"stems":true,"start_tick":294,"end_tick":588,"tail_frames":7})");
+    require_contains(stems, R"JSON("frames":"17")JSON");
+    for (const auto* name : {"master.wav", "track-3.wav"}) {
+        const auto wav = pulp::audio::read_audio_file((stems_path / name).string());
+        REQUIRE(wav);
+        REQUIRE(wav->channels == region_audio->channels);
+    }
+    const auto existing_stems = handle_timeline_render(stems_request + R"(,"stems":true})");
+    require_contains(existing_stems, R"JSON("isError":true)JSON");
+
     const auto invalid_rate = handle_timeline_render(
         "{\"output\":\"ignored.wav\",\"project\":" + project_argument + ",\"sample_rate\":0}");
     require_contains(invalid_rate, R"JSON("isError":true)JSON");

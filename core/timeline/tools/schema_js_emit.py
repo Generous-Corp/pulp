@@ -32,6 +32,8 @@ import json
 import sys
 from pathlib import Path
 
+import schema_mcp_emit
+
 # Repo-relative default manifest, resolved from this file's location
 # (<repo>/core/timeline/tools/schema_js_emit.py). The subsystem-local generator
 # lives beside the JSON, TS, and CLI emitters; the committed manifest is its
@@ -118,6 +120,15 @@ def _type_object(schema_name: str, type_def: dict) -> list[str]:
     return lines
 
 
+def _frozen_js(value: object) -> str:
+    if isinstance(value, dict):
+        members = ", ".join(f"{_js_string(key)}: {_frozen_js(item)}" for key, item in value.items())
+        return "Object.freeze({" + members + "})"
+    if isinstance(value, list):
+        return "Object.freeze([" + ", ".join(map(_frozen_js, value)) + "])"
+    return json.dumps(value, ensure_ascii=False)
+
+
 def generate(manifest: dict) -> str:
     defs = manifest.get("$defs")
     if not isinstance(defs, dict):
@@ -150,6 +161,12 @@ def generate(manifest: dict) -> str:
         lines.append(f"{_INDENT}{_js_string(name)},")
     lines.append("]);")
 
+    render_schema = schema_mcp_emit.render_input_schema()
+    lines.extend([
+        "",
+        "// Input schema for the host-backed project.render operation.",
+        "export const timelineRenderInputSchema = " + _frozen_js(render_schema) + ";",
+    ])
     return "\n".join(lines) + "\n"
 
 

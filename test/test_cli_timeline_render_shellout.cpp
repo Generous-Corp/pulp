@@ -27,6 +27,7 @@ TEST_CASE("pulp render advertises the tail option in its usage", "[cli][render][
 
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 0);
+    REQUIRE(contains(r.stdout_output, "Usage: pulp render "));
     REQUIRE(contains(r.stdout_output, "--tail-frames"));
 }
 
@@ -86,10 +87,15 @@ TEST_CASE("pulp seq render refuses invalid bounce arguments before opening a pro
           "[cli][render][stems]") {
 #ifdef PULP_CLI_BINARY
     REQUIRE(binary_exists());
+    const auto help = run_pulp({"seq", "render", "--help"});
+    REQUIRE_FALSE(help.timed_out);
+    REQUIRE(help.exit_code == 0);
+    REQUIRE(contains(help.stdout_output, "Usage: pulp seq render "));
+    REQUIRE(contains(help.stdout_output, "--stems"));
     const auto missing = run_pulp({"seq", "render", "absent.json", "--stems", "--tail", "8"});
     REQUIRE_FALSE(missing.timed_out);
     REQUIRE(missing.exit_code == 2);
-    REQUIRE(contains(missing.stderr_output, "--stems requires a path"));
+    REQUIRE(contains(missing.stderr_output, "pulp seq render: --stems requires a path"));
 
     const auto reversed = run_pulp({"seq", "render", "absent.json", "--stems", "stems",
                                     "--start-tick", "200", "--end-tick", "100"});

@@ -356,7 +356,8 @@ TEST_CASE("a tail that overruns the in-memory render budget is refused, not trun
 
 namespace {
 
-std::string bounce_project_json(const std::filesystem::path& source, DeviceKind instrument_kind) {
+std::string bounce_project_json(const std::filesystem::path& source, DeviceKind instrument_kind,
+                                std::size_t track_count = 3) {
     auto clip = take(Clip::create_absolute({4}, {0}, kFrameCount, {kSampleRate, 1},
                                            MediaRef{{5}, {0}, kFrameCount}, {}));
     auto audio_track = take(Track::create({3}, "audio", {std::move(clip)}));
@@ -377,9 +378,14 @@ std::string bounce_project_json(const std::filesystem::path& source, DeviceKind 
         }},
     }));
     auto silent_track = take(Track::create({10}, "silence", {}));
-    auto sequence = take(Sequence::create(
-        {2}, "root", std::nullopt, AbsoluteTimelineDuration{kFrameCount, {kSampleRate, 1}},
-        {std::move(instrument_track), std::move(silent_track), std::move(audio_track)}));
+    std::vector<Track> tracks{std::move(instrument_track), std::move(silent_track),
+                              std::move(audio_track)};
+    std::uint64_t next_id = 11;
+    while (tracks.size() < track_count)
+        tracks.push_back(take(Track::create({next_id++}, "silence", {})));
+    auto sequence = take(Sequence::create({2}, "root", std::nullopt,
+                                          AbsoluteTimelineDuration{kFrameCount, {kSampleRate, 1}},
+                                          std::move(tracks)));
 
     MediaAsset asset{
         {5},
@@ -391,7 +397,8 @@ std::string bounce_project_json(const std::filesystem::path& source, DeviceKind 
         {{AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(source)}},
         {},
         {}};
-    auto project = take(Project::create(ProjectInput{{1}, "bounce", 11, {2}, {asset}, {sequence}}));
+    auto project =
+        take(Project::create(ProjectInput{{1}, "bounce", next_id, {2}, {asset}, {sequence}}));
     auto registry = take(make_builtin_timeline_registry());
     return take(serialize_project(project, registry)).json;
 }
@@ -443,6 +450,7 @@ TEST_CASE("bounce stems align to the independently rendered master and preserve 
     constexpr double kNullFloor = 1e-6; // -120 dBFS peak
     double residual = 0;
     double region_residual = 0;
+    double shifted_residual = 0;
     for (std::size_t channel = 0; channel < 2; ++channel) {
         for (std::size_t frame = 0; frame < length; ++frame) {
             const auto mixed = static_cast<double>(media.channels[channel][frame]) +
@@ -451,23 +459,50 @@ TEST_CASE("bounce stems align to the independently rendered master and preserve 
             REQUIRE(std::isfinite(mixed));
             REQUIRE(std::isfinite(master.channels[channel][frame]));
             residual = std::max(residual, std::abs(master.channels[channel][frame] - mixed));
-            if (frame < region)
-                region_residual = std::max(
-                    region_residual,
-                    std::abs(static_cast<double>(reference.channels[channel][start + frame]) -
-                             master.channels[channel][frame]));
+            if (frame < region) {
+                const auto expected =
+                    static_cast<double>(reference.channels[channel][start + frame]);
+                region_residual = std::max(region_residual, std::abs(expected - mixed));
+                const float shifted_media = frame == 0 ? 0.0f : media.channels[channel][frame - 1];
+                const auto shifted = static_cast<double>(shifted_media) +
+                                     instrument.channels[channel][frame] +
+                                     silence.channels[channel][frame];
+                shifted_residual = std::max(shifted_residual, std::abs(expected - shifted));
+            }
         }
     }
     REQUIRE(residual <= kNullFloor);
     REQUIRE(region_residual <= kNullFloor);
-    // Plant a small error in one contributor to prove the floor detects it.
-    const double planted = static_cast<double>(media.channels[0][0]) + 1e-4 +
-                           instrument.channels[0][0] + silence.channels[0][0];
-    REQUIRE(std::abs(master.channels[0][0] - planted) > kNullFloor);
+    REQUIRE(shifted_residual > kNullFloor);
 
     const auto existing = tools::timeline::render(project, directory, options);
     REQUIRE_FALSE(existing);
     REQUIRE(read_bounce_wav(directory / "master.wav").channels == master.channels);
+}
+
+TEST_CASE("bounce stems publish all forty stereo tracks", "[timeline][render][stems]") {
+    TempDirectory temp;
+    const auto json = bounce_project_json(write_source_wav(temp.path()), DeviceKind::BuiltIn, 40);
+    const auto project = tools::timeline::ProjectSource::inline_json(json);
+    const auto directory = temp.path() / "stems";
+    const auto result = tools::timeline::render(project, directory, {.stems = true});
+    INFO(result.json);
+    REQUIRE(result);
+
+    REQUIRE(std::distance(std::filesystem::directory_iterator(directory),
+                          std::filesystem::directory_iterator()) == 41);
+    const auto master = read_bounce_wav(directory / "master.wav");
+    REQUIRE(master.channels.size() == 2);
+    REQUIRE(master.num_frames() == kFrameCount);
+    for (std::uint64_t id : {3u, 6u, 10u})
+        REQUIRE(
+            read_bounce_wav(directory / ("track-" + std::to_string(id) + ".wav")).num_frames() ==
+            master.num_frames());
+    for (std::uint64_t id = 11; id <= 47; ++id) {
+        const auto stem = read_bounce_wav(directory / ("track-" + std::to_string(id) + ".wav"));
+        REQUIRE(stem.channels.size() == master.channels.size());
+        REQUIRE(stem.num_frames() == master.num_frames());
+    }
 }
 
 #ifdef PULP_CLI_BINARY

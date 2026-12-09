@@ -73,10 +73,13 @@ graph latency compensation. The destination directory must be absent.
 
 Use `--start-tick` and `--end-tick` for a half-open region, with tick zero
 and the sequence end as defaults. `--tail <n>` (also `--tail-frames <n>`)
-continues processing for exactly n frames after the region ends. The MCP
-master render, `pulp_timeline_render`, uses `start_tick`, `end_tick`, and
-`tail_frames`. Tail defaults to zero. The PCM budget covers all requested
-files and includes the tail.
+continues processing for exactly n frames after the region ends. For
+`pulp_timeline_render`, pass `start_tick`, `end_tick`, and `tail_frames`.
+Set `stems: true` with a new directory in `output`; the default writes a
+single WAV. The zero-frame default cuts any release, delay, or reverb still
+ringing at the end even when the render succeeds. If a bounce ends abruptly,
+check the tail setting first. The PCM budget covers all output files and
+includes the tail.
 
 The offline graph uses the built-in device catalog. A non-built-in placement
 is refused with `unsupported_offline_device` and the placement item ID.
@@ -2401,7 +2404,9 @@ The **JS-facade surface** is the runtime-JS counterpart to the `.d.ts`:
 `core/timeline/schema/timeline_facade.js` — a frozen ES module exporting
 `timelineSchema` (a descriptor per type: domain, version, and fields), a
 `timelineSchemaTypeNames` list, and `timelineSchemaManifestVersion`. The JS
-engine imports it directly (no JSON parse). Field `jsType` reports the actual
+engine imports it directly (no JSON parse). `timelineRenderInputSchema`
+describes the host-backed MCP render request, including region, tail, and
+stems. Field `jsType` reports the actual
 runtime type — unlike the `.d.ts`, which widens the numeric kinds to
 `number | string`, the facade reports `U32`→`number` and the 64-bit string kinds
 (`I64String`/`U64String`)→`string` (carried as strings to keep precision);

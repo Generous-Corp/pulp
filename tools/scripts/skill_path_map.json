@@ -857,6 +857,8 @@
     },
     "timeline": {
       "paths": [
+        "core/host/include/pulp/host/timeline_offline_*.hpp",
+        "core/host/src/timeline_offline_*.cpp",
         "core/interchange/**",
         "core/dawproject/**",
         "core/smf/**",
@@ -878,7 +880,11 @@
         "test/cmake/timeline_tests.cmake",
         "test/cmake/test_timeline_sdk_consumer.cmake",
         "test/cmake/sampler_runtime_tests.cmake",
+        "tools/cli/cmd_seq.cpp",
         "tools/timeline/**",
+        "test/test_cli_timeline_render_shellout.cpp",
+        "test/test_mcp_timeline_tools.cpp",
+        "docs/guides/timeline-sdk.md",
         "tools/mcp/mcp_timeline_tools.cpp",
         "inspect/include/pulp/inspect/control_sequencer_state_executor.hpp",
         "inspect/src/control_sequencer_state_executor.cpp",

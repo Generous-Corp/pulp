@@ -198,6 +198,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "capability_keys": [],
         "rationale": "Callback-owned interpolation of a track multiplier for the hosted playback mixer.",
     },
+    {
+        "include": "pulp/host/timeline_offline_renderer.hpp",
+        "fingerprint": "sha256:04ceb84cd0f4254fd0c4fdb050fe9a8ab97a1e97b9fd38aded8c08b8092f29c3",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Host transport and WAV bounce orchestration over the prepared timeline graph.",
+    },
     {'include': 'pulp/midi/detail/sysex_bytes.hpp', 'fingerprint': 'sha256:48962f63d4eda0319ab2f323873f7f808eb072b05b9bfa62ca4e0d7d1aa7802f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection.'},
     {'include': 'pulp/midi/sysex_accumulator.hpp', 'fingerprint': 'sha256:2340943679c7aef93d84033719138c54d0e23f063d82ff5c4ca107427deaf12a', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Assembles framed SysEx from live transport bytes, including interleaved realtime and aborted messages.'},
     {'include': 'pulp/host/signal_graph_control.hpp', 'fingerprint': 'sha256:a5ec96c0088ae008f86367e0a94cfc0de42e9e86ab66b3716606dcb9adf89fa4', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Product graph authority over existing typed edits and strict graph-file reload; no independent executor or DSP capability.'},
