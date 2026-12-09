@@ -3176,8 +3176,10 @@ class ArchiveFramingRegression(unittest.TestCase):
         buffer = NonSeekable() if streaming else io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.comment = comment
+            # ZipFile.open(..., "w") is a binary writer; it takes no encoding=.
+            open_entry = archive.open
             for name, payload in entries:
-                with archive.open(name, "w", force_zip64=force_zip64) as entry:
+                with open_entry(name, "w", force_zip64=force_zip64) as entry:
                     entry.write(payload)
         return buffer.getvalue()
 
