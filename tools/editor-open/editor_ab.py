@@ -1409,7 +1409,7 @@ def midi_match_bounds(repeatable, events, tolerance):
     return earliest, latest[::-1]
 
 
-def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=None):
+def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=None, spend=None):
     """Return the matched indices, False if impossible, or None if the search runs out."""
     keys = [midi_interval_keys(event, intervals) for event in events]
     totals = Counter(key for pair in keys for key in pair)
@@ -1434,6 +1434,8 @@ def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=
         payload = payloads[i]
         slot = slots[payload][used[payload]] if used[payload] < len(slots[payload]) else None
         before = predecessors.get(slot)
+        if spend is not None and not spend(1 + (len(before) if before else 0)):
+            return None
         if (slot is not None and lo[slot] <= i <= hi[slot] and all(match_room[k] > 0 for k in keys[i])
                 and (not before or all(matched[j] >= 0 for j in before))):
             used[payload] += 1
@@ -1447,7 +1449,7 @@ def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=
             continue
         while history:
             budget -= 1
-            if not budget:
+            if not budget or (spend is not None and not spend()):
                 return None
             slot = history.pop()
             i = len(history)
@@ -1475,23 +1477,37 @@ def midi_order_matches(repeatable, references, candidate, intervals, ranges, tol
 
     _, (lo, hi), selected = candidate
     sequence = emission_order(selected)
-    if all(emission_order(indices) == sequence for _, _, indices in references):
-        return True
+    reference_order = emission_order(references[0][2])
+    if all(emission_order(indices) == reference_order for _, _, indices in references[1:]):
+        if reference_order == sequence:
+            return True
+        if lo == hi and any(earliest == latest for _, (earliest, latest), _ in references):
+            # A fixed inversion stays within the pair window because both assignments fit timing.
+            return False
 
+    # Pair enumeration and witness searches share the same budget.
     probe_budget = max(65536, 32 * len(candidate[0]))
 
-    def assign(observation, predecessors):
+    def spend(work=1):
         nonlocal probe_budget
+        probe_budget -= work
+        return probe_budget >= 0
+
+    def assign(observation, predecessors):
         events, bounds, chosen = observation
+        work = sum(map(len, predecessors.values()))
+        if not spend(work):
+            return None
         if all(chosen[i] < chosen[j] for j, before in predecessors.items() for i in before):
             return chosen
         earliest, latest = bounds
+        if not spend(work):
+            return None
         if any(earliest[i] >= latest[j] for j, before in predecessors.items() for i in before):
             return False
-        probe_budget -= len(events)
-        if probe_budget < 0:
+        if not spend(len(events)):
             return None
-        return midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors)
+        return midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors, spend)
 
     def common_order(predecessors):
         uncertain = False
@@ -1508,6 +1524,8 @@ def midi_order_matches(repeatable, references, candidate, intervals, ranges, tol
         while repeatable[start][0] + 2 * tolerance < event[0]:
             start += 1
         for left in range(start, right):
+            if not spend():
+                return None
             if repeatable[left][1:] == event[1:]:
                 continue  # Occurrences of one payload have already matched in order.
             first, second = (left, right) if selected[left] < selected[right] else (right, left)
@@ -1534,6 +1552,8 @@ def midi_order_matches(repeatable, references, candidate, intervals, ranges, tol
         # only when every reference can preserve the same orders in one assignment.
         return False if common_order(required) is True else None
     if joined is None:
+        return None
+    if not spend(sum(map(len, possible.values()))):
         return None
     if all(joined[i] < joined[j] for j, before in possible.items() for i in before):
         return True
@@ -1576,11 +1596,24 @@ def midi_prefix_extra(events, a_lists, tolerance):
     return None
 
 
-def midi_compare_group(a_lists, candidates, reference_end, tolerance):
+def midi_compare_events(repeatable, references, got, intervals, ranges, tolerance):
+    bounds = midi_match_bounds(repeatable, got, tolerance)
+    if bounds is None:
+        return f"misses a repeatable event within {tolerance} frames", ""
+    assignment = midi_assignment(repeatable, got, bounds, intervals, ranges)
+    if assignment is False:
+        return "differs outside the allowed variable event counts or intervals", ""
+    if assignment is None:
+        return "", "has too many ambiguous repeatable event assignments"
+    order = midi_order_matches(repeatable, references, (got, bounds, assignment), intervals, ranges, tolerance)
+    if order is False:
+        return "changes repeatable event order", ""
+    return "", "has no conclusive joint event order" if order is None else ""
+
+
+def midi_compare_group(a_lists, candidates, reference_end, cutoff, tolerance):
     """Compare candidates whose receipts share the same reference stimulus horizon."""
     last_reference_event = max((events[-1][0] for events in a_lists if events), default=-1)
-    if last_reference_event >= reference_end:
-        return [], ["a shorter reference MIDI observation removes reference evidence"], ""
 
     repeatable, matched = midi_repeatable_events(a_lists, tolerance)
     residuals = [[e for i, e in enumerate(events) if i not in used]
@@ -1597,36 +1630,37 @@ def midi_compare_group(a_lists, candidates, reference_end, tolerance):
                 f"in {variable_intervals} variable intervals.")
     problems, incomplete = [], []
     for i, end, got in candidates:
-        complete = end > last_reference_event and end + tolerance >= reference_end
-        problem = midi_run_count_problem(got, total_range, payload_ranges, complete)
+        complete = last_reference_event < min(reference_end, end) and end + tolerance >= reference_end
+        boundary_material = cutoff is not None and (
+            max(last_reference_event, got[-1][0] if got else -1) + tolerance >= cutoff)
+        problem, partial = "", ""
+        if complete:
+            problem = midi_run_count_problem(got, total_range, payload_ranges, True)
+            if not problem and got not in a_lists:
+                problem, partial = midi_compare_events(repeatable, references, got, intervals, ranges, tolerance)
+        if not complete or (problem and boundary_material):
+            # A cropped timing window cannot establish a drop. A late match in any reference
+            # may place the end of that window beyond the candidate's shared observation.
+            required = [event for j, event in enumerate(repeatable)
+                        if all(ref[hi[j]][0] + tolerance < end for ref, (_, hi), _ in references)]
+            definite = got if cutoff is None else [event for event in got if event[0] + tolerance < cutoff]
+            problem = midi_run_count_problem(definite, total_range, payload_ranges, False)
+            if not problem and midi_match_bounds(required, got, tolerance) is None:
+                problem = f"misses a repeatable event within {tolerance} frames"
+            if not problem:
+                extra = midi_prefix_extra(definite, a_lists, tolerance)
+                if extra is not None:
+                    problem = f"emitted unmatched material at sample {extra[0]}"
+            if complete:
+                partial = f"has an event timing window crossing unshared MIDI stimulus at sample {cutoff}"
+            elif last_reference_event >= reference_end:
+                partial = "has a shorter reference MIDI observation that removes reference evidence"
+            else:
+                partial = f"ends at {end}, removing reference evidence"
         if problem:
             problems.append(f"B run {i} {problem}")
-            continue
-        if not complete:
-            extra = midi_prefix_extra(got, a_lists, tolerance)
-            if extra is not None:
-                problems.append(f"B run {i} emitted unmatched material at sample {extra[0]}")
-            else:
-                incomplete.append(f"B run {i} ends at {end}, removing reference evidence")
-            continue
-        if any(got == events for events in a_lists):
-            continue  # This stream already witnesses the reference timing, order and counts.
-        bounds = midi_match_bounds(repeatable, got, tolerance)
-        if bounds is None:
-            problems.append(f"B run {i} misses a repeatable event within {tolerance} frames")
-            continue
-        assignment = midi_assignment(repeatable, got, bounds, intervals, ranges)
-        if assignment is False:
-            problems.append(f"B run {i} differs outside the allowed variable event counts or intervals")
-            continue
-        if assignment is None:
-            incomplete.append(f"B run {i} has too many ambiguous repeatable event assignments")
-            continue
-        order = midi_order_matches(repeatable, references, (got, bounds, assignment), intervals, ranges, tolerance)
-        if order is False:
-            problems.append(f"B run {i} changes repeatable event order")
-        elif order is None:
-            incomplete.append(f"B run {i} has no conclusive joint event order")
+        elif partial:
+            incomplete.append(f"B run {i} {partial}")
     return problems, incomplete, evidence
 
 
@@ -1645,34 +1679,47 @@ def midi_output_verdict(a_runs, b_runs):
         if any(r[key] != records[0][key] for r in records[1:]):
             return "INCONCLUSIVE", f"{label} differ between runs"
 
-    reference_extents = [r["midi_frames"] for r in a_runs]
-    reference_end, reference_max = min(reference_extents), max(reference_extents)
     common_end = min(r["midi_frames"] for r in records)
     tolerance = a_runs[0]["block"]
     # The probe sends Note On every 100 blocks and Note Off halfway between. Material from
     # the first stimulus block exclusive to a longer run has no same-input comparator.
     stimulus_period = 50 * tolerance
+
+    def stimulus_horizon(end):
+        return ((end + stimulus_period - 1) // stimulus_period) * stimulus_period
+
+    reference_extents = [r["midi_frames"] for r in a_runs]
+    reference_horizons = [stimulus_horizon(end) for end in reference_extents]
+    longest_horizon = max(reference_horizons)
     groups = defaultdict(list)
     for i, (run, events) in enumerate(zip(b_runs, b_lists)):
         end = run["midi_frames"]
-        shared_end = min(reference_end, end)
-        next_stimulus = ((shared_end + stimulus_period - 1) // stimulus_period) * stimulus_period
+        indices = tuple(range(len(a_lists)))
         cutoff = None
-        if run["midi_input_dialects"] and next_stimulus < max(reference_max, end):
-            cutoff = next_stimulus
-            events = [e for e in events if e[0] < cutoff]
-        groups[cutoff].append((i, end, events))
+        if run["midi_input_dialects"]:
+            horizon = stimulus_horizon(end)
+            shared = min(horizon, longest_horizon)
+            # Prefer equal stimulus coverage, then use the longest shared prefix available.
+            exact = tuple(j for j, h in enumerate(reference_horizons) if h == shared)
+            indices = exact or tuple(j for j, h in enumerate(reference_horizons) if h > shared)
+            if horizon != shared or not exact:
+                cutoff = shared
+                end = min(end, cutoff)
+                events = [e for e in events if e[0] < cutoff]
+        groups[indices, cutoff].append((i, end, events))
 
     evidence = [f"Common sample coverage was [0, {common_end}). Comparison includes startup and transition "
                 f"events and timing within {tolerance} frames."]
     problems, incomplete = [], []
-    for cutoff, candidates in groups.items():
-        reference = a_lists
+    for (indices, cutoff), candidates in groups.items():
+        reference = [a_lists[j] for j in indices]
+        reference_end = min(reference_extents[j] for j in indices)
         if cutoff is not None:
-            reference = [[e for e in events if e[0] < cutoff] for events in a_lists]
+            reference = [[e for e in events if e[0] < cutoff] for events in reference]
+            reference_end = min(reference_end, cutoff)
             evidence.append(f"Stopped before the first unshared MIDI stimulus at sample {cutoff} for "
                             f"B runs {', '.join(str(i) for i, _, _ in candidates)}.")
-        bad, partial, detail = midi_compare_group(sorted(reference), candidates, reference_end, tolerance)
+        bad, partial, detail = midi_compare_group(sorted(reference), candidates, reference_end, cutoff, tolerance)
         problems.extend(bad)
         incomplete.extend(partial)
         if detail:

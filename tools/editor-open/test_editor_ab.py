@@ -1693,6 +1693,23 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate(a, a, "midi-output"), "pass")
         self.assertEqual(gate(a, [midi_run(events[::-1])], "midi-output"), "FAIL")
 
+    def test_dense_fixed_order_checks_the_last_pair(self):
+        events = [[96, 0, "note-on", note_id, 0, 60, 0.5] for note_id in range(4096)]
+        a = [midi_run(events)]
+        shifted = [[97, *event[1:]] for event in events]
+        self.assertEqual(gate(a, [midi_run(shifted)], "midi-output"), "pass")
+        shifted[-2:] = reversed(shifted[-2:])
+        row = gate_row(a, [midi_run(shifted)], "midi-output")
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertIn("changes repeatable event order", row["evidence"])
+
+    def test_dense_disagreeing_reference_orders_exhaust_pair_budget(self):
+        events = [[96, 0, "note-on", note_id, 0, 60, 0.5] for note_id in [0] * 510 + [1, 2]]
+        a = [midi_run(events), midi_run(events[:-2] + events[-2:][::-1])]
+        shifted = midi_run([[97, *event[1:]] for event in events])
+        self.assertEqual(gate(a[:1], [shifted], "midi-output"), "pass")
+        self.assertEqual(gate(a, [shifted], "midi-output"), "INCONCLUSIVE")
+
     def test_one_variable_pair_does_not_hide_another_pairs_order(self):
         x, y, z = [[96, 0xb0, controller, 90] for controller in (1, 2, 3)]
         a = [midi_run([x, y, z]), midi_run([y, x, z])]
@@ -1978,6 +1995,49 @@ class MidiOutput(unittest.TestCase):
             receipt["bus_layout"]["note_in"] = 0
             receipt["midi_input_dialects"] = []
         self.assertEqual(gate([short], [long], "midi-output"), "FAIL")
+
+    def test_short_reference_cannot_hide_duplicate_under_equal_stimulus(self):
+        note_on = [0, "note-on", -1, 0, 60, 100.0 / 127.0]
+        note_off = [0, "note-off", -1, 0, 60, 0.0]
+        prefix = [[5, *note_on], [3205, *note_off]]
+        short = midi_run(prefix, frames=6400)
+        long = midi_run(prefix + [[6405, *note_on]], frames=6464)
+        duplicate = midi_run(long["midi_out"] + [[6407, *note_on]], frames=6464)
+        for a in ([short, long], [long, short]):
+            for b in ([short, long], [long, short]):
+                self.assertEqual(gate(a, b, "midi-output"), "pass")
+            for b in ([short, duplicate], [duplicate, short]):
+                self.assertEqual(gate(a, b, "midi-output"), "FAIL")
+
+    def test_event_shift_across_unshared_stimulus_is_inconclusive(self):
+        prefix = [[100, 0xb0, 1, 90]]
+        short = midi_run(prefix + [[3199, 0xb0, 7, 90]], frames=3200)
+        same = midi_run(short["midi_out"], frames=3264)
+        shifted = midi_run(prefix + [[3201, 0xb0, 7, 90]], frames=3264)
+        self.assertEqual(gate([short], [same], "midi-output"), "pass")
+        self.assertEqual(gate([same], [short], "midi-output"), "pass")
+        self.assertEqual(gate([short], [shifted], "midi-output"), "INCONCLUSIVE")
+        self.assertEqual(gate([shifted], [short], "midi-output"), "INCONCLUSIVE")
+
+        dropped = midi_run(shifted["midi_out"][1:], frames=3264)
+        extra = midi_run(prefix + [[102, 0xb0, 1, 90], shifted["midi_out"][-1]], frames=3264)
+        self.assertEqual(gate([short], [dropped], "midi-output"), "FAIL")
+        self.assertEqual(gate([short], [extra], "midi-output"), "FAIL")
+        self.assertEqual(gate([shifted], [midi_run(short["midi_out"][1:], frames=3200)], "midi-output"), "FAIL")
+
+        for frame, expected in ((3135, "FAIL"), (3136, "INCONCLUSIVE")):
+            with self.subTest(frame=frame):
+                short = midi_run([[frame, 0xb0, 7, 90]], frames=3200)
+                self.assertEqual(gate([short], [midi_run([], frames=3264)], "midi-output"), expected)
+
+    def test_shortened_candidate_drop_within_observed_timing_window_fails(self):
+        early = [100, 0xb0, 1, 90]
+        tail = [2000, 0x80, 60, 0]
+        a = [midi_run([early, tail])]
+        self.assertEqual(gate(a, [midi_run([early], frames=1984)], "midi-output"), "INCONCLUSIVE")
+        row = gate_row(a, [midi_run([], frames=1984)], "midi-output")
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertIn("misses a repeatable event", row["evidence"])
 
     def test_shorter_run_cannot_hide_an_extra_event_in_a_longer_candidate(self):
         early = [[10, 0x90, 60, 100]]
