@@ -1052,10 +1052,10 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             ({"gpu": "OFF"}, "iOS closure requires PULP_ENABLE_GPU"),
             ({"skia": "0"}, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
             ({"release": "Debug"}, "configure identity build_type disagrees with the codemodel"),
-            ({"flags": "-arch x86_64 -arch arm64"}, "expected only -arch arm64"),
-            ({"flags": "-arch arm64 --target=x86_64-apple-ios16.0-simulator"}, "expected only -arch arm64"),
-            ({"flags": "-arch arm64 -isysroot /SDKs/iPhoneOS27.2.sdk"}, "expected only -arch arm64"),
-            ({"flags": ""}, "expected only -arch arm64"),
+            ({"flags": "-arch x86_64 -arch arm64"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": "-arch arm64 --target=x86_64-apple-ios16.0-simulator"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": "-arch arm64 -isysroot /SDKs/iPhoneOS27.2.sdk"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": ""}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
             ({"xcode_arch": "arm64"}, ""),
             ({"xcode_arch": "x86_64"}, "Xcode ARCHS='x86_64'"),
             ({"xcode_arch": "arm64", "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "arm64"}, "Xcode EXCLUDED_ARCHS"),
@@ -1135,7 +1135,11 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         }]
                     if not xcode_arch:
                         group = target.setdefault("compileGroups", [{}])[0]
-                        group["compileCommandFragments"] = [{"fragment": settings.get("flags", "-arch arm64")}]
+                        sdk_path = ("/SDKs/iPhoneOS27.2.sdk" if platform == "ios-device-arm64"
+                                    else "/SDKs/iPhoneSimulator27.2.sdk")
+                        group["compileCommandFragments"] = [{
+                            "fragment": settings.get("flags", f"-arch arm64 -isysroot {sdk_path}")
+                        }]
                     (reply / filename).write_text(json.dumps(target), encoding="utf-8")
                     refs.append({"jsonFile": filename})
                 (reply / "codemodel.json").write_text(json.dumps({"configurations": [

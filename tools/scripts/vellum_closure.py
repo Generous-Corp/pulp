@@ -1446,15 +1446,40 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
         args = shlex.split(flags)
     except ValueError:
         return True
-    architectures = [args[index + 1] for index, arg in enumerate(args[:-1]) if arg == "-arch"]
-    sysroots = [arg.removeprefix("-isysroot") or args[index + 1]
-                for index, arg in enumerate(args) if arg.startswith("-isysroot")
-                and (arg != "-isysroot" or index + 1 < len(args))]
-    overrides = any(re.fullmatch(
-        r"(?:--?target(?:-variant)?(?:=.*)?|-triple(?:=.*)?|-arch=.*|-Xarch(?:_.*)?|-m(?:32|64)|--sysroot(?:=.*)?)", arg)
-                    or arg.startswith("@") for arg in args)
-    return (overrides or args.count("-arch") != len(architectures)
-            or (args and args[-1] == "-isysroot") or any(ios_sdk_family(root) != sdk for root in sysroots)
+    # Parse only known driver options. Unknown options may consume later tokens,
+    # so accepting them could turn an include path into false target evidence.
+    operands = {"-arch", "-isysroot", "-I", "-F", "-D", "-U", "-isystem",
+                "-iquote", "-idirafter", "-iframework", "-include", "-imacros"}
+    joined = ("-isysroot", "-I", "-F", "-D", "-U")
+    switches = {"-g", "-g0", "-gline-tables-only", "-fPIC", "-fpic", "-fPIE", "-fpie",
+                "-fvisibility-inlines-hidden", "-fno-exceptions", "-fexceptions",
+                "-fno-rtti", "-frtti", "-fno-omit-frame-pointer", "-pthread"}
+    architectures, sysroots = [], []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg in operands:
+            if index == len(args):
+                return True
+            option, value = arg, args[index]
+            index += 1
+        elif prefix := next((prefix for prefix in joined
+                             if arg.startswith(prefix) and arg != prefix), None):
+            option, value = prefix, arg[len(prefix):]
+        elif (arg in switches or arg == "$(inherited)" and not require_arch
+              or re.fullmatch(r"-O(?:[0-3szg]|fast)|-std=(?:gnu|c)\+\+(?:11|14|17|20|23|26)"
+                              r"|-fvisibility=(?:hidden|default|protected)"
+                              r"|-m(?:iphoneos|ios-simulator)-version-min=[0-9.]+"
+                              r"|-W(?:all|extra|pedantic|error|no-unused-parameter)", arg)):
+            continue
+        else:
+            return True
+        if option == "-arch":
+            architectures.append(value)
+        elif option == "-isysroot":
+            sysroots.append(value)
+    return (any(ios_sdk_family(root) != sdk for root in sysroots)
             or any(arch != "arm64" for arch in architectures)
             or (require_arch and (not architectures or not sysroots)))
 
