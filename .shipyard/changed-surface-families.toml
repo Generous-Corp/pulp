@@ -287,6 +287,7 @@ paths = [
   "tools/scripts/windows_cli_compile_scope.py",
   "tools/scripts/windows_cli_release_precheck.py",
   "tools/scripts/windows_runner_selector.py",
+  "tools/scripts/x11_diagnosis.py",
 ]
 tests = [
   "build-parallelism-guard",
@@ -11084,6 +11085,7 @@ paths = [
   "tools/scripts/windows_cli_compile_scope.py",
   "tools/scripts/windows_cli_release_precheck.py",
   "tools/scripts/windows_runner_selector.py",
+  "tools/scripts/x11_diagnosis.py",
 ]
 tests = [
   "build-parallelism-guard",
@@ -11749,6 +11751,7 @@ paths = [
   "tools/scripts/windows_cli_compile_scope.py",
   "tools/scripts/windows_cli_release_precheck.py",
   "tools/scripts/windows_runner_selector.py",
+  "tools/scripts/x11_diagnosis.py",
 ]
 tests = [
   "agent-capability-manifest-check",
