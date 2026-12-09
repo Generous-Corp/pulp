@@ -1,7 +1,7 @@
 {
   "domain": "playback",
   "source": "core/playback/include/pulp/playback/recording_coordinator.hpp",
-  "fingerprint": "sha256:52b912c4c71e3635fd9e2d37aced5873589879e45b49f04c3d5ecb8513adf259",
+  "fingerprint": "sha256:31c7d84c8a653946c2c7ef7a25f6a0e6580626ac8228937ed262fcc640c79118",
   "include": "pulp/playback/recording_coordinator.hpp",
   "disposition": "capability_entrypoint",
   "capability_keys": [

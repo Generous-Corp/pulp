@@ -202,7 +202,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/host/timeline_offline_renderer.hpp",
-        "fingerprint": "sha256:04ceb84cd0f4254fd0c4fdb050fe9a8ab97a1e97b9fd38aded8c08b8092f29c3",
+        "fingerprint": "sha256:5e1271e99855dfe6baf634b19409437576c35d1660b070df4ae7bfc36abafb4e",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Host transport and WAV bounce orchestration over the prepared timeline graph.",
