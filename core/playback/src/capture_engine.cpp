@@ -177,7 +177,10 @@ void CaptureEngine::release() noexcept {
     session_ = {};
     active_sequence_ = 0;
     expected_timeline_sample_ = {};
+    expected_host_tick_ = 0.0;
+    expected_host_beat_mapping_ = false;
     has_expected_timeline_sample_ = false;
+    metronome_overload_reported_ = false;
     recording_ = false;
     prepared_ = false;
     recording_snapshot_.store(false, std::memory_order_release);
@@ -247,6 +250,7 @@ void CaptureEngine::start_session(const CaptureCommand& command) noexcept {
     active_sequence_ = command.sequence;
     expected_timeline_sample_ = {};
     has_expected_timeline_sample_ = false;
+    metronome_overload_reported_ = false;
     recording_ = true;
     recording_snapshot_.store(true, std::memory_order_release);
     push_session_event(CaptureEventType::Started, command.sequence);
@@ -319,14 +323,19 @@ void CaptureEngine::render_metronome(audio::BufferView<float>& output,
         {.output_channel = session_.metronome_output_channel,
          .beat_level = session_.metronome_level,
          .accent_level = session_.metronome_level});
-    if (status == ClickRenderStatus::kOverloaded)
+    if (status == ClickRenderStatus::kOverloaded && !metronome_overload_reported_) {
+        // Repeated dense blocks must not fill the durable take event queue.
+        metronome_overload_reported_ = true;
         push_session_event(CaptureEventType::MetronomeOverloaded, active_sequence_);
+    }
 }
 
 void CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept {
     if (!has_expected_timeline_sample_)
         return;
-    if (range.timeline_sample_start == expected_timeline_sample_)
+    if (range.host_beat_mapping == expected_host_beat_mapping_ &&
+        (range.host_beat_mapping ? range.host_tick_start == expected_host_tick_
+                                 : range.timeline_sample_start == expected_timeline_sample_))
         return;
     const auto loop_end_plus_one =
         session_.loop_end.value == std::numeric_limits<std::int64_t>::max()
@@ -431,21 +440,21 @@ void CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
 }
 
 void CaptureEngine::process_range(const audio::BufferView<const float>& input,
-                                  const midi::MidiBuffer& midi_input,
-                                  const TransportRange& range) noexcept {
+                                  const midi::MidiBuffer& midi_input, const TransportRange& range,
+                                  const timebase::CompiledTempoMap& tempo_map) noexcept {
     handle_range_boundary(range);
-    const auto range_end = add_frames(range.timeline_sample_start, range.frame_count);
-    auto capture_start = std::max(range.timeline_sample_start, session_.punch_in);
-    auto capture_end = range_end;
-    if (session_.has_punch_out)
-        capture_end = std::min(capture_end, session_.punch_out);
-    if (capture_end > capture_start) {
-        const auto delta = static_cast<std::uint64_t>(capture_start.value) -
-                           static_cast<std::uint64_t>(range.timeline_sample_start.value);
-        const auto source_offset = range.sample_offset + static_cast<std::uint32_t>(delta);
-        const auto frames =
-            static_cast<std::uint32_t>(static_cast<std::uint64_t>(capture_end.value) -
-                                       static_cast<std::uint64_t>(capture_start.value));
+    const auto range_end = range.host_beat_mapping
+                               ? tempo_map.ticks_to_samples(range.timeline_tick_end)
+                               : add_frames(range.timeline_sample_start, range.frame_count);
+    // Use the click's projection for both edges, including its floor rule.
+    const auto first_frame = click_window_output_offset(range, tempo_map, session_.punch_in);
+    const auto end_frame = session_.has_punch_out
+                               ? click_window_output_offset(range, tempo_map, session_.punch_out)
+                               : range.frame_count;
+    if (end_frame > first_frame) {
+        const auto capture_start = std::max(range.timeline_sample_start, session_.punch_in);
+        const auto source_offset = range.sample_offset + first_frame;
+        const auto frames = end_frame - first_frame;
         for (std::size_t track_index = 0; track_index < config_.tracks.size(); ++track_index) {
             const auto& track = config_.tracks[track_index];
             auto& runtime = track_runtime_[track_index];
@@ -466,8 +475,17 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
         }
     }
     expected_timeline_sample_ = range_end;
+    expected_host_tick_ = range.host_tick_end;
+    expected_host_beat_mapping_ = range.host_beat_mapping;
     has_expected_timeline_sample_ = true;
-    if (session_.has_punch_out && range_end >= session_.punch_out)
+    // A clamped end at frame_count can mean either this boundary or a future
+    // block. Preserve a take across callbacks until the punch actually arrives.
+    if (session_.has_punch_out &&
+        (end_frame < range.frame_count ||
+         (range.host_beat_mapping
+              ? tempo_map.fractional_samples_to_ticks(session_.punch_out.value) <=
+                    static_cast<long double>(range.host_tick_end)
+              : range_end >= session_.punch_out)))
         finalize_active_takes();
 }
 
@@ -549,6 +567,11 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
     if (!valid_transport_ranges(transport) ||
         transport.sample_rate.normalized() != config_.sample_rate)
         return CaptureProcessResult::InvalidTransport;
+    for (std::uint8_t index = 0; index < transport.range_count; ++index) {
+        const auto& range = transport.ranges[index];
+        if (range.host_beat_mapping && !range.has_precise_host_ticks)
+            return CaptureProcessResult::InvalidTransport;
+    }
 
     apply_commands();
     monitor_inputs(input, monitor_output, transport.frame_count);
@@ -556,7 +579,7 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
     if (!recording_ || !transport.is_playing)
         return CaptureProcessResult::Ok;
     for (std::uint8_t range_index = 0; range_index < transport.range_count; ++range_index)
-        process_range(input, midi_input, transport.ranges[range_index]);
+        process_range(input, midi_input, transport.ranges[range_index], *transport.tempo_map);
     return CaptureProcessResult::Ok;
 }
 

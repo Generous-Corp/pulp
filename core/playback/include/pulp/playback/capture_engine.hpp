@@ -40,6 +40,8 @@ struct CaptureEngineConfig {
 };
 
 struct CaptureSession {
+    /// Window boundaries are document samples, projected through host beat
+    /// mapping when present. Captured frame counts remain input-sample counts.
     timebase::SamplePosition count_in_start;
     timebase::SamplePosition punch_in;
     bool has_punch_out = false;
@@ -89,6 +91,7 @@ enum class CaptureEventType : std::uint8_t {
     MidiCapacityExceeded,
     TakeCancelled,
     /// Click delivery was refused by its callback budget; recording continues.
+    /// Reported at most once per accepted Start, including across loop passes.
     MetronomeOverloaded,
 };
 
@@ -136,6 +139,8 @@ class CaptureEngine {
     bool enqueue_command(const CaptureCommand& command) noexcept;
     bool pop_event(CaptureEvent& event) noexcept;
 
+    /// Host-beat-mapped ranges require precise tick endpoints. Invalid timing
+    /// leaves queued commands and any active take unchanged.
     CaptureProcessResult process(const audio::BufferView<const float>& input,
                                  audio::BufferView<float>& monitor_output,
                                  const midi::MidiBuffer& midi_input,
@@ -187,7 +192,8 @@ class CaptureEngine {
     void render_metronome(audio::BufferView<float>& output,
                           const TransportSnapshot& transport) noexcept;
     void process_range(const audio::BufferView<const float>& input,
-                       const midi::MidiBuffer& midi_input, const TransportRange& range) noexcept;
+                       const midi::MidiBuffer& midi_input, const TransportRange& range,
+                       const timebase::CompiledTempoMap& tempo_map) noexcept;
     void handle_range_boundary(const TransportRange& range) noexcept;
     void finalize_active_takes() noexcept;
     void cancel_active_takes() noexcept;
@@ -209,7 +215,10 @@ class CaptureEngine {
     CaptureSession session_;
     std::uint64_t active_sequence_ = 0;
     timebase::SamplePosition expected_timeline_sample_;
+    double expected_host_tick_ = 0.0;
+    bool expected_host_beat_mapping_ = false;
     bool has_expected_timeline_sample_ = false;
+    bool metronome_overload_reported_ = false;
     bool recording_ = false;
     bool prepared_ = false;
     std::atomic<bool> recording_snapshot_{false};

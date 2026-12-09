@@ -4,9 +4,11 @@
 #include <pulp/playback/capture_engine.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -54,6 +56,26 @@ void prepare_transport(MasterTransport& transport, const CompiledTempoMap& map,
 TransportSnapshot next_block(MasterTransport& transport, std::uint32_t frames) {
     TransportSnapshot snapshot;
     REQUIRE(transport.begin_block(frames, snapshot) == TransportError::None);
+    return snapshot;
+}
+
+TransportSnapshot host_capture_block(const CompiledTempoMap& map, std::uint32_t first_frame,
+                                     std::uint32_t frames, double ticks_per_frame) {
+    TransportSnapshot snapshot;
+    snapshot.tempo_map = &map;
+    snapshot.sample_rate = map.sample_rate();
+    snapshot.frame_count = frames;
+    snapshot.range_count = 1;
+    snapshot.is_playing = true;
+    auto& range = snapshot.ranges[0];
+    range.frame_count = frames;
+    range.host_beat_mapping = true;
+    range.has_precise_host_ticks = true;
+    range.host_tick_start = first_frame * ticks_per_frame;
+    range.host_tick_end = (first_frame + frames) * ticks_per_frame;
+    range.timeline_tick_start = {static_cast<std::int64_t>(std::llround(range.host_tick_start))};
+    range.timeline_tick_end = {static_cast<std::int64_t>(std::llround(range.host_tick_end))};
+    range.timeline_sample_start = map.ticks_to_samples(range.timeline_tick_start);
     return snapshot;
 }
 
@@ -140,6 +162,289 @@ TEST_CASE("capture reports click overload while retaining recorded audio") {
     });
     REQUIRE(take != finished.end());
     CHECK(take->frame_count == 32);
+}
+
+TEST_CASE("capture coalesces prolonged click pressure without draining completion events",
+          "[capture-pressure]") {
+    constexpr std::uint32_t block_frames = 64;
+    constexpr std::uint32_t blocks = 4 * CaptureEngine::kEventQueueCapacity;
+    constexpr std::uint32_t total_frames = blocks * block_frames;
+    for (const auto rate : {44'100, 48'000, 96'000}) {
+        for (const bool punch_out : {false, true}) {
+            CAPTURE(rate, punch_out);
+            const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                        RationalRate{rate, 1});
+            MasterTransport transport;
+            prepare_transport(transport, map, block_frames);
+            auto config = capture_config(block_frames, 1);
+            config.sample_rate = map.sample_rate();
+            config.maximum_take_frames = total_frames;
+            CaptureEngine engine;
+            REQUIRE(engine.prepare(config));
+            audio::Buffer<float> input(1, block_frames), monitor(1, block_frames);
+            midi::MidiBuffer midi;
+            std::uint32_t absolute_frame = 0;
+            for (std::uint64_t sequence : {1, 2}) {
+                const auto first_frame = absolute_frame;
+                const auto kept_frames = total_frames - (punch_out ? 7u : 0u);
+                CaptureCommand start;
+                start.sequence = sequence;
+                start.session.count_in_start = {first_frame};
+                start.session.punch_in = {first_frame};
+                start.session.has_punch_out = punch_out;
+                start.session.punch_out = {first_frame + kept_frames};
+                start.session.metronome_enabled = true;
+                start.session.metronome_interval = {1};
+                REQUIRE(engine.enqueue_command(start));
+                for (std::uint32_t block = 0; block < blocks; ++block) {
+                    fill_absolute(input, absolute_frame + 1);
+                    monitor.clear();
+                    auto output = monitor.view();
+                    const auto snapshot = next_block(transport, block_frames);
+                    CaptureProcessResult result;
+                    std::size_t allocations = 0;
+                    {
+                        test::ScopedRtProcessProbe probe;
+                        result = engine.process(read_view(input), output, midi, snapshot);
+                        allocations = probe.allocation_count();
+                    }
+                    REQUIRE(result == CaptureProcessResult::Ok);
+                    REQUIRE(allocations == 0);
+                    REQUIRE(std::equal(input.channel(0).begin(), input.channel(0).end(),
+                                       monitor.channel(0).begin()));
+                    absolute_frame += block_frames;
+                }
+                CaptureCommand stop;
+                stop.type = CaptureCommandType::Stop;
+                stop.sequence = sequence;
+                REQUIRE(engine.enqueue_command(stop));
+                auto output = monitor.view();
+                REQUIRE(engine.process(read_view(input), output, midi,
+                                       next_block(transport, block_frames)) ==
+                        CaptureProcessResult::Ok);
+                absolute_frame += block_frames;
+
+                // No event has been consumed since Start, including at punch-out.
+                const auto events = drain(engine);
+                REQUIRE(events.size() == 4);
+                CHECK(events[0].type == CaptureEventType::Started);
+                CHECK(events[1].type == CaptureEventType::MetronomeOverloaded);
+                REQUIRE(events[2].type == CaptureEventType::TakeCompleted);
+                CHECK(events[3].type == CaptureEventType::Stopped);
+                for (const auto& event : events)
+                    CHECK(event.sequence == sequence);
+                REQUIRE(events[2].frame_count == kept_frames);
+                CHECK(events[2].placement_start == SamplePosition{first_frame});
+                CHECK(engine.stats().completed_takes == sequence);
+                CHECK(engine.stats().dropped_events == 0);
+                CHECK(engine.stats().capacity_failures == 0);
+                audio::Buffer<float> captured(1, kept_frames);
+                REQUIRE(engine.copy_audio(events[2].take, captured.view()));
+                for (std::uint32_t frame = 0; frame < kept_frames; ++frame)
+                    REQUIRE(captured.channel(0)[frame] ==
+                            static_cast<float>(first_frame + frame + 1));
+
+                CaptureCommand release;
+                release.type = CaptureCommandType::ReleaseTake;
+                release.take = events[2].take;
+                REQUIRE(engine.enqueue_command(release));
+            }
+        }
+    }
+}
+
+TEST_CASE("capture host punch aligns click cutoff audio and MIDI with document boundaries",
+          "[capture-host-punch]") {
+    const auto rate = GENERATE(44'100, 48'000, 96'000);
+    const auto map =
+        require_compiled_tempo_map(std::array{TempoPoint{{0}, 60.0}}, RationalRate{rate, 1});
+    constexpr std::uint32_t end_frame = 15'000;
+    constexpr std::uint32_t frames = 40'000;
+    for (const std::uint32_t first_frame : {0u, 3'000u}) {
+        CAPTURE(first_frame);
+        auto config = capture_config(frames);
+        config.sample_rate = map.sample_rate();
+        config.maximum_take_frames = frames;
+        config.tracks[0].monitor = false;
+        CaptureEngine engine;
+        REQUIRE(engine.prepare(config));
+        CaptureCommand start;
+        start.session.count_in_start = {2 * first_frame};
+        start.session.punch_in = {2 * first_frame};
+        start.session.has_punch_out = true;
+        start.session.punch_out = {30'000};
+        start.session.metronome_enabled = true;
+        start.session.metronome_interval = {kTicksPerQuarter * 6'000 / rate};
+        start.session.metronome_level = 0.5f;
+        REQUIRE(engine.enqueue_command(start));
+        audio::Buffer<float> input(1, frames), monitor(1, frames);
+        fill_absolute(input, 1);
+        midi::MidiBuffer midi;
+        for (const auto offset :
+             {static_cast<std::int32_t>(first_frame) - 1, static_cast<std::int32_t>(first_frame),
+              static_cast<std::int32_t>(end_frame) - 1, static_cast<std::int32_t>(end_frame)}) {
+            auto note = midi::MidiEvent::note_on(0, 60, 100);
+            note.sample_offset = offset;
+            midi.add(note);
+        }
+        auto output = monitor.view();
+        const auto snapshot = host_capture_block(map, 0, frames, 2.0 * kTicksPerQuarter / rate);
+        CaptureProcessResult result;
+        std::size_t allocations = 0;
+        {
+            test::ScopedRtProcessProbe probe;
+            result = engine.process(read_view(input), output, midi, snapshot);
+            allocations = probe.allocation_count();
+        }
+        REQUIRE(result == CaptureProcessResult::Ok);
+        REQUIRE(allocations == 0);
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            const bool click = frame >= first_frame && frame < end_frame && frame % 3'000 == 0;
+            REQUIRE(monitor.channel(0)[frame] == (click ? 0.5f : 0.0f));
+        }
+        const auto events = drain(engine);
+        REQUIRE(events.size() == 2);
+        REQUIRE(events[1].type == CaptureEventType::TakeCompleted);
+        CHECK(events[1].placement_start == start.session.punch_in);
+        REQUIRE(events[1].frame_count == end_frame - first_frame);
+        audio::Buffer<float> captured(1, end_frame - first_frame);
+        REQUIRE(engine.copy_audio(events[1].take, captured.view()));
+        for (std::uint32_t frame = 0; frame < end_frame - first_frame; ++frame)
+            REQUIRE(captured.channel(0)[frame] == static_cast<float>(first_frame + frame + 1));
+        std::array<CapturedMidiEvent, 2> notes;
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(events[1].take, notes, copied));
+        REQUIRE(copied == 2);
+        CHECK(notes[0].take_frame == 0);
+        CHECK(notes[1].take_frame == end_frame - first_frame - 1);
+    }
+}
+
+TEST_CASE("capture host punch remains one take across irregular blocks", "[capture-host-punch]") {
+    const auto map =
+        require_compiled_tempo_map(std::array{TempoPoint{{0}, 60.0}}, RationalRate{44'100, 1});
+    auto config = capture_config(257);
+    config.sample_rate = map.sample_rate();
+    config.maximum_take_frames = 20'000;
+    config.tracks[0].monitor = false;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    CaptureCommand start;
+    start.session.punch_in = {6'000};
+    start.session.has_punch_out = true;
+    start.session.punch_out = {30'000};
+    REQUIRE(engine.enqueue_command(start));
+    constexpr std::array<std::uint32_t, 4> sizes{1, 17, 64, 257};
+    midi::MidiBuffer midi;
+    std::uint32_t first_frame = 0;
+    for (std::size_t index = 0; first_frame < 16'000; ++index) {
+        const auto frames = sizes[index % sizes.size()];
+        audio::Buffer<float> input(1, frames), monitor(1, frames);
+        fill_absolute(input, first_frame);
+        auto output = monitor.view();
+        REQUIRE(engine.process(read_view(input), output, midi,
+                               host_capture_block(map, first_frame, frames, 32.0)) ==
+                CaptureProcessResult::Ok);
+        first_frame += frames;
+    }
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 2);
+    REQUIRE(events[1].type == CaptureEventType::TakeCompleted);
+    CHECK(events[1].placement_start == SamplePosition{6'000});
+    REQUIRE(events[1].frame_count == 12'000);
+    audio::Buffer<float> captured(1, 12'000);
+    REQUIRE(engine.copy_audio(events[1].take, captured.view()));
+    for (std::uint32_t frame = 0; frame < 12'000; ++frame)
+        REQUIRE(captured.channel(0)[frame] == static_cast<float>(frame + 3'000));
+}
+
+TEST_CASE("capture preserves host loop takes and cancels a seeked take", "[capture-host-punch]") {
+    const auto map =
+        require_compiled_tempo_map(std::array{TempoPoint{{0}, 60.0}}, RationalRate{44'100, 1});
+    auto config = capture_config(257, 2);
+    config.sample_rate = map.sample_rate();
+    config.maximum_take_frames = 512;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    CaptureCommand start;
+    start.session.loop_enabled = true;
+    start.session.loop_end = {512};
+    REQUIRE(engine.enqueue_command(start));
+    audio::Buffer<float> input(1, 257), monitor(1, 257);
+    midi::MidiBuffer midi;
+    auto output = monitor.view();
+    fill_absolute(input, 0);
+    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 0, 239, 32.0)) ==
+            CaptureProcessResult::Ok);
+    auto wrapped = host_capture_block(map, 239, 17, 32.0);
+    wrapped.frame_count = 257;
+    wrapped.range_count = 2;
+    wrapped.ranges[1] = host_capture_block(map, 0, 240, 32.0).ranges[0];
+    wrapped.ranges[1].sample_offset = 17;
+    wrapped.ranges[1].discontinuity = true;
+    fill_absolute(input, 239);
+    REQUIRE(engine.process(read_view(input), output, midi, wrapped) == CaptureProcessResult::Ok);
+
+    auto seeked = host_capture_block(map, 32, 17, 32.0);
+    seeked.ranges[0].discontinuity = true;
+    fill_absolute(input, 1'000);
+    REQUIRE(engine.process(read_view(input), output, midi, seeked) == CaptureProcessResult::Ok);
+    CaptureCommand stop;
+    stop.type = CaptureCommandType::Stop;
+    REQUIRE(engine.enqueue_command(stop));
+    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 49, 17, 32.0)) ==
+            CaptureProcessResult::Ok);
+
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 5);
+    CHECK(events[0].type == CaptureEventType::Started);
+    REQUIRE(events[1].type == CaptureEventType::TakeCompleted);
+    REQUIRE(events[1].frame_count == 256);
+    CHECK(events[2].type == CaptureEventType::TakeCancelled);
+    CHECK(events[2].frame_count == 240);
+    REQUIRE(events[3].type == CaptureEventType::TakeCompleted);
+    REQUIRE(events[3].frame_count == 17);
+    CHECK(events[3].placement_start == SamplePosition{64});
+    CHECK(events[4].type == CaptureEventType::Stopped);
+    CHECK(engine.stats().completed_takes == 2);
+    CHECK(engine.stats().capacity_failures == 0);
+    audio::Buffer<float> captured(1, 256);
+    REQUIRE(engine.copy_audio(events[1].take, captured.view()));
+    for (std::uint32_t frame = 0; frame < 256; ++frame)
+        REQUIRE(captured.channel(0)[frame] == static_cast<float>(frame));
+    REQUIRE(engine.copy_audio(events[3].take, captured.view()));
+    for (std::uint32_t frame = 0; frame < 17; ++frame)
+        REQUIRE(captured.channel(0)[frame] == static_cast<float>(1'000 + frame));
+}
+
+TEST_CASE("capture refuses imprecise host timing without losing an active take",
+          "[capture-host-punch]") {
+    const auto map = constant_map();
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(capture_config()));
+    REQUIRE(engine.enqueue_command(CaptureCommand{}));
+    audio::Buffer<float> input(1, 32), monitor(1, 32);
+    midi::MidiBuffer midi;
+    auto output = monitor.view();
+    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 0, 32, 29.4)) ==
+            CaptureProcessResult::Ok);
+    auto imprecise = host_capture_block(map, 32, 32, 29.4);
+    imprecise.ranges[0].has_precise_host_ticks = false;
+    REQUIRE(engine.process(read_view(input), output, midi, imprecise) ==
+            CaptureProcessResult::InvalidTransport);
+    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 32, 32, 29.4)) ==
+            CaptureProcessResult::Ok);
+    CaptureCommand stop;
+    stop.type = CaptureCommandType::Stop;
+    REQUIRE(engine.enqueue_command(stop));
+    REQUIRE(engine.process(read_view(input), output, midi, host_capture_block(map, 64, 32, 29.4)) ==
+            CaptureProcessResult::Ok);
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 3);
+    CHECK(events[0].type == CaptureEventType::Started);
+    CHECK(events[1].type == CaptureEventType::TakeCompleted);
+    CHECK(events[1].frame_count == 64);
+    CHECK(events[2].type == CaptureEventType::Stopped);
 }
 
 TEST_CASE("capture engine applies punch boundaries sample-exactly without RT allocation") {
