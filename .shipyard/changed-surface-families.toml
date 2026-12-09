@@ -11120,6 +11120,7 @@ tests = [
   "drift-fast-selftest",
   "dsp-capability-registry-selftest",
   "editor-ab-probe-fixture",
+  "editor-ab-probe-midi-fixture",
   "editor-ab-probe-requires-plugin",
   "editor-ab-probe-unloadable-bundle",
   "examples-index-guard",
