@@ -40,6 +40,7 @@
     "core/timeline/src/track_schema_migrations.cpp",
     "core/timeline/src/track_schema_migrations.hpp",
     "core/timeline/src/track_schema_policy.hpp",
+    "core/timeline/tools/schema_ts_emit.py",
     "core/timeline_agent_view/include/pulp/timeline_agent_view/agent_view.hpp",
     "core/timeline_agent_view/src/agent_view.cpp",
     "docs/guides/timeline-sdk.md",
