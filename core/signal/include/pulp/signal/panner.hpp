@@ -75,26 +75,27 @@ public:
         r_gain = r_gain_;
     }
 
-private:
-    void update_gains() {
-        SampleType& l_gain = l_gain_;
-        SampleType& r_gain = r_gain_;
+    /// Calculate the channel gains for a pan position without changing a panner.
+    static StereoSample pan_gains(SampleType pan, PanLaw law) {
+        pan = std::clamp(pan, SampleType{-1}, SampleType{1});
+        SampleType l_gain = 0;
+        SampleType r_gain = 0;
         constexpr SampleType kHalfPi = SampleType{1.57079632679489661923f};
         const SampleType position =
-            (pan_ + SampleType{1.0f}) * SampleType{0.5f}; // [0, 1] : 0 = full L, 1 = full R
+            (pan + SampleType{1.0f}) * SampleType{0.5f}; // [0, 1] : 0 = full L, 1 = full R
         const SampleType theta = position * kHalfPi;      // [0, pi/2]
-        switch (law_) {
+        switch (law) {
             case PanLaw::Linear:
                 l_gain = SampleType{1.0f} - position;
                 r_gain = position;
                 break;
             case PanLaw::Balanced:
-                l_gain = pan_ <= SampleType{0.0f}
+                l_gain = pan <= SampleType{0.0f}
                     ? SampleType{1.0f}
-                    : (SampleType{1.0f} - pan_);
-                r_gain = pan_ >= SampleType{0.0f}
+                    : (SampleType{1.0f} - pan);
+                r_gain = pan >= SampleType{0.0f}
                     ? SampleType{1.0f}
-                    : (SampleType{1.0f} + pan_);
+                    : (SampleType{1.0f} + pan);
                 break;
             case PanLaw::Sin3dB: // == EqualPower
                 l_gain = std::cos(theta);
@@ -125,6 +126,16 @@ private:
                 r_gain = std::pow(position, SampleType{0.75f});
                 break;
         }
+        return {l_gain, r_gain};
+    }
+
+private:
+    void update_gains() {
+        if (law_ < PanLaw::Linear || law_ > PanLaw::Sqrt4_5dB)
+            return;
+        const auto gains = pan_gains(pan_, law_);
+        l_gain_ = gains.left;
+        r_gain_ = gains.right;
     }
 
     SampleType pan_ = SampleType{0.0f};

@@ -3731,11 +3731,16 @@ never receive the transport that note scheduling, automation and PDC read.
 **It does not fail — it renders silence**, which is the expensive way to learn
 this.
 
-Use `render_timeline_offline()` (`pulp/host/timeline_offline_renderer.hpp`).
-Its loop is `MasterTransport::begin_block()` →
-`TimelineGraphPlaybackBinding::process()`, and it takes a freshly built or
-quiesced graph because it prepares the binding and drives its own transport — a
-graph already bound to a live transport would be double-driven.
+Use `render_timeline_offline()` (`pulp/host/timeline_offline_renderer.hpp`) for
+C++ bounces and the public `pulp render` or `pulp_timeline_render` surface
+for CLI or MCP clients. The renderer prepares the graph and owns transport
+advancement for the bounce, so use a freshly built or quiesced graph. For
+live playback, the session drives the transport and the
+`TimelineGraphPlaybackBinding`; put inserts inside its `SignalGraph` at the
+track's device or mixer boundary. Forge exemption, owner: session. Session
+transport and a session click belong at the host playback boundary. The
+capture metronome is configured through `CaptureSession` and is mixed
+into recording monitor output by `CaptureEngine`.
 
 The live click belongs in the device monitor path after program rendering.
 The offline renderer reads program audio upstream of that overlay. Runtime

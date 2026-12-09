@@ -81,6 +81,7 @@ REVIEWED_HOST_HEADERS = (
     'pulp/host/control_index_nodes.hpp',
     'pulp/host/graph_patch.hpp',
     'pulp/host/graph_file_reload.hpp',
+    'pulp/host/mixer_routing.hpp',
     'pulp/host/signal_graph_control.hpp',
     'pulp/host/monitor_click_controls.hpp',
     'pulp/host/graph_event_contract.hpp',

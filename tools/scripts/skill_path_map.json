@@ -387,6 +387,10 @@
       "paths": [
         "core/host/**",
         "docs/guides/playback-monitor-click.md",
+        "core/signal/include/pulp/signal/panner.hpp",
+        "test/test_signal_graph_mixer_parallel.cpp",
+        "test/support/mixer_graph.hpp",
+        "test/fixtures/mixer-routing.pulpgraph",
         "examples/plugin-host-demo/**",
         "tools/cli/cmd_host.cpp",
         "test/support/mixer_topology.hpp",

@@ -920,19 +920,17 @@ class SignalGraph : public format::AudioWorkgroupClient {
         return canonical_executor_routing_enabled_.load(std::memory_order_relaxed);
     }
 
-    // Opt into the LEVELIZED PARALLEL executor for eligible graphs (default OFF,
-    // independent of the serial executor opt-in). Enable BEFORE prepare(): the
-    // parallel-safe routing snapshot + levelization are built at compile time and
-    // the worker pool is started there, so flipping this on after prepare() has
-    // no effect until the next prepare(). When enabled + eligible + the pool is
-    // running + the parallel pool fits the block, process() routes through
-    // GraphRuntimeExecutor::process_parallel; otherwise it falls back to the
-    // serial executor (if its opt-in is set) and then the legacy walk. Output is
-    // bit-identical across all three paths.
+    // Enable before prepare() to build the levelized path. If unavailable,
+    // process() falls back to the selected serial route or reference walk.
     void set_parallel_routing_enabled(bool enabled) noexcept;
     bool parallel_routing_enabled() const noexcept {
         return parallel_routing_enabled_.load(std::memory_order_relaxed);
     }
+    // Control thread, before the pool starts. Zero selects the host default.
+    // Counts 1–16 include the render caller. One runs every level inline.
+    // Once started, a conflicting request is refused for this graph's lifetime.
+    bool set_parallel_routing_worker_count(std::uint32_t count) noexcept;
+    std::uint32_t parallel_routing_worker_count() const noexcept;
     // Publish the native device or AU render workgroup to the persistent
     // parallel executor. Safe before prepare and on render-context changes.
     void set_audio_workgroup(void* workgroup) noexcept override {
@@ -1882,6 +1880,8 @@ class SignalGraph : public format::AudioWorkgroupClient {
     // parallel-safe snapshot + levelization + scratch pool ride the CompiledGraph
     // (see CompiledGraph::routing_*_parallel).
     std::atomic<bool> parallel_routing_enabled_{false};
+    std::uint32_t requested_parallel_worker_count_{0}; // guarded by graph_mutation_mutex_
+    bool start_parallel_worker_pool_locked_();
     std::atomic<bool> anticipation_enabled_{false};
 
     // Non-null only on the private shadow graph owned by PreparedTopologyEdit.

@@ -395,3 +395,6 @@ sizes other than the prepared capacity and non-zero tails are also explicitly
 unsupported. The installed SDK boundary is the claim-owned host header; there is
 currently no CLI, MCP, live-control, or design-time authoring surface for these
 receipts, so those surfaces remain explicit gaps.
+
+For delay compensation and dependency scheduling across tracks, sends and
+sidechains, see [parallel routing in a mixer graph](parallel-mixer-routing.md).

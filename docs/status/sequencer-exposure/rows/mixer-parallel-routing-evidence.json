@@ -1,7 +1,7 @@
 {
   "id": "mixer-parallel-routing-evidence",
-  "title": "Mixer parallel routing parity and optional dispatch measurements",
-  "classification": "ci_test_only",
+  "title": "Mixer topology and configurable parallel routing",
+  "classification": "public_sdk",
   "delivery_state": "pending",
   "claim_id": "5ebc3717-9c7a-41bb-9c1d-fbdfcd8a99ee",
   "owned_paths": [
@@ -9,14 +9,21 @@
     "test/cmake/sampler_runtime_tests.cmake",
     "docs/guides/parallel-mixer-routing.md",
     ".agents/skills/hosting/SKILL.md",
-    "docs/status/sequencer-exposure/rows/mixer-parallel-routing-evidence.json"
+    "docs/status/sequencer-exposure/rows/mixer-parallel-routing-evidence.json",
+    "core/host/include/pulp/host/mixer_routing.hpp",
+    "test/fixtures/mixer-routing.pulpgraph",
+    "test/support/mixer_graph.hpp",
+    "test/ctest_script_inputs/executables/pulp-test-signal-graph-mixer-parallel.json"
   ],
   "evidence": [
     {
       "path": "test/test_signal_graph_mixer_parallel.cpp",
       "needles": [
         "Mixer routing is bit-identical across executor worker counts and block sizes",
-        "Mixer routing measures level dispatch costs and executor speedup"
+        "Mixer routing measures level dispatch costs and executor speedup",
+        "Mixer routing through SignalGraph preserves compensated sends and sidechains",
+        "Mixer graph preserves pre-fader and post-fader routing when saved and loaded",
+        "control.resolved()"
       ]
     },
     {
@@ -37,28 +44,98 @@
       "needles": [
         "## Mixer parallel routing"
       ]
+    },
+    {
+      "path": "core/host/include/pulp/host/mixer_routing.hpp",
+      "needles": [
+        "mixer_send_gain",
+        "mixer_track_audible"
+      ]
+    },
+    {
+      "path": "core/host/include/pulp/host/signal_graph_runtime.hpp",
+      "needles": [
+        "set_parallel_routing_worker_count"
+      ]
+    },
+    {
+      "path": "core/signal/include/pulp/signal/panner.hpp",
+      "needles": [
+        "static StereoSample pan_gains"
+      ]
+    },
+    {
+      "path": "test/fixtures/mixer-routing.pulpgraph",
+      "needles": [
+        "Pre-fader send",
+        "Post-fader send",
+        "Return"
+      ]
+    },
+    {
+      "path": "test/support/mixer_graph.hpp",
+      "needles": [
+        "build_subgroup_mixer"
+      ]
     }
   ],
   "surfaces": {
     "installed_sdk": {
-      "disposition": "not_applicable",
-      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+      "disposition": "exposed",
+      "rationale": "Public host and signal headers expose control-thread participant selection and pure mixer authoring calculations. Runtime parity and serialization tests run in the source build.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/mixer_routing.hpp",
+          "needles": [
+            "mixer_send_gain",
+            "mixer_track_audible"
+          ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/signal_graph_runtime.hpp",
+          "needles": [
+            "set_parallel_routing_worker_count"
+          ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/signal/include/pulp/signal/panner.hpp",
+          "needles": [
+            "static StereoSample pan_gains"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/test_signal_graph_mixer_parallel.cpp",
+          "needles": [
+            "Mixer routing through SignalGraph preserves compensated sends and sidechains"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
     },
     "offline_timeline_cli": {
       "disposition": "not_applicable",
-      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+      "rationale": "Mixer topology and participant selection are C++ graph-host controls."
     },
     "offline_timeline_mcp": {
       "disposition": "not_applicable",
-      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+      "rationale": "Graph hosts select the worker count before prepare and author sends as graph connections."
     },
     "live_product_control": {
       "disposition": "not_applicable",
-      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+      "rationale": "The pool size is a host startup choice. Existing graph gain nodes carry runtime level controls."
     },
     "design_time_agent_manifest": {
       "disposition": "not_applicable",
-      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+      "rationale": "Forge exemption, owner: hosting. This surface configures graph execution and composes existing nodes."
     }
   }
 }

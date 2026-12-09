@@ -3126,11 +3126,20 @@ a binder out of order is still only caught by an MSVC build.
 
 ## Mixer parallel routing
 
-The required mixer parity case compares the compact serial and reuse-free
-levelized executors across block sizes and worker counts. Check actual worker
-admission in parity tests because a dispatch request can run inline when the
-pool is cold. The optional `bench` CTest case reports the gain-only mixer's
-per-level dispatch deltas and end-to-end speedup with a noise floor. See the
+Configure the participant count before the first parallel pool starts. One
+participant runs the levelized path inline and is useful as a comparison.
+Check worker admission when actual worker execution matters, since a cold
+pool can run a dispatch inline.
+
+For a pre-fader send, branch from the signal feeding the fader. For a
+post-fader send, branch from the fader output. Put a separate send gain on each
+branch, sum them at a return, and route the return and dry fader to the
+master. On a post-fader edge apply the send gain once. Use
+`mixer_send_gain()` to predict the effective gain relative to the fader input
+and `mixer_track_audible()` to apply the session's solo state, including
+solo-safe returns. Use `Panner::pan_gains()` to show the DSP pan coefficients
+in the mixer. Re-test compensation on every reconvergence if an insert
+reports latency. The graph recipe and optional timing controls are in the
 [parallel mixer routing guide](../../../docs/guides/parallel-mixer-routing.md).
 
 ## A graph-parity test can compare the reference walk against itself

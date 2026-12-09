@@ -2531,15 +2531,7 @@ SignalGraph::PreparedTopologyEdit::Result SignalGraph::PreparedTopologyEdit::com
 
         if (candidate_->parallel_routing_enabled_.load(std::memory_order_relaxed) &&
             prepared_snapshot_->routed.parallel.valid &&
-            owner_->worker_pool_.worker_count() == 0) {
-            const unsigned hw = std::thread::hardware_concurrency();
-            const std::uint32_t workers =
-                std::clamp<std::uint32_t>(hw == 0 ? 2 : hw, 2, 16);
-            if (!owner_->worker_pool_.start(workers))
-                return fail_before_commit(Result::ParallelWorkerStartFailed);
-        }
-        if (candidate_->parallel_routing_enabled_.load(std::memory_order_relaxed) &&
-            prepared_snapshot_->routed.parallel.valid && !owner_->worker_pool_.running()) {
+            !owner_->start_parallel_worker_pool_locked_()) {
             return fail_before_commit(Result::ParallelWorkerStartFailed);
         }
     } catch (...) {
