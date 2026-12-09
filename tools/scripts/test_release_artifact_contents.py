@@ -2946,7 +2946,10 @@ class ProductionVellumModeSdk(unittest.TestCase):
             rac.verify_sdk_archive(path, self.PLATFORM, VERSION, SOURCE_SHA)
 
     def test_production_matrix_lists_the_vellum_mode_absent_stems(self) -> None:
-        self.assertEqual(set(rac.DEFAULT_MATRIX.ui_from_vellum_absent_library_stems), self.STEMS)
+        self.assertEqual(
+            set(rac.DEFAULT_MATRIX.ui_from_vellum_absent_library_stems),
+            self.STEMS | {"pulp-bundled-noto-color-emoji"},
+        )
 
     def test_a_vellum_mode_sdk_without_exactly_those_archives_verifies(self) -> None:
         members = self.members()
@@ -2961,6 +2964,78 @@ class ProductionVellumModeSdk(unittest.TestCase):
         self.assertIn(dropped, members)
         with self.assertRaisesRegex(rac.ContentError, "missing SDK product.*libpulp-format"):
             self.verify(members - {dropped})
+
+
+class LinuxVellumReleaseArchives(unittest.TestCase):
+    PLATFORMS = ("linux-x64", "linux-arm64")
+    BRIDGE_ARCHIVES = {
+        "pulp-sdk/lib/libpulp-vellum.a",
+        "pulp-sdk/lib/libpulp-vellum-audio.a",
+        "pulp-sdk/lib/libpulp-vellum-components.a",
+        "pulp-sdk/lib/libpulp-vellum-scripted.a",
+    }
+    LEGACY_EMOJI = "pulp-sdk/lib/libpulp-bundled-noto-color-emoji.a"
+    GPU_AUDIO_RUNTIME = "pulp-sdk/lib/libwgpu_native.so"
+
+    def test_both_linux_release_sdks_select_vellum(self) -> None:
+        matrix = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+        self.assertLessEqual(set(self.PLATFORMS), set(matrix["ui_from_vellum_platforms"]))
+
+    def test_vellum_sdk_library_contract(self) -> None:
+        for platform in self.PLATFORMS:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / rac.sdk_asset_name(platform)
+                overrides = vellum_mode_sdk_overrides(platform)
+                members = set(rac.required_sdk_members(platform, version=VERSION))
+                write_archive(path, members, as_zip=False, platform=platform)
+                rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+
+                members = set(rac.required_sdk_members(
+                    platform, version=VERSION, ui_from_vellum=True,
+                ))
+                self.assertNotIn(self.LEGACY_EMOJI, members)
+                self.assertLessEqual(self.BRIDGE_ARCHIVES, members)
+                write_archive(path, members, as_zip=False, platform=platform,
+                              payload_overrides=overrides)
+                rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+
+                for stale in (self.LEGACY_EMOJI, "pulp-sdk/lib/libpulp-view.so",
+                              "pulp-sdk/lib/libpulp-view.so.1.2"):
+                    with self.subTest(stale=stale):
+                        write_archive(path, members | {stale}, as_zip=False,
+                                      platform=platform, payload_overrides=overrides)
+                        with self.assertRaisesRegex(rac.ContentError, re.escape(stale)):
+                            rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+
+                for missing in (*sorted(self.BRIDGE_ARCHIVES), self.GPU_AUDIO_RUNTIME):
+                    with self.subTest(missing=missing):
+                        write_archive(path, members - {missing}, as_zip=False,
+                                      platform=platform, payload_overrides=overrides)
+                        with self.assertRaisesRegex(rac.ContentError, re.escape(missing)):
+                            rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+
+    def test_cli_records_its_own_ui_mode_at_the_floor(self) -> None:
+        matrix = replace(rac.DEFAULT_MATRIX, cli_ui_mode_floor=VERSION)
+        for platform in self.PLATFORMS:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / rac.cli_asset_name(platform)
+                record = rac.CLI_UI_MODE_MEMBER
+                for version in ("9.8.6", VERSION):
+                    members = set(rac.cli_members(platform, matrix, version)) - {record}
+                    write_archive(path, members, as_zip=False, platform=platform)
+                    if version != VERSION:
+                        rac.verify_cli_archive(path, platform, version, matrix)
+                        continue
+                    write_archive(path, members | {record}, as_zip=False, platform=platform,
+                                  payload_overrides={record: cli_ui_mode_payload(False)})
+                    rac.verify_cli_archive(path, platform, version, matrix)
+                    write_archive(path, members | {record}, as_zip=False, platform=platform,
+                                  payload_overrides={record: b"{}"})
+                    with self.assertRaisesRegex(rac.ContentError, record):
+                        rac.verify_cli_archive(path, platform, version, matrix)
+                    write_archive(path, members, as_zip=False, platform=platform)
+                    with self.assertRaisesRegex(rac.ContentError, record):
+                        rac.verify_cli_archive(path, platform, version, matrix)
 
 
 class StandaloneHostCapabilityMarkers(unittest.TestCase):

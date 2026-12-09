@@ -329,6 +329,12 @@ def cli_ui_mode_required(
     platform: str, matrix: "ProductMatrix", version: str | None
 ) -> bool:
     """Whether the CLI archive must record the UI mode of its own build."""
+    if platform.startswith("linux-"):
+        return (
+            platform in matrix.platforms
+            and version is not None
+            and version_tuple(version) >= version_tuple(matrix.cli_ui_mode_floor)
+        )
     return (
         control_standalone_host_required(platform, matrix, version)
         and version is not None
@@ -432,6 +438,7 @@ class ProductMatrix:
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
+    ui_from_vellum_linux_library_stems: frozenset[str] = frozenset()
 
     @classmethod
     def load(cls, path: Path) -> ProductMatrix:
@@ -541,6 +548,9 @@ class ProductMatrix:
                 darwin_sdk_members=frozenset(doc["darwin_sdk_members"]),
                 ui_from_vellum_absent_library_stems=frozenset(
                     doc.get("ui_from_vellum_absent_library_stems", ())
+                ),
+                ui_from_vellum_linux_library_stems=frozenset(
+                    doc.get("ui_from_vellum_linux_library_stems", ())
                 ),
             )
         except (KeyError, TypeError, json.JSONDecodeError, OSError) as exc:
@@ -919,6 +929,8 @@ def expected_pulp_libraries(
     expected.update(matrix.platform_library_stems.get(platform, ()))
     if ui_from_vellum:
         expected -= matrix.ui_from_vellum_absent_library_stems
+        if platform.startswith("linux-"):
+            expected.update(matrix.ui_from_vellum_linux_library_stems)
     return frozenset(expected)
 
 
@@ -938,18 +950,25 @@ def ui_from_vellum_forbidden_members(
     names: set[str], platform: str, matrix: ProductMatrix
 ) -> tuple[list[str], list[str]]:
     """(Pulp UI archives, importer members) an SDK whose UI comes from Vellum ships anyway."""
-    ui_archives = sorted(
+    static_ui_archives = {
         sdk_library_member(stem, platform)
         for stem in matrix.ui_from_vellum_absent_library_stems
-        if sdk_library_member(stem, platform) in names
-    )
+    }
+    ui_archives = names & static_ui_archives
+    if platform.startswith("linux-"):
+        for name in names:
+            base, shared_suffix, version = name.partition(".so")
+            if shared_suffix and (not version or version.startswith(".")) and (
+                f"{base}.a" in static_ui_archives
+            ):
+                ui_archives.add(name)
     importer = f"pulp-sdk/{importer_path(platform).as_posix()}"
     importer_members = sorted(
         name
         for name in names
         if name == importer or name.startswith(SDK_IMPORTER_RUNTIME_PREFIXES)
     )
-    return ui_archives, importer_members
+    return sorted(ui_archives), importer_members
 
 
 def required_sdk_members(
