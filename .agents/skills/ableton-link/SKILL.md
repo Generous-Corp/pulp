@@ -76,6 +76,11 @@ CMake cache value is easier to audit.
   contract and precise fractional host ticks. `begin_scrub()` rejects an active
   shared tempo source because scrubbing needs a private repositioning clock;
   use an unsynchronized transport for scrub playback.
+- Consecutive callback timestamps can round independently to whole microseconds.
+  The transport keeps the sample anchor for continuous non-looping blocks when
+  the host timing agrees. If a loop boundary falls in a tolerated gap between
+  blocks, it advances the loop pass and marks the next range discontinuous.
+  Play and seek epochs still reset continuity.
 - Preserve `SessionState::timeForIsPlaying()` in
   `TempoSyncBlockState::is_playing_at_host_time_micros`. A
   `TransportSnapshot` has one playing state for its whole half-open block: a
