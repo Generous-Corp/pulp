@@ -3,7 +3,9 @@
   "source": "core/playback/include/pulp/playback/recording_coordinator.hpp",
   "fingerprint": "sha256:52b912c4c71e3635fd9e2d37aced5873589879e45b49f04c3d5ecb8513adf259",
   "include": "pulp/playback/recording_coordinator.hpp",
-  "disposition": "infrastructure",
-  "capability_keys": [],
-  "rationale": "In-process recording coordination for calibrated placement, monitoring routes, media staging, and Timeline publication. Hosts supply live device and document-writer authority."
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "timeline.loop-recording"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
 }

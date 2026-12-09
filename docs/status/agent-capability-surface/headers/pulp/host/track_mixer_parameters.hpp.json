@@ -1,0 +1,11 @@
+{
+  "domain": "host",
+  "source": "core/host/include/pulp/host/track_mixer_parameters.hpp",
+  "fingerprint": "sha256:6da12cb375b0df33a50f1a94f7767727188546d05879eed551eb1e012b0007f3",
+  "include": "pulp/host/track_mixer_parameters.hpp",
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "timeline.track-mixer-parameters"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
+}
