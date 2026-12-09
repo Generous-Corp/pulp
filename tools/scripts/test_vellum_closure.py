@@ -9,9 +9,11 @@ import unittest.mock
 import json
 import re
 import shutil
+import shlex
 import tempfile
 from pathlib import Path
 from argparse import Namespace
+from vellum_closure_test_support import fixture_driver, PULP_APPLE_FLAGS
 from vellum_closure import (
     is_host_absolute,
     ExternalResolver,
@@ -986,7 +988,15 @@ class IosBuildTargetTests(unittest.TestCase):
             for generator in ("Ninja", "Ninja Multi-Config", "Unix Makefiles"):
                 for case, flags, accepted in (
                     ("split sysroot", valid, True),
-                    ("Pulp AppleClang flags", f"{valid} -Werror=reorder-init-list -ffp-contract=on", True),
+                    ("include named triple", f"{valid} -I -triple", True),
+                    ("include named sysroot", f"{valid} -I -isysroot", True),
+                    ("malformed deployment", f"{valid} -miphoneos-version-min=16..0", False),
+                    ("zero deployment", f"{valid} -miphoneos-version-min=0.0.0", False),
+                    ("warning forwarding", f"{valid} -Wl,-arch,x86_64", False),
+                    ("preprocessor forwarding", f"{valid} -Wp,@hidden.rsp", False),
+                    ("assembler forwarding", f"{valid} -Wa,@hidden.rsp", False),
+                    ("warning operand", f"{valid} -Werror=foo input.cpp", False),
+                    ("Pulp AppleClang flags", f"{valid} {PULP_APPLE_FLAGS}", True),
                     ("device deployment", f"{valid} -miphoneos-version-min=16.0", sdk == "iphoneos"),
                     ("simulator deployment", f"{valid} -mios-simulator-version-min=16.0", sdk == "iphonesimulator"),
                     ("response include operand", f"-arch arm64 -I @hidden.rsp -isysroot{sdk_path}", False),
@@ -1029,7 +1039,13 @@ class IosBuildTargetTests(unittest.TestCase):
                 f"CMAKE_GENERATOR:INTERNAL={generator}\n"
                 f"CMAKE_OSX_SYSROOT:STRING={sdk}\n"
                 "CMAKE_OSX_ARCHITECTURES:STRING=arm64\n", encoding="utf-8")
-            with unittest.mock.patch("vellum_closure.codemodel", return_value=({}, targets)):
+            sdk_path = build / ("iPhoneOS26.0.sdk" if sdk == "iphoneos" else "iPhoneSimulator26.0.sdk")
+            sdk_path.mkdir()
+            for group in targets["demo-id"]["compileGroups"]:
+                fragment = group["compileCommandFragments"][0]
+                fragment["fragment"] = fragment["fragment"].replace("/SDKs/" + sdk_path.name, str(sdk_path))
+            with unittest.mock.patch("vellum_closure.subprocess.run", side_effect=fixture_driver), \
+                 unittest.mock.patch("vellum_closure.codemodel", return_value=({}, targets)):
                 violations = ios_build_violations(platform, build, {"demo"})
 
         if accepted:
@@ -1038,14 +1054,31 @@ class IosBuildTargetTests(unittest.TestCase):
             self.assertEqual(len(violations), 1, violations)
 
     def test_driver_requires_one_matching_frontend_and_caches_recipes(self):
-        from vellum_closure import ios_target_flags_violation, ios_driver_violation
+        from vellum_closure import ios_target_flags_violation, ios_driver_output
 
-        flags = "-arch arm64 -isysroot /SDKs/iPhoneSimulator26.0.sdk"
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        sdk_path = Path(temporary.name) / "iPhoneSimulator26.0.sdk"
+        sdk_path.mkdir()
+        bare_sdk = sdk_path.parent / "iphonesimulator"
+        bare_sdk.mkdir()
+        sdk_file = sdk_path.parent / "iPhoneSimulator25.0.sdk"
+        sdk_file.touch()
+        flags = f"-arch arm64 -isysroot {sdk_path}"
         frontend = ('"/trusted/clang" "-cc1" "-triple" "arm64-apple-ios16.0-simulator" '
                     '"-isysroot" "/SDKs/iPhoneSimulator26.0.sdk"')
+        frontend = frontend.replace("/SDKs/iPhoneSimulator26.0.sdk", str(sdk_path))
         valid = "Apple clang version 17.0.0\n" + frontend
         for output, rc, accepted in (
             (valid, 0, True),
+            (valid.replace(str(sdk_path), str(bare_sdk)), 0, False),
+            (valid.replace(str(sdk_path), str(sdk_file)), 0, False),
+            (valid.replace(str(sdk_path), sdk_path.name), 0, False),
+            (valid + ' "-I" "-triple"', 0, True),
+            (valid + ' "-I" "-isysroot"', 0, True),
+            (valid.replace(str(sdk_path), str(sdk_path.parent / "missing/iPhoneSimulator26.0.sdk")), 0, False),
+            (valid.replace("ios16.0", "ios0.0.0"), 0, False),
+            (valid.replace("ios16.0", "ios16.0.0.1"), 0, False),
             (valid.replace("-simulator", ""), 0, False),
             (valid.replace("arm64-apple", "x86_64-apple"), 0, False),
             (valid.replace("iPhoneSimulator", "iPhoneOS"), 0, False),
@@ -1055,7 +1088,7 @@ class IosBuildTargetTests(unittest.TestCase):
             (valid, 1, False),
         ):
             with self.subTest(output=output, rc=rc):
-                ios_driver_violation.cache_clear()
+                ios_driver_output.cache_clear()
                 result = subprocess.CompletedProcess([], rc, "", output)
                 with unittest.mock.patch("vellum_closure.subprocess.run", return_value=result) as probe:
                     for _ in range(2):
@@ -1067,10 +1100,46 @@ class IosBuildTargetTests(unittest.TestCase):
                     self.assertEqual(command[-4:], ["-x", "c++", "-c", "/dev/null"])
                     self.assertEqual(probe.call_args.kwargs["timeout"], 10)
         for failure in (OSError("unavailable"), subprocess.TimeoutExpired("clang++", 10)):
-            ios_driver_violation.cache_clear()
+            ios_driver_output.cache_clear()
             with unittest.mock.patch("vellum_closure.subprocess.run", side_effect=failure):
                 self.assertTrue(ios_target_flags_violation(flags, "iphonesimulator", require_arch=True))
-        ios_driver_violation.cache_clear()
+        ios_driver_output.cache_clear()
+
+    @unittest.skipUnless(shutil.which("xcrun"), "actual Apple Clang requires Xcode")
+    def test_actual_apple_clang_recipes(self):
+        from vellum_closure import ios_target_flags_violation, ios_driver_output
+
+        for sdk in ("iphoneos", "iphonesimulator"):
+            result = subprocess.run(["xcrun", "--sdk", sdk, "--show-sdk-path"],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=10)
+            if result.returncode:
+                self.skipTest(f"{sdk} SDK unavailable")
+            flags = f"-arch arm64 -isysroot {shlex.quote(result.stdout.strip())} {PULP_APPLE_FLAGS}"
+            for extra in ("", " -I -triple", " -I -isysroot"):
+                with self.subTest(sdk=sdk, extra=extra):
+                    ios_driver_output.cache_clear()
+                    self.assertFalse(ios_target_flags_violation(flags + extra, sdk, require_arch=True))
+            for extra in (" -target x86_64-apple-ios16.0-simulator", " @hidden.rsp",
+                          " -miphoneos-version-min=0.0.0", " -miphoneos-version-min=16..0"):
+                self.assertTrue(ios_target_flags_violation(flags + extra, sdk, require_arch=True))
+            missing = Path(tempfile.gettempdir()) / "absent-closure-sdk" / Path(result.stdout.strip()).name
+            self.assertFalse(missing.exists())
+            self.assertTrue(ios_target_flags_violation(
+                f"-arch arm64 -isysroot {shlex.quote(str(missing))}", sdk, require_arch=True))
+
+    def test_cached_driver_output_rechecks_sdk_directory(self):
+        from vellum_closure import ios_target_flags_violation, ios_driver_output
+
+        with tempfile.TemporaryDirectory() as td:
+            sdk = Path(td) / "iPhoneOS26.0.sdk"
+            sdk.mkdir()
+            flags = f"-arch arm64 -isysroot {sdk}"
+            ios_driver_output.cache_clear()
+            with unittest.mock.patch("vellum_closure.subprocess.run", side_effect=fixture_driver) as probe:
+                self.assertFalse(ios_target_flags_violation(flags, "iphoneos", require_arch=True))
+                sdk.rmdir()
+                self.assertTrue(ios_target_flags_violation(flags, "iphoneos", require_arch=True))
+                self.assertEqual(probe.call_count, 1)
 
     def test_xcode_target_inherits_project_architecture_and_sdk(self):
         from vellum_closure import ios_build_violations
@@ -1080,7 +1149,7 @@ class IosBuildTargetTests(unittest.TestCase):
             "demo": {"name": "demo", "buildConfigurationList": "demo-configs", "buildPhases": ["sources"]},
             "sources": {"isa": "PBXSourcesBuildPhase", "files": ["source"]},
             "source": {"isa": "PBXBuildFile", "settings": {
-                "COMPILER_FLAGS": "$(inherited) -Werror=reorder-init-list -ffp-contract=on"}},
+                "COMPILER_FLAGS": "$(inherited) -ffp-contract=on"}},
             "unselected-source": {"isa": "PBXBuildFile", "settings": {"COMPILER_FLAGS": "-arch x86_64"}},
             "project-configs": {"buildConfigurations": ["project-release"]},
             "demo-configs": {"buildConfigurations": ["demo-release"]},
@@ -1098,6 +1167,21 @@ class IosBuildTargetTests(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"XCODE_XCCONFIG_FILE": ""}), \
                  unittest.mock.patch("vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
                 self.assertEqual(ios_build_violations("ios-simulator-arm64", build, {"demo"}), [])
+                project["objects"]["source"]["settings"]["COMPILER_FLAGS"] = PULP_APPLE_FLAGS
+                with self.subTest(source_flags=PULP_APPLE_FLAGS), unittest.mock.patch(
+                        "vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
+                    self.assertEqual(ios_build_violations("ios-simulator-arm64", build, {"demo"}), [])
+                project["objects"]["source"]["settings"]["COMPILER_FLAGS"] = "$(inherited)"
+                for version in ("16..0", ".", "0.0.0", "16.0.0.1", "$(UNRESOLVED)"):
+                    project["objects"]["demo-release"]["buildSettings"]["IPHONEOS_DEPLOYMENT_TARGET"] = version
+                    with self.subTest(deployment=version), unittest.mock.patch(
+                            "vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
+                        self.assertTrue(ios_build_violations("ios-simulator-arm64", build, {"demo"}))
+                project["objects"]["demo-release"]["buildSettings"]["IPHONEOS_DEPLOYMENT_TARGET"] = "16.0"
+                with unittest.mock.patch("vellum_closure.subprocess.check_output",
+                                         return_value=json.dumps(project)) as reader:
+                    self.assertEqual(ios_build_violations("ios-simulator-arm64", build, {"demo"}), [])
+                    self.assertEqual(reader.call_args.kwargs.get("timeout"), 10)
                 for flags in ("-arch x86_64", "-miphoneos-version-min=16.0",
                               "-I @hidden.rsp", "-I-"):
                     with self.subTest(source_flags=flags):

@@ -1458,7 +1458,7 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
     switches = {"-g", "-g0", "-gline-tables-only", "-fPIC", "-fpic", "-fPIE", "-fpie",
                 "-fvisibility-inlines-hidden", "-fno-exceptions", "-fexceptions",
                 "-fno-rtti", "-frtti", "-fno-omit-frame-pointer", "-pthread",
-                "-Werror=reorder-init-list", "-ffp-contract=on"}
+                "-ffp-contract=on"}
     deployment = {"iphoneos": "-miphoneos-version-min=",
                   "iphonesimulator": "-mios-simulator-version-min="}
     architectures, sysroots = [], []
@@ -1477,8 +1477,10 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
         elif (arg in switches or arg == "$(inherited)" and not require_arch
               or re.fullmatch(r"-O(?:[0-3szg]|fast)|-std=(?:gnu|c)\+\+(?:11|14|17|20|23|26)"
                               r"|-fvisibility=(?:hidden|default|protected)"
-                              r"|-m(?:iphoneos|ios-simulator)-version-min=[0-9.]+"
-                              r"|-W(?:all|extra|pedantic|error|no-unused-parameter)", arg)):
+                              r"|-m(?:iphoneos|ios-simulator)-version-min=[1-9][0-9]*(?:\.[0-9]+){0,2}"
+                              # Ordinary warning groups are joined, operand-free options.
+                              # Comma forwarding (-Wl/-Wa/-Wp) and = operands stay excluded.
+                              r"|-W(?:(?:no-)?error=)?[a-z][a-z0-9-]*", arg)):
             if arg.startswith(("-miphoneos-version-min=", "-mios-simulator-version-min=")):
                 if not arg.startswith(deployment[sdk]):
                     return True
@@ -1498,13 +1500,17 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
 
 
 @lru_cache(maxsize=256)
+def ios_driver_output(args: tuple[str, ...]):
+    return subprocess.run(
+        ["/usr/bin/clang++", "-###", *args, "-x", "c++", "-c", "/dev/null"],
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/",
+        capture_output=True, text=True, encoding="utf-8", timeout=10)
+
+
 def ios_driver_violation(args: tuple[str, ...], sdk: str) -> bool:
     """Dry-run only allowlisted recipes; never execute their compiler or outputs."""
     try:
-        result = subprocess.run(
-            ["/usr/bin/clang++", "-###", *args, "-x", "c++", "-c", "/dev/null"],
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/",
-            capture_output=True, text=True, encoding="utf-8", timeout=10)
+        result = ios_driver_output(args)
         if result.returncode or "Apple clang version" not in result.stderr:
             return True
         commands = [shlex.split(line) for line in result.stderr.splitlines()
@@ -1513,12 +1519,31 @@ def ios_driver_violation(args: tuple[str, ...], sdk: str) -> bool:
         if len(frontends) != 1:
             return True
         command = frontends[0]
-        triples = [command[i + 1] for i, arg in enumerate(command) if arg == "-triple"]
-        roots = [command[i + 1] for i, arg in enumerate(command) if arg == "-isysroot"]
+        # These cc1 options consume the next token even when it looks like an option.
+        operands = {"-triple", "-isysroot", "-I", "-F", "-D", "-U", "-isystem",
+                    "-iquote", "-idirafter", "-iframework", "-include", "-imacros",
+                    "-internal-isystem", "-internal-externc-isystem", "-internal-iframework",
+                    "-resource-dir", "-main-file-name", "-target-cpu", "-target-feature",
+                    "-tune-cpu", "-target-abi", "-o", "-x", "-debug-compilation-dir",
+                    "-fdebug-compilation-dir", "-fcoverage-compilation-dir",
+                    "-dependency-file", "-MT", "-MQ", "-serialize-diagnostic-file"}
+        values = {"-triple": [], "-isysroot": []}
+        index = 1
+        while index < len(command):
+            option = command[index]
+            index += 1
+            if option in operands:
+                value = command[index]
+                index += 1
+                if option in values:
+                    values[option].append(value)
+        triples, roots = values["-triple"], values["-isysroot"]
         suffix = "-simulator" if sdk == "iphonesimulator" else ""
         return (len(triples) != 1
-                or not re.fullmatch(r"arm64-apple-ios[0-9]+(?:\.[0-9]+)*" + suffix, triples[0])
-                or len(roots) != 1 or ios_sdk_family(roots[0]) != sdk)
+                or not re.fullmatch(r"arm64-apple-ios[1-9][0-9]*(?:\.[0-9]+){0,2}" + suffix, triples[0])
+                or len(roots) != 1 or ios_sdk_family(roots[0]) != sdk
+                or Path(roots[0]).suffix.lower() != ".sdk"
+                or not Path(roots[0]).is_absolute() or not Path(roots[0]).is_dir())
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
         return True
 
@@ -1530,7 +1555,7 @@ def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[
     projects = list(build.glob("*.xcodeproj/project.pbxproj"))
     if len(projects) != 1:
         return ["expected one generated iOS Xcode project"]
-    raw = subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(projects[0])])
+    raw = subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(projects[0])], timeout=10)
     project = json.loads(raw)
     objects = project["objects"]
     root = objects[project["rootObject"]]
@@ -1555,6 +1580,8 @@ def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[
             if (setting in {"ARCHS", "CURRENT_ARCH"} and words != ["arm64"]
                 or setting == "VALID_ARCHS" and "arm64" not in words
                 or setting == "EXCLUDED_ARCHS" and any(word == "arm64" or "$" in word for word in words)
+                or setting == "IPHONEOS_DEPLOYMENT_TARGET"
+                and not re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+){0,2}", str(value))
                 or setting == "SDKROOT" and ios_sdk_family(str(value)) != sdk
                 or setting == "SUPPORTED_PLATFORMS" and sdk not in words
                 or setting.startswith("OTHER_") and "FLAGS" in setting

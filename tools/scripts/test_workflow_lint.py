@@ -21,10 +21,13 @@ import os
 import re
 import subprocess
 import tempfile
+import sys
+import shlex
 import unittest
 from pathlib import Path
 
 import yaml
+from vellum_closure_test_support import PULP_APPLE_FLAGS
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
@@ -1074,6 +1077,12 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                               processor=processor), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
+                # Patch only the trusted driver subprocess in the fixture interpreter.
+                wrapper = root / "python3"
+                support = REPO_ROOT / "tools/scripts/vellum_closure_test_support.py"
+                wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                                   f'{shlex.quote(str(support))} "$@"\n', encoding="utf-8")
+                wrapper.chmod(0o755)
                 build = root / "build-closure"
                 reply = build / ".cmake/api/v1/reply"
                 reply.mkdir(parents=True)
@@ -1138,8 +1147,11 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         group = target.setdefault("compileGroups", [{}])[0]
                         sdk_path = ("/SDKs/iPhoneOS27.2.sdk" if platform == "ios-device-arm64"
                                     else "/SDKs/iPhoneSimulator27.2.sdk")
+                        local_sdk = root / Path(sdk_path).name
+                        local_sdk.mkdir(exist_ok=True)
+                        flags = settings.get("flags", f"-arch arm64 -isysroot {sdk_path} {PULP_APPLE_FLAGS}")
                         group["compileCommandFragments"] = [{
-                            "fragment": settings.get("flags", f"-arch arm64 -isysroot {sdk_path}")
+                            "fragment": flags.replace(sdk_path, str(local_sdk))
                         }]
                     (reply / filename).write_text(json.dumps(target), encoding="utf-8")
                     refs.append({"jsonFile": filename})

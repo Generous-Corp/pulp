@@ -142,6 +142,7 @@ tools/scripts/test_verify_control_shipping_native_evidence.py
 tools/scripts/test_control_shipping_native_workflow.py
 tools/scripts/test_workflow_lint.py
 tools/scripts/vellum_closure.py
+tools/scripts/vellum_closure_test_support.py
 tools/scripts/vellum_d3_units.json
 tools/scripts/test_visual_python_deps_step.py
 tools/scripts/test_node_build_deps_step.py
