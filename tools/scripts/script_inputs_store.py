@@ -35,6 +35,8 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 # Spelled as one literal so script_test_inputs.py records the directory as an
@@ -215,7 +217,24 @@ def location(root: Path) -> Path:
 
 def _git(root: Path, *args: str, stdin: bytes | None = None,
          env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, env=env)
+    command = ["git", "-C", str(root), *args]
+    if stdin is not None and args == ("cat-file", "--batch"):
+        # Git can fill stdout with a streamed blob while Python is still writing
+        # object IDs. Give Git a regular file so Python only has to drain output.
+        with ExitStack() as files:
+            try:
+                # Unbuffered writes surface spool errors before Git starts.
+                request = files.enter_context(tempfile.TemporaryFile(buffering=0))
+                written = request.write(stdin)
+                request.seek(0)
+            except OSError:
+                pass
+            else:
+                if written == len(stdin):
+                    return subprocess.run(command, stdin=request, capture_output=True, env=env)
+        # If the request cannot be spooled, use the original pipe transport,
+        # which can still stall on a large batch.
+    return subprocess.run(command, input=stdin, capture_output=True, env=env)
 
 
 def ref_files(root: Path, rev: str, env: dict[str, str] | None = None) -> dict[str, str] | None:
