@@ -895,7 +895,6 @@
         "tools/timeline/**",
         "test/test_cli_timeline_render_shellout.cpp",
         "test/test_mcp_timeline_tools.cpp",
-        "docs/guides/timeline-sdk.md",
         "tools/mcp/mcp_timeline_tools.cpp",
         "inspect/include/pulp/inspect/control_sequencer_state_executor.hpp",
         "inspect/src/control_sequencer_state_executor.cpp",
