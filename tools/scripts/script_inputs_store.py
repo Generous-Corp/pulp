@@ -54,7 +54,7 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class StoreError(ValueError):
-    """A fragment directory that does not describe one consistent document."""
+    """A fragment store that cannot be read or describes an inconsistent document."""
 
 
 def slug(name: str) -> str:
@@ -226,14 +226,12 @@ def _git(root: Path, *args: str, stdin: bytes | None = None,
                 # Unbuffered writes surface spool errors before Git starts.
                 request = files.enter_context(tempfile.TemporaryFile(buffering=0))
                 written = request.write(stdin)
+                if written != len(stdin):
+                    raise StoreError(f"cannot spool git cat-file --batch request: wrote {written} of {len(stdin)} bytes")
                 request.seek(0)
-            except OSError:
-                pass
-            else:
-                if written == len(stdin):
-                    return subprocess.run(command, stdin=request, capture_output=True, env=env)
-        # If the request cannot be spooled, use the original pipe transport,
-        # which can still stall on a large batch.
+            except OSError as exc:
+                raise StoreError(f"cannot spool git cat-file --batch request: {exc}") from exc
+            return subprocess.run(command, stdin=request, capture_output=True, env=env)
     return subprocess.run(command, input=stdin, capture_output=True, env=env)
 
 
