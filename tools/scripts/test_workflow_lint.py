@@ -788,6 +788,28 @@ class VellumProductSmokeTests(unittest.TestCase):
                     self.assertIn("pulp.lock: valid", result.stdout)
                     self.assertIn(f"{platform}: configure blocked.", result.stderr)
 
+            platform = "linux-x64"
+            if current["schema"] == "pulp.lock.v1":
+                shutil.copyfile(REPO_ROOT / "pulp.lock", lock_file)
+                # V1 can validate the real lock but cannot express a Linux SDK pin.
+                # Simulate only the selected SDK check in this success case.
+                (root / "tools/ci/vellum_product_smoke.py").write_text(
+                    "import sys\n"
+                    f"raise SystemExit(sys.argv[1:] != ['sdk', {platform!r}])\n",
+                    encoding="utf-8",
+                )
+            else:
+                self.assertEqual(current["schema"], "pulp.lock.v2")
+                lock = copy.deepcopy(current)
+                sdk = lock["vellum"]["sdk"]
+                sdk[platform] = {**sdk["darwin-arm64"],
+                                 "url": f"https://example.test/vellum-sdk-{platform}.tar.gz"}
+                lock_file.write_text(json.dumps(lock), encoding="utf-8")
+
+            result = run_preflight(platform)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn("pulp.lock: valid", result.stdout)
+
     def setUp(self) -> None:
         self.metrics = {
             "schema": "pulp.audio.summarize.v1", "sample_rate": 48000,
