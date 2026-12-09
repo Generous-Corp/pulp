@@ -534,3 +534,38 @@ TEST_CASE("capture engine accepts equivalent rational sample rates") {
     REQUIRE(engine.process(read_view(input), output_view, midi, snapshot) ==
             CaptureProcessResult::InvalidTransport);
 }
+
+TEST_CASE("capture metronome matches the fixed-grid impulse reference across a ramp loop wrap") {
+    constexpr auto kQuarter = kTicksPerQuarter;
+    constexpr auto kInterval = kQuarter / 4;
+    constexpr std::uint32_t kFrames = 55'000;
+    const std::array points{
+        TempoPoint{{0}, 120.0, TempoCurve::LinearInTicks},
+        TempoPoint{{4 * kQuarter}, 60.0},
+    };
+    const auto map = require_compiled_tempo_map(points, RationalRate{48'000, 1});
+    MasterTransport transport;
+    prepare_transport(transport, map, kFrames,
+                      {.enabled = true, .start = {kQuarter}, .end = {4 * kQuarter}});
+    REQUIRE(transport.seek({7 * kQuarter / 2}) == TransportError::None);
+    const auto block = next_block(transport, kFrames);
+    REQUIRE(block.range_count == 2);
+
+    // Enumerate the entire fixture's tick grid before mapping it to samples,
+    // with the same half-open tick bounds as the original capture renderer.
+    std::vector<float> expected(kFrames);
+    for (const auto& range : block.ranges) {
+        for (TickPosition tick{kQuarter}; tick < TickPosition{4 * kQuarter};
+             tick.value += kInterval) {
+            if (tick < range.timeline_tick_start || tick >= range.timeline_tick_end)
+                continue;
+            const auto offset =
+                map.ticks_to_samples(tick).value - range.timeline_sample_start.value;
+            if (offset >= 0 && offset < range.frame_count)
+                expected[range.sample_offset + static_cast<std::size_t>(offset)] += 0.5f;
+        }
+    }
+    REQUIRE(expected[0] == 0.5f);
+    REQUIRE(expected[block.ranges[1].sample_offset] == 0.5f);
+    CHECK(render_metronome_snapshot(map, block, {.metronome_interval = {kInterval}}) == expected);
+}

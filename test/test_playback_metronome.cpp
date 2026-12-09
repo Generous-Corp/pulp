@@ -1,6 +1,7 @@
 #include "timebase_test_helpers.hpp"
 
 #include <pulp/audio/buffer.hpp>
+#include <pulp/host/monitor_click_controls.hpp>
 #include <pulp/playback/metronome.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -56,15 +57,16 @@ TEST_CASE("playback click lands on exact samples across a tempo ramp and meter c
     REQUIRE(transport.prepare(tempo, {.max_buffer_size = kBlockSize, .initially_playing = true}) ==
             TransportError::None);
 
+    REQUIRE(transport.set_meter({7, 8}) == TransportError::None);
     std::size_t next_event = 0;
     std::uint32_t block_start = 0;
-    audio::Buffer<float> monitor(2, kBlockSize);
     const ClickSchedule schedule{.meter_map = &meter.value()};
     // Force block boundaries at an internal ramp beat and the meter change.
     for (const auto end : {25'638u, 133'084u, 210'000u}) {
         while (block_start < end) {
             const auto frames = std::min(kBlockSize, end - block_start);
             const auto block = next_block(transport, frames);
+            REQUIRE((block.meter == MeterSignature{7, 8}));
             std::array<ScheduledClick, 2> actual{};
             std::size_t count = 0;
             for_each_scheduled_click(block, schedule, [&](ScheduledClick click) noexcept {
@@ -73,27 +75,17 @@ TEST_CASE("playback click lands on exact samples across a tempo ramp and meter c
                 ++count;
             });
 
-            auto view = monitor.view().slice(0, frames);
-            view.clear();
-            std::fill(view.channel(0).begin(), view.channel(0).end(), 0.125f);
-            std::fill(view.channel(1).begin(), view.channel(1).end(), 0.125f);
-            render_monitor_click(view, block, schedule, {.output_channel = 1});
             std::size_t event_in_block = 0;
-            for (std::uint32_t frame = 0; frame < frames; ++frame) {
-                const auto sample = block_start + frame;
-                float level = 0.125f;
-                if (next_event < expected.size() && expected[next_event].sample_offset == sample) {
-                    const auto click = expected[next_event++];
-                    REQUIRE(event_in_block < count);
-                    REQUIRE(event_in_block < actual.size());
-                    const auto scheduled = actual[event_in_block++];
-                    CHECK(scheduled.tick == click.tick);
-                    CHECK(scheduled.sample_offset == frame);
-                    CHECK(scheduled.accented == click.accented);
-                    level += click.accented ? 0.5f : 0.25f;
-                }
-                REQUIRE(view.channel(0)[frame] == 0.125f);
-                REQUIRE(view.channel(1)[frame] == level);
+            while (next_event < expected.size() &&
+                   expected[next_event].sample_offset < block_start + frames) {
+                const auto click = expected[next_event++];
+                REQUIRE(click.sample_offset >= block_start);
+                REQUIRE(event_in_block < count);
+                REQUIRE(event_in_block < actual.size());
+                const auto scheduled = actual[event_in_block++];
+                CHECK(scheduled.tick == click.tick);
+                CHECK(scheduled.sample_offset == click.sample_offset - block_start);
+                CHECK(scheduled.accented == click.accented);
             }
             REQUIRE(count == event_in_block);
             block_start += frames;
@@ -105,37 +97,153 @@ TEST_CASE("playback click lands on exact samples across a tempo ramp and meter c
 TEST_CASE("playback count-in renders only its half-open window without capture",
           "[playback][metronome]") {
     constexpr auto kQuarter = kTicksPerQuarter;
-    constexpr std::uint32_t kFrames = 72'001;
-    const std::array tempo_points{TempoPoint{{0}, 120.0}};
+    const std::array tempo_points{
+        TempoPoint{{0}, 120.0, TempoCurve::LinearInTicks},
+        TempoPoint{{4 * kQuarter}, 60.0},
+    };
     const auto tempo = require_compiled_tempo_map(tempo_points, RationalRate{48'000, 1});
+    const std::array meter_points{MeterPoint{{0}, {4, 4}}, MeterPoint{{4 * kQuarter}, {3, 8}}};
+    const auto meter = CompiledMeterMap::compile(meter_points);
+    REQUIRE(meter);
+
+    CHECK_FALSE(count_in_window(meter.value(), tempo, {0}, 0));
+    const auto pre_roll = count_in_window(meter.value(), tempo, {0}, 1);
+    REQUIRE(pre_roll);
+    CHECK(pre_roll->start == SamplePosition{-96'000});
+    CHECK(pre_roll->start_tick == TickPosition{-4 * kQuarter});
+    CHECK(pre_roll->end == SamplePosition{0});
+    const auto across_change = count_in_window(meter.value(), tempo, {11 * kQuarter / 2}, 2);
+    REQUIRE(across_change);
+    CHECK(across_change->start == SamplePosition{0});
+    CHECK(across_change->end == SamplePosition{205'084});
+
+    // End five samples after an onset, so its tail would otherwise leak.
+    const auto clipped = count_in_window(meter.value(), tempo, {kQuarter + 120}, 1);
+    REQUIRE(clipped);
+    CHECK(clipped->start == SamplePosition{-96'000});
+    CHECK(clipped->end == SamplePosition{25'643});
+    const auto first_sample = -120'000;
+    const auto stop = static_cast<std::uint32_t>(clipped->end.value - first_sample);
+    const auto frames = stop + 20;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(tempo, {.max_buffer_size = frames,
+                                      .initial_position = {-5 * kQuarter},
+                                      .initially_playing = true}) == TransportError::None);
+
+    audio::Buffer<float> monitor(1, frames);
+    auto view = monitor.view();
+    const ClickSchedule schedule{
+        .meter_map = &meter.value(), .start = clipped->start, .end = clipped->end};
+    const auto playing = next_block(transport, frames);
+    MonitorClickRenderer renderer;
+    renderer.render(view, playing, schedule, {.output_channel = 1});
+    const auto samples = view.channel(0);
+    REQUIRE(std::all_of(samples.begin(), samples.end(), [](float sample) { return sample == 0; }));
+    renderer.render(view, playing, schedule, {});
+    REQUIRE(std::all_of(samples.begin(), samples.begin() + 24'000,
+                        [](float sample) { return sample == 0; }));
+    CHECK(samples[24'000] == 0.5f);
+    CHECK(samples[stop - 1] != 0.0f);
+    REQUIRE(std::all_of(samples.begin() + stop, samples.end(),
+                        [](float sample) { return sample == 0; }));
+
+    REQUIRE(transport.seek({-4 * kQuarter}) == TransportError::None);
+    REQUIRE(transport.set_playing(false) == TransportError::None);
+    view.clear();
+    renderer.render(view, next_block(transport, 1), schedule, {});
+    REQUIRE(view.channel(0)[0] == 0.0f);
+}
+
+TEST_CASE("playback click tone decays identically across callback boundaries",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 120.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{48'000, 1});
+    const auto meter = CompiledMeterMap::compile(MeterMap{});
+    REQUIRE(meter);
+    constexpr std::uint32_t kFrames = 1'020;
+    constexpr std::uint32_t kSplit = 3;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(tempo, {.max_buffer_size = kFrames, .initially_playing = true}) ==
+            TransportError::None);
+    const ClickSchedule schedule{.meter_map = &meter.value()};
+    audio::Buffer<float> whole(2, kFrames);
+    audio::Buffer<float> split(2, kFrames);
+    auto whole_view = whole.view();
+    constexpr ClickMonitorRoute kRoute{.output_channel = 1};
+    MonitorClickRenderer renderer;
+    renderer.render(whole_view, next_block(transport, kFrames), schedule, kRoute);
+    REQUIRE(transport.seek({0}) == TransportError::None);
+    renderer.reset();
+    auto first = split.view().slice(0, kSplit);
+    auto rest = split.view().slice(kSplit, kFrames - kSplit);
+    renderer.render(first, next_block(transport, kSplit), schedule, kRoute);
+    renderer.render(rest, next_block(transport, kFrames - kSplit), schedule, kRoute);
+
+    REQUIRE(std::equal(whole.channel(1).begin(), whole.channel(1).end(), split.channel(1).begin()));
+    CHECK(split.channel(1)[0] == 0.5f);
+    CHECK(split.channel(1)[1] > 0.0f);
+    CHECK(split.channel(1)[10] < 0.0f);
+    CHECK(split.channel(1)[20] > split.channel(1)[940]);
+    REQUIRE(std::all_of(split.channel(1).begin() + 960, split.channel(1).end(),
+                        [](float sample) { return sample == 0; }));
+    REQUIRE(std::all_of(split.channel(0).begin(), split.channel(0).end(),
+                        [](float sample) { return sample == 0; }));
+}
+
+TEST_CASE("playback click keeps coincident beats at an exact sample boundary",
+          "[playback][metronome]") {
+    const std::array points{TempoPoint{{0}, 100.0}};
+    const auto tempo = require_compiled_tempo_map(points, RationalRate{1, 1});
     const auto meter = CompiledMeterMap::compile(MeterMap{});
     REQUIRE(meter);
     MasterTransport transport;
-    REQUIRE(transport.prepare(tempo, {.max_buffer_size = kFrames,
-                                      .initial_position = {-3 * kQuarter},
-                                      .initially_playing = true}) == TransportError::None);
+    REQUIRE(transport.prepare(tempo, {.max_buffer_size = 1, .initially_playing = true}) ==
+            TransportError::None);
+    (void)next_block(transport, 1);
+    const auto block = next_block(transport, 1);
+    REQUIRE(block.ranges[0].timeline_sample_start == SamplePosition{1});
+    std::array<ScheduledClick, 2> clicks{};
+    std::size_t count = 0;
+    for_each_scheduled_click(block, {.meter_map = &meter.value()},
+                             [&](ScheduledClick click) noexcept {
+                                 if (count < clicks.size())
+                                     clicks[count] = click;
+                                 ++count;
+                             });
+    REQUIRE(count == clicks.size());
+    CHECK(clicks[0].tick == TickPosition{kTicksPerQuarter});
+    CHECK(clicks[1].tick == TickPosition{2 * kTicksPerQuarter});
+    CHECK(clicks[0].sample_offset == 0);
+    CHECK(clicks[1].sample_offset == 0);
+}
 
-    audio::Buffer<float> monitor(1, kFrames);
-    auto view = monitor.view();
-    const ClickSchedule schedule{
-        .meter_map = &meter.value(),
-        .start = SamplePosition{-48'000},
-        .end = SamplePosition{0},
-    };
-    const auto playing = next_block(transport, kFrames);
-    render_monitor_click(view, playing, schedule, {.output_channel = 1});
-    REQUIRE(std::all_of(view.channel(0).begin(), view.channel(0).end(),
-                        [](float sample) { return sample == 0.0f; }));
-    render_monitor_click(view, playing, schedule, {});
-    const auto samples = view.channel(0);
-    REQUIRE(samples[24'000] == 0.25f);
-    REQUIRE(samples[48'000] == 0.25f);
-    REQUIRE(std::count_if(samples.begin(), samples.end(),
-                          [](float sample) { return sample != 0.0f; }) == 2);
+TEST_CASE("monitor click controls register automatable route and count-in values",
+          "[playback][metronome]") {
+    using Controls = host::MonitorClickControls;
+    state::StateStore store;
+    const auto controls = Controls::register_in(store);
+    REQUIRE(controls);
+    for (const auto id : {Controls::kEnabled, Controls::kBeatLevel, Controls::kAccentLevel,
+                          Controls::kOutputChannel, Controls::kCountInBars}) {
+        const auto* info = store.info(id);
+        REQUIRE(info);
+        CHECK(state::is_automatable_param(*info));
+    }
+    CHECK_FALSE(controls->read().enabled);
+    store.set_value(Controls::kEnabled, 1.0f);
+    store.set_value(Controls::kBeatLevel, 0.125f);
+    store.set_value(Controls::kAccentLevel, 0.75f);
+    store.set_value(Controls::kOutputChannel, 2.2f);
+    store.set_value(Controls::kCountInBars, 3.0f);
+    const auto settings = controls->read();
+    CHECK(settings.enabled);
+    CHECK(settings.route.beat_level == 0.125f);
+    CHECK(settings.route.accent_level == 0.75f);
+    CHECK(settings.route.output_channel == 2);
+    CHECK(settings.count_in_bars == 3);
 
-    REQUIRE(transport.seek({-2 * kQuarter}) == TransportError::None);
-    REQUIRE(transport.set_playing(false) == TransportError::None);
-    view.clear();
-    render_monitor_click(view, next_block(transport, 1), schedule, {});
-    REQUIRE(view.channel(0)[0] == 0.0f);
+    state::StateStore conflicting;
+    REQUIRE(conflicting.add_parameter({.id = Controls::kCountInBars, .name = "Existing"}));
+    CHECK_FALSE(Controls::register_in(conflicting));
+    CHECK(conflicting.info(Controls::kEnabled) == nullptr);
 }

@@ -311,7 +311,7 @@ void CaptureEngine::render_metronome(audio::BufferView<float>& output,
                                      const TransportSnapshot& transport) noexcept {
     if (!recording_ || !session_.metronome_enabled)
         return;
-    render_monitor_click(
+    render_click_impulses(
         output, transport,
         {.fixed_interval = session_.metronome_interval,
          .start = session_.count_in_start,

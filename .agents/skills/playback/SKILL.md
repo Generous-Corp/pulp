@@ -27,13 +27,12 @@ availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
 For playback click, compile a `CompiledMeterMap` off the audio thread and
-pass it in `ClickSchedule` from `<pulp/playback/metronome.hpp>`. The scheduler
-visits denominator beats with a bar accent and resolves each onset in the
-current `TransportSnapshot`. Use a half-open sample window ending at the
-performance start for count-in only. Start the transport in the pre-roll
-before enabling performance rendering. Add the click with
-`render_monitor_click` on the live monitor path downstream of any bounce tap.
-Capture calls this renderer with its legacy fixed tick interval and level.
+pass it in `ClickSchedule`. This map owns click timing irrespective of
+`MasterTransport::set_meter()`. Derive pre-roll bounds with `count_in_window()`
+and seek to the returned `start_tick` before opening the performance path. Keep one `MonitorClickRenderer` per monitor stream and
+pass the current snapshot after the program graph renders. Capture uses
+`render_click_impulses()` with its legacy fixed tick interval and level. See the
+[monitor click guide](../../../docs/guides/playback-monitor-click.md).
 
 For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread. Use
 `DecodedAudioAssetPool::decode_wav()` for bounded in-memory WAV bytes, then pass

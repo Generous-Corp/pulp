@@ -9,6 +9,13 @@ description: |
 
 # hosting
 
+For a timeline monitor, register `MonitorClickControls` in the owning
+`StateStore` before exposing host automation. Read the route once per callback,
+latch count-in bars for a new start, and apply `MonitorClickRenderer` after
+`SignalGraph` produces program audio. The
+[monitor click guide](../../../docs/guides/playback-monitor-click.md) describes
+the host's routing and transport responsibilities.
+
 ## Graph-owned Control indexing
 
 Register `make_control_index_input_type()` and the needed scalar Control

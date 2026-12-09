@@ -2190,6 +2190,11 @@ Inspect and edit canonical timeline project JSON through the same registry,
 decoder, immutable model, and `DocumentSession` transaction path used by the
 engine.
 
+
+The sequencer CLI and the `pulp_timeline_render` MCP tool operate on program
+audio. Live metronome settings and count-in are available to C++ monitor hosts
+through the [playback monitor API](../guides/playback-monitor-click.md).
+
 ```bash
 pulp seq schema
 pulp seq validate song.pulpseq.json

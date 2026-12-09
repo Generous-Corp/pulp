@@ -2546,6 +2546,11 @@ Snapshots carry first-block-safe transport and meter change flags, while each
 range carries its own tempo and `tempo_changed` flag. This keeps a loop split
 across tempo regions faithful when projected into per-range `ProcessContext`s.
 
+`metronome.hpp` schedules bar accents and denominator beats from a compiled
+meter map and a transport snapshot. It derives a count-in window from the
+meter and tempo maps and renders a decaying click on the live monitor path.
+See [Playback monitor click](../guides/playback-monitor-click.md).
+
 **Link:** `pulp::playback` · **Include prefix:** `<pulp/playback/...>`
 
 ```cpp

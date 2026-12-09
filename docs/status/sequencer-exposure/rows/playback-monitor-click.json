@@ -5,41 +5,47 @@
   "delivery_state": "pending",
   "claim_id": "8b9ed787-eb1d-4c58-a778-7e9c94270e41",
   "owned_paths": [
+    ".agents/skills/hosting/SKILL.md",
     ".agents/skills/playback/SKILL.md",
     ".agents/skills/timeline/SKILL.md",
+    "core/host/include/pulp/host/monitor_click_controls.hpp",
     "core/playback/include/pulp/playback/metronome.hpp",
     "core/playback/src/capture_engine.cpp",
+    "docs/guides/playback-monitor-click.md",
     "docs/status/sequencer-exposure/rows/playback-monitor-click.json",
     "test/cmake/timeline_tests.cmake",
-    "test/test_playback_metronome.cpp",
-    "test/test_timeline_offline_renderer.cpp"
+    "test/ctest_script_inputs/executables/pulp-test-playback-metronome.json",
+    "test/test_playback_capture_engine.cpp",
+    "test/test_playback_metronome.cpp"
   ],
   "evidence": [
     {
       "path": "core/playback/include/pulp/playback/metronome.hpp",
       "needles": [
         "struct ClickSchedule {",
-        "void for_each_scheduled_click(",
-        "inline void render_monitor_click("
+        "count_in_window(",
+        "class MonitorClickRenderer {"
       ]
     },
     {
       "path": "core/playback/src/capture_engine.cpp",
       "needles": [
-        "render_monitor_click("
+        "render_click_impulses("
       ]
     },
     {
       "path": "test/test_playback_metronome.cpp",
       "needles": [
         "playback click lands on exact samples across a tempo ramp and meter change",
-        "playback count-in renders only its half-open window without capture"
+        "playback count-in renders only its half-open window without capture",
+        "playback click tone decays identically across callback boundaries",
+        "monitor click controls register automatable route and count-in values"
       ]
     },
     {
-      "path": "test/test_timeline_offline_renderer.cpp",
+      "path": "test/test_playback_capture_engine.cpp",
       "needles": [
-        "timeline bounce excludes the routed playback click"
+        "capture metronome matches the fixed-grid impulse reference across a ramp loop wrap"
       ]
     },
     {
@@ -59,18 +65,33 @@
       "needles": [
         "pulp_add_test_suite(pulp-test-playback-metronome"
       ]
+    },
+    {
+      "path": "core/host/include/pulp/host/monitor_click_controls.hpp",
+      "needles": [
+        "class MonitorClickControls {",
+        "store.add_parameter(parameter)"
+      ]
+    },
+    {
+      "path": "docs/guides/playback-monitor-click.md",
+      "needles": [
+        "Bounce exclusion is structural and unproven",
+        "Forge disposition is **exempt**, owner **Playback**"
+      ]
     }
   ],
   "surfaces": {
     "installed_sdk": {
       "disposition": "exposed",
-      "rationale": "PulpInstallRules.cmake installs the playback header directory with the exported playback target. A consumer passes a compiled meter map and block transport snapshot to the monitor renderer.",
+      "rationale": "The exported playback target installs the click scheduling and monitor API. The host target installs StateStore controls for an owning monitor callback.",
       "evidence": [
         {
           "kind": "sdk_header",
           "path": "core/playback/include/pulp/playback/metronome.hpp",
           "needles": [
-            "inline void render_monitor_click("
+            "count_in_window(",
+            "class MonitorClickRenderer {"
           ]
         }
       ],
@@ -83,19 +104,23 @@
     },
     "offline_timeline_cli": {
       "disposition": "not_applicable",
-      "rationale": "The monitor overlay lives downstream of the program audio used for the timeline bounce. No offline CLI option or handler changes."
+      "rationale": "Bounce exclusion is structural, unproven. The offline CLI reads program audio upstream of the intended monitor overlay. A shared-engine fixture is pending."
     },
     "offline_timeline_mcp": {
       "disposition": "not_applicable",
-      "rationale": "No offline timeline MCP tool or handler changes."
+      "rationale": "The MCP timeline renderer reads program audio. The monitor click is a live output concern."
     },
     "live_product_control": {
-      "disposition": "not_applicable",
-      "rationale": "Embedded playback callers supply their monitor route and count-in bounds directly. No live control registration changes."
+      "disposition": "gap",
+      "rationale": "The host can register all five automatable StateStore controls. Live control, MCP transport settings and a sequencer flag require a session that owns the monitor callback and the count-in transport command.",
+      "owner": "session",
+      "dependencies": [
+        "playback-monitor-click"
+      ]
     },
     "design_time_agent_manifest": {
       "disposition": "not_applicable",
-      "rationale": "This is an in-process monitor renderer. It adds no authorable timeline operation or design-time descriptor."
+      "rationale": "Forge exempt, owner Playback. The device monitor overlay runs after the SignalGraph output."
     }
   }
 }

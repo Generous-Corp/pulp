@@ -3738,8 +3738,11 @@ quiesced graph because it prepares the binding and drives its own transport — 
 graph already bound to a live transport would be double-driven.
 
 The live click belongs in the device monitor path after program rendering.
-Keep that overlay downstream of timeline graph output so the bounce can use
-the same program and transport positions without recording monitor clicks.
+The offline renderer reads program audio upstream of that overlay. Runtime
+bounce exclusion still needs a fixture that exercises a real session's
+monitor route and bounce together. Use the
+[monitor click guide](../../../docs/guides/playback-monitor-click.md) to
+plan count-in and route the live overlay.
 
 Two gotchas worth knowing before you debug an output that looks *almost* right:
 

@@ -10,7 +10,6 @@
 #include <pulp/host/timeline_offline_graph.hpp>
 #include <pulp/host/timeline_offline_renderer.hpp>
 #include <pulp/playback/audio_renderer.hpp>
-#include <pulp/playback/metronome.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -556,37 +555,4 @@ TEST_CASE("a program with no tracks builds an accepted empty route set") {
     REQUIRE(topology);
     REQUIRE(topology.output_node != 0);
     REQUIRE(topology.routes.empty());
-}
-
-TEST_CASE("timeline bounce excludes the routed playback click", "[playback][metronome]") {
-    constexpr std::int64_t kRegionEnd = 4096;
-    constexpr std::uint32_t kBlock = 128;
-    auto slice = make_slice(48'000.0, kBlock, kRegionEnd);
-    playback::MasterTransport transport;
-    REQUIRE(transport.prepare(slice->program().tempo_map(),
-                              {.max_buffer_size = kBlock, .initially_playing = true}) ==
-            playback::TransportError::None);
-    playback::TransportSnapshot block;
-    REQUIRE(transport.begin_block(kBlock, block) == playback::TransportError::None);
-    const auto meter = timebase::CompiledMeterMap::compile(timebase::MeterMap{});
-    REQUIRE(meter);
-
-    audio::Buffer<float> monitor(2, kBlock);
-    auto monitor_view = monitor.view();
-    playback::render_monitor_click(monitor_view, block, {.meter_map = &meter.value()},
-                                   {.output_channel = 1});
-    REQUIRE(monitor_view.channel(1)[0] == 0.5f);
-
-    TimelineOfflineRenderOptions options;
-    options.start_tick = {0};
-    options.end_tick = slice->map->samples_to_ticks({kRegionEnd});
-    const auto bounce = render_timeline_offline(slice->graph, *slice->binding, slice->program(),
-                                                slice->routes, render_config(), options);
-    REQUIRE(bounce);
-    REQUIRE(energy(bounce.audio) > 0.0);
-    for (const auto& channel : bounce.audio.channels) {
-        REQUIRE(channel.size() >= kBlock);
-        REQUIRE(std::all_of(channel.begin(), channel.begin() + kBlock,
-                            [](float sample) { return sample == 0.0f; }));
-    }
 }
