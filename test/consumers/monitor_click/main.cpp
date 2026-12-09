@@ -4,8 +4,8 @@
 #include <pulp/playback/program_compiler.hpp>
 #include <pulp/timeline/model.hpp>
 
-#include <chrono>
 #include <array>
+#include <chrono>
 #include <memory>
 #include <utility>
 
@@ -21,8 +21,8 @@ int main() {
         timeline::ProjectInput{{1}, "monitor", 20, {2}, {}, {std::move(sequence).value()}});
     if (!project)
         return 3;
-    auto tempo = timebase::CompiledTempoMap::compile(
-        std::array{timebase::TempoPoint{{0}, 120.0}}, {48'000, 1});
+    auto tempo = timebase::CompiledTempoMap::compile(std::array{timebase::TempoPoint{{0}, 120.0}},
+                                                     {48'000, 1});
     auto meter = timebase::CompiledMeterMap::compile(timebase::MeterMap{});
     if (!tempo || !meter)
         return 4;
@@ -67,5 +67,6 @@ int main() {
         return 11;
     return host::mixer_track_audible(false, false, false, false) &&
                    host::mixer_send_gain(0.5f, 0.5f, host::MixerSendTap::PostFader) == 0.25f
-               ? 0 : 12;
+               ? 0
+               : 12;
 }

@@ -7,8 +7,8 @@
 #include <pulp/runtime/spsc_queue.hpp>
 
 #include <cstdint>
-#include <optional>
 #include <memory>
+#include <optional>
 
 namespace pulp::host {
 
@@ -32,8 +32,12 @@ class TimelineMonitorSession {
     TimelineMonitorSession(TimelineGraphPlaybackBinding& binding,
                            const playback::PlaybackProgram& program);
 
-    bool valid() const noexcept { return controls_.has_value(); }
-    state::StateStore& state() noexcept { return state_; }
+    bool valid() const noexcept {
+        return controls_.has_value();
+    }
+    state::StateStore& state() noexcept {
+        return state_;
+    }
 
     bool prepare(const timebase::CompiledMeterMap& meter, std::uint32_t channels,
                  const playback::MasterTransportConfig& config);
@@ -51,15 +55,17 @@ class TimelineMonitorSession {
     /// Failure clears output views within the prepared bounds; click overload
     /// preserves program audio and is reported separately. The callback does
     /// not allocate.
-    TimelineMonitorProcessResult process(
-        audio::BufferView<float>& program_output, const audio::BufferView<const float>& input,
-        audio::BufferView<float>* monitor = nullptr,
-        std::optional<playback::TempoSyncHostTime> output_host_time = std::nullopt) noexcept;
+    TimelineMonitorProcessResult
+    process(audio::BufferView<float>& program_output, const audio::BufferView<const float>& input,
+            audio::BufferView<float>* monitor = nullptr,
+            std::optional<playback::TempoSyncHostTime> output_host_time = std::nullopt) noexcept;
 
     /// Direct transport access is for a quiesced or single-threaded render.
     /// Live controls use start()/stop(); do not write this transport concurrently
     /// with process(), which consumes those commands as its single writer.
-    playback::MasterTransport& transport() noexcept { return transport_; }
+    playback::MasterTransport& transport() noexcept {
+        return transport_;
+    }
 
   private:
     struct Command {

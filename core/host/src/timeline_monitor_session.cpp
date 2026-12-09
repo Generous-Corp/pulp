@@ -42,7 +42,8 @@ bool TimelineMonitorSession::prepare(const timebase::CompiledMeterMap& meter,
     renderer_.reset();
     count_in_.reset();
     Command discarded;
-    while (commands_.try_pop(discarded)) {}
+    while (commands_.try_pop(discarded)) {
+    }
     if (!valid() || channels == 0 || channels > 64 || config.max_buffer_size == 0 ||
         transport_.prepare(*tempo_map_, config) != playback::TransportError::None)
         return false;
@@ -58,13 +59,13 @@ bool TimelineMonitorSession::start(timebase::TickPosition performance_start) noe
     const auto bars = controls_->read().count_in_bars;
     if (bars != 0 && transport_.loop_state().loop.enabled)
         return false;
-    const auto window = bars == 0 ? std::optional<playback::CountInWindow>{}
-                                 : playback::count_in_window(*meter_, *tempo_map_,
-                                                             performance_start, bars);
+    const auto window =
+        bars == 0 ? std::optional<playback::CountInWindow>{}
+                  : playback::count_in_window(*meter_, *tempo_map_, performance_start, bars);
     if (bars != 0 && !window)
         return false;
-    return commands_.try_push(Command{true, window ? window->start_tick : performance_start,
-                                      window});
+    return commands_.try_push(
+        Command{true, window ? window->start_tick : performance_start, window});
 }
 
 bool TimelineMonitorSession::stop() noexcept {
@@ -78,11 +79,10 @@ TimelineMonitorProcessResult TimelineMonitorSession::process(
     TimelineMonitorProcessResult result;
     const auto clear_outputs = [&] {
         if (program_output.num_channels() <= 64 &&
-            program_output.num_samples() <= maximum_frames_ &&
-            program_output.has_valid_channels())
+            program_output.num_samples() <= maximum_frames_ && program_output.has_valid_channels())
             program_output.clear();
-        if (monitor && monitor->num_channels() <= 64 &&
-            monitor->num_samples() <= maximum_frames_ && monitor->has_valid_channels())
+        if (monitor && monitor->num_channels() <= 64 && monitor->num_samples() <= maximum_frames_ &&
+            monitor->has_valid_channels())
             monitor->clear();
         renderer_.reset();
     };
@@ -110,11 +110,10 @@ TimelineMonitorProcessResult TimelineMonitorSession::process(
     }
     playback::TransportSnapshot snapshot;
     if (result.transport_error == playback::TransportError::None)
-        result.transport_error = output_host_time
-                                     ? transport_.begin_block(static_cast<std::uint32_t>(frames),
-                                                               *output_host_time, snapshot)
-                                     : transport_.begin_block(static_cast<std::uint32_t>(frames),
-                                                               snapshot);
+        result.transport_error =
+            output_host_time ? transport_.begin_block(static_cast<std::uint32_t>(frames),
+                                                      *output_host_time, snapshot)
+                             : transport_.begin_block(static_cast<std::uint32_t>(frames), snapshot);
     if (result.transport_error != playback::TransportError::None) {
         clear_outputs();
         return result;

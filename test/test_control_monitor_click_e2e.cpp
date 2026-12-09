@@ -89,21 +89,21 @@ class MonitorClickProof {
         auto tempo = timebase::CompiledTempoMap::compile(tempo_points, {48'000, 1});
         const std::array meter_points{timebase::MeterPoint{{0}, {4, 4}}};
         auto meter = timebase::CompiledMeterMap::compile(meter_points);
-        auto sequence = timeline::Sequence::create(
-            {2}, "root", std::nullopt, std::nullopt, std::vector<timeline::Track>{});
+        auto sequence = timeline::Sequence::create({2}, "root", std::nullopt, std::nullopt,
+                                                   std::vector<timeline::Track>{});
         if (!tempo || !meter || !sequence)
             return false;
         meter_.emplace(std::move(meter).value());
-        auto project = timeline::Project::create(
-            timeline::ProjectInput{{1}, "Monitor click", 3, {2}, {}, {std::move(sequence).value()}});
+        auto project = timeline::Project::create(timeline::ProjectInput{
+            {1}, "Monitor click", 3, {2}, {}, {std::move(sequence).value()}});
         auto assets = playback::DecodedAudioAssetPool::create({});
         if (!project || !assets)
             return false;
         if (!compiler_.submit({
                 .project = std::make_shared<const timeline::Project>(std::move(project).value()),
                 .sequence_id = {2},
-                .tempo_map = std::make_shared<const timebase::CompiledTempoMap>(
-                    std::move(tempo).value()),
+                .tempo_map =
+                    std::make_shared<const timebase::CompiledTempoMap>(std::move(tempo).value()),
                 .sample_rate = {48'000, 1},
                 .document_revision = 1,
                 .dirty = {.all = true},
@@ -116,14 +116,18 @@ class MonitorClickProof {
             return false;
         const auto topology = host::build_device_free_timeline_graph(graph_, **program_, 1);
         if (!topology || !binding_.prepare(**program_, topology.routes, {.audio_channels = 1},
-                                            48'000.0, kFrames))
+                                           48'000.0, kFrames))
             return false;
         session_.emplace(binding_, **program_);
         return session_->valid() && session_->prepare(*meter_, 1, {.max_buffer_size = kFrames});
     }
 
-    state::StateStore& state() { return session_->state(); }
-    host::TimelineMonitorSession& session() { return *session_; }
+    state::StateStore& state() {
+        return session_->state();
+    }
+    host::TimelineMonitorSession& session() {
+        return *session_;
+    }
 
     bool capture(const std::filesystem::path& directory) {
         const auto generation = state().state_generation();
@@ -146,9 +150,8 @@ class MonitorClickProof {
         receipt.setMember("state_generation", static_cast<std::int64_t>(generation));
         receipt.setMember("program_peak", peak(program.channel(0)));
         receipt.setMember("monitor_peak", peak(monitor.channel(0)));
-        if (!write_json(
-                directory / ("monitor-" + std::to_string(generation) + ".json"),
-                choc::json::toString(receipt)))
+        if (!write_json(directory / ("monitor-" + std::to_string(generation) + ".json"),
+                        choc::json::toString(receipt)))
             return false;
         captured_generation_ = generation;
         return true;
@@ -174,8 +177,8 @@ int host_main(const std::filesystem::path& exchange) {
     if (!exchange.is_absolute() || kImplementationMarkers[0] != 'P')
         return 64;
     std::filesystem::create_directories(exchange);
-    auto preflight = receive_control_host_preflight(inherited_control_host_bootstrap_handle(),
-                                                    10s, std::chrono::system_clock::now());
+    auto preflight = receive_control_host_preflight(inherited_control_host_bootstrap_handle(), 10s,
+                                                    std::chrono::system_clock::now());
     if (!preflight)
         return 65;
     MonitorClickProof monitor;
@@ -199,12 +202,14 @@ int host_main(const std::filesystem::path& exchange) {
                 .result = {.result_code = ControlResultCode::NotImplemented}};
         return session_executor(plan, request, context);
     };
-    auto host = ControlInstalledHost::start_composed({
-        .bootstrap = std::move(*preflight),
-        .main_thread_rpc = rpc,
-        .trace_inspector = std::make_shared<TraceInspector>(),
-        .host_executor = dispatch,
-    }, nullptr);
+    auto host = ControlInstalledHost::start_composed(
+        {
+            .bootstrap = std::move(*preflight),
+            .main_thread_rpc = rpc,
+            .trace_inspector = std::make_shared<TraceInspector>(),
+            .host_executor = dispatch,
+        },
+        nullptr);
     if (!host || !host->ready())
         return 67;
 
@@ -273,13 +278,15 @@ TEST_CASE("monitor click state reaches the live session through CLI, MCP and Jav
                                                    .host_tier = ControlHostTier::Standalone}}},
          .decide_consent = [&consent_sequence](const ControlGrantConsentRequest&) {
              return ControlConsentDecision{
-                 true, ControlConsentAuthority::TrustedHostUi,
-                 "monitor-click-consent-" + std::to_string(consent_sequence.fetch_add(1, std::memory_order_relaxed)), {}};
+                 true,
+                 ControlConsentAuthority::TrustedHostUi,
+                 "monitor-click-consent-" +
+                     std::to_string(consent_sequence.fetch_add(1, std::memory_order_relaxed)),
+                 {}};
          }});
     REQUIRE(daemon.start());
-    ControlClientConnection management(
-        {.endpoint_path = daemon.endpoint_path(),
-         .expected_broker_executable = bin / "pulp-control-broker"});
+    ControlClientConnection management({.endpoint_path = daemon.endpoint_path(),
+                                        .expected_broker_executable = bin / "pulp-control-broker"});
     REQUIRE(management.connect());
     REQUIRE(management.manage("enroll").status_id == "accepted");
     const auto prepared =
@@ -307,9 +314,9 @@ TEST_CASE("monitor click state reaches the live session through CLI, MCP and Jav
         input.setMember("idempotency_key", std::string(key));
         return choc::json::toString(input, false);
     };
-    const auto grant = run(cli, root.runtime,
-                           {"control", "grant-request", "--instance", instance, "--profile",
-                            "develop", "--json"});
+    const auto grant =
+        run(cli, root.runtime,
+            {"control", "grant-request", "--instance", instance, "--profile", "develop", "--json"});
     REQUIRE(grant.exit_code == 0);
     const std::string grant_id(
         choc::json::parse(grant.stdout_output)["data"]["grant_id"].getString());
@@ -327,14 +334,13 @@ TEST_CASE("monitor click state reaches the live session through CLI, MCP and Jav
     const auto require_completed = [&](choc::value::ValueView receipt, std::string_view operation) {
         REQUIRE(receipt["operation_id"].getString() == operation);
         REQUIRE(receipt["state"].getString() == "completed");
-        const auto durable = wait_terminal_receipt(
-            operations, std::string(receipt["receipt_id"].getString()));
+        const auto durable =
+            wait_terminal_receipt(operations, std::string(receipt["receipt_id"].getString()));
         CHECK(durable["state"].getString() == "completed");
-        CHECK(durable["registration_id"].getString() ==
-              identity["registration_id"].getString());
+        CHECK(durable["registration_id"].getString() == identity["registration_id"].getString());
     };
-    const auto require_gesture = [&](choc::value::ValueView receipt,
-                                     choc::value::ValueView detail, std::int64_t generation) {
+    const auto require_gesture = [&](choc::value::ValueView receipt, choc::value::ValueView detail,
+                                     std::int64_t generation) {
         require_completed(receipt, kGesture);
         CHECK(detail["receipt_id"].getString() == receipt["receipt_id"].getString());
         CHECK(detail["applied"].getBool());
@@ -404,8 +410,9 @@ TEST_CASE("monitor click state reaches the live session through CLI, MCP and Jav
 
     auto final_generation = initial_generation + 2;
 #ifdef PULP_MONITOR_CLICK_NODE
-    const auto javascript = run(PULP_MONITOR_CLICK_NODE, root.runtime,
-        {"--input-type=module", "-e", R"JS(
+    const auto javascript =
+        run(PULP_MONITOR_CLICK_NODE, root.runtime,
+            {"--input-type=module", "-e", R"JS(
             import { pathToFileURL } from "node:url";
             const [module, executable, instanceId, grantId, parameterId] = process.argv.slice(1);
             const { createControlStateClient } = await import(pathToFileURL(module).href);
@@ -418,8 +425,9 @@ TEST_CASE("monitor click state reaches the live session through CLI, MCP and Jav
             const read = client.readState();
             const release = client.releaseController();
             console.log(JSON.stringify({ acquire, write, read, release }));
-        )JS", PULP_MONITOR_CLICK_SOURCE "/examples/capability-control/state-client.mjs", cli.string(),
-            instance, grant_id, std::to_string(kEnabledId)});
+        )JS",
+             PULP_MONITOR_CLICK_SOURCE "/examples/capability-control/state-client.mjs",
+             cli.string(), instance, grant_id, std::to_string(kEnabledId)});
     REQUIRE(javascript.exit_code == 0);
     const auto js = choc::json::parse(javascript.stdout_output);
     require_completed(js["acquire"], kController);
@@ -441,8 +449,8 @@ TEST_CASE("monitor click state reaches the live session through CLI, MCP and Jav
 #endif
     REQUIRE(std::ofstream(exchange / "omit-gesture-dispatch").good());
     require_completed(cli_completed(kController, R"({"action":"acquire"})"), kController);
-    const auto rejected = cli_call(kGesture, gesture(!enabled(before_refusal["detail"]),
-                                                     "monitor-click-no-dispatch"));
+    const auto rejected = cli_call(
+        kGesture, gesture(!enabled(before_refusal["detail"]), "monitor-click-no-dispatch"));
     REQUIRE(rejected.exit_code == 1);
     const auto refusal = choc::json::parse(rejected.stdout_output);
     REQUIRE(refusal["operation_id"].getString() == kGesture);

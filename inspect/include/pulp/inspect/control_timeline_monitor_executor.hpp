@@ -16,8 +16,9 @@ namespace pulp::inspect {
 /// The installed host supplies exact registration, grant and controller-lease
 /// validation; this adapter adds no authority. Stop the host and drain its RPC
 /// before destroying the session.
-inline ControlOperationExecutor make_control_timeline_monitor_executor(
-    host::TimelineMonitorSession& session, std::shared_ptr<InspectorMainThreadRpc> rpc) {
+inline ControlOperationExecutor
+make_control_timeline_monitor_executor(host::TimelineMonitorSession& session,
+                                       std::shared_ptr<InspectorMainThreadRpc> rpc) {
     auto* store = &session.state();
     auto read = make_control_state_read_executor(
         [store](const ControlAdmissionPlan& plan) -> std::optional<ControlStateReadSource> {

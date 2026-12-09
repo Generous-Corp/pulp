@@ -114,7 +114,7 @@ struct MixerWorkerExecutions {
 };
 
 inline host::NodeId add_delay(host::SignalGraph& graph, const std::string& name, int samples,
-                             int reported_samples, WorkerExecution& execution) {
+                              int reported_samples, WorkerExecution& execution) {
     struct Delay {
         std::vector<float> history;
         std::size_t cursor = 0;

@@ -112,9 +112,9 @@ TimelineOfflineRenderResult render_timeline_offline(
     transport_config.initially_playing = true;
     const auto meter = timebase::CompiledMeterMap::compile(
         program.project_owner() ? program.project_owner()->meter_map() : timebase::MeterMap{});
-    if (!meter || !session.prepare(meter.value(),
-                                   static_cast<std::uint32_t>(config.output_channels),
-                                   transport_config)) {
+    if (!meter ||
+        !session.prepare(meter.value(), static_cast<std::uint32_t>(config.output_channels),
+                         transport_config)) {
         auto result = fail(Code::TransportRejected);
         result.transport_error = playback::TransportError::NotPrepared;
         return result;

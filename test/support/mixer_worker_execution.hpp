@@ -11,8 +11,8 @@ struct SignalGraphWorkerPoolTestAccess {
     static void configure(SignalGraph& graph, bool force_inline = false) noexcept {
         graph.worker_pool_.keep_workers_hot_for_test();
         if (force_inline) {
-            graph.worker_pool_.set_fallback_join_hook_for_test(
-                [](void*) noexcept { return false; }, nullptr);
+            graph.worker_pool_.set_fallback_join_hook_for_test([](void*) noexcept { return false; },
+                                                               nullptr);
             graph.set_audio_workgroup(nullptr);
         } else {
             // The render-context null policy does not depend on scheduling privileges.

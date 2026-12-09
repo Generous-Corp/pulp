@@ -253,9 +253,9 @@ inline ClickRenderStatus collect_click_block(const TransportSnapshot& transport,
         if (!range.host_beat_mapping || range.has_precise_host_ticks) {
             if (schedule.start)
                 window.first_frame = click_window_output_offset(range, tempo_map, *schedule.start);
-            window.end_frame =
-                schedule.end ? click_window_output_offset(range, tempo_map, *schedule.end)
-                             : range.frame_count;
+            window.end_frame = schedule.end
+                                   ? click_window_output_offset(range, tempo_map, *schedule.end)
+                                   : range.frame_count;
             if (window.first_frame < window.end_frame &&
                 !collect_range_clicks(range, tempo_map, schedule, window, block))
                 return ClickRenderStatus::kOverloaded;
@@ -273,7 +273,8 @@ inline ClickRenderStatus collect_click_block(const TransportSnapshot& transport,
 /// bounds and unaccented level. An overloaded block invokes no visitors.
 template <typename Visitor>
 ClickRenderStatus for_each_scheduled_click(const TransportSnapshot& transport,
-                                           const ClickSchedule& schedule, Visitor&& visit) noexcept {
+                                           const ClickSchedule& schedule,
+                                           Visitor&& visit) noexcept {
     if (!transport.is_playing || !valid_transport_ranges(transport) ||
         !detail::valid_click_schedule(schedule))
         return ClickRenderStatus::kOk;
@@ -321,7 +322,8 @@ class MonitorClickRenderer {
 
     /// On overload the output is untouched and any carried tail is cleared.
     ClickRenderStatus render(audio::BufferView<float>& monitor, const TransportSnapshot& transport,
-                             const ClickSchedule& schedule, const ClickMonitorRoute& route) noexcept {
+                             const ClickSchedule& schedule,
+                             const ClickMonitorRoute& route) noexcept {
         if (!transport.is_playing || !valid_transport_ranges(transport) ||
             !detail::valid_click_schedule(schedule) ||
             route.output_channel >= monitor.num_channels() ||
@@ -370,11 +372,12 @@ class MonitorClickRenderer {
                 trigger(click.accented, click.accented ? route.accent_level : route.beat_level);
             }
             render_until(range.sample_offset + window.end_frame);
-            const auto document_end = range.host_beat_mapping
-                                          ? host_mapped_document_sample_at_output_offset(
-                                                range, *transport.tempo_map, range.frame_count)
-                                          : static_cast<long double>(range.timeline_sample_start.value) +
-                                                range.frame_count;
+            const auto document_end =
+                range.host_beat_mapping
+                    ? host_mapped_document_sample_at_output_offset(range, *transport.tempo_map,
+                                                                   range.frame_count)
+                    : static_cast<long double>(range.timeline_sample_start.value) +
+                          range.frame_count;
             const bool window_ended = schedule.end && document_end >= schedule.end->value;
             if (window.end_frame != range.frame_count || window_ended)
                 reset();

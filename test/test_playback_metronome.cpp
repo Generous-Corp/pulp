@@ -178,8 +178,7 @@ TEST_CASE("playback count-in renders only its half-open window without capture",
     REQUIRE(view.channel(0)[0] == 0.0f);
 }
 
-TEST_CASE("playback host click uses document sample window membership",
-          "[playback][metronome]") {
+TEST_CASE("playback host click uses document sample window membership", "[playback][metronome]") {
     const std::array points{TempoPoint{{0}, 60.0}};
     const auto tempo = require_compiled_tempo_map(points, RationalRate{48'000, 1});
     const auto meter = CompiledMeterMap::compile(MeterMap{});
@@ -202,9 +201,8 @@ TEST_CASE("playback host click uses document sample window membership",
     CHECK(onset.accented);
 
     count = 0;
-    REQUIRE(for_each_scheduled_click(
-                block, {.meter_map = &meter.value(), .end = SamplePosition{0}}, visit) ==
-            ClickRenderStatus::kOk);
+    REQUIRE(for_each_scheduled_click(block, {.meter_map = &meter.value(), .end = SamplePosition{0}},
+                                     visit) == ClickRenderStatus::kOk);
     CHECK(count == 0);
 }
 
@@ -265,13 +263,13 @@ TEST_CASE("playback fixed click grid admits its budget and refuses a denser bloc
     constexpr ClickSchedule kDense{.fixed_interval = {32}};
     const ClickSchedule ordinary;
     MasterTransport transport;
-    REQUIRE(transport.prepare(
-                tempo, {.max_buffer_size = kOverloadedFrames, .initially_playing = true}) ==
-            TransportError::None);
+    REQUIRE(transport.prepare(tempo, {.max_buffer_size = kOverloadedFrames,
+                                      .initially_playing = true}) == TransportError::None);
     const auto admitted = next_block(transport, kAllowedFrames);
     std::size_t visits = 0;
-    REQUIRE(for_each_scheduled_click(admitted, kDense, [&](ScheduledClick) noexcept { ++visits; }) ==
-            ClickRenderStatus::kOk);
+    REQUIRE(for_each_scheduled_click(admitted, kDense, [&](ScheduledClick) noexcept {
+                ++visits;
+            }) == ClickRenderStatus::kOk);
     CHECK(visits == kMaximumScheduledClicksPerBlock);
 
     audio::Buffer<float> monitor(1, kOverloadedFrames);
@@ -279,16 +277,19 @@ TEST_CASE("playback fixed click grid admits its budget and refuses a denser bloc
     auto samples = view.channel(0);
     REQUIRE(transport.seek({0}) == TransportError::None);
     MonitorClickRenderer renderer;
-    REQUIRE(renderer.render(view, next_block(transport, 1), ordinary, {}) == ClickRenderStatus::kOk);
+    REQUIRE(renderer.render(view, next_block(transport, 1), ordinary, {}) ==
+            ClickRenderStatus::kOk);
     REQUIRE(samples[0] == 0.25f);
 
     const auto overdense = next_block(transport, kOverloadedFrames);
     std::fill(samples.begin(), samples.end(), 0.125f);
     CHECK(render_click_impulses(view, overdense, kDense, {}) == ClickRenderStatus::kOverloaded);
     CHECK(renderer.render(view, overdense, kDense, {}) == ClickRenderStatus::kOverloaded);
-    CHECK(std::all_of(samples.begin(), samples.end(), [](float sample) { return sample == 0.125f; }));
+    CHECK(
+        std::all_of(samples.begin(), samples.end(), [](float sample) { return sample == 0.125f; }));
 
-    REQUIRE(renderer.render(view, next_block(transport, 1), ordinary, {}) == ClickRenderStatus::kOk);
+    REQUIRE(renderer.render(view, next_block(transport, 1), ordinary, {}) ==
+            ClickRenderStatus::kOk);
     CHECK(samples[0] == 0.125f);
 }
 

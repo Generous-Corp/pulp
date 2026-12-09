@@ -70,7 +70,9 @@ TEST_CASE("timeline session excludes monitor click from recording and bounce",
 
     const auto offline = render_timeline_offline(
         fixture.graph, fixture.binding, *fixture.programs.store.read(), fixture.routes,
-        {.sample_rate = 48'000, .block_frames = 256, .output_channels = 2,
+        {.sample_rate = 48'000,
+         .block_frames = 256,
+         .output_channels = 2,
          .max_output_frames = 256},
         {.end_tick = fixture.tempo->samples_to_ticks({256})});
     REQUIRE(offline);
@@ -87,7 +89,8 @@ TEST_CASE("timeline session latches count-in and opens program at performance st
     fixture.process();
     CHECK(fixture.monitor.storage[0][0] == 0.5f);
     for (const auto& channel : fixture.program.storage)
-        REQUIRE(std::all_of(channel.begin(), channel.end(), [](float value) { return value == 0; }));
+        REQUIRE(
+            std::all_of(channel.begin(), channel.end(), [](float value) { return value == 0; }));
     for (unsigned block = 1; block < 375; ++block)
         fixture.process();
     fixture.process();
@@ -141,8 +144,9 @@ TEST_CASE("timeline session refuses invalid input and looping count-in before pl
     MonitorSessionFixture fixture;
     auto& session = *fixture.session;
     session.state().set_value(MonitorClickControls::kCountInBars, 1.0f);
-    REQUIRE(session.transport().set_loop({.enabled = true, .start = {0},
-                                         .end = {4 * kTicksPerQuarter}}) == TransportError::None);
+    REQUIRE(session.transport().set_loop(
+                {.enabled = true, .start = {0}, .end = {4 * kTicksPerQuarter}}) ==
+            TransportError::None);
     CHECK_FALSE(session.start({0}));
     auto program = fixture.program.view();
     auto monitor = fixture.monitor.view();

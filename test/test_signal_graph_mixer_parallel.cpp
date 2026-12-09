@@ -26,8 +26,8 @@ namespace {
 
 using pulp::format::GraphRuntimeExecutor;
 using pulp::format::GraphRuntimeWorkerPool;
-using pulp::host::detail::SignalGraphWorkerPoolTestAccess;
 using pulp::host::SignalGraph;
+using pulp::host::detail::SignalGraphWorkerPoolTestAccess;
 using pulp::test::mixer::WorkerExecution;
 using namespace pulp::test::mixer_graph;
 using pulp::test::graph_routing::make_pool;
@@ -299,8 +299,9 @@ TEST_CASE("Mixer routing through SignalGraph preserves compensated sends and sid
             const auto ret = graph.add_gain_node("Return");
             const auto delay = graph.add_plugin_node(
                 std::make_unique<MixerInsert>(true, delay_execution), 2, 2, "Delay insert");
-            const auto side = graph.add_plugin_node(
-                std::make_unique<MixerInsert>(false, sidechain_execution), 4, 2, "Sidechain insert");
+            const auto side =
+                graph.add_plugin_node(std::make_unique<MixerInsert>(false, sidechain_execution), 4,
+                                      2, "Sidechain insert");
             const auto master = graph.add_gain_node("Master");
             const auto out = graph.add_output_node(2, "Output");
             connect_stereo(graph, in, fader);
