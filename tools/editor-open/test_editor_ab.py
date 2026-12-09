@@ -2178,6 +2178,86 @@ class MidiOutput(unittest.TestCase):
                         self.assertEqual(row["verdict"], "FAIL")
                         self.assertIn("changes repeatable event order", row["evidence"])
 
+    def test_cutoff_preserves_complete_variable_counts_and_duplicate_order(self):
+        x, y = [[3120, 0xb0, controller, 90] for controller in (1, 2)]
+        z = [3199, 0xb0, 7, 90]
+        for streams, bad in (([[x, y, z], [x, x, y, z]], [y, x, x, z]),
+                             ([[x, z], [y, z]], [z])):
+            for a_frames in (3200, 3264):
+                refs = [midi_run(events, frames=a_frames) for events in streams]
+                for a in (refs, refs[::-1]):
+                    for b_frames in (3200, 3264):
+                        with self.subTest(streams=streams, first=a[0]["midi_out"],
+                                          a_frames=a_frames, b_frames=b_frames):
+                            for events in streams:
+                                self.assertEqual(gate(a, [midi_run(events, frames=b_frames)], "midi-output"),
+                                                 "pass")
+                                jitter = [[e[0] + (1 if e[0] == 3120 else 0), *e[1:]] for e in events]
+                                self.assertEqual(gate(a, [midi_run(jitter, frames=b_frames)], "midi-output"),
+                                                 "pass")
+                            self.assertEqual(gate(a, [midi_run(bad, frames=b_frames)], "midi-output"), "FAIL")
+
+    def test_cutoff_preserves_dense_order_and_variable_simultaneous_orders(self):
+        z = [3199, 0xb0, 7, 90]
+        events = [[3120, 0, "note-on", note_id, 0, 60, 0.5] for note_id in range(4096)]
+        a = [midi_run([*events, z], frames=3200)]
+        shifted = [[3121, *event[1:]] for event in events]
+        self.assertEqual(gate(a, [midi_run(shifted, frames=3264)], "midi-output"), "INCONCLUSIVE")
+        shifted[-2:] = reversed(shifted[-2:])
+        self.assertEqual(gate(a, [midi_run(shifted, frames=3264)], "midi-output"), "FAIL")
+
+        x, y = events[:2]
+        refs = [midi_run([x, y, z], frames=3200), midi_run([y, x, z], frames=3200)]
+        for a in (refs, refs[::-1]):
+            for order in ([x, y], [y, x]):
+                for jitter in (0, 1):
+                    with self.subTest(first=a[0]["midi_out"], order=order, jitter=jitter):
+                        candidate = [[event[0] + jitter, *event[1:]] for event in order]
+                        self.assertEqual(gate(a, [midi_run([*candidate, z], frames=3264)], "midi-output"),
+                                         "pass")
+
+    def test_cutoff_keeps_boundary_matches_without_donating_extra_capacity(self):
+        z = [3199, 0xb0, 7, 90]
+        for a_frame, b_frame in ((3135, 3199), (3137, 3135)):
+            x = [a_frame, 0xb0, 1, 90]
+            shifted = [b_frame, *x[1:]]
+            a = [midi_run([x, z], frames=3200)]
+            with self.subTest(a_frame=a_frame, b_frame=b_frame):
+                self.assertEqual(gate(a, [midi_run([shifted], frames=3264)], "midi-output"), "INCONCLUSIVE")
+        a = [midi_run([[3137, 0xb0, 1, 90], z], frames=3200)]
+        duplicate = [3135, 0xb0, 1, 90]
+        for events in ([duplicate, duplicate], [duplicate, duplicate, z]):
+            with self.subTest(events=events):
+                self.assertEqual(gate(a, [midi_run(events, frames=3264)], "midi-output"), "FAIL")
+
+        early, edge = [100, 0xb0, 1, 90], [3137, 0xb0, 1, 90]
+        refs = [midi_run([early, edge, z], frames=3200),
+                midi_run([early, early, early, edge, z], frames=3200)]
+        for a in (refs, refs[::-1]):
+            self.assertEqual(gate(a, [midi_run([early, duplicate], frames=3264)], "midi-output"),
+                             "INCONCLUSIVE")
+            self.assertEqual(gate(a, [midi_run([early, duplicate, duplicate, duplicate], frames=3264)],
+                                  "midi-output"), "FAIL")
+
+    def test_short_reference_cannot_hide_later_order_in_a_timing_chain(self):
+        p = [3190, 0xb0, 7, 90]
+        x, y = [[3290, 0xb0, controller, 90] for controller in (1, 2)]
+        short = midi_run([p], frames=3200)
+        long = midi_run([p, x, y], frames=3456)
+        for a in ([long], [short, long], [long, short]):
+            for jitter in (0, 1, 64):
+                for events, bad in (([x, y], False), ([y, x], True)):
+                    shifted = [[event[0] + jitter, *event[1:]] for event in events]
+                    with self.subTest(first=a[0]["midi_frames"], jitter=jitter, bad=bad):
+                        verdict = gate(a, [midi_run([p, *shifted], frames=3456)], "midi-output")
+                        if bad:
+                            self.assertEqual(verdict, "FAIL")
+                        else:
+                            self.assertIn(verdict, ("pass", "INCONCLUSIVE"))
+        reversed_long = midi_run([p, y, x], frames=3456)
+        for a in ([short, long, reversed_long], [reversed_long, long, short]):
+            self.assertNotEqual(gate(a, [reversed_long], "midi-output"), "FAIL")
+
     def test_event_shift_across_unshared_stimulus_is_inconclusive(self):
         prefix = [[100, 0xb0, 1, 90]]
         short = midi_run(prefix + [[3199, 0xb0, 7, 90]], frames=3200)

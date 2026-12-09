@@ -1460,9 +1460,19 @@ def midi_match_bounds(repeatable, events, tolerance):
     return earliest, latest[::-1]
 
 
-def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=None, spend=None):
-    """Return the matched indices, False if impossible, or None if the search runs out."""
-    keys = [midi_interval_keys(event, intervals) for event in events]
+def midi_count_keys(event, intervals):
+    """Apply interval, total and payload counts to the same occurrence assignment."""
+    return [*midi_interval_keys(event, intervals), (None, None), (event[1:], None)]
+
+
+def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=None, spend=None,
+                    optional=None):
+    """Return matched indices, False if impossible, or None if the search runs out.
+
+    Optional occurrences carry True for their own cropped timing window, or count keys
+    limiting how much uncertain reference output can explain them.
+    """
+    keys = [midi_count_keys(event, intervals) for event in events]
     totals = Counter(key for pair in keys for key in pair)
     residual_room = Counter({key: hi for key, (_, hi) in ranges.items()})
     match_room = Counter({key: count - ranges.get(key, (0, 0))[0] for key, count in totals.items()})
@@ -1477,6 +1487,29 @@ def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=
     lo, hi = bounds
     history, matched = [], [-1] * len(repeatable)
     predecessors = predecessors or {}
+    optional, optional_limits = optional if optional is not None else ([False] * len(events), {})
+    optional_room = Counter(optional_limits)
+
+    def leave_unmatched(i, allow_residual=True):
+        payload = payloads[i]
+        slot = slots[payload][used[payload]] if used[payload] < len(slots[payload]) else None
+        if slot is not None and i >= hi[slot]:
+            return False
+        if allow_residual and all(residual_room[k] > 0 for k in keys[i]):
+            residual_room.subtract(keys[i])
+            history.append(None)
+            return True
+        ignore = optional[i]
+        if (ignore and (ignore is True or all(optional_room[k] > 0 for k in ignore))
+                and all(match_room[k] > 0 for k in keys[i])):
+            # A censored occurrence may be ignored, but cannot satisfy a minimum count.
+            if ignore is not True:
+                optional_room.subtract(ignore)
+            match_room.subtract(keys[i])
+            history.append(-1)
+            return True
+        return False
+
     # Prefer an early match, then reconsider it only if a later occurrence can take its place.
     # Bound ambiguous searches on dense captures without treating exhausted searches as parity.
     budget = max(4096, 8 * len(events))
@@ -1494,9 +1527,7 @@ def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=
             history.append(slot)
             matched[slot] = i
             continue
-        if (slot is None or i < hi[slot]) and all(residual_room[k] > 0 for k in keys[i]):
-            residual_room.subtract(keys[i])
-            history.append(None)
+        if leave_unmatched(i):
             continue
         while history:
             budget -= 1
@@ -1504,22 +1535,25 @@ def midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors=
                 return None
             slot = history.pop()
             i = len(history)
+            if slot == -1:
+                match_room.update(keys[i])
+                if optional[i] is not True:
+                    optional_room.update(optional[i])
+                continue
             if slot is None:
                 residual_room.update(keys[i])
-                continue
-            used[payloads[i]] -= 1
-            match_room.update(keys[i])
-            matched[slot] = -1
-            if i < hi[slot] and all(residual_room[k] > 0 for k in keys[i]):
-                residual_room.subtract(keys[i])
-                history.append(None)
+            else:
+                used[payloads[i]] -= 1
+                match_room.update(keys[i])
+                matched[slot] = -1
+            if leave_unmatched(i, allow_residual=slot is not None):
                 break
         else:
             return False
     return matched
 
 
-def midi_order_matches(repeatable, references, candidate, intervals, ranges, tolerance):
+def midi_order_matches(repeatable, references, candidate, intervals, ranges, tolerance, optional=None):
     # Require an order if every reference can assign its occurrences that way and at least one
     # cannot assign them in reverse. A duplicate counts as a witness only if the entire stream
     # still fits the timing and residual counts. Indices retain emission order at one frame.
@@ -1558,7 +1592,8 @@ def midi_order_matches(repeatable, references, candidate, intervals, ranges, tol
             return False
         if not spend(len(events)):
             return None
-        return midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors, spend)
+        return midi_assignment(repeatable, events, bounds, intervals, ranges, predecessors, spend,
+                               optional if observation is candidate else None)
 
     def common_order(predecessors):
         uncertain = False
@@ -1623,40 +1658,17 @@ def midi_run_count_problem(events, total_range, payload_ranges, complete):
     return None
 
 
-def midi_prefix_extra(events, a_lists, tolerance):
-    """Find an occurrence beyond the reference capacity of a payload's timing window."""
-    intervals = midi_variable_intervals(a_lists, tolerance)
-    positions = [midi_positions(ref) for ref in a_lists]
-    groups = defaultdict(list)
-    for event in events:
-        _, key = midi_interval_keys(event, intervals)
-        groups[key].append(event)
-    for group in groups.values():
-        longest = 0
-        for reference in positions:
-            previous = None
-            for i, event in enumerate(group):
-                previous = next_midi_match(event, reference, previous, tolerance)
-                if previous is None:
-                    longest = max(longest, i)
-                    break
-            else:
-                break
-        else:
-            return group[longest]
-    return None
-
-
-def midi_compare_events(repeatable, references, got, intervals, ranges, tolerance):
+def midi_compare_events(repeatable, references, got, intervals, ranges, tolerance, optional=None):
     bounds = midi_match_bounds(repeatable, got, tolerance)
     if bounds is None:
         return f"misses a repeatable event within {tolerance} frames", ""
-    assignment = midi_assignment(repeatable, got, bounds, intervals, ranges)
+    assignment = midi_assignment(repeatable, got, bounds, intervals, ranges, optional=optional)
     if assignment is False:
         return "differs outside the allowed variable event counts or intervals", ""
     if assignment is None:
         return "", "has too many ambiguous repeatable event assignments"
-    order = midi_order_matches(repeatable, references, (got, bounds, assignment), intervals, ranges, tolerance)
+    order = midi_order_matches(repeatable, references, (got, bounds, assignment), intervals, ranges,
+                               tolerance, optional)
     if order is False:
         return "changes repeatable event order", ""
     return "", "has no conclusive joint event order" if order is None else ""
@@ -1667,7 +1679,7 @@ def midi_reference_model(a_lists, tolerance):
     residuals = [[e for i, e in enumerate(events) if i not in used]
                  for events, used in zip(a_lists, map(set, matched))]
     intervals = midi_variable_intervals(residuals, tolerance)
-    ranges = midi_count_ranges([Counter(k for e in events for k in midi_interval_keys(e, intervals))
+    ranges = midi_count_ranges([Counter(k for e in events for k in midi_count_keys(e, intervals))
                                 for events in residuals])
     references = [(events, midi_match_bounds(repeatable, events, tolerance), indices)
                   for events, indices in zip(a_lists, matched)]
@@ -1702,50 +1714,29 @@ def midi_slice(events, start, stop):
     return events[lo:hi]
 
 
-def midi_prefix_problem(a_lists, got, end, tolerance):
-    # Keep timing neighborhoods intact when an observation ends inside one of them.
-    stop = next((first for first, last in midi_timing_components([*a_lists, got], tolerance)
-                 if last + tolerance >= end), None)
-    a_prefix = [midi_slice(events, 0, stop) for events in a_lists]
-    b_prefix = midi_slice(got, 0, stop)
-    if b_prefix in a_prefix:
-        return ""
-    problem = midi_run_count_problem(b_prefix, *midi_run_count_bounds(a_prefix), True)
+def midi_observed_problem(a_lists, got, start, end, tolerance):
+    """Keep complete counts and order inside an observation, censoring only boundary events."""
+    def complete(event):
+        return (start is None or event[0] - tolerance >= start) and event[0] + tolerance < end
+
+    observed = [midi_slice(events, start or 0, end) for events in a_lists]
+    definite = [[event for event in events if complete(event)] for events in observed]
+    uncertain = [[event for event in events if not complete(event)] for events in observed]
+    candidate = midi_slice(got, start or 0, end)
+    problem = midi_run_count_problem([event for event in candidate if complete(event)],
+                                     *midi_run_count_bounds(observed), False)
     if problem:
         return problem
-    repeatable, references, intervals, ranges = midi_reference_model(a_prefix, tolerance)
-    return midi_compare_events(repeatable, references, b_prefix, intervals, ranges, tolerance)[0]
-
-
-def midi_fixed_order_changes(required, a_lists, got, tolerance):
-    # An unobserved tail can remove matching constraints. Keep the occurrences whose
-    # positions are forced even when every remaining event can be left unmatched.
-    streams = [*a_lists, got]
-    bounds = [midi_match_bounds(required, events, tolerance) for events in streams]
-    fixed = [j for j in range(len(required)) if all(lo[j] == hi[j] for lo, hi in bounds)]
-    if len(fixed) < 2:
-        return False
-    observations = []
-    for events, (lo, _) in zip(streams, bounds):
-        indices = [lo[j] for j in fixed]
-        observations.append((events, (indices, indices), indices))
-    return midi_order_matches([required[j] for j in fixed], observations[:-1], observations[-1],
-                              {}, {}, tolerance) is False
-
-
-def midi_missing_later_event(a_lists, extents, got, end, tolerance):
-    # A dense timing neighborhood can cross a short receipt's end. Check for drops
-    # whose whole timing window lies in an interval recorded by the remaining receipts.
-    for i, (previous, current) in enumerate(zip(extents, extents[1:]), 1):
-        start, stop = previous + tolerance, min(current, end) - tolerance
-        if start >= stop:
-            continue
-        observed = [midi_slice(ref, start, stop) for ref in a_lists[i:]]
-        repeatable, _ = midi_repeatable_events(observed, tolerance)
-        candidate = midi_slice(got, start - tolerance, stop + tolerance)
-        if midi_match_bounds(repeatable, candidate, tolerance) is None:
-            return True
-    return False
+    # Boundary events may still match definite events that jitter toward the edge. A
+    # definite candidate matching an uncertain reference consumes that reference's capacity.
+    uncertain_intervals = midi_variable_intervals(uncertain, tolerance)
+    uncertain_ranges = midi_count_ranges([Counter(k for event in events
+                                                  for k in midi_count_keys(event, uncertain_intervals))
+                                          for events in uncertain])
+    optional = ([True if not complete(event) else midi_count_keys(event, uncertain_intervals)
+                 for event in candidate], {key: hi for key, (_, hi) in uncertain_ranges.items()})
+    repeatable, references, intervals, ranges = midi_reference_model(definite, tolerance)
+    return midi_compare_events(repeatable, references, candidate, intervals, ranges, tolerance, optional)[0]
 
 
 def midi_compare_group(a_lists, candidates, extents, cutoff, tolerance):
@@ -1768,27 +1759,13 @@ def midi_compare_group(a_lists, candidates, extents, cutoff, tolerance):
             if not problem and got not in a_lists:
                 problem, partial = midi_compare_events(repeatable, references, got, intervals, ranges, tolerance)
         if not complete or (boundary_material and (problem or partial)):
-            # A cropped timing window cannot establish a drop. A late match in any reference
-            # may place the end of that window beyond the candidate's shared observation.
-            required = [event for j, event in enumerate(repeatable)
-                        if all(ref[hi[j]][0] + tolerance < end for ref, (_, hi), _ in references)]
-            definite = got if cutoff is None else [event for event in got if event[0] + tolerance < cutoff]
-            problem = midi_run_count_problem(definite, total_range, payload_ranges, False)
-            if not problem and midi_match_bounds(required, got, tolerance) is None:
-                problem = f"misses a repeatable event within {tolerance} frames"
-            if (not problem and last_reference_event >= reference_end
-                    and midi_missing_later_event(a_lists, extents, got, end, tolerance)):
-                problem = f"misses a repeatable event within {tolerance} frames"
-            if not problem:
-                extra = midi_prefix_extra(definite, a_lists, tolerance)
-                if extra is not None:
-                    problem = f"emitted unmatched material at sample {extra[0]}"
-            if not problem:
-                shared_end = min(reference_end, end)
-                problem = midi_prefix_problem(a_lists, got, shared_end, tolerance)
-                observed = [event for event in required if event[0] + tolerance < shared_end]
-                if not problem and len(observed) >= 2 and midi_fixed_order_changes(observed, a_lists, got, tolerance):
-                    problem = "changes repeatable event order"
+            # Each observation boundary applies to an event's own timing window, never
+            # transitively to its neighbors. Reuse the full count and order assignment.
+            problem = midi_observed_problem(a_lists, got, None, min(reference_end, end), tolerance)
+            for j, (previous, current) in enumerate(zip(extents, extents[1:]), 1):
+                if problem or previous >= min(current, end):
+                    continue
+                problem = midi_observed_problem(a_lists[j:], got, previous, min(current, end), tolerance)
             if complete:
                 partial = f"has an event timing window crossing unshared MIDI stimulus at sample {cutoff}"
             elif last_reference_event >= reference_end:
