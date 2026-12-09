@@ -30,56 +30,24 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-# A symbol whose own qualified name is in one of those namespaces (including
-# its vtable, typeinfo and thunks), as opposed to a pulp::format function that
-# merely takes a view type as a parameter.
-IN_TREE_UI = re.compile(
+# Itanium nested names encode the owning scope before the member name and type.
+NESTED_NAME = re.compile(r"^__?Z*N[rVK]*[RO]?")
+UI_SCOPE = re.compile(r"(4pulp|6vellum)(?:4view|6canvas|6render)(?=[^EI])")
+# Special names such as vtables and thunks carry a demangler prefix.
+DEMANGLED_UI = re.compile(
     r"^(?:(?:vtable|typeinfo|typeinfo name|VTT|construction vtable|guard variable) for |"
-    r"(?:non-)?virtual thunk to )?pulp::(view|canvas|render)::")
-# Any mention at all, for the control that the pattern can match.
+    r"(?:non-)?virtual thunk to )?(pulp|vellum)::(?:view|canvas|render)::")
 MENTIONS_UI = re.compile(r"\bpulp::(view|canvas|render)::")
-# The Vellum SDK's mirrored units are spelled pulp:: (SDK 0.1.10 and older) or
-# vellum:: (later SDKs). A name in them, in one spelling or in either, has the
-# same shape as IN_TREE_UI.
-_QUALIFIED = (r"^(?:(?:vtable|typeinfo|typeinfo name|VTT|construction vtable|guard variable) for |"
-              r"(?:non-)?virtual thunk to )?")
 MIRROR_SPELLINGS = ("pulp", "vellum")
-MIRROR_UI_ANY = re.compile(_QUALIFIED + r"(?:pulp|vellum)::(view|canvas|render)::")
 
 
-def mirror_ui(spelling: str) -> re.Pattern:
-    return re.compile(_QUALIFIED + re.escape(spelling) + r"::(view|canvas|render)::")
-
-
-# An operator token can end just before the '<' that starts its template arguments.
-QUALIFIED_NAME_TOKEN = re.compile(r"(?<=::operator)(\(\)|<=>|<<=?|>>=?|[<>]=?)\s*(?=[<(])|.")
-
-
-def qualified_symbol(name: str) -> str:
-    """Find the qualified name when a demangled function template includes its return type."""
-    angle_depth = paren_depth = start = 0
-    for token in QUALIFIED_NAME_TOKEN.finditer(name):
-        if token[1] is not None:
-            continue
-        char = token[0]
-        index = token.start()
-        if char == "(" and angle_depth == paren_depth == 0:
-            candidate = name[start:index]
-            if start and candidate.endswith(">"):
-                return candidate
-            if candidate != "decltype":
-                break
-        if char == "<" and not paren_depth:
-            angle_depth += 1
-        elif char == ">" and angle_depth and not paren_depth:
-            angle_depth -= 1
-        elif char == "(":
-            paren_depth += 1
-        elif char == ")" and paren_depth:
-            paren_depth -= 1
-        elif char.isspace() and angle_depth == paren_depth == 0:
-            start = index + 1
-    return name
+def ui_namespace(raw: str, name: str) -> str | None:
+    """Identify the owning UI namespace without parsing an operator or return type."""
+    if nested := NESTED_NAME.match(raw):
+        scope = UI_SCOPE.match(raw, nested.end())
+        return scope[1][1:] if scope else None
+    scope = DEMANGLED_UI.match(name)
+    return scope[1] if scope else None
 
 
 def mirror_spelling(prefix: Path) -> str:
@@ -91,7 +59,8 @@ def mirror_spelling(prefix: Path) -> str:
     return found[0]
 
 
-def vellum_ui_checks(spelling: str, undefined: list[str], exported: list[str]) -> list[tuple[bool, str]]:
+def vellum_ui_checks(spelling: str, undefined: dict[str, str],
+                     exported: dict[str, str]) -> list[tuple[bool, str]]:
     """The Vellum-side library's symbol checks, for an SDK of `spelling`.
 
     It must reference the mirror in the SDK's own spelling, so the control
@@ -99,13 +68,13 @@ def vellum_ui_checks(spelling: str, undefined: list[str], exported: list[str]) -
     SDK any pulp:: UI reference is Pulp's own and fails. It must export no
     mirrored UI symbol in either spelling.
     """
-    checks = [(any(mirror_ui(spelling).search(qualified_symbol(s)) for s in undefined),
+    checks = [(any(ui_namespace(raw, name) == spelling for raw, name in undefined.items()),
                f"vellum-ui: control - it references mirrored {spelling}::view names")]
     if spelling != "pulp":
-        pulp_refs = [s for s in undefined if IN_TREE_UI.search(qualified_symbol(s))]
+        pulp_refs = [name for raw, name in undefined.items() if ui_namespace(raw, name) == "pulp"]
         checks.append((not pulp_refs, "vellum-ui: references no pulp::view/canvas/render name"
                        + (f" (first: {pulp_refs[0]})" if pulp_refs else "")))
-    leaked = [s for s in exported if MIRROR_UI_ANY.search(qualified_symbol(s))]
+    leaked = [name for raw, name in exported.items() if ui_namespace(raw, name)]
     checks.append((not leaked, "vellum-ui: exports no mirrored UI symbol in either spelling"
                    + (f" (first: {leaked[0]})" if leaked else "")))
     return checks
@@ -267,10 +236,16 @@ def unique_disk_image(install_name: str, candidates: list[Path]) -> Path | None:
 
 
 def system_library(path: str) -> bool:
-    if not Path(path).is_absolute():
+    original = Path(path)
+    if not original.is_absolute():
         return False
-    resolved = Path(path).resolve()
-    return any(resolved.is_relative_to(root) for root in ("/usr/lib", "/System/Library"))
+    resolved = original.resolve()
+    cryptex = Path("/System/Volumes/Preboot/Cryptexes/OS")
+    # Cache install names use system paths even when macOS redirects the directory.
+    return any(resolved.is_relative_to(root)
+               or (original.is_relative_to(root) and ".." not in original.parts
+                   and resolved.is_relative_to(cryptex / root.relative_to("/")))
+               for root in (Path("/usr/lib"), Path("/System/Library")))
 
 
 def verify_load_identities(executable: Path, arch: str) -> None:
@@ -299,7 +274,7 @@ def verify_load_identities(executable: Path, arch: str) -> None:
             candidates = dependency_candidates(lib, loader, executable, search)
             image = unique_disk_image(lib, candidates)
             keys = {str(path) for path in candidates} | {str(path.resolve()) for path in candidates}
-            if system_library(lib) and (image is None or system_library(str(image))):
+            if system_library(lib):
                 lookups.append((lib, keys, Path(lib).resolve()))
                 continue
             if image is None:
@@ -330,12 +305,12 @@ def mirror_binding_checks(
     exports: dict[Path, set[str]],
 ) -> tuple[list[tuple[bool, str]], set[Path]]:
     """Check every mirrored undefined name against the exports of its bound file."""
-    pattern = mirror_ui(spelling)
-    control = any(pattern.search(qualified_symbol(name)) for name in undefined.values())
+    namespaces = {raw: ui_namespace(raw, name) for raw, name in undefined.items()}
+    control = spelling in namespaces.values()
     bad = []
     providers = set()
     for raw, name in undefined.items():
-        if not MIRROR_UI_ANY.search(qualified_symbol(name)):
+        if namespaces[raw] is None:
             continue
         image = bindings.get(raw)
         path = resolved.get(image) if image is not None else None
@@ -401,22 +376,12 @@ def run(*args: str) -> str:
                           errors="replace").stdout
 
 
-NM_LINE = re.compile(r"^\s*(?:[0-9a-f]+\s+)?([A-Za-z])\s+(.+)$")
-
-
-def symbols(binary: Path, *, defined: bool, exported_only: bool = False) -> list[str]:
-    """Demangled symbol names. `exported_only` keeps external definitions."""
+def symbols(binary: Path, *, defined: bool, exported_only: bool = False) -> dict[str, str]:
+    """Map raw symbol names to demangled names. `exported_only` keeps external definitions."""
     flags = ["-U"] if defined else ["-u"]
     if exported_only:
         flags.append("-g")
-    names = []
-    for line in run("nm", "-C", *flags, str(binary)).splitlines():
-        line = line.rstrip()
-        if not line:
-            continue
-        match = NM_LINE.match(line) if defined else None
-        names.append(match.group(2) if match else line.strip())
-    return names
+    return demangle(run("nm", "-j", *flags, str(binary)).splitlines())
 
 
 def demangle(names: list[str]) -> dict[str, str]:
@@ -559,7 +524,7 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     raw_names = dict.fromkeys(run("nm", "-u", str(ui)).splitlines() + list(fixups))
     undefined = demangle(list(raw_names))
     bound_images = {bindings.get(raw) for raw, name in undefined.items()
-                    if MIRROR_UI_ANY.search(qualified_symbol(name))}
+                    if ui_namespace(raw, name)}
     resolved = {lib: unique_disk_image(lib, dependency_candidates(lib, ui, executable, search))
                 for lib in bound_images if lib is not None}
     sdk_root = sdk_prefix.resolve()
@@ -600,14 +565,14 @@ def objc_classes(binary: Path) -> set[str]:
 def census_executable(name: str, exe: Path, link_map: Path) -> None:
     defined = symbols(exe, defined=True)
     undefined = symbols(exe, defined=False)
-    check(any("pulp::format::" in s for s in defined + undefined),
+    check(any("pulp::format::" in s for s in (*defined.values(), *undefined.values())),
           f"{name}: control - the census sees pulp::format symbols")
-    check(any(MENTIONS_UI.search(s) for s in defined),
+    check(any(MENTIONS_UI.search(s) for s in defined.values()),
           f"{name}: control - the census sees view types in Processor's legacy UI virtuals")
-    offenders = [s for s in defined if IN_TREE_UI.search(qualified_symbol(s))]
+    offenders = [name for raw, name in defined.items() if ui_namespace(raw, name) == "pulp"]
     check(not offenders, f"{name}: defines no pulp::view/canvas/render symbol"
           + (f" (first: {offenders[0]})" if offenders else ""))
-    check(not any(IN_TREE_UI.search(qualified_symbol(s)) for s in undefined),
+    check(not any(ui_namespace(raw, name) == "pulp" for raw, name in undefined.items()),
           f"{name}: references no pulp::view/canvas/render symbol")
     objects = map_objects(link_map)
     check(any("pulp-format-core" in o for o in objects),
@@ -631,7 +596,8 @@ def main() -> int:
         census_executable(name, exe, args.map_dir / f"{exe.name}.map")
 
     # The headless binary carries no UI stack at all.
-    headless_syms = symbols(args.headless, defined=True) + symbols(args.headless, defined=False)
+    headless_syms = (*symbols(args.headless, defined=True).values(),
+                     *symbols(args.headless, defined=False).values())
     check(any("pulp::slice::" in s for s in headless_syms),
           "headless: control - the census sees the slice's own symbols")
     stack = [s for s in headless_syms if UI_STACK.search(s)]
@@ -659,7 +625,7 @@ def main() -> int:
         check(True, f"vellum-ui: the SDK's mirror is spelled {spelling}::")
     ui_undefined = symbols(args.vellum_ui, defined=False)
     ui_exported = symbols(args.vellum_ui, defined=True, exported_only=True)
-    check(any(s.startswith("slice_vellum_ui::") for s in ui_exported),
+    check(any(s.startswith("slice_vellum_ui::") for s in ui_exported.values()),
           "vellum-ui: control - it exports its own boundary")
     # Inline mirror functions it instantiates are local (hidden) copies; what
     # must not happen is exporting one, which another image could bind to.

@@ -24,7 +24,8 @@ import check_symbols as cs  # noqa: E402
 
 def results(spelling: str, undefined: list[str], exported: list[str]) -> dict[str, bool]:
     return {what.split(" (first:")[0]: ok
-            for ok, what in cs.vellum_ui_checks(spelling, undefined, exported)}
+            for ok, what in cs.vellum_ui_checks(spelling, {name: name for name in undefined},
+                                               {name: name for name in exported})}
 
 
 BOUNDARY = ["slice_vellum_ui::KnobPanel::create(unsigned int, unsigned int, float, "
@@ -194,10 +195,20 @@ class MachOBindingCensus(unittest.TestCase):
     CALL_TEMPLATE = "__ZN6vellum4view6FilterclIiEEvT_"
     LESS_TEMPLATE = "__ZN6vellum4view6FilterltIiEEvT_"
     SHIFT_TEMPLATE = "__ZN6vellum4view6FilterlsIiEEvT_"
+    NEW_TEMPLATE = "__ZN6vellum4view6FilternwIiEEPvmT_"
+    DELETE_TEMPLATE = "__ZN6vellum4view6FilterdlIiEEvPvT_"
+    CONVERSION_TEMPLATE = "__ZNK6vellum4view6FiltercvT_IiEEv"
+    FUNCTION_POINTER_TEMPLATE = "__ZN6vellum4view6FilterclIiEEPFviET_"
+    OPERATOR_TEMPLATES = (CALL_TEMPLATE, LESS_TEMPLATE, SHIFT_TEMPLATE, NEW_TEMPLATE,
+                          DELETE_TEMPLATE, CONVERSION_TEMPLATE, FUNCTION_POINTER_TEMPLATE)
     NAMES = {
         CALL_TEMPLATE: "void vellum::view::Filter::operator()<int>(int)",
         LESS_TEMPLATE: "void vellum::view::Filter::operator<<int>(int)",
         SHIFT_TEMPLATE: "void vellum::view::Filter::operator<<<int>(int)",
+        NEW_TEMPLATE: "void* vellum::view::Filter::operator new<int>(unsigned long, int)",
+        DELETE_TEMPLATE: "void vellum::view::Filter::operator delete<int>(void*, int)",
+        CONVERSION_TEMPLATE: "vellum::view::Filter::operator int<int>() const",
+        FUNCTION_POINTER_TEMPLATE: "void (*vellum::view::Filter::operator()<int>(int))(int)",
         IMPORT: "vellum::view::View::View()",
         OTHER_CTOR: "vellum::view::View::View()",
         UNATTRIBUTED: "vtable for vellum::view::View",
@@ -233,7 +244,7 @@ class MachOBindingCensus(unittest.TestCase):
         self.import_format = 1
         self.has_chained_fixups = True
         self.weak_exports = set()
-        self.ui_exports = BOUNDARY
+        self.ui_exports = {name: name for name in BOUNDARY}
         self.exports = {self.IMPORT}
 
     def plant(self, path):
@@ -361,10 +372,10 @@ class MachOBindingCensus(unittest.TestCase):
 
     def symbol_names(self, path, *, defined, exported_only=False):
         if path.resolve() in (self.ui, self.ui_argument):
-            return self.ui_exports if defined else [self.NAMES[raw] for raw in self.imports]
+            return self.ui_exports if defined else {raw: self.NAMES[raw] for raw in self.imports}
         if path == self.provider:
-            return [self.NAMES[raw] for raw in sorted(self.exports)]
-        return ["pulp::slice::run()"]
+            return {raw: self.NAMES[raw] for raw in self.exports}
+        return {"__ZN4pulp5slice3runEv": "pulp::slice::run()"}
 
     def demangle(self, args, *, input, **kwargs):
         self.assertEqual(args, ["c++filt"])
@@ -466,21 +477,27 @@ class MachOBindingCensus(unittest.TestCase):
         self.ui_rpaths.reverse()
         self.assert_census_fails("earlier runpath candidate may be in the dyld shared cache")
 
-    def test_mirrored_call_operator_template_requires_the_right_ordinal(self):
-        outside = self.root / "outside.dylib"
-        self.plant(outside)
-        self.ui_libs = [str(self.provider), str(outside)]
-        self.imports[self.CALL_TEMPLATE] = 1
-        self.exports.add(self.CALL_TEMPLATE)
-        self.assert_census_passes()
-        self.fixup_targets = [(self.IMPORT, 1), (self.CALL_TEMPLATE, 2)]
-        self.assert_census_fails(f"{self.NAMES[self.CALL_TEMPLATE]} [{self.CALL_TEMPLATE}]")
+    def test_cache_framework_redirect_can_only_resolve_into_system_roots(self):
+        webkit = Path("/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit")
+        cryptex = Path("/System/Volumes/Preboot/Cryptexes/OS")
+        resolved = cryptex / webkit.relative_to("/")
+        self.extra_images[self.provider] = (f"@rpath/{self.provider.name}", [str(webkit)], [])
+        is_file = Path.is_file
+        resolve = Path.resolve
+        outside = self.root / "unverified" / webkit.name
+        with (
+            patch.object(Path, "is_file", lambda path: path != webkit and is_file(path)),
+            patch.object(Path, "resolve", lambda path: resolved if path == webkit else resolve(path)),
+        ):
+            self.assert_census_passes()
+            resolved = outside
+            self.assert_census_fails(f"cannot verify dependency {webkit}")
 
-    def test_mirrored_angle_operator_templates_require_sdk_binding(self):
+    def test_mirrored_operator_templates_require_sdk_binding(self):
         outside = self.root / "outside.dylib"
         self.plant(outside)
         self.ui_libs = [str(self.provider), str(outside)]
-        for raw in (self.LESS_TEMPLATE, self.SHIFT_TEMPLATE):
+        for raw in self.OPERATOR_TEMPLATES:
             with self.subTest(raw=raw):
                 self.imports = {self.IMPORT: 1, raw: 1}
                 self.exports = set(self.imports)
@@ -489,12 +506,13 @@ class MachOBindingCensus(unittest.TestCase):
                 self.fixup_targets = [(self.IMPORT, 1), (raw, 2)]
                 self.assert_census_fails(f"{self.NAMES[raw]} [{raw}]")
 
-    def test_mirrored_angle_operator_template_exports_fail(self):
+    def test_mirrored_operator_template_exports_fail(self):
         self.assert_census_passes()
-        for raw in (self.LESS_TEMPLATE, self.SHIFT_TEMPLATE):
+        for raw in self.OPERATOR_TEMPLATES:
             with self.subTest(raw=raw):
-                self.ui_exports = BOUNDARY + [self.NAMES[raw]]
-                self.assert_census_fails("FAIL: vellum-ui: exports no mirrored UI symbol")
+                self.ui_exports[raw] = self.NAMES[raw]
+                self.assert_census_fails(f"exports no mirrored UI symbol in either spelling (first: {self.NAMES[raw]})")
+                del self.ui_exports[raw]
 
     def test_xcode_15_bind_indexes_are_hexadecimal(self):
         for row in (
@@ -567,18 +585,21 @@ class MachOBindingCensus(unittest.TestCase):
         self.assert_census_passes()
 
     def test_mirrored_template_export_with_return_type_fails(self):
-        self.ui_exports = BOUNDARY + [self.NAMES[self.TEMPLATE]]
+        self.ui_exports[self.TEMPLATE] = self.NAMES[self.TEMPLATE]
         self.assert_census_fails("FAIL: vellum-ui: exports no mirrored UI symbol")
 
     def test_other_template_returning_mirror_type_passes(self):
         self.imports[self.OTHER_TEMPLATE] = 0
-        self.ui_exports = BOUNDARY + [self.NAMES[self.OTHER_TEMPLATE]]
+        self.ui_exports[self.OTHER_TEMPLATE] = self.NAMES[self.OTHER_TEMPLATE]
         self.assert_census_passes()
 
     def test_other_operator_template_returning_mirror_type_passes(self):
-        name = "vellum::view::View other::Filter::operator<<int>(int)"
-        self.assertEqual(cs.qualified_symbol(name), "other::Filter::operator<<int>")
-        self.ui_exports = BOUNDARY + [name]
+        self.ui_exports.update({
+            "__ZN5other6FilterltIiEEN6vellum4view4ViewET_":
+                "vellum::view::View other::Filter::operator<<int>(int)",
+            "__ZN5other6FiltercvN6vellum4view4ViewEEv":
+                "other::Filter::operator vellum::view::View()",
+        })
         self.assert_census_passes()
 
     def test_a_valid_import_does_not_mask_an_unattributed_import(self):
