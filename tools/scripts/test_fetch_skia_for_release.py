@@ -297,6 +297,34 @@ class ImmutableKeyedCache(unittest.TestCase):
             self.assertTrue(fetch_skia.cache_generation_valid(dest, "darwin-arm64", sha))
             self.assertEqual(list(root.glob(".*.staging-*")), [])
 
+    def test_publishes_android_arm64_v8a_archives(self):
+        self._assert_android_archives_published("android-arm64-v8a", "android-gpu")
+
+    def test_publishes_android_x86_64_archives(self):
+        self._assert_android_archives_published("android-x86_64", "android-gpu-x86_64")
+
+    def _assert_android_archives_published(self, platform: str, platform_dir: str):
+        with _in_tempdir() as td:
+            source = td / "android.zip"
+            release = pathlib.PurePosixPath("build", platform_dir, "lib", "Release")
+            skia = release / "libskia.a"
+            dawn = release / "libdawn_combined.a"
+            sha = _make_zip(source, {skia.as_posix(): b"skia", dawn.as_posix(): b"dawn"})
+            _write_manifest(td, source.as_uri(), sha, platform)
+            cache_root = td / "cache"
+
+            self.assertEqual(
+                fetch_skia.main(["fetch", platform, "--cache-root", str(cache_root),
+                                 "--cache-lock-timeout", "1"]),
+                0,
+            )
+            dest = fetch_skia.keyed_cache_dest(str(cache_root), platform, sha)
+            self.assertTrue(fetch_skia.cache_generation_valid(dest, platform, sha))
+            self.assertEqual(fetch_skia.expected_library_path(platform, str(dest)), dest / skia)
+            self.assertEqual(fetch_skia.expected_dawn_library_path(platform, str(dest)), dest / dawn)
+            self.assertEqual((dest / skia).read_bytes(), b"skia")
+            self.assertEqual((dest / dawn).read_bytes(), b"dawn")
+
     def test_stronger_receipt_generation_publishes_beside_legacy_v2(self):
         with _in_tempdir() as td:
             _, sha = self._asset(td, b"format-v2")
