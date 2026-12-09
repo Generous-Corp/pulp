@@ -20,6 +20,7 @@ import copy
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -655,9 +656,18 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
 
 
 class VellumProductSmokeTests(unittest.TestCase):
-    def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
+    NATIVE_RUNNERS = {
+        "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
+        "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
+        "linux-x64": {"runner": "ubuntu-24.04"},
+        "linux-arm64": {"runner": "ubuntu-24.04-arm"},
+    }
+
+    def read_smoke_workflow(self) -> dict:
         path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
-        workflow = _load(path.read_text(encoding="utf-8"))
+        return _load(path.read_text(encoding="utf-8"))
+
+    def assert_smoke_workflow_wiring(self, workflow: dict) -> None:
         self.assertEqual(workflow["concurrency"], {
             "group": "vellum-product-smoke-${{ github.ref }}-${{ inputs.platform }}",
             "cancel-in-progress": "false",
@@ -669,12 +679,6 @@ class VellumProductSmokeTests(unittest.TestCase):
         self.assertEqual(smoke["runs-on"], "${{ matrix.runner }}")
         self.assertEqual(smoke["env"]["SMOKE_PLATFORM"], "${{ matrix.platform }}")
         self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke"})
-        expected = {
-            "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
-            "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
-            "linux-x64": {"runner": "ubuntu-24.04"},
-            "linux-arm64": {"runner": "ubuntu-24.04-arm"},
-        }
         self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
         inputs = workflow["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(set(inputs), {"platform"})
@@ -682,15 +686,69 @@ class VellumProductSmokeTests(unittest.TestCase):
         self.assertEqual(choice["type"], "choice")
         self.assertEqual(choice["required"], "true")
         self.assertNotIn("default", choice)
-        self.assertEqual(choice["options"], list(expected))
+        self.assertEqual(choice["options"], list(self.NATIVE_RUNNERS))
 
         selector = workflow["jobs"]["select-platform"]
+        self.assertEqual(selector["runs-on"], "ubuntu-24.04")
         self.assertNotIn("continue-on-error", selector)
-        step = next(step for step in selector["steps"] if step.get("id") == "matrix")
-        self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("if", selector)
         self.assertNotIn("if", smoke)
-        self.assertEqual(selector["outputs"]["matrix"], "${{ steps.matrix.outputs.matrix }}")
-        self.assertEqual(step["env"]["PLATFORM"], "${{ inputs.platform }}")
+        self.assertNotIn("continue-on-error", smoke)
+        self.assertEqual(selector["outputs"], {"matrix": "${{ steps.matrix.outputs.matrix }}"})
+        checkout = {
+            "uses": "actions/checkout@v7.0.1",
+            "with": {"persist-credentials": "false"},
+        }
+        self.assertEqual(selector["steps"], [checkout, {
+            "name": "Resolve the selected smoke platform",
+            "id": "matrix",
+            "shell": "bash",
+            "env": {"PLATFORM": "${{ inputs.platform }}"},
+            "run": "python3 tools/ci/vellum_product_smoke.py select-platform",
+        }])
+        self.assertEqual(smoke["steps"][0], checkout)
+        self.assertEqual(smoke["steps"][1], {
+            "uses": "actions/setup-python@v7.1.0",
+            "with": {"python-version": "3.13"},
+        })
+        self.assertEqual(smoke["steps"][2], {
+            "name": "Check Vellum configure prerequisites",
+            "shell": "bash",
+            "run": 'python3 tools/ci/vellum_product_smoke.py preflight "$SMOKE_PLATFORM"',
+        })
+        self.assertEqual([step["name"] for step in smoke["steps"][3:]], [
+            "Install Linux build and capture dependencies",
+            "Bootstrap dependencies",
+            "Fetch pinned Skia and Dawn",
+            "Configure Pulp with Vellum UI",
+            "Build PulpTone CLAP and its probes",
+            "Check PulpTone CLAP audio and editor",
+            "Check GPU audio when hardware is available",
+            "Upload smoke evidence",
+        ])
+
+    def test_workflow_selector_and_preflight_wiring(self) -> None:
+        self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+
+    def test_inert_yaml_command_changes_are_rejected_as_data(self) -> None:
+        with mock.patch.object(subprocess, "Popen") as spawn:
+            self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+            for job, step_index in (("select-platform", 1), ("smoke", 2)):
+                with self.subTest(job=job):
+                    workflow = self.read_smoke_workflow()
+                    step = workflow["jobs"][job]["steps"][step_index]
+                    step["run"] += " extra-argument"
+                    with self.assertRaisesRegex(AssertionError, "extra-argument"):
+                        self.assert_smoke_workflow_wiring(workflow)
+            workflow = self.read_smoke_workflow()
+            steps = workflow["jobs"]["smoke"]["steps"]
+            steps[2], steps[3] = steps[3], steps[2]
+            with self.assertRaises(AssertionError):
+                self.assert_smoke_workflow_wiring(workflow)
+            spawn.assert_not_called()
+
+    def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
+        expected = self.NATIVE_RUNNERS
         for platform in (*expected, None, "", "all", "macos-arm64", "WINDOWS-X64",
                          "linux-x64 ", "linux-x64\nwindows-x64"):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
@@ -700,8 +758,10 @@ class VellumProductSmokeTests(unittest.TestCase):
                 env.pop("PLATFORM", None)
                 if platform is not None:
                     env["PLATFORM"] = platform
-                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
-                                        env=env, capture_output=True, encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, REPO_ROOT / "tools/ci/vellum_product_smoke.py", "select-platform"],
+                    env=env, capture_output=True, encoding="utf-8",
+                )
                 emitted = output.read_text(encoding="utf-8").splitlines()
                 if platform in expected:
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -720,8 +780,6 @@ class VellumProductSmokeTests(unittest.TestCase):
         path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
         job = _load(path.read_text(encoding="utf-8"))["jobs"]["smoke"]
         steps = {step["name"]: step for step in job["steps"] if "name" in step}
-        preflight = steps["Check Vellum configure prerequisites"]["run"]
-        self.assertIn('vellum_product_smoke.py sdk "$SMOKE_PLATFORM"', preflight)
         configure_step = steps["Configure Pulp with Vellum UI"]
         self.assertEqual(configure_step["env"]["VS_ARCH"], "${{ matrix.vs-arch }}")
         configure = configure_step["run"]
@@ -733,28 +791,22 @@ class VellumProductSmokeTests(unittest.TestCase):
         self.assertEqual(build["id"], "build")
         self.assertIn("--target PulpTone_CLAP pulp-tone-editor-probe pulp-tone-clap-render-probe pulp-cli", build["run"])
         product = steps["Check PulpTone CLAP audio and editor"]
-        self.assertIn("vellum_product_smoke.py product", product["run"])
+        self.assertEqual(product["run"],
+                         'python3 tools/ci/vellum_product_smoke.py product "$SMOKE_BUILD" "$SMOKE_EVIDENCE"')
         self.assertNotIn("if", product)
         gpu = steps["Check GPU audio when hardware is available"]
         self.assertEqual(gpu["if"], "${{ !cancelled() && steps.build.outcome == 'success' }}")
-        self.assertIn("vellum_product_smoke.py gpu", gpu["run"])
+        self.assertEqual(gpu["run"],
+                         'python3 tools/ci/vellum_product_smoke.py gpu "$SMOKE_BUILD" "$SMOKE_EVIDENCE"')
         upload = steps["Upload smoke evidence"]
         self.assertEqual(upload["if"], "${{ !cancelled() }}")
         self.assertEqual(upload["with"]["name"], "vellum-product-smoke-${{ matrix.platform }}")
+        self.assertEqual(upload["with"]["path"], "vellum-product-smoke-evidence/")
+        self.assertEqual(job["env"]["SMOKE_EVIDENCE"], "vellum-product-smoke-evidence")
+        self.assertEqual(job["env"]["SMOKE_BUILD"], "build-vellum-product-smoke")
         self.assertFalse(any("continue-on-error" in step for step in job["steps"]))
 
     def test_sdk_preflight_validates_lock_before_dependency_setup(self) -> None:
-        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
-        steps = _load(path.read_text(encoding="utf-8"))["jobs"]["smoke"]["steps"]
-        names = [step.get("name") for step in steps]
-        index = names.index("Check Vellum configure prerequisites")
-        preflight = steps[index]
-        self.assertEqual(preflight["shell"], "bash")
-        self.assertNotIn("if", preflight)
-        for name in ("Install Linux build and capture dependencies", "Bootstrap dependencies",
-                     "Fetch pinned Skia and Dawn"):
-            self.assertLess(index, names.index(name))
-
         current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -766,8 +818,8 @@ class VellumProductSmokeTests(unittest.TestCase):
 
             def run_preflight(platform: str) -> subprocess.CompletedProcess[str]:
                 return subprocess.run(
-                    ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", preflight["run"]],
-                    cwd=root, env=dict(os.environ, SMOKE_PLATFORM=platform),
+                    [sys.executable, root / "tools/ci/vellum_product_smoke.py", "preflight", platform],
+                    cwd=root,
                     capture_output=True, encoding="utf-8",
                 )
 
@@ -781,6 +833,7 @@ class VellumProductSmokeTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result)
                     self.assertIn("pulp.lock: ", result.stdout)
                     self.assertNotIn("pulp.lock: valid", result.stdout)
+                    self.assertNotIn("configure blocked", result.stderr)
 
             for platform in product_smoke.PLATFORMS:
                 with self.subTest(platform=platform):
@@ -795,13 +848,12 @@ class VellumProductSmokeTests(unittest.TestCase):
             platform = "linux-x64"
             if current["schema"] == "pulp.lock.v1":
                 shutil.copyfile(REPO_ROOT / "pulp.lock", lock_file)
-                # V1 can validate the real lock but cannot express a Linux SDK pin.
-                # Simulate only the selected SDK check in this success case.
-                (root / "tools/ci/vellum_product_smoke.py").write_text(
-                    "import sys\n"
-                    f"raise SystemExit(sys.argv[1:] != ['sdk', {platform!r}])\n",
-                    encoding="utf-8",
-                )
+                # V1 cannot express a Linux SDK pin. Stub the SDK check after the real validator.
+                with (mock.patch.object(product_smoke, "ROOT", root),
+                      mock.patch.object(product_smoke, "require_sdk") as require_sdk,
+                      mock.patch.object(sys, "argv", ["vellum_product_smoke.py", "preflight", platform])):
+                    self.assertEqual(product_smoke.main(), 0)
+                    require_sdk.assert_called_once_with(current, platform)
             else:
                 self.assertEqual(current["schema"], "pulp.lock.v2")
                 lock = copy.deepcopy(current)
@@ -810,9 +862,9 @@ class VellumProductSmokeTests(unittest.TestCase):
                                  "url": f"https://example.test/vellum-sdk-{platform}.tar.gz"}
                 lock_file.write_text(json.dumps(lock), encoding="utf-8")
 
-            result = run_preflight(platform)
-            self.assertEqual(result.returncode, 0, result)
-            self.assertIn("pulp.lock: valid", result.stdout)
+                result = run_preflight(platform)
+                self.assertEqual(result.returncode, 0, result)
+                self.assertIn("pulp.lock: valid", result.stdout)
 
     def setUp(self) -> None:
         self.metrics = {
@@ -1008,6 +1060,7 @@ class VellumProductSmokeTests(unittest.TestCase):
                         padding = (0.0,) * (1024 - len(bins))
                         for name, values in (
                             ("expected-magnitude.f32", expected),
+                            ("observed-magnitude.f32", tuple(value + error for value, error in bins)),
                             ("absolute-error.f32", errors),
                         ):
                             (payload / name).write_bytes(struct.pack("<1024f", *(values + padding)))
@@ -1021,6 +1074,55 @@ class VellumProductSmokeTests(unittest.TestCase):
                                 product_smoke.run_gpu_probe(Path("pulp"), destination)
                         else:
                             self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
+
+    def test_stft_artifacts_agree_with_completed_magnitude_receipt(self) -> None:
+        count = 1024
+        # Mirror the magnitudes of a real-input spectrum and round the complex
+        # components before computing the double magnitude and oracle error.
+        half_spectrum = tuple(
+            (1.25 + (index % 13) / 2, 0.0 if index in (0, 512) else (index % 23) / 4)
+            for index in range(count // 2 + 1)
+        )
+        spectrum = half_spectrum + tuple((real, -imaginary)
+                                         for real, imaginary in half_spectrum[-2:0:-1])
+        reference = tuple(math.hypot(real, imaginary) for real, imaginary in spectrum)
+        observed = tuple(math.hypot(struct.unpack("<f", struct.pack("<f", real + 1.7e-6))[0],
+                                    imaginary) for real, imaginary in spectrum)
+        errors = tuple(abs(a - b) for a, b in zip(observed, reference))
+        zeros = (0.0,) * count
+
+        for label, expected_bins, observed_bins, error_bins, rejection in (
+            ("producer-shaped", reference, observed, errors, None),
+            ("all zero", zeros, zeros, zeros, "contradict the finite, nonzero receipt"),
+            ("inconsistent per-bin errors", reference, observed, zeros, "disagrees with its magnitudes"),
+            ("nonfinite magnitude", reference, (math.inf, *observed[1:]), errors,
+             "invalid observed magnitude"),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                receipt = copy.deepcopy(self.probe)
+                receipt["tolerance"] = {"absolute": 0.01, "relative": 0.01}
+                aggregate = max(error_bins)
+                receipt["passes"][-1].update(observed=aggregate, absolute_error=aggregate)
+
+                def emit_probe(args, *, stdout, env):
+                    stdout.write(json.dumps(receipt).encode())
+                    payload = Path(args[args.index("--artifacts") + 1])
+                    payload.mkdir()
+                    for name, bins in (
+                        ("expected-magnitude.f32", expected_bins),
+                        ("observed-magnitude.f32", observed_bins),
+                        ("absolute-error.f32", error_bins),
+                    ):
+                        (payload / name).write_bytes(struct.pack("<1024f", *bins))
+                    return subprocess.CompletedProcess(args, 0)
+
+                with mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe):
+                    destination = Path(tmp) / "probe"
+                    if rejection:
+                        with self.assertRaisesRegex(ValueError, rejection):
+                            product_smoke.run_gpu_probe(Path("pulp"), destination)
+                    else:
+                        self.assertIn("4/4", product_smoke.run_gpu_probe(Path("pulp"), destination))
 
     def test_hardware_ctest_requires_gpu_convolver_delivery(self) -> None:
         with (mock.patch.object(product_smoke, "target_paths", return_value=(Path("pulp"),) * 4),

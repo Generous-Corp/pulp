@@ -15,7 +15,13 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 PNG_JUDGE = ROOT / "test/fixtures/create_templates_in_tree/png_colors.py"
-PLATFORMS = ("windows-x64", "windows-arm64", "linux-x64", "linux-arm64")
+NATIVE_RUNNERS = {
+    "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
+    "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
+    "linux-x64": {"runner": "ubuntu-24.04"},
+    "linux-arm64": {"runner": "ubuntu-24.04-arm"},
+}
+PLATFORMS = tuple(NATIVE_RUNNERS)
 FRAMES = 24000
 SAMPLE_RATE = 48000
 STFT_RECIPE = "gpu-audio.stft.v1"
@@ -37,6 +43,24 @@ GPU_TESTS = (
     "GpuStft analyze/synthesize overlap-add reconstructs (COLA)",
 )
 SOFTWARE_NAMES = ("warp", "basic render", "llvmpipe", "lavapipe", "swiftshader")
+
+
+def select_platform() -> None:
+    platform = os.environ.get("PLATFORM", "")
+    if platform not in NATIVE_RUNNERS:
+        raise ValueError("Unsupported or missing smoke platform")
+    matrix = {"include": [{"platform": platform, **NATIVE_RUNNERS[platform]}]}
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"matrix={json.dumps(matrix)}", file=output)
+
+
+def check_preflight(platform: str) -> int:
+    lock = ROOT / "pulp.lock"
+    result = subprocess.run([sys.executable, ROOT / "tools/deps/pulp_lock.py", "--lock", lock])
+    if result.returncode:
+        return result.returncode
+    require_sdk(load_json(lock), platform)
+    return 0
 
 
 def require_sdk(lock: dict, platform: str) -> None:
@@ -214,7 +238,7 @@ def round_float32(value: float) -> float:
 
 
 def float32_upper_midpoint(value: float) -> float:
-    bits = struct.unpack("<I", struct.pack("<f", value))[0]
+    bits = struct.unpack("<I", struct.pack("<f", abs(value)))[0]
     successor = struct.unpack("<f", struct.pack("<I", bits + 1))[0]
     # At the finite limit, use the next value in an unbounded exponent range.
     return (value + min(successor, 2.0 ** 128)) * 0.5
@@ -232,12 +256,15 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
         return struct.unpack(f"<{STFT_SAMPLES}f", contents)
 
     reference = read_bins("expected-magnitude.f32")
+    observed_magnitudes = read_bins("observed-magnitude.f32")
     errors = read_bins("absolute-error.f32")
     stored_max = max(errors)
     max_allowed_at_stored_max = 0.0
-    for index, (expected, error) in enumerate(zip(reference, errors)):
+    for index, (expected, observed, error) in enumerate(zip(reference, observed_magnitudes, errors)):
         if not math.isfinite(expected) or expected < 0:
             raise ValueError(f"GPU audio STFT bin {index} has an invalid expected magnitude")
+        if not math.isfinite(observed) or observed < 0:
+            raise ValueError(f"GPU audio STFT bin {index} has an invalid observed magnitude")
         # The midpoint bounds every double that could round to this expected bin.
         # Round the product outward to cover both fused and separate recipe arithmetic.
         upper = float32_upper_midpoint(abs(expected))
@@ -246,8 +273,18 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
         # Rounding is monotonic, so an in-tolerance error cannot round any higher.
         if not 0 <= error <= round_float32(allowed):
             raise ValueError(f"GPU audio STFT bin {index} exceeds the recipe tolerance")
+        # The producer computes in double and rounds each of the three artifacts separately.
+        rounding = math.fsum(float32_upper_midpoint(value) - value
+                             for value in (expected, observed, error))
+        discrepancy = math.fsum((max(expected, observed), -min(expected, observed), -error))
+        if abs(discrepancy) > rounding:
+            raise ValueError(f"GPU audio STFT bin {index} error disagrees with its magnitudes")
         if error == stored_max:
             max_allowed_at_stored_max = max(max_allowed_at_stored_max, allowed)
+
+    # The receipt's magnitude pass requires at least one exact magnitude above 1e-6.
+    if float32_upper_midpoint(max(observed_magnitudes)) <= 1e-6:
+        raise ValueError("GPU audio STFT observed magnitudes contradict the finite, nonzero receipt")
 
     # The recipe takes the maximum of the same errors it serializes per bin.
     aggregate = report["passes"][-1]["observed"]
@@ -309,16 +346,19 @@ def check_gpu(build: Path, evidence: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    sdk = commands.add_parser("sdk")
-    sdk.add_argument("platform", choices=PLATFORMS)
+    commands.add_parser("select-platform")
+    preflight = commands.add_parser("preflight")
+    preflight.add_argument("platform", choices=PLATFORMS)
     for command in ("product", "gpu"):
         step = commands.add_parser(command)
         step.add_argument("build", type=Path)
         step.add_argument("evidence", type=Path)
     args = parser.parse_args()
     try:
-        if args.command == "sdk":
-            require_sdk(load_json(ROOT / "pulp.lock"), args.platform)
+        if args.command == "select-platform":
+            select_platform()
+        elif args.command == "preflight":
+            return check_preflight(args.platform)
         else:
             check = check_product if args.command == "product" else check_gpu
             check(args.build, args.evidence.resolve())

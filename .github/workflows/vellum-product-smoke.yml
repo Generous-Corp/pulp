@@ -27,30 +27,16 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Resolve the selected smoke platform
         id: matrix
         shell: bash
         env:
           PLATFORM: ${{ inputs.platform }}
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-
-          runners = {
-              "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
-              "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
-              "linux-x64": {"runner": "ubuntu-24.04"},
-              "linux-arm64": {"runner": "ubuntu-24.04-arm"},
-          }
-          platform = os.environ.get("PLATFORM", "")
-          if platform not in runners:
-              raise SystemExit("Unsupported or missing smoke platform")
-
-          matrix = {"include": [{"platform": platform, **runners[platform]}]}
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print(f"matrix={json.dumps(matrix)}", file=output)
-          PY
+        run: python3 tools/ci/vellum_product_smoke.py select-platform
 
   smoke:
     name: PulpTone Vellum smoke (${{ matrix.platform }})
@@ -75,9 +61,7 @@ jobs:
 
       - name: Check Vellum configure prerequisites
         shell: bash
-        run: |
-          python3 tools/deps/pulp_lock.py
-          python3 tools/ci/vellum_product_smoke.py sdk "$SMOKE_PLATFORM"
+        run: python3 tools/ci/vellum_product_smoke.py preflight "$SMOKE_PLATFORM"
 
       - name: Install Linux build and capture dependencies
         if: runner.os == 'Linux'
