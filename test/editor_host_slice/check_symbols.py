@@ -31,12 +31,12 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-# Itanium nested names encode the owning scope before the member name and type.
+# The owner is the first scope in the encoding, before template arguments,
+# return types or local entities. Local names embed their enclosing encoding.
 CALL_OFFSET = r"(?:h[n]?\d+_|v[n]?\d+_[n]?\d+_)"
-NESTED_NAME = re.compile(
-    rf"^__?Z(?:(?:Tc{CALL_OFFSET}{CALL_OFFSET}|T{CALL_OFFSET}|GV))?Z?N[rVK]*[RO]?")
+SPECIAL_NAME = re.compile(rf"(?:Tc{CALL_OFFSET}{CALL_OFFSET}|T{CALL_OFFSET}|GV|T[VISTC])")
+NAME_QUALIFIERS = re.compile(r"[rVK]*[RO]?")
 UI_SCOPE = re.compile(r"(4pulp|6vellum)(?:4view|6canvas|6render)(?=[^EI])")
-# Special names such as vtables and thunks carry a demangler prefix.
 DEMANGLED_UI = re.compile(
     r"^(?:(?:vtable|typeinfo|typeinfo name|VTT|construction vtable|guard variable) for |"
     r"(?:non-)?virtual thunk to )?(pulp|vellum)::(?:view|canvas|render)::")
@@ -45,12 +45,28 @@ MIRROR_SPELLINGS = ("pulp", "vellum")
 
 
 def ui_namespace(raw: str, name: str) -> str | None:
-    """Identify the owning UI namespace without parsing an operator or return type."""
-    if nested := NESTED_NAME.match(raw):
-        scope = UI_SCOPE.match(raw, nested.end())
-        return scope[1][1:] if scope else None
-    scope = DEMANGLED_UI.match(name)
-    return scope[1] if scope else None
+    """Read the outermost owner, never a demangled return type."""
+    mangled = re.match(r"^__?Z", raw)
+    if mangled is None:
+        scope = DEMANGLED_UI.match(name)
+        return scope[1] if scope else None
+    cursor = mangled.end()
+    if special := SPECIAL_NAME.match(raw, cursor):
+        cursor = special.end()
+    while cursor < len(raw):
+        if raw[cursor] == "Z":
+            # local-name ::= Z <encoding> E <entity-name>
+            cursor += 1
+        elif raw[cursor] == "N":
+            # A nested prefix can itself start with a local name.
+            cursor = NAME_QUALIFIERS.match(raw, cursor + 1).end()
+            if scope := UI_SCOPE.match(raw, cursor):
+                return scope[1][1:]
+            if raw[cursor:cursor + 1] != "Z":
+                return None
+        else:
+            return None
+    return None
 
 
 def mirror_spelling(prefix: Path) -> str:
@@ -87,10 +103,12 @@ DYLIB_LOAD_COMMANDS = {"LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB
                        "LC_LOAD_UPWARD_DYLIB"}
 
 
-def load_command_paths(output: str) -> tuple[list[str], list[str], str | None]:
+def load_command_paths(output: str, *, weak_loads: set[str] | None = None
+                       ) -> tuple[list[str], list[str], str | None]:
     """Read the ordinal-ordered dependencies, runpaths and install name."""
     dylibs, rpaths = [], []
     install_name = None
+    required_loads: set[str] = set()
     for block in re.split(r"^Load command \d+$", output, flags=re.MULTILINE)[1:]:
         command = re.search(r"^\s*cmd (\S+)$", block, flags=re.MULTILINE)
         kind = command[1] if command else ""
@@ -107,7 +125,13 @@ def load_command_paths(output: str) -> tuple[list[str], list[str], str | None]:
                 raise ValueError("multiple LC_ID_DYLIB commands")
             install_name = path[1]
         else:
+            if kind == "LC_LOAD_WEAK_DYLIB" and weak_loads is not None:
+                weak_loads.add(path[1])
+            elif kind in DYLIB_LOAD_COMMANDS:
+                required_loads.add(path[1])
             (rpaths if kind == "LC_RPATH" else dylibs).append(path[1])
+    if weak_loads is not None:
+        weak_loads.difference_update(required_loads)
     return dylibs, rpaths, install_name
 
 
@@ -272,8 +296,9 @@ def verify_load_identities(executable: Path, arch: str) -> None:
         visited.add((loader, inherited))
         if images_by_file.setdefault(file_identity(loader), loader) != loader:
             raise ValueError(f"cannot verify loader paths through hard links to {loader}")
+        weak_loads: set[str] = set()
         libs, rpaths, install_name = load_command_paths(
-            run("otool", "-arch", arch, "-l", str(loader)))
+            run("otool", "-arch", arch, "-l", str(loader)), weak_loads=weak_loads)
         if loader != executable:
             if install_name is None:
                 raise ValueError(f"cannot read LC_ID_DYLIB from {loader}")
@@ -284,17 +309,23 @@ def verify_load_identities(executable: Path, arch: str) -> None:
         for lib in libs:
             candidates = dependency_candidates(lib, loader, executable, search)
             image = unique_disk_image(lib, candidates)
-            keys = {str(path) for path in candidates} | {str(path.resolve()) for path in candidates}
-            if system_library(lib) or (image is not None and system_library(str(image))):
-                lookups.append((lib, keys, image or Path(lib).resolve()))
-                continue
             if image is None:
+                if lib in weak_loads:
+                    continue
                 raise ValueError(f"cannot verify dependency {lib} of {loader}")
+            # Only candidates through the selected image participated in this lookup.
+            keys = set()
+            for candidate in candidates:
+                keys.update((str(candidate), str(candidate.resolve())))
+                if candidate == image or candidate.resolve() == image:
+                    break
             if lib.startswith("@rpath/"):
                 # dyld can reuse an already loaded install name before searching LC_RPATH.
                 keys.add(lib)
                 claims[lib].add(image)
             lookups.append((lib, keys, image))
+            if system_library(str(image)):
+                continue
             visit(image, tuple(search), ancestors | {loader})
 
     visit(executable, (), frozenset())
@@ -355,16 +386,16 @@ def file_identity(path: Path) -> tuple[int, int]:
 
 
 def direct_provider_check(executable_libraries: dict[str, Path | None],
-                          providers: set[Path]) -> tuple[bool, str]:
+                          providers: set[Path], weak_loads: set[str] | frozenset[str] = frozenset()
+                          ) -> tuple[bool, str]:
     identities = {file_identity(path) for path in providers}
     direct = [lib for lib, path in executable_libraries.items()
               if "vellum-mirror" in lib or (path is not None and path.is_file() and file_identity(path) in identities)]
     if direct:
         return False, f"vellum: loads no mirror provider directly (first: {direct[0]})"
-    # System libraries can exist only in the dyld shared cache. An unresolved
-    # non-system path leaves an alias to an SDK image unverified.
+    # Cache hits already have a resolved path; only optional loads may be absent.
     unresolved = [lib for lib, path in executable_libraries.items()
-                  if path is None and not system_library(lib)]
+                  if path is None and lib not in weak_loads]
     if unresolved:
         return False, f"vellum: cannot verify direct dependency {unresolved[0]}"
     return True, "vellum: loads no mirror provider directly"
@@ -515,7 +546,9 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     if "TWOLEVEL" not in ui_header or any("FORCE_FLAT" in h for h in (ui_header, exe_header)):
         raise ValueError("expected two-level namespace bindings for the UI library")
 
-    exe_libs, exe_rpaths, _ = load_command_paths(run("otool", "-l", str(executable)))
+    weak_loads: set[str] = set()
+    exe_libs, exe_rpaths, _ = load_command_paths(
+        run("otool", "-l", str(executable)), weak_loads=weak_loads)
     exe_search = [expand_load_path(entry, executable, executable, rpath=True) for entry in exe_rpaths]
     direct = {lib: unique_disk_image(lib, dependency_candidates(lib, executable, executable, exe_search))
               for lib in exe_libs}
@@ -545,7 +578,7 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
                for path in set(resolved.values()) if sdk_image(path, sdk_root)}
 
     binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
-    direct_check = direct_provider_check(direct, providers)
+    direct_check = direct_provider_check(direct, providers, weak_loads)
     if all(ok for ok, _ in binding) and direct_check[0]:
         verify_load_identities(executable, arch)
     for ok, what in binding:

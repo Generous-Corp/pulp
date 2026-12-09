@@ -578,6 +578,90 @@ class MachOBindingCensus(unittest.TestCase):
         self.ui_exports[other] = name
         self.assert_census_passes()
 
+    def test_nested_local_ownership_in_bindings_and_exports(self):
+        for spelling, encoded in (("vellum", "6vellum"), ("pulp", "4pulp")):
+            for depth in (1, 2, 3):
+                enclosing = f"N{encoded}4view4makeIiEEvT_"
+                for _ in range(depth):
+                    enclosing = f"Z{enclosing}ENKUlvE_clEv"
+                for special in (f"GVZ{enclosing}E5local",
+                                f"Tch0_h8_Z{enclosing}EN5Local5cloneEv",
+                                f"TVZ{enclosing}E5Local"):
+                    raw = "__Z" + special
+                    # Native demangling validates the fixture grammar without compiling.
+                    name = cs.demangle([raw])[raw]
+                    self.assertNotEqual(name, raw)
+                    self.assertIn(f"{spelling}::view::make<int>", name)
+                    with self.subTest(raw=raw):
+                        self.NAMES = {**self.NAMES, raw: name}
+                        self.spelling = spelling
+                        correct = self.IMPORT.replace("6vellum", encoded)
+                        self.NAMES[correct] = f"{spelling}::view::View::View()"
+                        self.imports = {correct: 1, raw: 1}
+                        self.exports = set(self.imports)
+                        self.fixup_targets = None
+                        self.assert_census_passes()
+                        self.fixup_targets = [(correct, 1), (raw, -3)]
+                        self.assert_census_fails(self.BINDING_FAILURE)
+                        self.fixup_targets = None
+                        self.ui_exports[raw] = name
+                        self.assert_census_fails("exports no mirrored UI symbol")
+                        del self.ui_exports[raw]
+
+    def test_global_template_return_type_does_not_own_function_or_guard(self):
+        for encoded in ("6vellum", "4pulp"):
+            function = f"4makeIiEN{encoded}4view4ViewET_"
+            for entity in (function, f"GVZ{function}E5local",
+                           f"GVZZ{function}ENKUlvE_clEvE5local"):
+                raw = "__Z" + entity
+                name = cs.demangle([raw])[raw]
+                self.assertNotEqual(name, raw)
+                self.assertIsNone(cs.ui_namespace(raw, name))
+                self.NAMES = {**self.NAMES, raw: name}
+                self.imports[raw] = 0
+                self.ui_exports[raw] = name
+                self.assert_census_passes()
+
+    def test_cache_runpath_install_name_collision_is_rejected(self):
+        requested = "@rpath/Foundation.framework/Versions/C/Foundation"
+        sibling = self.root / "sibling.dylib"
+        self.plant(sibling)
+        self.extra_images[sibling] = (requested, [], [])
+        self.exe_rpaths = ["/System/Library/Frameworks"]
+        self.exe_libs += [str(sibling), requested]
+        self.assert_census_fails("ambiguous Mach-O load identity")
+        self.extra_images[sibling] = (str(sibling), [], [])
+        self.assert_census_passes()
+
+    def test_unreachable_runpath_candidate_does_not_claim_cache_identity(self):
+        requested = "@rpath/Foundation.framework/Versions/C/Foundation"
+        later = self.root / "later" / requested.removeprefix("@rpath/")
+        self.plant(later)
+        self.extra_images[later] = ("@rpath/distinct.dylib", [], [])
+        self.exe_rpaths = ["/System/Library/Frameworks", str(self.root / "later")]
+        self.exe_libs += [str(later), requested]
+        self.assert_census_passes()
+        self.exe_rpaths.reverse()
+        self.extra_images[later] = (requested, [], [])
+        self.assert_census_passes()
+
+    def test_absent_required_system_load_fails_direct_and_transitive(self):
+        missing = "/usr/lib/libPulpDefinitelyAbsent.dylib"
+        for direct in (True, False):
+            with self.subTest(direct=direct):
+                libs = self.exe_libs if direct else self.ui_libs
+                libs.append(missing)
+                self.cached = False
+                self.assert_census_fails("cannot verify")
+                self.load_kinds[missing] = "LC_LOAD_WEAK_DYLIB"
+                self.assert_census_passes()
+                self.cached = None
+                self.assert_census_fails("cannot inspect dyld shared cache candidate")
+                self.cached = True
+                self.assert_census_passes()
+                del self.load_kinds[missing]
+                libs.remove(missing)
+
     def test_wrong_spelling_with_positive_sdk_ordinal_is_rejected(self):
         for spelling in ("vellum", "pulp"):
             correct = self.IMPORT if spelling == "vellum" else self.IMPORT.replace("6vellum", "4pulp")
@@ -615,6 +699,31 @@ class MachOBindingCensus(unittest.TestCase):
         self.assert_census_passes()
         self.cached = False
         self.assert_census_fails("cannot verify direct dependency")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires the running macOS shared cache")
+    def test_native_cache_identity_and_required_absence(self):
+        present = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+        missing = Path("/usr/lib/libPulpDefinitelyAbsent.dylib")
+        if cs.shared_cache_contains(present) is None:
+            self.skipTest("shared cache inspection API is unavailable")
+        self.assertTrue(cs.shared_cache_contains(present))
+        self.assertFalse(missing.is_file())
+        self.assertFalse(cs.shared_cache_contains(missing))
+        self.plant(self.exe)
+        self.plant(self.ui)
+        self.plant(self.provider)
+        with patch.object(cs, "run", side_effect=self.tool_output):
+            self.exe_rpaths = ["/System/Library/Frameworks"]
+            self.exe_libs.append("@rpath/" + str(present.relative_to("/System/Library/Frameworks")))
+            cs.verify_load_identities(self.exe, "arm64")
+            for libs in (self.exe_libs, self.ui_libs):
+                libs.append(str(missing))
+                with self.assertRaisesRegex(ValueError, "cannot verify dependency"):
+                    cs.verify_load_identities(self.exe, "arm64")
+                self.load_kinds[str(missing)] = "LC_LOAD_WEAK_DYLIB"
+                cs.verify_load_identities(self.exe, "arm64")
+                del self.load_kinds[str(missing)]
+                libs.remove(str(missing))
 
     def test_xcode_15_bind_indexes_are_hexadecimal(self):
         for row in (
