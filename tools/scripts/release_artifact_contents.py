@@ -1330,6 +1330,41 @@ def _archive_head(path: Path) -> bytes:
         return handle.read(4)
 
 
+def _require_zip_probe_bounds(path: Path) -> None:
+    """Bound ZipFile's permissive directory probe, including embedded ZIP64."""
+    with path.open("rb") as handle:
+        # Match ZipFile's footer selection and concatenated-archive offsets;
+        # the strict ZIP validator requires EOF framing that polyglots lack.
+        end = zipfile._EndRecData(handle)
+        if end is None:
+            raise zipfile.BadZipFile("No ZIP ending")
+        size = end[zipfile._ECD_SIZE]
+        count = end[zipfile._ECD_ENTRIES_TOTAL]
+        boundary = end[zipfile._ECD_LOCATION]
+        if end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64:
+            boundary -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
+        start = boundary - size
+        if start < 0:
+            # ZipFile rejects this before allocating. Incidental gzip bytes
+            # can resemble a footer with an impossible directory extent.
+            raise zipfile.BadZipFile("Bad offset for central directory")
+        if size > MAX_ARCHIVE_METADATA_BYTES:
+            raise ContentError(f"{path.name}: ZIP central metadata exceeds the limit")
+        if count > MAX_ARCHIVE_ENTRIES:
+            raise ContentError(f"{path.name}: {count} entries exceeds the {MAX_ARCHIVE_ENTRIES} limit")
+        handle.seek(start)
+        actual_count = 0
+        while handle.tell() < boundary:
+            actual_count += 1
+            if actual_count > MAX_ARCHIVE_ENTRIES:
+                raise ContentError(f"{path.name}: {actual_count} entries exceeds the {MAX_ARCHIVE_ENTRIES} limit")
+            header = handle.read(min(46, boundary - handle.tell()))
+            if len(header) != 46 or header[:4] != b"PK\x01\x02":
+                raise zipfile.BadZipFile("Invalid ZIP central record")
+            name_size, extra_size, comment_size = struct.unpack_from("<3H", header, 28)
+            handle.seek(name_size + extra_size + comment_size, 1)
+
+
 def require_archive_format(path: Path, platform: str, *, sdk: bool) -> str:
     """Refuse an archive whose bytes are not the platform's release format.
 
@@ -1358,6 +1393,7 @@ def require_archive_format(path: Path, platform: str, *, sdk: bool) -> str:
         # The EOCD probe alone matches incidental gzip bytes. A readable ZIP
         # directory, including one embedded in gzip metadata, is a polyglot.
         try:
+            _require_zip_probe_bounds(path)
             with zipfile.ZipFile(path):
                 pass
         except zipfile.BadZipFile:

@@ -2560,6 +2560,7 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                 buffer = io.BytesIO()
                 with zipfile.ZipFile(buffer, "w") as archive:
                     archive.writestr("other", b"alternate payload")
+                    archive.writestr("second", b"another payload")
                 payload = buffer.getvalue()
                 # Embed a complete ZIP in FEXTRA, inside the single gzip
                 # stream rather than appending bytes after its trailer.
@@ -2572,6 +2573,27 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                     self.assertEqual(archive.read("other"), b"alternate payload")
                 with self.assertRaisesRegex(rac.ContentError, "also readable as a zip"):
                     self.verify(root)
+                for limit, value, message in (
+                    ("MAX_ARCHIVE_METADATA_BYTES", 16, "central metadata exceeds"),
+                    ("MAX_ARCHIVE_ENTRIES", 1, "entries exceeds"),
+                ):
+                    with self.subTest(limit=limit), mock.patch.object(rac, limit, value), mock.patch.object(
+                        rac.zipfile, "ZipFile",
+                        side_effect=AssertionError("ZIP inventory allocated before polyglot bounds"),
+                    ):
+                        with self.assertRaisesRegex(rac.ContentError, message):
+                            rac.require_archive_format(path, self.PLATFORM, sdk=sdk)
+                # ZipFile ignores the declared count: bound actual records too.
+                raw = bytearray(path.read_bytes())
+                end = raw.rfind(b"PK\x05\x06")
+                raw[end + 8:end + 12] = b"\x01\x00" * 2
+                path.write_bytes(raw)
+                with mock.patch.object(rac, "MAX_ARCHIVE_ENTRIES", 1), mock.patch.object(
+                    rac.zipfile, "ZipFile",
+                    side_effect=AssertionError("ZIP inventory allocated before actual count bound"),
+                ):
+                    with self.assertRaisesRegex(rac.ContentError, "entries exceeds"):
+                        rac.require_archive_format(path, self.PLATFORM, sdk=sdk)
 
     def test_valid_gzip_release_with_incidental_zip_eocd_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as td:
