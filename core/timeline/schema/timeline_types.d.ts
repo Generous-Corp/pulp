@@ -524,7 +524,7 @@ export interface PulpTimelineCommandSetTrackFreeze {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_track_mixer`: domain Command, schema version 1. */
+/** `pulp.timeline.command.set_track_mixer`: domain Command, schema version 2. */
 export interface PulpTimelineCommandSetTrackMixer {
   expected: PulpTimelineTrackMixer;
   replacement: PulpTimelineTrackMixer;

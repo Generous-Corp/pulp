@@ -735,7 +735,7 @@ export const timelineSchema = Object.freeze({
   "pulp.timeline.command.set_track_mixer": Object.freeze({
     schemaType: "pulp.timeline.command.set_track_mixer",
     domain: "Command",
-    version: 1,
+    version: 2,
     fields: Object.freeze([
       Object.freeze({ name: "expected", kind: "Object", jsType: "object", required: true, ref: "pulp.timeline.track_mixer" }),
       Object.freeze({ name: "replacement", kind: "Object", jsType: "object", required: true, ref: "pulp.timeline.track_mixer" }),
@@ -1124,3 +1124,30 @@ export const timelineSchemaTypeNames = Object.freeze([
 
 // Input schema for the host-backed project.render operation.
 export const timelineRenderInputSchema = Object.freeze({"type": "object", "properties": Object.freeze({"project": Object.freeze({"type": "string", "description": "Path to a timeline project document, or the inline project JSON."}), "output": Object.freeze({"type": "string", "description": "Destination WAV path, or a new directory when stems is true."}), "stems": Object.freeze({"type": "boolean", "default": false, "description": "Publish master.wav and track-<id>.wav files together."}), "sample_rate": Object.freeze({"type": "integer", "minimum": 1, "maximum": 768000, "description": "Render sample rate in Hz. Defaults to 48000."}), "tail_frames": Object.freeze({"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Extra frames rendered after the region ends, capturing a ringing delay, reverb, or release instead of cutting it. Defaults to 0, which ends the file exactly at the region end."}), "start_tick": Object.freeze({"type": "integer", "minimum": 0, "description": "Inclusive region start in ticks. Defaults to 0."}), "end_tick": Object.freeze({"type": "integer", "minimum": 0, "description": "Exclusive region end in ticks. Defaults to the sequence end."})}), "required": Object.freeze(["output", "project"]), "additionalProperties": false});
+
+/**
+ * @typedef {object} TimelineRenderRequest
+ * @property {string} project
+ * @property {string} output
+ * @property {boolean} [stems]
+ * @property {number} [sample_rate]
+ * @property {number} [tail_frames]
+ * @property {number} [start_tick]
+ * @property {number} [end_tick]
+ */
+
+/**
+ * Route saved-project rendering through a supplied MCP tool caller.
+ * @template Result
+ * @param {(name: "pulp_timeline_render", request: TimelineRenderRequest) => Result} callTool
+ */
+export function createTimelineFacade(callTool) {
+  return Object.freeze({
+    project: Object.freeze({
+      /** @param {TimelineRenderRequest} request */
+      render(request) {
+        return callTool("pulp_timeline_render", request);
+      },
+    }),
+  });
+}

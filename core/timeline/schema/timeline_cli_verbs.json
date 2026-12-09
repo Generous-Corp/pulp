@@ -2343,7 +2343,7 @@
       ],
       "name": "timeline:command:set-track-mixer",
       "schema_type": "pulp.timeline.command.set_track_mixer",
-      "version": 1
+      "version": 2
     },
     {
       "domain": "Command",
