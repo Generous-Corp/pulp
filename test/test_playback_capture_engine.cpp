@@ -26,9 +26,9 @@ struct CaptureEngineTestAccess {
     using MidiAppendCache = CaptureEngine::MidiAppendCache;
 
     static std::size_t append_midi(CaptureEngine& engine, std::size_t track,
-                                  const midi::MidiBuffer& input, std::uint32_t offset,
-                                  std::uint32_t frames, std::uint64_t base,
-                                  MidiAppendCache& cache) {
+                                   const midi::MidiBuffer& input, std::uint32_t offset,
+                                   std::uint32_t frames, std::uint64_t base,
+                                   MidiAppendCache& cache) {
         auto& runtime = engine.track_runtime_[track];
         auto* slot = runtime.active_slot < 0
                          ? engine.begin_take(track, {})
@@ -38,7 +38,9 @@ struct CaptureEngineTestAccess {
         return engine.append_midi(*slot, input, offset, frames, cache);
     }
 
-    static void finish(CaptureEngine& engine) { engine.finalize_active_takes(); }
+    static void finish(CaptureEngine& engine) {
+        engine.finalize_active_takes();
+    }
 
     template <typename Refill>
     static void drain_with_refill(CaptureEngine& engine, Refill&& refill) {
@@ -1521,8 +1523,8 @@ TEST_CASE("capture scans each shared MIDI window once across all tracks", "[capt
     for (const auto offset : {0u, 16u}) {
         CaptureEngineTestAccess::MidiAppendCache cache;
         for (std::size_t track = 0; track < tracks; ++track)
-            visits += CaptureEngineTestAccess::append_midi(engine, track, midi, offset, 16,
-                                                           offset, cache);
+            visits += CaptureEngineTestAccess::append_midi(engine, track, midi, offset, 16, offset,
+                                                           cache);
     }
     CHECK(visits == 2 * count);
     CaptureEngineTestAccess::finish(engine);
@@ -1598,13 +1600,14 @@ TEST_CASE("capture MIDI reuse preserves unsorted loop delivery at full capacity"
                     CHECK(captured.event.message == source.message);
                     CHECK(captured.event.timestamp == source.timestamp);
                     CHECK(captured.event.sample_offset == 0);
-                    CHECK(captured.take_frame == static_cast<std::uint64_t>(
-                              source.sample_offset % 16 + (block != 0 && half == 0 ? 16 : 0)));
+                    CHECK(captured.take_frame ==
+                          static_cast<std::uint64_t>(source.sample_offset % 16 +
+                                                     (block != 0 && half == 0 ? 16 : 0)));
                 }
             }
             REQUIRE(next == copied);
-            REQUIRE(engine.enqueue_command({.type = CaptureCommandType::ReleaseTake,
-                                            .take = event.take}));
+            REQUIRE(engine.enqueue_command(
+                {.type = CaptureCommandType::ReleaseTake, .take = event.take}));
         }
     }
     CHECK(engine.stats().capacity_failures == 0);
@@ -1664,10 +1667,10 @@ TEST_CASE("capture MIDI reuse respects differing take windows and overflow",
         REQUIRE(engine.copy_midi(completed[track].take, notes, copied));
         REQUIRE(copied == 3);
         const std::array<std::uint64_t, 3> expected =
-            track < 2 ? std::array<std::uint64_t, 3>{17, 4, 4}
-                      : track == 2 ? std::array<std::uint64_t, 3>{4, 4, 0}
-                      : track == 5 ? std::array<std::uint64_t, 3>{0, 0, 12}
-                                   : std::array<std::uint64_t, 3>{12, 12, 8};
+            track < 2    ? std::array<std::uint64_t, 3>{17, 4, 4}
+            : track == 2 ? std::array<std::uint64_t, 3>{4, 4, 0}
+            : track == 5 ? std::array<std::uint64_t, 3>{0, 0, 12}
+                         : std::array<std::uint64_t, 3>{12, 12, 8};
         for (std::size_t index = 0; index < notes.size(); ++index)
             CHECK(notes[index].take_frame == expected[index]);
     }

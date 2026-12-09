@@ -234,8 +234,8 @@ class CaptureEngine {
                       std::uint32_t frames) noexcept;
     // Returns input visits for deterministic work tests, without persistent counters.
     std::size_t append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
-                           std::uint32_t source_offset, std::uint32_t frames,
-                           MidiAppendCache& cache) noexcept;
+                            std::uint32_t source_offset, std::uint32_t frames,
+                            MidiAppendCache& cache) noexcept;
     bool valid_handle(CaptureTakeHandle take) const noexcept;
 
     CaptureEngineConfig config_;

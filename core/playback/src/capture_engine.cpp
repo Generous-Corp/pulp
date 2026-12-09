@@ -399,8 +399,8 @@ void CaptureEngine::append_audio(TakeSlot& slot, const CaptureTrackConfig& track
 }
 
 std::size_t CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
-                                     std::uint32_t source_offset, std::uint32_t frames,
-                                     MidiAppendCache& cache) noexcept {
+                                       std::uint32_t source_offset, std::uint32_t frames,
+                                       MidiAppendCache& cache) noexcept {
     if (slot.midi_capacity_reported)
         return 0;
     const auto end = source_offset + frames;
@@ -416,8 +416,8 @@ std::size_t CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& i
         push_event(overflow);
     };
     if (cache.complete && cache.base == base && cache.frames == frames) {
-        const auto count = std::min(cache.events.size(),
-                                    config_.midi_events_per_take - slot.midi.size());
+        const auto count =
+            std::min(cache.events.size(), config_.midi_events_per_take - slot.midi.size());
         if (count != 0)
             slot.midi.insert(slot.midi.end(), cache.events.begin(), cache.events.begin() + count);
         if (count != cache.events.size())
