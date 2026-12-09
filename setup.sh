@@ -1647,9 +1647,12 @@ FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
 info "Shared FetchContent source cache: $FETCHCONTENT_CACHE_ROOT"
 
 vellum_lock_value() {
-    python3 - "$REPO_ROOT/pulp.lock" "$1" <<'PY'
+    python3 - "$REPO_ROOT/pulp.lock" "$@" <<'PY'
 import json, sys
-print(json.load(open(sys.argv[1], encoding="utf-8"))["vellum"][sys.argv[2]])
+value = json.load(open(sys.argv[1], encoding="utf-8"))["vellum"]
+for key in sys.argv[2:]:
+    value = value[key]
+print(value)
 PY
 }
 
@@ -1658,7 +1661,8 @@ if [ "$PULP_UI" = "vellum" ]; then
     if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
         VELLUM_PLATFORM="darwin-arm64"
     fi
-    if [ "$VELLUM_PLATFORM" = "darwin-arm64" ]; then
+    if [ -n "$VELLUM_PLATFORM" ] \
+        && VELLUM_SDK_URL="$(vellum_lock_value sdk "$VELLUM_PLATFORM" url 2>/dev/null)"; then
         # The same helper and cache configure uses when it fetches Vellum on
         # demand (tools/cmake/PulpVellumResolve.cmake), so a staged SDK serves both.
         step "Staging the pinned Vellum SDK"
@@ -1667,7 +1671,7 @@ if [ "$PULP_UI" = "vellum" ]; then
         VELLUM_SDK_ROOT="${PULP_VELLUM_SDK_ROOT:-${HOME}/.local/share/pulp/vellum}"
         VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${VELLUM_SDK_ROOT}/${VELLUM_TAG}}"
         VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
-        if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$(vellum_lock_value sdk_url)"))"; then
+        if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$VELLUM_SDK_URL"))"; then
             :
         elif python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned \
                 --lock "$REPO_ROOT/pulp.lock" --cache-dir "$VELLUM_SDK_CACHE" \

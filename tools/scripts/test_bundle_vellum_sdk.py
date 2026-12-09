@@ -38,9 +38,10 @@ class BundleVellumSdkTests(unittest.TestCase):
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         self.lock = self.root / "pulp.lock"
         self.manifest_digest = bundle.archive_manifest_digest(self.archive, digest)
-        self.lock.write_text(json.dumps({"vellum": {"tag": "v0.2.0", "sdk_digest": digest,
-                                                    "sdk_manifest_digest": self.manifest_digest,
-                                                    "sdk_url": "https://example.invalid/vellum-sdk.tar.gz"}}),
+        self.lock.write_text(json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": "v0.2.0",
+            "sdk": {"darwin-arm64": {"digest": digest,
+                                                    "manifest_digest": self.manifest_digest,
+                                                    "url": "https://example.invalid/vellum-sdk.tar.gz"}}}}),
                              encoding="utf-8")
 
     def tearDown(self):
@@ -62,7 +63,7 @@ class BundleVellumSdkTests(unittest.TestCase):
 
     def test_a_pinned_archive_whose_manifest_the_lock_does_not_anchor_is_not_staged(self):
         data = json.loads(self.lock.read_text(encoding="utf-8"))
-        data["vellum"]["sdk_manifest_digest"] = "0" * 64
+        data["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"] = "0" * 64
         self.lock.write_text(json.dumps(data), encoding="utf-8")
         prefix = self.root / "prefix"
         with self.assertRaisesRegex(ValueError, "not pulp.lock's vellum.sdk_manifest_digest"):
@@ -72,7 +73,7 @@ class BundleVellumSdkTests(unittest.TestCase):
 
     def test_a_lock_without_the_manifest_anchor_is_refused(self):
         data = json.loads(self.lock.read_text(encoding="utf-8"))
-        del data["vellum"]["sdk_manifest_digest"]
+        del data["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"]
         self.lock.write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaisesRegex(Exception, "no valid vellum.sdk_manifest_digest"):
             bundle.bundle(lock_path=self.lock, prefix=self.root / "prefix", platform="darwin-arm64",
@@ -82,7 +83,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         prefix = self.root / "prefix"
         staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
                                archive=self.archive, archive_dir=None, integrations=self.integration)
-        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk_digest"]
+        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk"]["darwin-arm64"]["digest"]
         lines = (staged / bundle.MANIFEST_NAME).read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[0], f"{bundle.MANIFEST_SCHEMA}\t{digest}")
         entries = {line.split("\t")[2]: line.split("\t")[:2] for line in lines[1:]}
@@ -150,7 +151,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         # The install copies the whole pinned archive.
         with tarfile.open(self.archive, "r:gz") as tar:
             tar.extractall(root)
-        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk_digest"]
+        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk"]["darwin-arm64"]["digest"]
         values = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.0",
                   "source": "pinned-release", "tag": "v0.2.0", "archive_sha256": digest,
                   "manifest_sha256": self.manifest_digest, "verified": True}
@@ -236,9 +237,10 @@ class BundleVellumSdkTests(unittest.TestCase):
     def test_staging_refuses_an_archive_shipping_a_reserved_name(self):
         archive, digest = self.make_archive("reserved-publish.tar.gz", {
             "sdk/share/doc/Vellum/NOTICE.md": b"notice\n", "pulp-sdk-manifest.txt": b"planted\n"})
-        self.lock.write_text(json.dumps({"vellum": {"tag": "v0.2.0", "sdk_digest": digest,
-                                                    "sdk_manifest_digest": "0" * 64,
-                                                    "sdk_url": "https://example.invalid/vellum-sdk.tar.gz"}}),
+        self.lock.write_text(json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": "v0.2.0",
+            "sdk": {"darwin-arm64": {"digest": digest,
+                                                    "manifest_digest": "0" * 64,
+                                                    "url": "https://example.invalid/vellum-sdk.tar.gz"}}}}),
                              encoding="utf-8")
         prefix = self.root / "prefix-reserved"
         with self.assertRaisesRegex(ValueError, "a name staging reserves"):
@@ -389,14 +391,14 @@ class BundleVellumSdkTests(unittest.TestCase):
                           archive=self.archive, archive_dir=None, integrations=self.integration)
 
     def test_missing_archive_names_lock_digest(self):
-        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk_digest"]
+        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk"]["darwin-arm64"]["digest"]
         with self.assertRaisesRegex(FileNotFoundError, "vellum.sdk_digest"):
             bundle.bundle(lock_path=self.lock, prefix=self.root / "prefix", platform="darwin-arm64",
                           archive=None, archive_dir=self.root / "missing", integrations=self.integration)
         self.assertTrue(digest)
 
     def test_unsupported_platform_is_refused_before_archive_lookup(self):
-        with self.assertRaisesRegex(ValueError, "publishes no SDK for linux-x64 yet"):
+        with self.assertRaisesRegex(ValueError, "no Vellum SDK for linux-x64"):
             bundle.bundle(lock_path=self.lock, prefix=self.root / "prefix", platform="linux-x64",
                           archive=self.archive, archive_dir=None, integrations=self.integration)
 
@@ -620,7 +622,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         # the SDK and the integrations, but no manifest.
         (staged / bundle.MANIFEST_NAME).unlink()
         (staged / "sdk" / "stale.txt").write_text("from the old staging\n", encoding="utf-8")
-        tag, digest, _ = bundle._lock(self.lock)
+        tag, digest, _ = bundle._lock(self.lock, "darwin-arm64")
         self.assertIsNone(bundle.staged_digest(prefix, tag))
         restaged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
                                  archive=self.archive, archive_dir=None, integrations=self.integration)
@@ -635,7 +637,7 @@ class BundleVellumSdkTests(unittest.TestCase):
                                archive=self.archive, archive_dir=None, integrations=self.integration)
         # An older staging's manifest covered only sdk/ (schema v1).
         manifest = staged / bundle.MANIFEST_NAME
-        tag, digest, _ = bundle._lock(self.lock)
+        tag, digest, _ = bundle._lock(self.lock, "darwin-arm64")
         manifest.write_text(f"pulp.vellum-sdk-manifest.v1\t{digest}\n", encoding="utf-8")
         self.assertIsNone(bundle.staged_digest(prefix, tag))
         restaged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
@@ -647,7 +649,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         prefix = self.root / "prefix"
         staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
                                archive=self.archive, archive_dir=None, integrations=self.integration)
-        tag, digest, _ = bundle._lock(self.lock)
+        tag, digest, _ = bundle._lock(self.lock, "darwin-arm64")
         self.assertTrue(bundle.current_manifest(staged))  # control: the fresh staging is current
         manifest = staged / bundle.MANIFEST_NAME
         lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)

@@ -949,8 +949,9 @@ class VellumModeProvenanceTests(unittest.TestCase):
         with (self.build / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
             cache.write("PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n")
         (self.source / "pulp.lock").write_text(
-            json.dumps({"vellum": {"tag": VELLUM_TAG, "sdk_digest": VELLUM_DIGEST,
-                                   "sdk_manifest_digest": VELLUM_MANIFEST}}),
+            json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": VELLUM_TAG,
+            "sdk": {"darwin-arm64": {"digest": VELLUM_DIGEST,
+                                   "manifest_digest": VELLUM_MANIFEST}}}}),
             encoding="utf-8",
         )
 
@@ -975,6 +976,18 @@ class VellumModeProvenanceTests(unittest.TestCase):
         marker = self.marker()
         provenance.write_atomically(self.prefix / "sdk-provenance.json", marker)
         return marker
+
+    def test_backfill_provenance_accepts_the_historical_darwin_lock(self) -> None:
+        (self.source / "pulp.lock").write_text(json.dumps({
+            "schema": "pulp.lock.v1",
+            "vellum": {"tag": VELLUM_TAG, "sdk_digest": VELLUM_DIGEST,
+                       "sdk_manifest_digest": VELLUM_MANIFEST},
+        }), encoding="utf-8")
+        self.assertTrue(self.stamp()["ui_from_vellum"])
+
+    def test_vellum_provenance_requires_the_requested_platform(self) -> None:
+        with self.assertRaisesRegex(provenance.ProvenanceError, "linux-x64"):
+            provenance._verify_vellum_against_lock(self.prefix, self.source, "linux-x64")
 
     def test_mode_sdk_binds_the_verified_vellum_record_and_its_mode(self) -> None:
         marker = self.stamp()

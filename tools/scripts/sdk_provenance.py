@@ -209,13 +209,21 @@ def verify_integrity(
         )
 
 
-def _verify_vellum_against_lock(prefix: Path, source_dir: Path) -> None:
+def _verify_vellum_against_lock(prefix: Path, source_dir: Path, platform: str) -> None:
     """The bundled Vellum must be the release this source's pulp.lock pins."""
     try:
-        vellum = json.loads(_read_text(source_dir / "pulp.lock"))["vellum"]
-        tag, digest = str(vellum["tag"]), str(vellum["sdk_digest"])
-        manifest = str(vellum["sdk_manifest_digest"])
-    except (KeyError, TypeError, json.JSONDecodeError) as exc:
+        lock = json.loads(_read_text(source_dir / "pulp.lock"))
+        vellum = lock["vellum"]
+        tag = vellum["tag"]
+        if lock["schema"] == "pulp.lock.v2":
+            sdk = vellum["sdk"][platform]
+            digest, manifest = sdk["digest"], sdk["manifest_digest"]
+        elif lock["schema"] == "pulp.lock.v1" and platform == "darwin-arm64":
+            # The release workflow can run this helper on an older source tag.
+            digest, manifest = vellum["sdk_digest"], vellum["sdk_manifest_digest"]
+        else:
+            raise ValueError(f"no supported Vellum lock schema for {platform}")
+    except (KeyError, TypeError, ValueError) as exc:
         raise ProvenanceError(f"cannot read the pinned Vellum from pulp.lock: {exc}") from exc
     relative = vellum_record_path(prefix)
     record = json.loads((prefix / relative).read_text(encoding="utf-8"))
@@ -670,7 +678,7 @@ def build_release_marker(
             f"records PULP_SDK_UI_FROM_VELLUM {'ON' if installed_mode else 'OFF'}"
         )
     if ui_from_vellum:
-        _verify_vellum_against_lock(prefix, source_dir)
+        _verify_vellum_against_lock(prefix, source_dir, platform)
 
     marker = {
         "schema": SCHEMA,
