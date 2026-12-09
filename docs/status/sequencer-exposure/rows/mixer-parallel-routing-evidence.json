@@ -13,7 +13,10 @@
     "core/host/include/pulp/host/mixer_routing.hpp",
     "test/fixtures/mixer-routing.pulpgraph",
     "test/support/mixer_graph.hpp",
-    "test/ctest_script_inputs/executables/pulp-test-signal-graph-mixer-parallel.json"
+    "test/ctest_script_inputs/executables/pulp-test-signal-graph-mixer-parallel.json",
+    ".agents/skills/playback/SKILL.md",
+    ".agents/skills/timeline/SKILL.md",
+    "docs/guides/latency-proof.md"
   ],
   "evidence": [
     {
@@ -76,6 +79,24 @@
       "path": "test/support/mixer_graph.hpp",
       "needles": [
         "build_subgroup_mixer"
+      ]
+    },
+    {
+      "path": ".agents/skills/playback/SKILL.md",
+      "needles": [
+        "Capture monitor click and compensated sends"
+      ]
+    },
+    {
+      "path": ".agents/skills/timeline/SKILL.md",
+      "needles": [
+        "Forge exemption, owner: session"
+      ]
+    },
+    {
+      "path": "docs/guides/latency-proof.md",
+      "needles": [
+        "parallel-mixer-routing.md"
       ]
     }
   ],
