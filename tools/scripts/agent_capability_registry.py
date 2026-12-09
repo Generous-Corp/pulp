@@ -77,11 +77,13 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/music/spelling.hpp": "Pulp::music",
     "pulp/music/voicing.hpp": "Pulp::music",
     "pulp/playback/program.hpp": "Pulp::playback",
+    "pulp/playback/recording_coordinator.hpp": "Pulp::playback",
     "pulp/sequence/host_transport_projector.hpp": "Pulp::sequence",
     "pulp/timebase/groove_timing_reach.hpp": "Pulp::timebase",
     "pulp/timeline/compile_context.hpp": "Pulp::timeline",
     "pulp/timeline/model.hpp": "Pulp::timeline",
     "pulp/timeline/track_audibility.hpp": "Pulp::timeline",
+    "pulp/host/track_mixer_parameters.hpp": "Pulp::host",
     "pulp/timeline/note_modifier.hpp": "Pulp::timeline",
     "pulp/signal/saturator.hpp": "Pulp::signal",
     "pulp/signal/analysis_frontends.hpp": "Pulp::signal",
@@ -193,7 +195,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
         "include": "pulp/playback/track_mixer_ramp.hpp",
-        "fingerprint": "sha256:49011e444a7b885fce08b633b2f57dfb7d6080b98d4dd98fea270f97d0d1e082",
+        "fingerprint": "sha256:c6db6cb56cfc94750cbc3deb1c0c4607abd12fa399e230e85113995e4e6af504",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Callback-owned interpolation of a track multiplier for the hosted playback mixer.",
@@ -1540,7 +1542,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/program_wire.hpp",
-        "fingerprint": "sha256:254f7f7f4fe813105f85366ae47638ce0d25a0f82c74f00722f3f4e68f795e33",
+        "fingerprint": "sha256:704aa0fb789310502c0c35982c64c4819481b572383fc7a1f3ec73a6a3e32047",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1589,17 +1591,6 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "the sealed handoff from a finished capture to the document commands and "
             "media asset that land it. It is the internal commit step of the recording "
             "path rather than an advertised capability surface."
-        ),
-    },
-    {
-        "include": "pulp/playback/recording_coordinator.hpp",
-        "fingerprint": "sha256:52b912c4c71e3635fd9e2d37aced5873589879e45b49f04c3d5ecb8513adf259",
-        "disposition": "infrastructure",
-        "capability_keys": [],
-        "rationale": (
-            "In-process recording coordination for calibrated placement, monitoring "
-            "routes, media staging, and Timeline publication. Hosts supply live device and"
-            " document-writer authority."
         ),
     },
     {
@@ -1659,7 +1650,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/track_mixer_program.hpp",
-        "fingerprint": "sha256:8799f22d68df9a324779301fc877fa6e80386494d2b7e1367473b1512a28f69a",
+        "fingerprint": "sha256:3af2752f3e5aca94de5a4fb6a520f9d3fa0eef3c954993a0f893b7a2f690d64b",
         "disposition": "capability_support",
         "capability_keys": ["sequence.controller-playback"],
         "rationale": (

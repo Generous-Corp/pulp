@@ -2,6 +2,7 @@
 
 #include "audio_renderer_internal.hpp"
 #include "clip_fade_envelope.hpp"
+#include "track_mixer_render.hpp"
 #include <pulp/playback/realtime_stretch_renderer.hpp>
 
 #include <pulp/audio/sample_rate_conversion.hpp>
@@ -16,6 +17,7 @@ namespace pulp::playback {
 namespace {
 
 using detail::clip_envelope;
+using detail::TrackMixerRun;
 
 bool same_rate(timebase::RationalRate lhs, timebase::RationalRate rhs) noexcept {
     return lhs.normalized() == rhs.normalized();
@@ -82,42 +84,6 @@ bool valid_transport(const TransportSnapshot& transport, std::size_t output_fram
     return prior_end == transport.frame_count;
 }
 
-// One track's mixer resolved for a render pass. Held by value on the stack so
-// the audio thread never touches shared cursor state, and skipped wholesale when
-// the track was never touched — that is what keeps an untouched track's output
-// bit-identical to what it was before mixer state existed.
-struct TrackMixerRun {
-    TrackMixerControlCursor gain;
-    TrackMixerControlCursor pan;
-    bool transparent = true;
-    float polarity = 1.0f;
-
-    void reset(const TrackMixerProgram& mixer) noexcept {
-        transparent = mixer.transparent();
-        polarity = mixer.polarity();
-        gain.reset(mixer.gain_automation, mixer.gain_linear);
-        pan.reset(mixer.pan_automation, mixer.pan);
-    }
-
-    void restart(const timebase::CompiledTempoMap& map) noexcept {
-        gain.restart(map);
-        pan.restart(map);
-    }
-
-    float factor(timebase::SamplePosition sample, std::size_t channel,
-                 std::size_t channel_count) noexcept {
-        return polarity * clamped_track_gain(gain.value_at(sample)) *
-               track_mixer_channel_gain(clamped_track_pan(pan.value_at(sample)), channel,
-                                        channel_count);
-    }
-
-    float factor_at_tick(long double tick, std::size_t channel,
-                         std::size_t channel_count) noexcept {
-        return polarity * clamped_track_gain(gain.value_at_tick(tick)) *
-               track_mixer_channel_gain(clamped_track_pan(pan.value_at_tick(tick)), channel,
-                                        channel_count);
-    }
-};
 
 long double musical_phase_source_position(const AudioClipRendererProgram& clip,
                                           long double document_tick) noexcept {
@@ -711,13 +677,15 @@ ArrangementAudioTrackRenderer::process(const PlaybackProgramBlock& block,
 
     AudioRenderStatus status = AudioRenderStatus::Silent;
     auto mixer = apply_track_mixer_ ? view.program->mixer() : TrackMixerProgram{};
-    const auto polarity = mixer.polarity();
+    const auto polarity_mixer = mixer;
+    mixer.mute_automation = nullptr;
     mixer.audible = true;
     mixer.phase_inverted = false;
     if (transport.is_playing && arrangement_selected && audio_program != nullptr)
         status = render_audio_program(*audio_program, mixer, transport, program.tempo_map(), output,
                                       realtime_stretch, &program, view.program);
-    mixer_ramp_.apply(polarity, output, program.tempo_map().sample_rate());
+    detail::apply_track_mixer_polarity(polarity_mixer, transport, program.tempo_map(), output,
+                                       mixer_ramp_);
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();
@@ -769,11 +737,13 @@ AudioRenderStatus TrackMixerTrackRenderer::process(const PlaybackProgramBlock& b
         std::copy(input.channel(channel).begin(), input.channel(channel).end(),
                   output.channel(channel).begin());
     auto mixer = view.program->mixer();
-    const auto polarity = mixer.polarity();
+    const auto polarity_mixer = mixer;
+    mixer.mute_automation = nullptr;
     mixer.audible = true;
     mixer.phase_inverted = false;
     apply_track_mixer(mixer, transport, program.tempo_map(), output);
-    mixer_ramp_.apply(polarity, output, program.tempo_map().sample_rate());
+    detail::apply_track_mixer_polarity(polarity_mixer, transport, program.tempo_map(), output,
+                                       mixer_ramp_);
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();

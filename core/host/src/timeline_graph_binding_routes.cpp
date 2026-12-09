@@ -205,9 +205,9 @@ TimelineGraphAdmission TimelineGraphPlaybackBinding::preflight_mixer_audibility_
     const auto audible = timeline::resolve_audibility(proposed.tracks());
     for (std::size_t index = 0; index < audible.size(); ++index) {
         const auto& track = proposed.tracks()[index];
-        // Solo alone never needs a route: an unowned device output stays audible.
-        const bool needs_route =
-            (!audible[index] && track.mixer().muted) || track.mixer().phase_inverted;
+        // Every suppressed device chain needs a post-device route, including solo peers.
+        const bool needs_route = !audible[index] || track.mixer().phase_inverted ||
+                                 timeline::has_track_mute_automation(track);
         if (needs_route && !track.device_chain().empty() &&
             !std::binary_search(current->post_device_routed_track_ids.begin(),
                                 current->post_device_routed_track_ids.end(), track.id()))

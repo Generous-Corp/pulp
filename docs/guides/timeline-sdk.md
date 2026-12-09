@@ -638,8 +638,34 @@ takes precedence. A muted solo still engages solo mode.
 Replace the authored mixer with `SetTrackMixer` under an exact optimistic
 gate. The CLI and MCP use the same mixer fields in the command's `expected`
 and `replacement` objects. The agent outline returns the authored flags for
-each track. Gain and balance accept `TrackMixerTarget` automation, which
-supersedes the corresponding constant while it plays.
+each track. Gain, balance and mute accept `TrackMixerTarget` automation, with
+canonical target names `gain`, `pan` and `mute`. A nonempty mute lane replaces
+the authored mute, with values at or above 0.5 meaning muted. Solo suppression
+still applies. Empty lanes preserve the authored state. Nested mute automation
+is refused because flattened children have no independent mixer bus. Interchange
+export refuses mute lanes until a format can preserve them.
+
+`track_mixer_audible` and `track_mixer_polarity` are pure helpers for a mixer or
+its display; `resolve_audibility` applies the same policy to a sequence.
+`host::TrackMixerParameters::bind` registers six automatable StateStore controls
+under host-assigned stable IDs. Its `automation_target` maps gain, pan and mute
+IDs to document targets. Solo, solo-safe and phase invert use StateStore host
+parameter automation followed by `command(sequence, track, expected)`. Submit
+that `SetTrackMixer` with the existing writer and revision, then compile and
+publish the accepted document. A state gesture receipt acknowledges the state
+write; it does not acknowledge audio adoption.
+
+| Surface | Mixer entry | Authority and limit |
+| --- | --- | --- |
+| Offline CLI | `pulp seq apply` with `set_track_mixer` or `insert_automation_lane` | Document writer and expected revision; mute targets use `parameter: "mute"`. |
+| Offline MCP | `pulp_timeline_command_apply` with the same command envelopes | Admitted writer profile and document quotas. |
+| JavaScript | `timelineSchema` exposes mixer fields and the track-mixer target descriptor | Schema projection only; the host supplies the command dispatcher. |
+| Live CLI/MCP | Announced `dev.pulp.state/parameter-gesture@1` / `pulp_control_state_parameter_gesture` | Exact registered StateStore, instance grant and generation. The host registers the controls and publishes the resulting command. |
+| Live JavaScript | Host StateStore parameter binding | Host-owned dispatcher and document publication; no freestanding JavaScript live session is implied. |
+
+Timeline/Playback owns product-host registration, command relay and an audio
+adoption receipt. The SDK control executor test exercises real StateStore and
+DocumentSession mutation; a running product integration remains pending.
 
 The desktop graph binding inserts a `TrackMixerTrackRenderer` after the
 device chain. The node takes the chain's audio channels as inputs and feeds
@@ -651,10 +677,9 @@ replaces the direct device-to-bus edge and restores it when the route is
 removed. Before committing a live audibility edit, call
 `preflight_mixer_audibility_edit` with the proposed sequence. A
 `MissingPostDeviceRoute` result identifies a caller-owned device track whose
-explicit mute or polarity flip needs a route. Solo never needs one: a
-caller-owned device track without a post-device route stays audible under
-another track's solo, as if it were solo-safe, because the binding cannot
-silence output it does not own.
+mute, polarity, mute automation or suppression by another track's solo needs
+a route. Supply the route before committing the edit; an unrouted device chain
+must not silently keep playing while the document says it is muted.
 
 `ArrangementAudioRenderer` is for offline stateless renders and applies
 the authored mixer immediately. Live callers can use the graph binding or a
@@ -714,8 +739,23 @@ snapshot. There is no built-in SignalGraph recording or monitoring node.
 `pulp seq` and the offline Timeline MCP tools edit or inspect project documents.
 Live loop recording needs an existing host session with device I/O, a
 coordinator, and a document writer. The product currently has no live CLI, MCP
-or JavaScript loop-record binding. Forge catalog exposure is exempt. The
-sequencer host owns recorder lifecycle and device permissions.
+or JavaScript loop-record binding. Owner: `sequencer-control-closure`, with
+`product-a-timeline-document-session` and `product-a-recording-operations` as
+the integration dependencies. The owner must register a capture-session operation
+with exact instance and document-writer authority, bound start/stop/arm/monitor
+requests to its prepared coordinator, and return take-publication receipts.
+
+| Live loop-record surface | Disposition | Owner |
+| --- | --- | --- |
+| CLI | Gap: needs the host capture-session operation | sequencer-control-closure |
+| MCP | Gap: generated operation tool follows the same registered session | sequencer-control-closure |
+| JavaScript | Gap: needs a host capture-session dispatcher | sequencer-control-closure |
+
+The `timeline.loop-recording` design-time descriptor advertises the C++
+coordinator composition contract, including media staging and caller-owned writer
+authority. It does not grant device access or register a runtime operation.
+Forge catalog exposure is exempt; the sequencer host owns recorder lifecycle
+and device permissions.
 
 ## Durable journals
 

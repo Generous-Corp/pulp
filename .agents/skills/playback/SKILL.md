@@ -1811,3 +1811,10 @@ mixer changes use a persistent track renderer, with the post-device
 `TrackMixerTrackRenderer` handling hosted instruments and effect tails.
 Mute and polarity ramps last about 1.33 ms across sample rates. Program-wire
 payloads carrying these mixer bits require a version 4 reader.
+
+Mute automation travels as a track-owned `TrackMixerTarget::parameter` named
+`mute`. Its nonempty lane overrides the authored mute but not solo suppression.
+Offline rendering evaluates the toggle directly; persistent track renderers
+ramp the resulting polarity after the device chain, once per output frame.
+Wire payloads carrying mute lanes require a version 5 reader. A nested mute
+lane is refused until a child has its own mixer bus.

@@ -1320,4 +1320,28 @@ TEST_CASE("Timeline MCP persists and clears the track mixer flags", "[mcp][tools
     REQUIRE(apply(changed, flags, defaults) == original);
 }
 
+TEST_CASE("Timeline MCP accepts the mute automation target", "[mcp][tools][timeline][mixer]") {
+    TempDir temp;
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48'000;
+    source.channels = {std::vector<float>(32, 0.8f)};
+    const auto source_path = temp.path / "source.wav";
+    REQUIRE(pulp::audio::write_wav_file(source_path.string(), source,
+                                        pulp::audio::WavBitDepth::Float32));
+    const auto original = make_timeline_project_json(source_path);
+    const std::string commands =
+        R"([{"data":{"lane":{"data":{"id":"6","points":[{"curvature_bits":"0","id":"7","interpolation":"hold","position_ticks":"0","value_bits":"1065353216"}],"target":{"data":{"parameter":"mute"},"type_name":"pulp.timeline.automation_target.track_mixer","version":1}},"type_name":"pulp.timeline.automation_lane","version":1},"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.insert_automation_lane","version":1}])";
+    const auto response = handle_timeline_command_apply(
+        "{\"project\":" + pulp::timeline::quote_json_string(original) +
+        ",\"commands\":" + commands + "}");
+    require_contains(response, R"("revision":"1")");
+    const auto restored = require_timeline_result(pulp::timeline::deserialize_project(
+        timeline_project_from_response(response),
+        require_timeline_result(pulp::timeline::make_builtin_timeline_registry())));
+    const auto lanes = restored.find_sequence({2})->find_track({3})->automation_lanes();
+    REQUIRE(lanes.size() == 1);
+    REQUIRE(std::get<pulp::timeline::TrackMixerTarget>(lanes[0].target()).parameter ==
+            pulp::timeline::TrackMixerParameter::Mute);
+}
+
 } // namespace

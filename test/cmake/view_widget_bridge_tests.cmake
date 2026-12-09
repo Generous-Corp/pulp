@@ -687,7 +687,7 @@ pulp_add_test_suite(pulp-test-control-sequencer-state-executor GROUP pulp-test-g
     LABELS "inspect;control;sequencer;main-thread;mutation")
 
 pulp_add_test_suite(pulp-test-control-state-write-executor GROUP pulp-test-group-control-executors
-    LIBRARIES pulp::inspect-runtime pulp::inspect-control
+    LIBRARIES pulp::inspect-runtime pulp::inspect-control pulp::host
     LABELS "inspect;control;main-thread;mutation;t1;t2a")
 
 pulp_add_test_suite(pulp-test-control-sequencer-transport-executor GROUP pulp-test-group-control-executors

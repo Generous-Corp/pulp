@@ -37,6 +37,7 @@ struct DeviceParameterTarget {
 enum class TrackMixerParameter : std::uint8_t {
     Gain,
     Pan,
+    Mute,
 };
 
 /// The canonical persisted spelling of a mixer parameter, shared by the encoder,
@@ -47,6 +48,8 @@ constexpr std::string_view track_mixer_parameter_name(TrackMixerParameter value)
         return "gain";
     case TrackMixerParameter::Pan:
         return "pan";
+    case TrackMixerParameter::Mute:
+        return "mute";
     }
     return "gain";
 }
@@ -59,6 +62,8 @@ track_mixer_parameter_from_name(std::string_view name) noexcept {
         return TrackMixerParameter::Gain;
     if (name == "pan")
         return TrackMixerParameter::Pan;
+    if (name == "mute")
+        return TrackMixerParameter::Mute;
     return std::nullopt;
 }
 
@@ -74,6 +79,7 @@ struct TrackMixerTarget {
         switch (parameter) {
         case TrackMixerParameter::Gain:
         case TrackMixerParameter::Pan:
+        case TrackMixerParameter::Mute:
             return true;
         }
         return false;

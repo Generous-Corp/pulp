@@ -758,6 +758,9 @@ class SequenceContentLowerer::Impl {
                     return {.error = SequenceLoweringError{CompileErrorCode::InvalidStructure,
                                                            lane.id()}};
                 switch (mixer_target->parameter) {
+                case timeline::TrackMixerParameter::Mute:
+                    return {.error = SequenceLoweringError{
+                                CompileErrorCode::NestedMixerAudibilityUnsupported, track.id()}};
                 case timeline::TrackMixerParameter::Pan:
                     return {.error = SequenceLoweringError{
                                 CompileErrorCode::NestedAutomationPanUnsupported, track.id()}};

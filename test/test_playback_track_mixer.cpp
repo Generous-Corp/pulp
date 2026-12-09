@@ -368,3 +368,63 @@ TEST_CASE("The track mixer ramp preserves its duration across sample rates", "[p
     REQUIRE(output.storage[0][63] == 0.5f);
     REQUIRE(output.storage[0].back() == 0.0f);
 }
+
+TEST_CASE("Mute automation replaces authored mute at the toggle midpoint",
+          "[playback][mixer][automation]") {
+    MixerFixture automated({.muted = true},
+                           {mixer_lane(40, TrackMixerParameter::Mute, 0.0f, 1.0f)});
+    REQUIRE(automated.render_first(0) == 1.0f);
+    REQUIRE(automated.render_first(kQuarterSamples / 2 - 1) == 1.0f);
+    REQUIRE(automated.render_first(kQuarterSamples / 2) == 0.0f);
+    REQUIRE(automated.render_first(kQuarterSamples) == 0.0f);
+
+    auto program = automated.compiled->store.read();
+    REQUIRE(program->find_track({10})->mixer().mute_automation != nullptr);
+    PlaybackProgramBlockLatch latch;
+    TrackMixerTrackRenderer renderer({10});
+    audio::Buffer<float> input(2, 32);
+    for (std::size_t channel = 0; channel < 2; ++channel)
+        std::ranges::fill(input.view().channel(channel), 1.0f);
+    const auto& const_input = input;
+    const auto render = [&](std::int64_t start) {
+        const auto block = latch.begin_block(automated.compiled->store);
+        Output output(2, 32);
+        REQUIRE(renderer.process(block, snapshot(*block.program(), 32, start), output.view(),
+                                 const_input.view()) == AudioRenderStatus::Rendered);
+        REQUIRE(output.storage[0] == output.storage[1]);
+        return output.storage[0];
+    };
+    REQUIRE(render(0) == std::vector<float>(32, 1.0f));
+    const auto first = render(kQuarterSamples / 2);
+    REQUIRE(first.front() == 63.0f / 64.0f);
+    REQUIRE(first.back() == 0.5f);
+    REQUIRE(render(kQuarterSamples / 2 + 32).back() == 0.0f);
+    REQUIRE(render(kQuarterSamples / 2 + 64) == std::vector<float>(32, 0.0f));
+    REQUIRE(render(0).back() == 0.5f);
+    REQUIRE(render(32).back() == 1.0f);
+}
+
+TEST_CASE("An empty mute lane preserves authored mute and automation cannot escape solo",
+          "[playback][mixer][automation]") {
+    auto empty = take(AutomationLane::create({40}, TrackMixerTarget{TrackMixerParameter::Mute},
+                                             take(AutomationCurve::create({}))));
+    MixerFixture muted({.muted = true}, {empty});
+    const auto muted_program = muted.compiled->store.read();
+    REQUIRE_FALSE(muted_program->find_track({10})->mixer().audible);
+    REQUIRE(muted_program->find_track({10})->mixer().mute_automation == nullptr);
+    Output output(1, 8);
+    REQUIRE(ArrangementAudioRenderer::process(*muted_program, snapshot(*muted_program, 8),
+                                              output.view()) == AudioRenderStatus::Silent);
+    REQUIRE(output.storage[0] == std::vector<float>(8, 0.0f));
+
+    const auto solo = take(Track::create(TrackInput{.id = {10}, .mixer = {.soloed = true}}));
+    const auto automated = take(Track::create(
+        TrackInput{.id = {11},
+                   .automation_lanes = {mixer_lane(50, TrackMixerParameter::Mute, 0.0f, 0.0f)},
+                   .mixer = {.muted = true}}));
+    CompiledFixture compiled(project_with_tracks({solo, automated}, {}), map_120(), pool({}));
+    const auto program = compiled.store.read();
+    REQUIRE(program->find_track({10})->mixer().audible);
+    REQUIRE_FALSE(program->find_track({11})->mixer().audible);
+    REQUIRE(program->find_track({11})->mixer().mute_automation != nullptr);
+}

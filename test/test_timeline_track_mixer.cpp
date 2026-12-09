@@ -1,9 +1,10 @@
 #include "support/timeline_schema_version.hpp"
 #include "timeline_command_test_helpers.hpp"
 
-#include <pulp/timeline/schema_registry.hpp>
 #include <pulp/timeline/schema_json.hpp>
+#include <pulp/timeline/schema_registry.hpp>
 #include <pulp/timeline/serialize.hpp>
+#include <pulp/timeline/track_audibility.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -435,4 +436,28 @@ TEST_CASE("Track mixer flags persist and individually refuse downgrade",
         REQUIRE_FALSE(deserialize_project(document, schemas));
         REQUIRE_FALSE(peek_project_summary(document, schemas));
     }
+}
+
+TEST_CASE("Mute automation persists its target and pure mixer controls preserve precedence",
+          "[timeline][mixer][automation]") {
+    REQUIRE(track_mixer_parameter_from_name("mute") == TrackMixerParameter::Mute);
+    REQUIRE(track_mixer_parameter_name(TrackMixerParameter::Mute) == "mute");
+    REQUIRE(TrackMixerTarget{TrackMixerParameter::Mute}.valid());
+    REQUIRE_FALSE(TrackMixerTarget{static_cast<TrackMixerParameter>(255)}.valid());
+    const auto project = mixer_project(
+        {.muted = true}, {mixer_lane({40}, {41}, TrackMixerParameter::Mute, 0.0f, 1.0f)});
+    const auto document = serialized(project);
+    const auto restored = take_result(deserialize_project(document, registry()));
+    REQUIRE(
+        std::get<TrackMixerTarget>(track_of(restored).automation_lanes()[0].target()).parameter ==
+        TrackMixerParameter::Mute);
+    REQUIRE(serialized(restored) == document);
+    REQUIRE(has_track_mute_automation(track_of(restored)));
+    REQUIRE_FALSE(track_mixer_toggle(0.499f));
+    REQUIRE(track_mixer_toggle(0.5f));
+    REQUIRE_FALSE(track_mixer_toggle(std::numeric_limits<float>::quiet_NaN()));
+    REQUIRE(track_mixer_polarity({}, false) == 1.0f);
+    REQUIRE(track_mixer_polarity({}, true) == 0.0f);
+    REQUIRE(track_mixer_polarity({.solo_safe = true, .phase_inverted = true}, true) == -1.0f);
+    REQUIRE(track_mixer_polarity({.muted = true, .soloed = true, .solo_safe = true}, true) == 0.0f);
 }

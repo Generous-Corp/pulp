@@ -5,12 +5,15 @@
   "delivery_state": "pending",
   "claim_id": "d8c89c0b-e645-4f2e-99ea-290532d5f10f",
   "owned_paths": [
+    ".agents/skills/agent-capabilities/SKILL.md",
     ".agents/skills/playback/SKILL.md",
     ".agents/skills/timeline/SKILL.md",
     "core/host/include/pulp/host/timeline_graph_binding.hpp",
+    "core/host/include/pulp/host/track_mixer_parameters.hpp",
     "core/host/src/timeline_graph_binding.cpp",
     "core/host/src/timeline_graph_binding_internal.hpp",
     "core/host/src/timeline_graph_binding_routes.cpp",
+    "core/interchange/src/census.cpp",
     "core/playback/include/pulp/playback/audio_renderer.hpp",
     "core/playback/include/pulp/playback/program_compiler.hpp",
     "core/playback/include/pulp/playback/program_wire.hpp",
@@ -22,6 +25,9 @@
     "core/playback/src/program_compiler_helpers.hpp",
     "core/playback/src/program_wire.cpp",
     "core/playback/src/sequence_content_lowerer.cpp",
+    "core/playback/src/track_mixer_render.hpp",
+    "core/timeline/include/pulp/timeline/command.hpp",
+    "core/timeline/include/pulp/timeline/parameter_target.hpp",
     "core/timeline/include/pulp/timeline/recording.hpp",
     "core/timeline/include/pulp/timeline/track_audibility.hpp",
     "core/timeline/schema/timeline_cli_verbs.json",
@@ -45,9 +51,12 @@
     "core/timeline_agent_view/src/agent_view.cpp",
     "docs/guides/timeline-sdk.md",
     "docs/status/sequencer-exposure/rows/track-mixer-audibility.json",
+    "test/cmake/view_widget_bridge_tests.cmake",
     "test/fuzz/timeline_document_oracle.cpp",
     "test/support/timeline_graph_binding_test_support.hpp",
     "test/test_cli_timeline.cpp",
+    "test/test_control_state_write_executor.cpp",
+    "test/test_interchange_census.cpp",
     "test/test_mcp_timeline_tools.cpp",
     "test/test_playback_program_wire.cpp",
     "test/test_playback_track_mixer.cpp",
@@ -59,6 +68,9 @@
     "test/test_timeline_nesting_playback.cpp",
     "test/test_timeline_schema_codegen.cpp",
     "test/test_timeline_track_mixer.cpp",
+    "tools/scripts/agent_capability_catalog_timing.py",
+    "tools/scripts/agent_capability_registry.py",
+    "tools/scripts/agent_capability_surface.py",
     "tools/timeline/src/timeline_agent.cpp",
     "tools/timeline/src/timeline_agent_view.cpp"
   ],
@@ -77,6 +89,12 @@
       "needles": [
         "Solo in place matches an isolated render and honors explicit mute",
         "The post-device mixer ramps through mute and phase changes across callbacks"
+      ]
+    },
+    {
+      "path": "test/test_playback_track_mixer.cpp",
+      "needles": [
+        "Mute automation replaces authored mute at the toggle midpoint"
       ]
     }
   ],
@@ -98,6 +116,15 @@
           "needles": [
             "preflight_mixer_audibility_edit"
           ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/track_mixer_parameters.hpp",
+          "needles": [
+            "TrackMixerParameters",
+            "automation_target",
+            "SetTrackMixer"
+          ]
         }
       ],
       "authority": {
@@ -109,7 +136,7 @@
     },
     "offline_timeline_cli": {
       "disposition": "exposed",
-      "rationale": "The existing apply operation accepts mixer flags in its typed expected and replacement objects.",
+      "rationale": "The apply operation accepts mixer flags and insert_automation_lane envelopes with the canonical mute target. JavaScript timelineSchema exposes the same fields; the host owns its dispatcher.",
       "evidence": [
         {
           "kind": "cli_definition",
@@ -129,7 +156,15 @@
           "kind": "test",
           "path": "test/test_cli_timeline.cpp",
           "needles": [
-            "Timeline CLI applies and clears the track mixer flags"
+            "Timeline CLI applies and clears the track mixer flags",
+            "Timeline CLI accepts the mute automation target"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "core/timeline/tools/test_schema_js_emit.py",
+          "needles": [
+            "emitted module parses, imports, and is deeply frozen"
           ]
         }
       ],
@@ -149,7 +184,7 @@
     },
     "offline_timeline_mcp": {
       "disposition": "exposed",
-      "rationale": "The existing command apply tool accepts the same mixer command envelope as the CLI.",
+      "rationale": "The command apply tool accepts mixer commands and mute automation lanes through the shared typed decoder.",
       "evidence": [
         {
           "kind": "mcp_definition",
@@ -170,7 +205,8 @@
           "kind": "test",
           "path": "test/test_mcp_timeline_tools.cpp",
           "needles": [
-            "Timeline MCP persists and clears the track mixer flags"
+            "Timeline MCP persists and clears the track mixer flags",
+            "Timeline MCP accepts the mute automation target"
           ]
         }
       ],
@@ -190,15 +226,24 @@
     },
     "live_product_control": {
       "disposition": "gap",
-      "rationale": "The host SDK validates the proposed sequence before a mixer edit and identifies caller-owned tracks that require a post-device route. Timeline/Playback owns the remaining StateStore registration, product control operation and end-to-end product receipt.",
+      "rationale": "The SDK registers all six mixer controls in StateStore, maps gain/pan/mute to document automation targets and constructs guarded commands. The canonical parameter-gesture executor is tested through a real StateStore and DocumentSession. Timeline/Playback owns product-host registration, relay, route preflight and a running audio-adoption receipt; CLI/MCP announce the registered gesture operation and JavaScript needs the same host dispatcher.",
       "owner": "timeline-playback",
       "dependencies": [
         "product-a-sparse-live-edit-closure"
+      ],
+      "evidence": [
+        {
+          "kind": "test",
+          "path": "test/test_control_state_write_executor.cpp",
+          "needles": [
+            "Live mixer gestures reach guarded document commands through registered parameters"
+          ]
+        }
       ]
     },
     "design_time_agent_manifest": {
       "disposition": "gap",
-      "rationale": "The curated timeline.track-audibility descriptor binds the pure sequence audibility resolver. Manifest and installed binding probe regeneration are pending. Forge catalog exemption owner is Timeline/Playback because the hosted mixer reads a pinned timeline playback program.",
+      "rationale": "Curated timeline.track-audibility and timeline.track-mixer-parameters descriptors bind the pure resolver/polarity functions and StateStore composition. Generated manifest, fingerprint acceptance and installed binding probes require integrator regeneration.",
       "owner": "timeline-playback",
       "dependencies": [
         "timeline-design-time-capability-rows"
@@ -208,7 +253,8 @@
           "kind": "capability_definition",
           "path": "tools/scripts/agent_capability_catalog_timing.py",
           "needles": [
-            "key=\"timeline.track-audibility\""
+            "key=\"timeline.track-audibility\"",
+            "key=\"timeline.track-mixer-parameters\""
           ]
         }
       ]

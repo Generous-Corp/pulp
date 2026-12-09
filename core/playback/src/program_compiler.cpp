@@ -382,7 +382,7 @@ CompileTaskStatus ProgramCompilerTask::run_slice(const CompileSliceBudget& budge
         sequence_flattener_ = std::make_unique<SequenceContentLowerer>(
             *request_->project, *request_->tempo_map, request_->max_expanded_note_events,
             request_->max_expanded_clips);
-        audible_tracks_ = timeline::resolve_audibility(sequence_->tracks());
+        audible_tracks_ = detail::resolve_playback_audibility(sequence_->tracks());
         tracks_.reserve(sequence_->tracks().size());
         merge_buffer_.reserve(sequence_->tracks().size());
         stage_ = Stage::SeedConverterCache;

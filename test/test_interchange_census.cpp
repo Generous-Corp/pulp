@@ -379,7 +379,8 @@ TEST_CASE("a census records track mixer state and the lanes that automate it",
         Track::create(TrackInput{.id = {6},
                                  .name = "mixed",
                                  .automation_lanes = {lane({20}, TrackMixerParameter::Gain),
-                                                      lane({30}, TrackMixerParameter::Pan)},
+                                                      lane({30}, TrackMixerParameter::Pan),
+                                                      lane({40}, TrackMixerParameter::Mute)},
                                  .mixer = TrackMixer{.gain_linear = 0.5f,
                                                      .pan = -0.25f,
                                                      .muted = true,
@@ -401,6 +402,9 @@ TEST_CASE("a census records track mixer state and the lanes that automate it",
     REQUIRE(counted.contains(Concept::AutomationTrackGain));
     REQUIRE(counted.contains(Concept::AutomationTrackPan));
     REQUIRE(counted.owners(Concept::AutomationTrackGain)[0] == ItemId{20});
+    REQUIRE(counted.count(Concept::AutomationTrackPan) == 1);
+    REQUIRE(counted.count(Concept::Unknown) == 1);
+    REQUIRE(counted.owners(Concept::Unknown)[0] == ItemId{40});
     REQUIRE_FALSE(counted.contains(Concept::AutomationDeviceParam));
 
     // A track that was never touched must not report mixer state, or every

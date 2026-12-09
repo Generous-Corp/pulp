@@ -2338,3 +2338,10 @@ The timeline track audibility capability resolves one sequence on the control
 thread. The playback ramp supports the hosted mixer and has an infrastructure
 disposition. The Forge catalog exemption is owned by Timeline/Playback because
 the hosted mixer reads a pinned playback program.
+
+The `timeline.loop-recording` descriptor binds the prepared RecordingCoordinator
+composition contract. Its caller supplies live I/O, media staging and a document
+writer; runtime grants stay outside the manifest. `timeline.track-mixer-parameters`
+binds StateStore registration and guarded command construction. Its document
+lane mapping is limited to gain, pan and mute. The track-audibility descriptor
+also exposes the pure signed polarity helper for non-audio consumers.

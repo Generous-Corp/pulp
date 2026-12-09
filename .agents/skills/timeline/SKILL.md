@@ -4198,7 +4198,11 @@ do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 
 For live mixer audibility commands, validate the proposed sequence with
 `TimelineGraphPlaybackBinding::preflight_mixer_audibility_edit` before committing it.
-A missing route diagnostic names the track whose explicit mute or polarity flip
-needs the route. Solo alone never refuses: an unrouted caller-owned device track
-stays audible under another track's solo. The AgentView outline returns authored mixer flags. CLI and MCP
-apply them through the same `set_track_mixer` envelope.
+A missing route diagnostic names any device track suppressed by mute or solo,
+or needing polarity or mute automation. The AgentView outline returns authored
+mixer flags. CLI and MCP apply them through the same `set_track_mixer` envelope.
+`TrackMixerParameters` registers gain, pan and four automatable toggles with
+host-assigned StateStore IDs. Relay its guarded command on the document owner;
+the state gesture receipt alone is not a playback-adoption receipt. Only gain,
+pan and mute map to document automation targets. Empty mute lanes preserve the
+authored mute; nonempty lanes replace it at the 0.5 toggle threshold.

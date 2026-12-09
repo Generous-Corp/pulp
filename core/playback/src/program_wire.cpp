@@ -359,6 +359,7 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
     // floor move together, and both are fixed by the counts, which keeps one
     // program at one encoding.
     bool carries_mixer_flags = false;
+    bool carries_mute_automation = false;
     const bool carries_controllers = layout.counts[ProgramWireSection::ControllerEvents] != 0;
     for (std::size_t i = 0; i < kSectionCount; ++i) {
         ProgramWireSectionEntry entry;
@@ -403,6 +404,10 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
                                       : std::span<const std::shared_ptr<const AutomationProgram>>{};
 
         const auto& mixer = track.mixer();
+        carries_mute_automation |= std::any_of(lanes.begin(), lanes.end(), [](const auto& lane) {
+            const auto* target = std::get_if<timeline::TrackMixerTarget>(&lane->target());
+            return target && target->parameter == timeline::TrackMixerParameter::Mute;
+        });
         const auto gain_lane = lane_index(lanes, mixer.gain_automation);
         const auto pan_lane = lane_index(lanes, mixer.pan_automation);
         if ((mixer.gain_automation && gain_lane == kProgramWireNoLane) ||
@@ -519,7 +524,10 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
     }
 
     ProgramWireHeader header;
-    if (carries_mixer_flags) {
+    if (carries_mute_automation) {
+        header.version = kProgramWireMuteMinReaderVersion;
+        header.min_reader_version = kProgramWireMuteMinReaderVersion;
+    } else if (carries_mixer_flags) {
         header.version = kProgramWireMixerMinReaderVersion;
         header.min_reader_version = kProgramWireMixerMinReaderVersion;
     } else {
@@ -938,9 +946,16 @@ ViewResult ProgramWireDecoder::decode(std::span<const std::byte> bytes) noexcept
                 Error{Code::MalformedSegment, section_id(ProgramWireSection::AutomationLanes), l}));
         if (lane.target_kind > static_cast<std::uint8_t>(ProgramWireTargetKind::TrackMixer) ||
             lane.evaluation_rate > static_cast<std::uint8_t>(AutomationEvaluationRate::BlockRate) ||
-            lane.mixer_parameter > static_cast<std::uint8_t>(timeline::TrackMixerParameter::Pan))
+            lane.mixer_parameter > static_cast<std::uint8_t>(timeline::TrackMixerParameter::Mute))
             return ViewResult(runtime::Err(
                 Error{Code::InvalidEnum, section_id(ProgramWireSection::AutomationLanes), l}));
+        if (lane.target_kind == static_cast<std::uint8_t>(ProgramWireTargetKind::TrackMixer) &&
+            lane.mixer_parameter ==
+                static_cast<std::uint8_t>(timeline::TrackMixerParameter::Mute) &&
+            (header.version < kProgramWireMuteMinReaderVersion ||
+             header.min_reader_version < kProgramWireMuteMinReaderVersion))
+            return ViewResult(runtime::Err(Error{
+                Code::UnsupportedVersion, section_id(ProgramWireSection::AutomationLanes), l}));
         if ((lane.target_kind ==
                  static_cast<std::uint8_t>(ProgramWireTargetKind::DeviceParameter) &&
              (lane.device_placement_id == 0 || lane.mixer_parameter != 0)) ||

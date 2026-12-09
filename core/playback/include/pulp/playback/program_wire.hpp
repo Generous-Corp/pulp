@@ -192,7 +192,9 @@ static_assert(std::endian::native == std::endian::little,
 inline constexpr std::uint16_t kProgramWireLegacyVersion = 3;
 /// Track records with audibility or polarity bits require a version 4 reader.
 inline constexpr std::uint16_t kProgramWireMixerMinReaderVersion = 4;
-inline constexpr std::uint16_t kProgramWireVersion = kProgramWireMixerMinReaderVersion;
+/// Mute automation is named by its lane target and requires a reader that evaluates it.
+inline constexpr std::uint16_t kProgramWireMuteMinReaderVersion = 5;
+inline constexpr std::uint16_t kProgramWireVersion = kProgramWireMuteMinReaderVersion;
 
 /// The floor written into a payload with neither controller events nor mixer flags: the
 /// version whose readers can still render it exactly. Bump only when a reader

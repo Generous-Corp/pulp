@@ -1,6 +1,7 @@
 #include "program_compiler_helpers.hpp"
 
 #include <pulp/playback/track_automation_program.hpp>
+#include <pulp/timeline/track_audibility.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -23,6 +24,20 @@ std::uint16_t groove_velocity(std::uint16_t authored, std::int32_t per_mille) no
         std::min<std::uint64_t>(scaled, std::numeric_limits<std::uint16_t>::max()));
 }
 
+std::vector<bool> resolve_playback_audibility(std::span<const timeline::Track> tracks) {
+    const bool any_solo =
+        std::ranges::any_of(tracks, [](const auto& track) { return track.mixer().soloed; });
+    std::vector<bool> audible;
+    audible.reserve(tracks.size());
+    for (const auto& track : tracks) {
+        auto mixer = track.mixer();
+        if (timeline::has_track_mute_automation(track))
+            mixer.muted = false;
+        audible.push_back(timeline::track_mixer_audible(mixer, any_solo));
+    }
+    return audible;
+}
+
 TrackMixerProgram resolve_track_mixer(const timeline::Track& track,
                                       const TrackAutomationProgram* automation, bool audible) {
     const auto authored = track.mixer();
@@ -42,6 +57,10 @@ TrackMixerProgram resolve_track_mixer(const timeline::Track& track,
             break;
         case timeline::TrackMixerParameter::Pan:
             mixer.pan_automation = program.get();
+            break;
+        case timeline::TrackMixerParameter::Mute:
+            if (!program->empty())
+                mixer.mute_automation = program.get();
             break;
         }
     }

@@ -727,7 +727,9 @@ TEST_CASE("timeline graph binding ramps the first mute on a transparent device t
     const auto solo = instrument_mixer_project(*map, {}, TrackMixer{.soloed = true});
     const auto& proposed = *solo->find_sequence({2});
     REQUIRE(binding.preflight_mixer_audibility_edit(*original->find_sequence({2})));
-    REQUIRE(binding.preflight_mixer_audibility_edit(proposed));
+    const auto solo_blocked = binding.preflight_mixer_audibility_edit(proposed);
+    REQUIRE(solo_blocked.code == TimelineGraphAdmissionCode::MissingPostDeviceRoute);
+    REQUIRE(solo_blocked.item == ItemId{10});
     const auto mute = instrument_mixer_project(*map, {.muted = true}, TrackMixer{});
     const auto blocked = binding.preflight_mixer_audibility_edit(*mute->find_sequence({2}));
     REQUIRE(blocked.code == TimelineGraphAdmissionCode::MissingPostDeviceRoute);
@@ -737,6 +739,7 @@ TEST_CASE("timeline graph binding ramps the first mute on a transparent device t
     routes.front().post_mixer_audio_destination = bus;
     REQUIRE(binding.prepare(*neutral, routes, config(1), 48'000.0, 64));
     REQUIRE(binding.preflight_mixer_audibility_edit(*mute->find_sequence({2})));
+    REQUIRE(binding.preflight_mixer_audibility_edit(proposed));
 
     Buffer input(1, 64);
     Buffer output(1, 64);
