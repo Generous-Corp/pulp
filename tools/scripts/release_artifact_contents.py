@@ -26,7 +26,7 @@ import unicodedata
 import zlib
 import zipfile
 from contextlib import ExitStack, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from sdk_capability_handoff import (
@@ -636,6 +636,7 @@ MAX_ARCHIVE_ENTRIES = 100_000
 MAX_ARCHIVE_ENTRY_BYTES = 4 * 1024**3
 MAX_ARCHIVE_TOTAL_BYTES = 16 * 1024**3
 MAX_ARCHIVE_METADATA_BYTES = 64 * 1024**2
+MAX_ARCHIVE_PATH_DEPTH = 128
 
 
 def fold_member_path(name: str) -> str:
@@ -657,6 +658,8 @@ def archive_entry_path(raw: str, is_dir: bool) -> str:
     against the product matrix is the path the archive stores.
     """
     name = raw[:-1] if is_dir and raw.endswith("/") else raw
+    if name.count("/") >= MAX_ARCHIVE_PATH_DEPTH:
+        raise ContentError(f"archive member path depth exceeds the {MAX_ARCHIVE_PATH_DEPTH} limit")
     segments = name.split("/")
     if (
         not name
@@ -699,6 +702,12 @@ def windows_entry_path(name: str) -> str:
     return name
 
 
+@dataclass
+class _ArchivePathNode:
+    children: dict[str, _ArchivePathNode] = field(default_factory=dict)
+    file_name: str | None = None
+
+
 def validate_archive_entries(
     archive_name: str, entries: list[tuple[str, str, int]], *, windows: bool = False
 ) -> dict[str, "Member"]:
@@ -715,6 +724,7 @@ def validate_archive_entries(
         )
     kinds: dict[str, str] = {}
     members: dict[str, Member] = {}
+    paths = _ArchivePathNode()
     for raw_name, kind, mode in entries:
         if kind not in ("file", "dir"):
             raise ContentError(
@@ -733,16 +743,24 @@ def validate_archive_entries(
         if folded in kinds:
             raise ContentError(f"{archive_name}: duplicate archive member {name!r}")
         kinds[folded] = kind
-        if kind == "file":
-            members[name] = Member(name, raw_name, mode)
-    for folded in kinds:
-        parts = folded.split("/")
-        for depth in range(1, len(parts)):
-            ancestor = "/".join(parts[:depth])
-            if kinds.get(ancestor) == "file":
+        # Walk components once, without constructing/hashing every prefix.
+        # A node's children also catch a file added after its descendants.
+        node = paths
+        for part in folded.split("/"):
+            if node.file_name is not None:
                 raise ContentError(
-                    f"{archive_name}: archive entry {folded!r} lies under the file {ancestor!r}"
+                    f"{archive_name}: archive entry {folded!r} lies under the file {node.file_name!r}"
                 )
+            if part not in node.children:
+                node.children[part] = _ArchivePathNode()
+            node = node.children[part]
+        if kind == "file":
+            if node.children:
+                raise ContentError(
+                    f"{archive_name}: archive entry lies under the file {folded!r}"
+                )
+            node.file_name = folded
+            members[name] = Member(name, raw_name, mode)
     return members
 
 
@@ -1164,6 +1182,8 @@ def _require_tar_framing(path: Path) -> None:
     count = total = extensions = metadata = 0
     global_pax: dict[str, str] = {}
     local_pax: dict[str, str] = {}
+    pending_local = False
+    pending_paths: list[str] = []
     pending_extension = False
     try:
         with gzip.open(path, "rb") as handle:
@@ -1192,6 +1212,20 @@ def _require_tar_framing(path: Path) -> None:
                 extension = info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
                 size = info.size
                 if not extension:
+                    # TarInfo strips directory slashes, including malformed
+                    # repeated ones. Check stored USTAR/V7 and extension paths
+                    # before relying on its normalized inventory names.
+                    if info.isdir():
+                        raw_name = header[:100].split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
+                        prefix = header[345:500].split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
+                        if prefix and info.type not in tarfile.GNU_TYPES:
+                            raw_name = prefix + "/" + raw_name
+                        archive_entry_path(raw_name, True)
+                    for stored_path in pending_paths:
+                        archive_entry_path(stored_path, info.isdir())
+                    if "path" in global_pax:
+                        archive_entry_path(global_pax["path"], info.isdir())
+                    pending_paths = []
                     # tarfile computes its data offset before applying global
                     # size. Only a matching global size has one interpretation.
                     if "size" in global_pax and global_pax["size"] != str(info.size):
@@ -1207,6 +1241,7 @@ def _require_tar_framing(path: Path) -> None:
                             raise ContentError(f"{path.name}: invalid TAR PAX size")
                         size = int(value)
                     local_pax = {}
+                    pending_local = False
                     pending_extension = False
                 if size < 0:
                     raise ContentError(f"{path.name}: negative TAR payload size")
@@ -1227,12 +1262,26 @@ def _require_tar_framing(path: Path) -> None:
                     data = _read_exact(handle, size)
                     if info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
                         fields = _tar_pax_fields(data)
+                        if "path" in fields:
+                            pending_paths.append(fields["path"])
                         if info.type == tarfile.XGLTYPE:
+                            # tarfile snapshots globals at each local header,
+                            # then applies that snapshot after reading the
+                            # member. Later changes would give the framing
+                            # pass and inventory different sizes or paths.
+                            if pending_local and any(global_pax.get(key) != value for key, value in fields.items()):
+                                raise ContentError(f"{path.name}: global TAR PAX fields change while a local header is pending")
                             global_pax.update(fields)
                         else:
-                            if any(key in local_pax and local_pax[key] != value for key, value in fields.items()):
+                            # An earlier local header reapplies its inherited
+                            # globals too, not just its explicit overrides.
+                            snapshot = global_pax | local_pax if pending_local else {}
+                            if any(key in snapshot and snapshot[key] != value for key, value in fields.items()):
                                 raise ContentError(f"{path.name}: conflicting local TAR PAX fields")
                             local_pax.update(fields)
+                            pending_local = True
+                    elif info.type == tarfile.GNUTYPE_LONGNAME:
+                        pending_paths.append(data.split(b"\0", 1)[0].decode("utf-8", "surrogateescape"))
                     pending_extension = True
                 else:
                     remaining = size

@@ -3256,19 +3256,115 @@ class ArchiveFramingRegression(unittest.TestCase):
                     with self.assertRaisesRegex(rac.ContentError, "consecutive TAR metadata"):
                         self._validate(path, "tar")
 
+    @staticmethod
+    def _pax_record(kind, fields):
+        payload = b""
+        for key, value in fields:
+            text = f" {key}={value}\n".encode()
+            length = len(text) + 1
+            while len(str(length)) + len(text) != length:
+                length = len(str(length)) + len(text)
+            payload += str(length).encode() + text
+        info = tarfile.TarInfo("pax")
+        info.type = kind
+        info.size = len(payload)
+        return info.tobuf() + payload + bytes(-len(payload) % 512)
+
+    def test_tar_pax_globals_cannot_change_while_local_header_is_pending(self):
+        for local_kind in (tarfile.XHDTYPE, tarfile.SOLARIS_XHDTYPE):
+            for local_fields in ([], [("comment", "release")]):
+                for key, before, after in (("size", "0", "1"),
+                                           ("path", "old", "file"),
+                                           ("size", None, "1")):
+                    with self.subTest(kind=local_kind, local=local_fields, key=key, before=before), tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / "archive.tar.gz"
+                        initial = self._pax_record(tarfile.XGLTYPE, [(key, before)]) if before is not None else b""
+                        local = self._pax_record(local_kind, local_fields)
+                        changed = self._pax_record(tarfile.XGLTYPE, [(key, after)])
+                        # Updating globals before a local snapshot, and
+                        # repeating the same values after it, remain valid.
+                        control = initial + changed + local + changed + self._tar_bytes()
+                        path.write_bytes(gzip.compress(control))
+                        self._validate(path, "tar")
+                        path.write_bytes(gzip.compress(initial + local + changed + self._tar_bytes()))
+                        with self.assertRaisesRegex(rac.ContentError, "global TAR PAX.*pending"):
+                            self._validate(path, "tar")
+
+    def test_tar_nested_local_pax_cannot_override_a_global_snapshot(self):
+        for kind in (tarfile.XHDTYPE, tarfile.SOLARIS_XHDTYPE):
+            for key, before, after in (("size", "1", "0"), ("path", "old", "file")):
+                with self.subTest(kind=kind, key=key), tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "archive.tar.gz"
+                    initial = self._pax_record(tarfile.XGLTYPE, [(key, before)])
+                    outer = self._pax_record(kind, [])
+                    # Equal nested overrides agree with the outer snapshot.
+                    control = self._pax_record(kind, [(key, before)])
+                    path.write_bytes(gzip.compress(initial + outer + control + self._tar_bytes()))
+                    self._validate(path, "tar")
+                    changed = self._pax_record(kind, [(key, after)])
+                    # A zero-filled body is valid framing under either size;
+                    # only interpretation agreement can reject the mismatch.
+                    raw = initial + outer + changed + self._tar_bytes((("file", b"\0"),))
+                    path.write_bytes(gzip.compress(raw))
+                    with self.assertRaisesRegex(rac.ContentError, "conflicting local TAR PAX"):
+                        self._validate(path, "tar")
+
+    def test_archive_path_depth_and_folded_ancestors_are_bounded(self):
+        # Exercise the actual public archive reader in both formats. The
+        # boundary stays small enough to test without a timing assertion.
+        limit = 128
+        parent = "/".join(["Dir"] * (limit - 1))
+        leaf = parent + "/file"
+        for fmt in ("zip", "tar"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / ("archive.zip" if fmt == "zip" else "archive.tar.gz")
+
+                def write(entries):
+                    raw = self._zip_bytes(entries) if fmt == "zip" else gzip.compress(
+                        self._tar_bytes(entries, fmt=tarfile.PAX_FORMAT))
+                    path.write_bytes(raw)
+
+                write(((leaf, b"x"), (parent + "/sibling", b"x")))
+                self._validate(path, fmt)
+                for entries in (((parent.lower(), b"x"), (leaf, b"x")),
+                                ((leaf, b"x"), (parent.lower(), b"x"))):
+                    write(entries)
+                    with self.assertRaisesRegex(rac.ContentError, "lies under the file"):
+                        self._validate(path, fmt)
+                write(((leaf + "/too-deep", b"x"),))
+                with self.assertRaisesRegex(rac.ContentError, "path depth exceeds"):
+                    self._validate(path, fmt)
+
+    def test_tar_stored_directory_paths_allow_only_one_trailing_slash(self):
+        for encoding in ("ustar", "v7", "prefix", "gnu", "pax", "global-pax", "solaris-pax"):
+            for name in ("extra/", "extra//", "extra///", "extra//nested/"):
+                with self.subTest(encoding=encoding, name=name), tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "archive.tar.gz"
+                    info = tarfile.TarInfo(name if encoding in ("ustar", "v7", "prefix") else "placeholder/")
+                    info.type = tarfile.AREGTYPE if encoding == "v7" else tarfile.DIRTYPE
+                    if encoding == "prefix":
+                        info.name = "prefix/" * 20 + name
+                    extension = b""
+                    if encoding == "gnu":
+                        payload = name.encode() + b"\0"
+                        longname = tarfile.TarInfo("././@LongLink")
+                        longname.type = tarfile.GNUTYPE_LONGNAME
+                        longname.size = len(payload)
+                        extension = longname.tobuf(format=tarfile.GNU_FORMAT) + payload + bytes(-len(payload) % 512)
+                    elif encoding in ("pax", "global-pax", "solaris-pax"):
+                        kind = {"pax": tarfile.XHDTYPE, "global-pax": tarfile.XGLTYPE,
+                                "solaris-pax": tarfile.SOLARIS_XHDTYPE}[encoding]
+                        extension = self._pax_record(kind, [("path", name)])
+                    raw = extension + info.tobuf(format=tarfile.USTAR_FORMAT) + bytes(1024)
+                    path.write_bytes(gzip.compress(raw))
+                    if name == "extra/":
+                        self._validate(path, "tar")
+                    else:
+                        with self.assertRaisesRegex(rac.ContentError, "unsafe archive member path"):
+                            self._validate(path, "tar")
+
     def test_tar_pax_sizes_and_global_metadata_are_bounded(self):
-        def record(kind, fields):
-            payload = b""
-            for key, value in fields:
-                text = f" {key}={value}\n".encode()
-                length = len(text) + 1
-                while len(str(length)) + len(text) != length:
-                    length = len(str(length)) + len(text)
-                payload += str(length).encode() + text
-            info = tarfile.TarInfo("pax")
-            info.type = kind
-            info.size = len(payload)
-            return info.tobuf() + payload + bytes(-len(payload) % 512)
+        record = self._pax_record
 
         cases = {
             "conflicting local sizes": record(tarfile.XHDTYPE, [("size", "1")]) + record(tarfile.XHDTYPE, [("size", "2")]) + self._tar_bytes(),
