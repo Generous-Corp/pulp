@@ -248,7 +248,10 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from vellum_closure import configure_violations, external_link_violations, gpu_skia_configure, ios_platform_violations
+          from vellum_closure import (
+              IOS_PLATFORM_SDK, configure_violations, external_link_violations,
+              gpu_skia_configure, ios_build_violations, ios_platform_violations,
+          )
 
           path = Path(sys.argv[1])
           manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -257,9 +260,16 @@ jobs:
           if missing := manifest["missing_targets"]:
               raise SystemExit(f"{path.name}: missing required targets: {', '.join(missing)}")
           violations = external_link_violations(manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"])
-          violations.extend(ios_platform_violations(os.environ["PLATFORM"], manifest["configure"]))
-          if any(target["name"] == "pulp-canvas" for target in manifest["targets"]):
+          platform = os.environ["PLATFORM"]
+          names = {target["name"] for target in manifest["targets"]}
+          if platform in IOS_PLATFORM_SDK:
+              violations.extend(ios_platform_violations(platform, manifest["configure"]))
+              violations.extend(ios_build_violations(platform, Path(manifest["build_dir"]), names))
+              if not gpu_skia_configure(manifest):
+                  violations.append("iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA")
+          if platform in IOS_PLATFORM_SDK or "pulp-canvas" in names:
               violations.extend(configure_violations(manifest))
+          if "pulp-canvas" in names and platform not in IOS_PLATFORM_SDK:
               if not gpu_skia_configure(manifest):
                   violations.append("canvas closure comes from a non-GPU or non-Skia configure")
           if violations:

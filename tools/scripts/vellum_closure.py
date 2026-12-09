@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1431,10 +1432,101 @@ def web_define_options(build: Path) -> dict[str, str]:
 
 
 IOS_SDK_NAME = re.compile(r"(iphoneos|iphonesimulator)(?:[0-9]+(?:\.[0-9]+)*)?")
+IOS_PLATFORM_SDK = {"ios-device-arm64": "iphoneos", "ios-simulator-arm64": "iphonesimulator"}
+
+
+def ios_sdk_family(value: str) -> str | None:
+    match = IOS_SDK_NAME.fullmatch(Path(value).name.lower().removesuffix(".sdk"))
+    return match[1] if match else None
+
+
+def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = False) -> bool:
+    try:
+        args = shlex.split(flags)
+    except ValueError:
+        return True
+    architectures = [args[index + 1] for index, arg in enumerate(args[:-1]) if arg == "-arch"]
+    sysroots = [arg.removeprefix("-isysroot") or args[index + 1]
+                for index, arg in enumerate(args) if arg.startswith("-isysroot")
+                and (arg != "-isysroot" or index + 1 < len(args))]
+    overrides = any(re.fullmatch(
+        r"(?:--?target(?:-variant)?(?:=.*)?|-triple(?:=.*)?|-arch=.*|-Xarch(?:_.*)?|-m(?:32|64)|--sysroot(?:=.*)?)", arg)
+                    or arg.startswith("@") for arg in args)
+    return (overrides or args.count("-arch") != len(architectures)
+            or (args and args[-1] == "-isysroot") or any(ios_sdk_family(root) != sdk for root in sysroots)
+            or any(arch != "arm64" for arch in architectures) or (require_arch and not architectures))
+
+
+def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[str]:
+    # An xcconfig can replace the project and target settings.
+    if os.environ.get("XCODE_XCCONFIG_FILE"):
+        return ["XCODE_XCCONFIG_FILE can override the generated iOS Xcode settings"]
+    projects = list(build.glob("*.xcodeproj/project.pbxproj"))
+    if len(projects) != 1:
+        return ["expected one generated iOS Xcode project"]
+    raw = subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(projects[0])])
+    project = json.loads(raw)
+    objects = project["objects"]
+    root = objects[project["rootObject"]]
+    targets = {objects[key]["name"]: objects[key] for key in root["targets"]}
+    missing = target_names - targets.keys()
+    if missing:
+        return [f"iOS Xcode project is missing targets: {', '.join(sorted(missing))}"]
+    violations = []
+    scopes = [("project", root)] + [(name, targets[name]) for name in sorted(target_names)]
+    for name, node in scopes:
+        configs = objects[node["buildConfigurationList"]]["buildConfigurations"]
+        release = next((objects[key] for key in configs if objects[key]["name"] == "Release"), None)
+        if release is None or any(key.startswith("baseConfigurationReference") for key in release):
+            violations.append(f"{name}: expected inline Release Xcode settings")
+            continue
+        settings = release["buildSettings"]
+        if node is root and not {"ARCHS", "SDKROOT"} <= settings.keys():
+            violations.append("iOS Xcode project must set ARCHS=arm64 and SDKROOT")
+        for key, value in settings.items():
+            setting = key.split("[", 1)[0]
+            words = value if isinstance(value, list) else str(value).split()
+            if (setting in {"ARCHS", "CURRENT_ARCH"} and words != ["arm64"]
+                or setting == "VALID_ARCHS" and "arm64" not in words
+                or setting == "EXCLUDED_ARCHS" and any(word == "arm64" or "$" in word for word in words)
+                or setting == "SDKROOT" and ios_sdk_family(str(value)) != sdk
+                or setting == "SUPPORTED_PLATFORMS" and sdk not in words
+                or setting.startswith("OTHER_") and "FLAGS" in setting
+                and ios_target_flags_violation(" ".join(value) if isinstance(value, list) else str(value), sdk)):
+                violations.append(f"{name}: Xcode {key}={value!r} conflicts with the arm64 {sdk} target")
+    return violations
+
+
+def ios_build_violations(platform: str, build: Path, target_names: set[str]) -> list[str]:
+    sdk = IOS_PLATFORM_SDK.get(platform)
+    if sdk is None:
+        return []
+    cache = cmake_cache_entries(build)
+    for key, value in cache.items():
+        if value and re.fullmatch(r"CMAKE_(?:C|CXX|OBJC|OBJCXX)_COMPILER_TARGET", key):
+            return [f"{key} can override the configured iOS target"]
+        if re.fullmatch(r"CMAKE_(?:C|CXX|OBJC|OBJCXX)_COMPILER_ARG1", key) and ios_target_flags_violation(value, sdk):
+            return [f"{key} conflicts with the configured iOS target"]
+    generator = cache.get("CMAKE_GENERATOR")
+    if generator == "Xcode":
+        return ios_xcode_violations(build, sdk, target_names)
+    if generator not in {"Ninja", "Ninja Multi-Config", "Unix Makefiles"}:
+        return [f"cannot verify effective iOS architecture for CMake generator {generator!r}"]
+    _, targets = codemodel(build)
+    violations = []
+    for target in targets.values():
+        if target["name"] not in target_names:
+            continue
+        for group in target.get("compileGroups", []):
+            flags = " ".join(entry["fragment"] for entry in group.get("compileCommandFragments", []))
+            if ios_target_flags_violation(flags, sdk, require_arch=True):
+                violations.append(f"{target['name']}: expected only -arch arm64 in the iOS compile recipe")
+                break
+    return violations
 
 
 def ios_platform_violations(platform: str, configure: dict) -> list[str]:
-    expected = {"ios-device-arm64": "iphoneos", "ios-simulator-arm64": "iphonesimulator"}.get(platform)
+    expected = IOS_PLATFORM_SDK.get(platform)
     if expected is None:
         return []
     options, identity = configure["options"], configure["identity"]

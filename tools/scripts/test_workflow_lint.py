@@ -1013,7 +1013,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             ("gpu-device", ["Debug", "Release"], [required], False, None, "expected Release codemodel, got 'Debug'"),
             ("canvas", ["Release"], canvas, True, asset_sha, ""),
             ("canvas", ["Release"], canvas, True, None, "pulp-canvas compiles against Skia but records no Skia link input"),
-            ("canvas", ["Release"], canvas, False, None, "canvas closure comes from a non-GPU or non-Skia configure"),
+            ("canvas", ["Release"], canvas, False, None, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
             ("canvas", ["Release"], canvas, True, other_asset["sha256"], "Skia link input does not match the platform asset"),
         ]
         sdk_cases = [
@@ -1045,23 +1045,66 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 (None, "arm64", "CMAKE_OSX_ARCHITECTURES"),
             ]
         ]
+        export_cases = [(*case, {}) for case in export_cases]
+        foundation = ["pulp-events", "pulp-platform", "pulp-runtime", "pulp-simd"]
+        for options, error in [
+            ({}, ""),
+            ({"gpu": "OFF"}, "iOS closure requires PULP_ENABLE_GPU"),
+            ({"skia": "0"}, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
+            ({"release": "Debug"}, "configure identity build_type disagrees with the codemodel"),
+            ({"flags": "-arch x86_64 -arch arm64"}, "expected only -arch arm64"),
+            ({"flags": "-arch arm64 --target=x86_64-apple-ios16.0-simulator"}, "expected only -arch arm64"),
+            ({"flags": "-arch arm64 -isysroot /SDKs/iPhoneOS27.2.sdk"}, "expected only -arch arm64"),
+            ({"flags": ""}, "expected only -arch arm64"),
+            ({"xcode_arch": "arm64"}, ""),
+            ({"xcode_arch": "x86_64"}, "Xcode ARCHS='x86_64'"),
+            ({"xcode_arch": "arm64", "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "arm64"}, "Xcode EXCLUDED_ARCHS"),
+            ({"xcode_arch": "arm64", "OTHER_CPLUSPLUSFLAGS": "-target x86_64-apple-ios16.0-simulator"},
+             "Xcode OTHER_CPLUSPLUSFLAGS"),
+        ]:
+            export_cases.append(
+                ("foundation", ["Release"], foundation, True, None, error, "ios-simulator-arm64",
+                 "STRING=iphonesimulator", "iphonesimulator", "arm64", "", options)
+            )
         for (unit, configurations, names, skia_enabled, link_sha, error,
-             platform, sdk, expected, arch, processor) in export_cases:
+             platform, sdk, expected, arch, processor, settings) in export_cases:
             with self.subTest(unit=unit, configurations=configurations, targets=names, skia=skia_enabled,
-                              link_sha=link_sha, platform=platform, sdk=sdk, arch=arch,
+                              link_sha=link_sha, platform=platform, sdk=sdk, arch=arch, settings=settings,
                               processor=processor), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
                 build = root / "build-closure"
                 reply = build / ".cmake/api/v1/reply"
                 reply.mkdir(parents=True)
-                cache = "CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_GENERATOR:INTERNAL=Ninja\n"
+                xcode_arch = settings.get("xcode_arch")
+                generator = "Xcode" if xcode_arch else "Ninja"
+                cache = f"CMAKE_BUILD_TYPE:STRING={settings.get('release', 'Release')}\n"
+                cache += f"CMAKE_GENERATOR:INTERNAL={generator}\n"
                 if arch is not None:
                     cache += f"CMAKE_OSX_ARCHITECTURES:STRING={arch}\n"
                 if sdk:
                     cache += f"CMAKE_OSX_SYSROOT:{sdk}\n"
-                if unit == "canvas":
-                    cache += f"PULP_ENABLE_GPU:BOOL=ON\nPULP_HAS_SKIA:INTERNAL={int(skia_enabled)}\n"
+                gpu = settings.get("gpu", "ON")
+                skia = settings.get("skia", str(int(skia_enabled or unit != "canvas")))
+                cache += f"PULP_ENABLE_GPU:BOOL={gpu}\nPULP_HAS_SKIA:INTERNAL={skia}\n"
+                if xcode_arch:
+                    cache += f"CMAKE_XCODE_ATTRIBUTE_ARCHS:UNINITIALIZED={xcode_arch}\n"
+                    # The plutil transport is stubbed so Linux can exercise the generated project checks.
+                    plutil = root / "plutil"
+                    plutil.write_text('#!/bin/bash\ncat "${@: -1}"\n', encoding="utf-8")
+                    plutil.chmod(0o755)
+                    project = build / "Fixture.xcodeproj/project.pbxproj"
+                    project.parent.mkdir()
+                    objects = {
+                        "project": {"buildConfigurationList": "configs", "targets": names},
+                        "configs": {"buildConfigurations": ["release"]},
+                        "release": {"name": "Release", "buildSettings": {
+                            "ARCHS": xcode_arch, "SDKROOT": "iphonesimulator",
+                            **{key: value for key, value in settings.items() if key != "xcode_arch"},
+                        }},
+                    }
+                    objects.update({name: {"name": name, "buildConfigurationList": "configs"} for name in names})
+                    project.write_text(json.dumps({"rootObject": "project", "objects": objects}), encoding="utf-8")
                 system = build / "CMakeFiles/4.4.3/CMakeSystem.cmake"
                 system.parent.mkdir(parents=True)
                 system.write_text(
@@ -1090,6 +1133,9 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                             "includes": [{"path": include.as_posix()}],
                             "defines": [{"define": "PULP_HAS_SKIA=1"}],
                         }]
+                    if not xcode_arch:
+                        group = target.setdefault("compileGroups", [{}])[0]
+                        group["compileCommandFragments"] = [{"fragment": settings.get("flags", "-arch arm64")}]
                     (reply / filename).write_text(json.dumps(target), encoding="utf-8")
                     refs.append({"jsonFile": filename})
                 (reply / "codemodel.json").write_text(json.dumps({"configurations": [
@@ -1097,7 +1143,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 ]}), encoding="utf-8")
                 result = subprocess.run(["bash", "-c", export["run"]], cwd=root,
                                         capture_output=True, text=True, encoding="utf-8",
-                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": unit, "PLATFORM": platform,
+                                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                                             "RUNNER_TEMP": tmp, "UNITS": unit, "PLATFORM": platform,
                                              "SKIA_ASSET_SHA256": asset_sha}, timeout=30)
                 if error:
                     self.assertNotEqual(result.returncode, 0)
