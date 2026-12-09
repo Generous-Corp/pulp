@@ -1366,6 +1366,17 @@ def required_sdk_members(
     return frozenset(required)
 
 
+def library_inventory_mismatch(
+    folded_names: frozenset[str] | set[str], platform: str, expected_stems
+) -> tuple[list[str], list[str]]:
+    """(missing, stale) library stems. Both sides are folded: the observed
+    paths are, so a stem the matrix spells in mixed case must be too, or an
+    archive that holds it reads as both missing and stale."""
+    actual = installed_pulp_libraries(set(folded_names), platform)
+    expected = {fold_member_path(stem) for stem in expected_stems}
+    return sorted(expected - actual), sorted(actual - expected)
+
+
 def installed_pulp_libraries(names: set[str], platform: str) -> set[str]:
     prefix = "pulp-sdk/lib/"
     result: set[str] = set()
@@ -1682,10 +1693,10 @@ def verify_sdk_archive(
                 f"{sorted(stale_standalone_host)}"
             )
 
-        actual_libraries = installed_pulp_libraries(set(archive.folded_names), platform)
-        expected_libraries = expected_pulp_libraries(platform, matrix, ui_from_vellum)
-        missing_libraries = sorted(expected_libraries - actual_libraries)
-        stale_libraries = sorted(actual_libraries - expected_libraries)
+        missing_libraries, stale_libraries = library_inventory_mismatch(
+            archive.folded_names, platform,
+            expected_pulp_libraries(platform, matrix, ui_from_vellum),
+        )
         if missing_libraries or stale_libraries:
             raise ContentError(
                 f"{path.name}: Pulp library target matrix mismatch; "

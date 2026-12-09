@@ -2875,14 +2875,33 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
                 names, "linux-x64", rac.DEFAULT_MATRIX)
         self.assertEqual(importer, ["pulp-sdk/bin/browser_capture-v1/runtime.js"])
 
+    def test_library_inventory_folds_the_matrix_stems_too(self) -> None:
+        # A stem the matrix spells in mixed case still matches the archive's
+        # library: the observed paths are folded, so the stems must be too.
+        folded = {rac.fold_member_path("pulp-sdk/lib/libpulp-format.a")}
+        self.assertEqual(
+            rac.library_inventory_mismatch(folded, "linux-x64", {"pulp-Format"}), ([], [])
+        )
+        # Control: a genuinely different stem is still missing, and the
+        # archive's library stale.
+        self.assertEqual(
+            rac.library_inventory_mismatch(folded, "linux-x64", {"pulp-other"}),
+            (["pulp-other"], ["pulp-format"]),
+        )
+
     def test_signature_check_uses_the_decided_format(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             cli, _sdk = make_platform(root, "darwin-arm64")
             write_archive(root / rac.cli_asset_name("darwin-arm64"), cli, as_zip=True,
                           platform="darwin-arm64")
-            with self.assertRaisesRegex(rac.ContentError, "must be gzip tar data"):
-                rac.verify_native_macos_signatures(root, "darwin-arm64", VERSION)
+            # Pretend to be the macOS host the check requires, and refuse any
+            # codesign call: the format must be rejected before a signature runs.
+            with mock.patch.object(rac.sys, "platform", "darwin"), mock.patch.object(
+                rac.subprocess, "run", side_effect=AssertionError("codesign ran")
+            ):
+                with self.assertRaisesRegex(rac.ContentError, "must be gzip tar data"):
+                    rac.verify_native_macos_signatures(root, "darwin-arm64", VERSION)
 
     def test_bundled_node_runtimes_take_the_executable_checks(self) -> None:
         for which, member in (("cli", "browser_capture/node"),
