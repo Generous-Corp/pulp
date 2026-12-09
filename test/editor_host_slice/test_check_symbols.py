@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 import contextlib
 import io
+import platform
 import struct
 import sys
 import tempfile
@@ -186,32 +187,57 @@ class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
 
 
 class SharedCacheInspection(unittest.TestCase):
+    def test_cache_candidate_requires_matching_process_architecture(self):
+        alias = Path("/System/Library/Frameworks/Foundation.framework/Foundation")
+        canonical = alias.parent / "Versions/C/Foundation"
+        with (
+            patch.object(cs.sys, "platform", "darwin"),
+            patch.object(Path, "is_file", return_value=False),
+            patch("platform.machine", return_value="arm64"),
+            patch.object(cs.ctypes, "CDLL") as cdll,
+        ):
+            cdll.return_value._dyld_shared_cache_contains_path.return_value = True
+            cdll.return_value._dyld_shared_cache_real_path.return_value = bytes(canonical)
+            for candidate in (alias, canonical):
+                self.assertEqual(cs.unique_disk_image(str(candidate), [candidate], "arm64"), canonical)
+            cdll.reset_mock()
+            for arch in ("x86_64", "i386"):
+                with self.subTest(arch=arch):
+                    with self.assertRaisesRegex(ValueError, "cannot inspect dyld shared cache candidate"):
+                        cs.unique_disk_image(str(alias), [alias], arch)
+            cdll.assert_not_called()
+
     def test_unavailable_cache_api_is_unknown(self):
-        with patch.object(cs.sys, "platform", "darwin"):
+        with patch.object(cs.sys, "platform", "darwin"), patch.object(platform, "machine", return_value="arm64"):
             for error in (AttributeError("unavailable"), OSError("unavailable")):
                 with self.subTest(error=type(error).__name__), patch.object(cs.ctypes, "CDLL", side_effect=error):
-                    self.assertIsNone(cs.shared_cache_contains(Path("/usr/lib/libSystem.B.dylib")))
+                    self.assertIsNone(cs.shared_cache_contains(Path("/usr/lib/libSystem.B.dylib"), "arm64"))
 
     @unittest.skipUnless(sys.platform == "darwin", "requires the running macOS shared cache")
     def test_native_cache_presence_and_absence(self):
         present = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
-        if cs.shared_cache_contains(present) is None:
+        arch = platform.machine()
+        if cs.shared_cache_contains(present, arch) is None:
             self.skipTest("shared cache inspection API is unavailable")
-        self.assertTrue(cs.shared_cache_contains(present))
+        self.assertTrue(cs.shared_cache_contains(present, arch))
         absent = Path("/usr/lib/swift/libpulp-census-absent-control.dylib")
-        self.assertFalse(cs.shared_cache_contains(absent))
+        self.assertFalse(cs.shared_cache_contains(absent, arch))
         with tempfile.TemporaryDirectory() as directory:
             installed = Path(directory) / absent.name
             installed.touch()
-            self.assertEqual(cs.unique_disk_image("@rpath/" + absent.name, [absent, installed]), installed.resolve())
-            self.assertEqual(cs.unique_disk_image("@rpath/" + present.name, [present, installed]), present)
+            with patch.object(cs, "image_supports_macos", return_value=True):
+                self.assertEqual(cs.unique_disk_image("@rpath/" + absent.name, [absent, installed], arch),
+                                 installed.resolve())
+                self.assertEqual(cs.unique_disk_image("@rpath/" + present.name, [present, installed], arch),
+                                 present)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires the running macOS shared cache")
     def test_native_cache_alias_identity(self):
+        arch = platform.machine()
         alias = Path("/System/Library/Frameworks/Foundation.framework/Foundation")
         canonical = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
-        self.assertTrue(cs.shared_cache_contains(alias))
-        self.assertTrue(cs.shared_cache_contains(canonical))
+        self.assertTrue(cs.shared_cache_contains(alias, arch))
+        self.assertTrue(cs.shared_cache_contains(canonical, arch))
         self.assertEqual(cs.shared_cache_identity(alias), cs.shared_cache_identity(canonical))
         other = Path("/usr/lib/libSystem.B.dylib")
         self.assertNotEqual(cs.shared_cache_identity(alias), cs.shared_cache_identity(other))
@@ -266,6 +292,7 @@ class MachOBindingCensus(unittest.TestCase):
         self.load_kinds = {}
         self.legacy_bind_row = ""
         self.legacy_export_range = False
+        self.arch = "arm64"
         self.platforms = {}
         self.export_blob = None
         self.per_thread_exports = set()
@@ -328,7 +355,7 @@ class MachOBindingCensus(unittest.TestCase):
         command, *flags, target = args
         path = Path(target)
         if command == "xcrun" and flags == ["lipo", "-archs"]:
-            return "arm64\n"
+            return f"{self.arch}\n"
         if command == "xcrun" and flags == ["dyld_info", "-arch", "arm64", "-fixup_chain_details"]:
             self.assertEqual(cs.file_identity(path), cs.file_identity(self.ui))
             targets = self.fixup_targets if self.fixup_targets is not None else list(self.imports.items())
@@ -367,7 +394,7 @@ class MachOBindingCensus(unittest.TestCase):
                 images = ([install_name] if install_name else []) + libs
                 return f"{path}:\n" + "".join(f"\t{image} (compatibility version 1.0.0)\n"
                                                for image in images)
-            if flags in (["-l"], ["-arch", "arm64", "-l"]):
+            if flags in (["-l"], ["-arch", self.arch, "-l"], ["-arch", self.arch, "-hvl"]):
                 rows = [f"cmd LC_ID_DYLIB\n name {install_name} (offset 24)"] if install_name else []
                 rows.append(f"cmd LC_BUILD_VERSION\n platform {self.platforms.get(image, 1)}")
                 rows += [f"cmd LC_RPATH\n path {entry} (offset 12)" for entry in rpaths]
@@ -385,8 +412,10 @@ class MachOBindingCensus(unittest.TestCase):
                     else:
                         rows.append(f"cmd LC_DYLD_EXPORTS_TRIE\n cmdsize 16\n dataoff 32\n"
                                     f" datasize {len(self.export_payload())}")
-                return f"{path}:\n" + "".join(f"Load command {i}\n {row}\n"
-                                               for i, row in enumerate(rows))
+                header = f"{path}:\n"
+                if flags[-1] == "-hvl":
+                    header += f"MH_MAGIC_64 {self.arch.upper()} ALL 0x00 DYLIB 20 1712 DYLDLINK TWOLEVEL\n"
+                return header + "".join(f"Load command {i}\n {row}\n" for i, row in enumerate(rows))
         if command == "nm" and path.resolve() in (self.ui, self.ui_argument):
             if flags == ["-u"]:
                 return "\n".join(self.imports)
@@ -717,24 +746,25 @@ class MachOBindingCensus(unittest.TestCase):
     def test_native_cache_identity_and_required_absence(self):
         present = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
         missing = Path("/usr/lib/libPulpDefinitelyAbsent.dylib")
-        if cs.shared_cache_contains(present) is None:
+        self.arch = platform.machine()
+        if cs.shared_cache_contains(present, self.arch) is None:
             self.skipTest("shared cache inspection API is unavailable")
-        self.assertTrue(cs.shared_cache_contains(present))
+        self.assertTrue(cs.shared_cache_contains(present, self.arch))
         self.assertFalse(missing.is_file())
-        self.assertFalse(cs.shared_cache_contains(missing))
+        self.assertFalse(cs.shared_cache_contains(missing, self.arch))
         self.plant(self.exe)
         self.plant(self.ui)
         self.plant(self.provider)
         with patch.object(cs, "run", side_effect=self.tool_output):
             self.exe_rpaths = ["/System/Library/Frameworks"]
             self.exe_libs.append("@rpath/" + str(present.relative_to("/System/Library/Frameworks")))
-            cs.verify_load_identities(self.exe, "arm64")
+            cs.verify_load_identities(self.exe, self.arch)
             for libs in (self.exe_libs, self.ui_libs):
                 libs.append(str(missing))
                 with self.assertRaisesRegex(ValueError, "cannot verify dependency"):
-                    cs.verify_load_identities(self.exe, "arm64")
+                    cs.verify_load_identities(self.exe, self.arch)
                 self.load_kinds[str(missing)] = "LC_LOAD_WEAK_DYLIB"
-                cs.verify_load_identities(self.exe, "arm64")
+                cs.verify_load_identities(self.exe, self.arch)
                 del self.load_kinds[str(missing)]
                 libs.remove(str(missing))
 
@@ -808,6 +838,19 @@ class MachOBindingCensus(unittest.TestCase):
         universal.write_bytes(fat.ljust(4096, b"\0") + mac.read_bytes().ljust(4096, b"\0") + x86)
         self.assertTrue(cs.image_supports_macos(universal, "arm64"))
         self.assertFalse(cs.image_supports_macos(universal, "x86_64"))
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_static_archive_does_not_hide_later_dylib(self):
+        runtime = Path(cs.run("xcrun", "clang", "-print-resource-dir").strip()) / "lib/darwin"
+        archive = runtime / "libclang_rt.osx.a"
+        dylib = runtime / "libclang_rt.asan_osx_dynamic.dylib"
+        if not archive.is_file() or not dylib.is_file():
+            self.skipTest("requires the macOS Clang runtime libraries")
+        arch = platform.machine()
+        request = "@rpath/libprovider.dylib"
+        self.assertEqual(cs.unique_disk_image(request, [dylib], arch), dylib.resolve())
+        self.assertEqual(cs.unique_disk_image(request, [archive, dylib], arch), dylib.resolve())
+        self.assertIsNone(cs.unique_disk_image(request, [archive], arch))
 
     def test_immediate_dependencies_are_registered_before_children(self):
         sibling = self.root / "sibling.dylib"

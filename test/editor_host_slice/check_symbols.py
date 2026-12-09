@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import platform
 import re
 import struct
 import subprocess
@@ -243,15 +244,15 @@ def dependency_candidates(install_name: str, loader: Path, executable: Path,
     return [expand_load_path(install_name, loader, executable)]
 
 
-def unique_disk_image(install_name: str, candidates: list[Path], arch: str | None = None) -> Path | None:
+def unique_disk_image(install_name: str, candidates: list[Path], arch: str) -> Path | None:
     """Resolve the first disk or proven cache candidate in runpath order."""
     for candidate in candidates:
         if candidate.is_file():
-            if arch is None or image_supports_macos(candidate, arch):
+            if image_supports_macos(candidate, arch, dylib=True):
                 return candidate.resolve()
             continue
         if system_library(str(candidate)):
-            cached = shared_cache_contains(candidate)
+            cached = shared_cache_contains(candidate, arch)
             if cached is None:
                 raise ValueError(f"{install_name}: cannot inspect dyld shared cache candidate {candidate}")
             if cached:
@@ -259,9 +260,10 @@ def unique_disk_image(install_name: str, candidates: list[Path], arch: str | Non
     return None
 
 
-def shared_cache_contains(path: Path) -> bool | None:
-    """Query the running system cache; unavailable inspection is not absence."""
-    if sys.platform != "darwin":
+def shared_cache_contains(path: Path, arch: str) -> bool | None:
+    """Query cache membership for the requested architecture when available."""
+    # dyld queries this process's cache, including when Python runs under Rosetta.
+    if sys.platform != "darwin" or arch != platform.machine():
         return None
     try:
         contains = ctypes.CDLL(None)._dyld_shared_cache_contains_path
@@ -286,11 +288,15 @@ def shared_cache_identity(path: Path) -> Path:
     return Path(canonical.decode("utf-8"))
 
 
-def image_supports_macos(path: Path, arch: str) -> bool:
-    """Read the selected architecture's platform, not the filename or CPU alone."""
+def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
+    """Check the selected slice's platform and, for dependencies, its file type."""
     if arch not in run("xcrun", "lipo", "-archs", str(path)).split():
         return False
-    commands = run("otool", "-arch", arch, "-l", str(path))
+    commands = run("otool", "-arch", arch, "-hvl" if dylib else "-l", str(path))
+    if dylib:
+        filetypes = re.findall(r"^MH_\S+[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+(\S+)", commands, re.MULTILINE)
+        if commands.startswith("Archive :") or filetypes != ["DYLIB"]:
+            return False
     for block in re.split(r"^Load command \d+$", commands, flags=re.MULTILINE)[1:]:
         if re.search(r"^\s*cmd LC_VERSION_MIN_MACOSX$", block, re.MULTILINE):
             return True
@@ -368,7 +374,7 @@ def verify_load_identities(executable: Path, arch: str) -> dict[Path, dict[str, 
             for candidate in candidates:
                 keys.update((str(candidate), str(candidate.resolve())))
                 if (candidate == image or candidate.resolve() == image
-                        or (system_library(str(candidate)) and shared_cache_contains(candidate)
+                        or (system_library(str(candidate)) and shared_cache_contains(candidate, arch)
                             and shared_cache_identity(candidate) == image)):
                     break
             if lib.startswith("@rpath/"):
