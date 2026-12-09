@@ -25,6 +25,7 @@ import argparse
 import re
 import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 # A symbol whose own qualified name is in one of those namespaces (including
@@ -75,94 +76,107 @@ def vellum_ui_checks(spelling: str, undefined: list[str], exported: list[str]) -
     checks.append((not leaked, "vellum-ui: exports no mirrored UI symbol in either spelling"
                    + (f" (first: {leaked[0]})" if leaked else "")))
     return checks
-NM_IMPORT = re.compile(r"\(undefined\) (?:weak )?external (\S+) \(from ([^)]+)\)")
 
 
-def mirrored_imports(binary: Path) -> list[tuple[str, str]]:
-    """(demangled name, library it binds to) for each import, from the Mach-O
-    two-level namespace: `nm -m` names the image each undefined symbol is
-    bound to, so the census checks the binding itself, not just the name."""
-    pairs = [(m.group(1), m.group(2)) for m in NM_IMPORT.finditer(run("nm", "-m", "-u", str(binary)))]
-    if not pairs:
-        return []
-    demangled = subprocess.run(["c++filt"], input="\n".join(name for name, _ in pairs),
-                               check=True, capture_output=True, text=True,
-                               encoding="utf-8").stdout.splitlines()
-    return list(zip(demangled, (lib for _, lib in pairs)))
+DYLIB_LOAD_COMMANDS = {"LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB",
+                       "LC_LOAD_UPWARD_DYLIB", "LC_LAZY_LOAD_DYLIB"}
 
 
-def rpaths(binary: Path) -> list[str]:
-    paths, in_rpath = [], False
-    for line in run("otool", "-l", str(binary)).splitlines():
-        line = line.strip()
-        if line.startswith("cmd "):
-            in_rpath = line == "cmd LC_RPATH"
-        elif in_rpath and line.startswith("path "):
-            paths.append(line.split()[1])
-    return paths
+def load_command_paths(output: str) -> tuple[list[str], list[str]]:
+    """Dylib load commands in library ordinal order, followed by LC_RPATH entries."""
+    dylibs, rpaths = [], []
+    for block in re.split(r"^Load command \d+$", output, flags=re.MULTILINE)[1:]:
+        command = re.search(r"^\s*cmd (\S+)$", block, flags=re.MULTILINE)
+        kind = command[1] if command else ""
+        if kind not in DYLIB_LOAD_COMMANDS and kind != "LC_RPATH":
+            continue
+        field = "path" if kind == "LC_RPATH" else "name"
+        path = re.search(rf"^\s*{field} (.+) \(offset \d+\)$", block, flags=re.MULTILINE)
+        if path is None:
+            raise ValueError(f"cannot read {field} from {kind}")
+        (rpaths if kind == "LC_RPATH" else dylibs).append(path[1])
+    return dylibs, rpaths
 
 
-def resolve_dependency(install_name: str, binary: Path, search: list[str]) -> Path | None:
-    """The file a load command names, as dyld would find it from `binary`."""
-    loader = str(binary.resolve().parent)
+def import_load_commands(nlist: str, dylibs: list[str]) -> dict[str, str | None]:
+    """Map raw undefined names to full install names via n_desc's library ordinal."""
+    ordinals: dict[str, set[int]] = defaultdict(set)
+    for line in nlist.splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) == 6:
+            _, kind, _, desc, _, name = fields
+            if kind in ("01", "11"):  # External N_UNDF, with or without N_PEXT.
+                ordinals[name].add(int(desc, 16) >> 8)
+
+    bindings = {}
+    for name, values in ordinals.items():
+        ordinal = next(iter(values))
+        # Zero is self, 0xfe is dynamic lookup, and 0xff is the main executable.
+        bindings[name] = dylibs[ordinal - 1] if len(values) == 1 and 0 < ordinal < 0xfe \
+            and ordinal <= len(dylibs) else None
+    return bindings
+
+
+def expand_load_path(entry: str, loader: Path, executable: Path) -> Path:
+    for token, image in (("@loader_path/", loader), ("@executable_path/", executable)):
+        if entry.startswith(token):
+            return image.absolute().parent / entry.removeprefix(token)
+    path = Path(entry)
+    if not path.is_absolute():
+        raise ValueError(f"unsupported Mach-O load path {entry!r} in {loader}")
+    return path
+
+
+def resolve_dependency(install_name: str, loader: Path, executable: Path,
+                       runpaths: list[Path]) -> Path | None:
     if install_name.startswith("@rpath/"):
         leaf = install_name.removeprefix("@rpath/")
-        for entry in search:
-            candidate = Path(entry.replace("@loader_path", loader).replace("@executable_path", loader)) / leaf
-            if candidate.is_file():
-                return candidate.resolve()
-        return None
-    candidate = Path(install_name.replace("@loader_path", loader).replace("@executable_path", loader))
-    return candidate.resolve() if candidate.is_file() else None
+        candidates = [entry / leaf for entry in runpaths]
+    else:
+        candidates = [expand_load_path(install_name, loader, executable)]
+    return next((path.resolve() for path in candidates if path.is_file()), None)
 
 
-def image_stem(install_name: str) -> str:
-    """The name nm -m reports for an image: its leaf without extension."""
-    return Path(install_name).name.split(".")[0]
+def sdk_image(path: Path | None, sdk_root: Path) -> bool:
+    return path is not None and sdk_root in path.parents
 
 
 def mirror_binding_checks(
     spelling: str,
-    imports: list[tuple[str, str]],
+    undefined: dict[str, str],
+    bindings: dict[str, str | None],
     resolved: dict[str, Path | None],
-    sdk_prefix: Path,
-    exports: dict[str, set[str]],
-) -> tuple[list[tuple[bool, str]], set[str]]:
-    """Every mirrored import of the Vellum-side library binds to an image that
-    resolves to a file inside the installed Vellum SDK and exports that name.
-
-    `imports` pairs each import with the image nm -m says it binds to;
-    `resolved` maps an image to the file its load command resolves to (None
-    when it does not resolve); `exports` maps an image to the names its
-    resolved file exports. Returns the checks and the images that provide
-    mirrored names, which the executable must not load directly.
-    """
+    sdk_root: Path,
+    exports: dict[Path, set[str]],
+) -> tuple[list[tuple[bool, str]], set[Path]]:
+    """Check every mirrored undefined name against the exports of its bound file."""
     pattern = mirror_ui(spelling)
-    references = [(name, image) for name, image in imports if pattern.search(name)]
-    root = sdk_prefix.resolve()
+    control = any(pattern.search(name) for name in undefined.values())
     bad = []
-    for name, image in references:
-        path = resolved.get(image)
-        inside = path is not None and (path == root or root in path.parents)
-        if not inside or name not in exports.get(image, set()):
-            bad.append(f"{name} from {image}")
-    providers = {image for _, image in references}
+    providers = set()
+    for raw, name in undefined.items():
+        if not MIRROR_UI_ANY.search(name):
+            continue
+        image = bindings.get(raw)
+        path = resolved.get(image) if image is not None else None
+        if path is not None and sdk_image(path, sdk_root) and raw in exports.get(path, set()):
+            providers.add(path)
+        else:
+            bad.append(f"{name} [{raw}] from {image or 'no verified load command'}")
     return [
-        (bool(references), f"vellum-ui: control - it imports mirrored {spelling}:: names"),
+        (control, f"vellum-ui: control - it imports mirrored {spelling}:: names"),
         (
-            bool(references) and not bad,
+            control and not bad,
             "vellum-ui: every mirrored import binds to an installed Vellum SDK library that exports it"
             + (f" (first: {bad[0]})" if bad else ""),
         ),
     ], providers
 
 
-def direct_provider_check(executable_libraries: list[str], providers: set[str]) -> tuple[bool, str]:
-    """The executable reaches mirrored UI only through the slice's UI library:
-    it loads neither a mirror library nor any image that provides mirrored
-    names to that library."""
-    direct = [lib for lib in executable_libraries
-              if "vellum-mirror" in lib or image_stem(lib) in providers]
+def direct_provider_check(executable_libraries: dict[str, Path | None],
+                          providers: set[Path]) -> tuple[bool, str]:
+    direct = [lib for lib, path in executable_libraries.items()
+              if "vellum-mirror" in lib or path in providers]
     return (not direct, "vellum: loads no mirror provider directly"
             + (f" (first: {direct[0]})" if direct else ""))
 
@@ -204,8 +218,48 @@ def symbols(binary: Path, *, defined: bool, exported_only: bool = False) -> list
     return names
 
 
+def demangle(names: list[str]) -> dict[str, str]:
+    output = subprocess.run(["c++filt"], input="\n".join(names), check=True,
+                            capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+    return dict(zip(names, output, strict=True))
+
+
+def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix: Path) -> None:
+    archs = run("xcrun", "lipo", "-archs", str(executable)).split()
+    if len(archs) != 1 or run("xcrun", "lipo", "-archs", str(ui)).split() != archs:
+        raise ValueError("expected the executable and UI library to share one architecture")
+    arch = archs[0]
+    ui_header = run("otool", "-hv", str(ui)).split()
+    exe_header = run("otool", "-hv", str(executable)).split()
+    if "TWOLEVEL" not in ui_header or any("FORCE_FLAT" in h for h in (ui_header, exe_header)):
+        raise ValueError("expected two-level namespace bindings for the UI library")
+
+    exe_libs, exe_rpaths = load_command_paths(run("otool", "-l", str(executable)))
+    exe_search = [expand_load_path(entry, executable, executable) for entry in exe_rpaths]
+    direct = {lib: resolve_dependency(lib, executable, executable, exe_search) for lib in exe_libs}
+    if ui.resolve() not in direct.values():
+        raise ValueError(f"{ui} is not a resolved direct dependency of {executable}")
+
+    ui_libs, ui_rpaths = load_command_paths(run("otool", "-l", str(ui)))
+    # Each LC_RPATH expands relative to the image that contributed it.
+    search = [expand_load_path(entry, ui, executable) for entry in ui_rpaths] + exe_search
+    bindings = import_load_commands(run("nm", "-x", str(ui)), ui_libs)
+    undefined = demangle(run("nm", "-u", str(ui)).splitlines())
+    bound_images = {bindings.get(raw) for raw, name in undefined.items() if MIRROR_UI_ANY.search(name)}
+    resolved = {lib: resolve_dependency(lib, ui, executable, search)
+                for lib in bound_images if lib is not None}
+    sdk_root = sdk_prefix.resolve()
+    exports = {path: set(run("nm", "-arch", arch, "-gjU", str(path)).splitlines())
+               for path in set(resolved.values()) if sdk_image(path, sdk_root)}
+
+    binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
+    for ok, what in binding:
+        check(ok, what)
+    check(*direct_provider_check(direct, providers))
+
+
 def linked_libraries(binary: Path) -> list[str]:
-    return [line.split(" (")[0].strip() for line in run("otool", "-L", str(binary)).splitlines()[1:]]
+    return [line.rsplit(" (", 1)[0].strip() for line in run("otool", "-L", str(binary)).splitlines()[1:]]
 
 
 def map_objects(link_map: Path) -> list[str]:
@@ -275,8 +329,6 @@ def main() -> int:
     vellum_libs = linked_libraries(args.vellum)
     check(any("pulp-slice-vellum-ui" in lib for lib in vellum_libs),
           "vellum: loads the Vellum-side UI library")
-    check(not any("vellum-mirror" in lib for lib in vellum_libs),
-          "vellum: does not load Vellum's mirrored units directly")
     rmlui_libs = linked_libraries(args.rmlui)
     check(any("vellum-rmlui-core" in lib for lib in rmlui_libs), "rmlui: loads VellumRmlUi::Core")
 
@@ -297,22 +349,11 @@ def main() -> int:
     if spelling:
         for ok, what in vellum_ui_checks(spelling, ui_undefined, ui_exported):
             check(ok, what)
-    search = rpaths(args.vellum_ui)
-    resolved: dict[str, Path | None] = {}
-    exports: dict[str, set[str]] = {}
-    for lib in linked_libraries(args.vellum_ui):
-        stem = image_stem(lib)
-        path = resolve_dependency(lib, args.vellum_ui, search)
-        resolved[stem] = path
-        if path is not None and "vellum" in stem:
-            exports[stem] = set(symbols(path, defined=True, exported_only=True))
-    providers: set[str] = set()
     if spelling:
-        binding, providers = mirror_binding_checks(
-            spelling, mirrored_imports(args.vellum_ui), resolved, args.vellum_prefix, exports)
-        for ok, what in binding:
-            check(ok, what)
-    check(*direct_provider_check(vellum_libs, providers))
+        try:
+            audit_mirror_bindings(spelling, args.vellum_ui, args.vellum, args.vellum_prefix)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            check(False, f"vellum-ui: cannot verify Mach-O bindings ({error})")
     ui_objects = map_objects(args.map_dir / f"{args.vellum_ui.name}.map")
     check(any("knob_panel" in o for o in ui_objects), "vellum-ui: control - its link map lists knob_panel")
     pulp_objects = [o for o in ui_objects if re.search(r"/libpulp-[\w-]+\.a|/core/", o)]
