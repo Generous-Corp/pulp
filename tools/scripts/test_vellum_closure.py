@@ -976,6 +976,70 @@ class ConfigureRecordTests(unittest.TestCase):
         self.assertTrue(any("Skia identity" in v for v in configure_violations(cpu_defines)))
 
 
+class IosBuildTargetTests(unittest.TestCase):
+    def test_compile_recipes_require_matching_architecture_and_sdk(self):
+        for platform, sdk, sdk_path, opposite in (
+            ("ios-device-arm64", "iphoneos", "/SDKs/iPhoneOS26.0.sdk", "iphonesimulator"),
+            ("ios-simulator-arm64", "iphonesimulator", "/SDKs/iPhoneSimulator26.0.sdk", "iphoneos"),
+        ):
+            valid = f'-arch arm64 -isysroot "{sdk_path}"'
+            for generator in ("Ninja", "Ninja Multi-Config", "Unix Makefiles"):
+                for case, flags, accepted in (
+                    ("split sysroot", valid, True),
+                    ("joined sysroot", f'-arch arm64 -isysroot"{sdk_path}"', True),
+                    ("missing SDK", "-arch arm64", False),
+                    ("missing architecture", f"-isysroot {sdk_path}", False),
+                    ("opposite SDK", f"-arch arm64 -isysroot {opposite}", False),
+                    ("conflicting SDK", f"{valid} -isysroot {opposite}", False),
+                    ("conflicting architecture", f"{valid} -arch x86_64", False),
+                ):
+                    with self.subTest(platform=platform, generator=generator, case=case):
+                        self.check_recipe(platform, sdk, generator, valid, flags, accepted)
+
+    def check_recipe(self, platform, sdk, generator, valid, flags, accepted):
+        from vellum_closure import ios_build_violations
+
+        targets = {"demo-id": {"name": "demo", "compileGroups": [
+            {"compileCommandFragments": [{"fragment": recipe}]} for recipe in (valid, flags)
+        ]}}
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "CMakeCache.txt").write_text(
+                f"CMAKE_GENERATOR:INTERNAL={generator}\n"
+                f"CMAKE_OSX_SYSROOT:STRING={sdk}\n"
+                "CMAKE_OSX_ARCHITECTURES:STRING=arm64\n", encoding="utf-8")
+            with unittest.mock.patch("vellum_closure.codemodel", return_value=({}, targets)):
+                violations = ios_build_violations(platform, build, {"demo"})
+
+        if accepted:
+            self.assertEqual(violations, [])
+        else:
+            self.assertEqual(len(violations), 1, violations)
+
+    def test_xcode_target_inherits_project_architecture_and_sdk(self):
+        from vellum_closure import ios_build_violations
+
+        project = {"rootObject": "project", "objects": {
+            "project": {"targets": ["demo"], "buildConfigurationList": "project-configs"},
+            "demo": {"name": "demo", "buildConfigurationList": "demo-configs"},
+            "project-configs": {"buildConfigurations": ["project-release"]},
+            "demo-configs": {"buildConfigurations": ["demo-release"]},
+            "project-release": {"name": "Release", "buildSettings": {
+                "ARCHS": "arm64", "SDKROOT": "iphonesimulator",
+            }},
+            "demo-release": {"name": "Release", "buildSettings": {"OTHER_CFLAGS": ["$(inherited)"]}},
+        }}
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Xcode\n", encoding="utf-8")
+            pbxproj = build / "Demo.xcodeproj/project.pbxproj"
+            pbxproj.parent.mkdir()
+            pbxproj.touch()
+            with unittest.mock.patch.dict(os.environ, {"XCODE_XCCONFIG_FILE": ""}), \
+                 unittest.mock.patch("vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
+                self.assertEqual(ios_build_violations("ios-simulator-arm64", build, {"demo"}), [])
+
+
 class ProducerAttributionTests(unittest.TestCase):
     SDL_REVISION = "@build/_deps/sdl3-build/include-revision/SDL3/SDL_revision.h"
 

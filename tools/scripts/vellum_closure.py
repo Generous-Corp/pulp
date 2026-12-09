@@ -1441,6 +1441,7 @@ def ios_sdk_family(value: str) -> str | None:
 
 
 def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = False) -> bool:
+    """Require explicit architecture and SDK flags for compile recipes."""
     try:
         args = shlex.split(flags)
     except ValueError:
@@ -1454,7 +1455,8 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
                     or arg.startswith("@") for arg in args)
     return (overrides or args.count("-arch") != len(architectures)
             or (args and args[-1] == "-isysroot") or any(ios_sdk_family(root) != sdk for root in sysroots)
-            or any(arch != "arm64" for arch in architectures) or (require_arch and not architectures))
+            or any(arch != "arm64" for arch in architectures)
+            or (require_arch and (not architectures or not sysroots)))
 
 
 def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[str]:
@@ -1520,7 +1522,9 @@ def ios_build_violations(platform: str, build: Path, target_names: set[str]) -> 
         for group in target.get("compileGroups", []):
             flags = " ".join(entry["fragment"] for entry in group.get("compileCommandFragments", []))
             if ios_target_flags_violation(flags, sdk, require_arch=True):
-                violations.append(f"{target['name']}: expected only -arch arm64 in the iOS compile recipe")
+                violations.append(
+                    f"{target['name']}: iOS compile recipe requires -arch arm64 and a matching "
+                    f"-isysroot for {sdk}, with no conflicting target flags")
                 break
     return violations
 
