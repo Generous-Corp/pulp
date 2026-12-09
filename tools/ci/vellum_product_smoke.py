@@ -266,7 +266,9 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
     observed_magnitudes = read_bins("observed-magnitude.f32")
     errors = read_bins("absolute-error.f32")
     stored_max = max(errors)
-    max_allowed_at_stored_max = 0.0
+    aggregate = report["passes"][-1]["observed"]
+    max_bin_minimum = 0.0
+    tied_bin_admits_maximum = False
     for index, (expected, observed, error) in enumerate(zip(reference, observed_magnitudes, errors)):
         if not math.isfinite(expected) or expected < 0:
             raise ValueError(f"GPU audio STFT bin {index} has an invalid expected magnitude")
@@ -284,10 +286,13 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
         error_lower, error_upper = float32_rounding_interval(error)
         difference_lower = max(0.0, observed_lower - expected_upper, expected_lower - observed_upper)
         difference_upper = max(observed_upper - expected_lower, expected_upper - observed_lower)
-        if difference_upper < error_lower or error_upper < difference_lower:
+        feasible_lower = max(difference_lower, error_lower)
+        feasible_upper = min(difference_upper, error_upper)
+        if feasible_upper < feasible_lower:
             raise ValueError(f"GPU audio STFT bin {index} error disagrees with its magnitudes")
-        if error == stored_max:
-            max_allowed_at_stored_max = max(max_allowed_at_stored_max, allowed)
+        max_bin_minimum = max(max_bin_minimum, feasible_lower)
+        if error == stored_max and feasible_lower <= aggregate <= min(feasible_upper, allowed):
+            tied_bin_admits_maximum = True
 
     # The receipt's magnitude pass requires at least one exact magnitude above 1e-6.
     _, observed_upper = float32_rounding_interval(max(observed_magnitudes))
@@ -295,13 +300,13 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
         raise ValueError("GPU audio STFT observed magnitudes contradict the finite, nonzero receipt")
 
     # The recipe takes the maximum of the same errors it serializes per bin.
-    aggregate = report["passes"][-1]["observed"]
     if (aggregate > float.fromhex("0x1.fffffep127") or
             round_float32(aggregate) != stored_max):
         raise ValueError("GPU audio STFT receipt disagrees with the per-bin errors")
-    # The producer records the double maximum, so a tied bin must admit it before rounding.
-    if aggregate > max_allowed_at_stored_max:
-        raise ValueError("GPU audio STFT receipt maximum exceeds every tied bin's recipe tolerance")
+    if aggregate < max_bin_minimum:
+        raise ValueError("GPU audio STFT receipt maximum is below the minimum feasible per-bin error")
+    if not tied_bin_admits_maximum:
+        raise ValueError("GPU audio STFT receipt maximum contradicts every tied bin's magnitudes or recipe tolerance")
 
 
 def run_gpu_probe(cli: Path, destination: Path, *, disabled: bool = False) -> str:

@@ -1028,7 +1028,7 @@ class VellumProductSmokeTests(unittest.TestCase):
     def test_stft_receipts_enforce_the_recipe_oracle_tolerance(self) -> None:
         rounded_max = 0.030000001192092896
         receipt_max = 0.030000002
-        maximum_failure = "STFT receipt maximum exceeds.*recipe tolerance"
+        maximum_failure = "STFT receipt maximum .*recipe tolerance"
         for receipt, returncode, verdict in (
             (self.probe, 0, "4/4"),
             (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
@@ -1153,6 +1153,52 @@ class VellumProductSmokeTests(unittest.TestCase):
                             ("absolute-error.f32", error),
                         ):
                             (payload / name).write_bytes(struct.pack("<f", value) * 1024)
+                        return subprocess.CompletedProcess(args, returncode)
+
+                    with mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe):
+                        destination = Path(tmp) / "probe"
+                        if rejection:
+                            with self.assertRaisesRegex(ValueError, rejection):
+                                product_smoke.run_gpu_probe(Path("pulp"), destination)
+                        else:
+                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
+
+    def test_stft_receipt_maximum_agrees_with_bin_error_intervals(self) -> None:
+        upper = 3.0 * 2.0 ** -25
+        above_upper = upper + 2.0 ** -49
+        lower = 2.0 ** -52
+        below_lower = lower - 2.0 ** -78
+        same = (1.0, 1.0, upper)
+        adjacent = (1.0, 1.0 + 2.0 ** -23, lower)
+        minimum_failure = "receipt maximum is below the minimum feasible per-bin error"
+        cases = (
+            ("exact upper bound", (same,), upper, None),
+            ("exact lower bound", (adjacent,), lower, None),
+            ("above upper bound", (same,), above_upper, "receipt maximum .*magnitudes"),
+            ("below lower bound", (adjacent,), below_lower, minimum_failure),
+            ("one tied bin admits maximum", (same, (2.0, 2.0, upper)), above_upper, None),
+            ("another tied bin needs a larger error", ((2.0, 2.0, lower), adjacent),
+             below_lower, minimum_failure),
+        )
+        for receipt, returncode, verdict in (
+            (copy.deepcopy(self.probe), 0, "4/4"),
+            (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
+        ):
+            receipt["tolerance"] = product_smoke.STFT_TOLERANCE
+            for label, bins, aggregate, rejection in cases:
+                with self.subTest(verdict=verdict, case=label), tempfile.TemporaryDirectory() as tmp:
+                    receipt["passes"][-1].update(observed=aggregate, absolute_error=aggregate)
+
+                    def emit_probe(args, *, stdout, env):
+                        stdout.write(json.dumps(receipt).encode())
+                        payload = Path(args[args.index("--artifacts") + 1])
+                        payload.mkdir()
+                        for name, values in zip(
+                            ("expected-magnitude.f32", "observed-magnitude.f32", "absolute-error.f32"),
+                            zip(*bins),
+                        ):
+                            values += (values[0],) * (1024 - len(values))
+                            (payload / name).write_bytes(struct.pack("<1024f", *values))
                         return subprocess.CompletedProcess(args, returncode)
 
                     with mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe):
