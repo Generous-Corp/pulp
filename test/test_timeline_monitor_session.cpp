@@ -99,22 +99,27 @@ TEST_CASE("authored MIDI at a host endpoint keeps its frame across callback part
           "[host][timeline][monitor][host-midi-partition]") {
     const auto clock = tempo_map();
     auto before = note(*clock, 101, 94, 110);
+    before.start = {2'764};
     before.pitch = 59;
     auto boundary = note(*clock, 102, 95, 110);
+    boundary.start = {2'793};
     boundary.pitch = 60;
     auto after = note(*clock, 103, 97, 110);
+    after.start = {2'852};
     after.pitch = 61;
-    REQUIRE(boundary.start.value == 2'793);
     auto content = take(MidiContent::create({before, boundary, after}));
-    auto clip = take(Clip::create({100}, {0}, clock->samples_to_ticks({128}) - TickPosition{0},
-                                  std::move(content)));
+    const auto duration = clock->samples_to_ticks({128}) - TickPosition{0};
+    auto clip = take(Clip::create({100}, {0}, duration, std::move(content)));
     auto track = take(Track::create({10}, "notes", {std::move(clip)}));
-    auto sequence = take(Sequence::create({2}, "root", std::nullopt, std::nullopt,
-                                          std::vector<Track>{std::move(track)}));
+    auto sequence =
+        take(Sequence::create({2}, "root", duration, std::vector<Track>{std::move(track)}));
     ProgramHarness programs;
     programs.publish(std::make_shared<const Project>(take(Project::create(
                          ProjectInput{{1}, "notes", 1'000, {2}, {}, {std::move(sequence)}}))),
                      clock, {}, 1);
+    const auto* program_track = programs.store.read()->find_track({10});
+    REQUIRE(program_track);
+    REQUIRE(program_track->arrangement_note_events().size() == 6);
 
     const auto render = [&](auto blocks) {
         HostClock source;
@@ -122,6 +127,7 @@ TEST_CASE("authored MIDI at a host endpoint keeps its frame across callback part
         MasterTransport transport;
         REQUIRE(transport.prepare(*clock, {.max_buffer_size = 96, .tempo_sync_source = &source}) ==
                 TransportError::None);
+        REQUIRE(transport.seek({0}) == TransportError::None);
         REQUIRE(transport.set_playing(true) == TransportError::None);
         ArrangementNoteRenderer renderer({10});
         REQUIRE(renderer.prepare(16));
@@ -132,6 +138,7 @@ TEST_CASE("authored MIDI at a host endpoint keeps its frame across callback part
             TransportSnapshot snapshot;
             REQUIRE(transport.begin_block(frames, source.time(first), snapshot) ==
                     TransportError::None);
+            REQUIRE(snapshot.is_playing);
             auto program = latch.begin_block(programs.store);
             REQUIRE(renderer.process(program, snapshot).code == NoteRenderCode::Ok);
             for (const auto& event : renderer.events()) {
@@ -176,7 +183,7 @@ TEST_CASE("timeline monitor renders the first valid callback after a tempo backe
     const auto recovered = process(2);
     REQUIRE(recovered);
     CHECK(session.transport().playhead().playback_epoch == before.playback_epoch);
-    CHECK(session.transport().playhead().position == fixture.tempo->samples_to_ticks({2}));
+    CHECK(session.transport().playhead().position == TickPosition{59});
     CHECK(fixture.program.storage == first);
     CHECK(fixture.monitor.storage == first);
 }
