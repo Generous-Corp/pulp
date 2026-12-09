@@ -235,23 +235,30 @@ def _git(root: Path, *args: str, stdin: bytes | None = None,
     return subprocess.run(command, input=stdin, capture_output=True, env=env)
 
 
-def ref_files(root: Path, rev: str, env: dict[str, str] | None = None) -> dict[str, str] | None:
+def ref_files(root: Path, rev: str, env: dict[str, str] | None = None, *,
+              strict: bool = False) -> dict[str, str] | None:
     """The fragment texts at `rev`, or None when `rev` has no fragment directory."""
-    listing = _git(root, "ls-tree", "-r", "-z", "--full-tree", rev, "--", FRAGMENT_DIR.as_posix() + "/",
-                   env=env)
+    prefix = FRAGMENT_DIR.as_posix() + "/"
+    listing = _git(root, "ls-tree", "-r", "-z", "--full-tree", rev, "--",
+                   FRAGMENT_DIR.as_posix() if strict else prefix, env=env)
     if listing.returncode != 0:
+        if strict:
+            raise StoreError(f"git ls-tree: {listing.stderr.decode('utf-8', 'replace').strip()}")
         return None
     blobs: dict[str, str] = {}
-    prefix = FRAGMENT_DIR.as_posix() + "/"
     for record in listing.stdout.decode("utf-8", "replace").split("\0"):
         meta, _, path = record.partition("\t")
         parts = meta.split()
         if len(parts) == 3 and parts[1] == "blob" and path.startswith(prefix):
             blobs[path[len(prefix):]] = parts[2]
+        elif strict and record:
+            raise StoreError(f"unexpected entry in fragment listing: {record!r}")
     if not blobs:
         return None
     out = _git(root, "cat-file", "--batch", stdin=("\n".join(blobs.values()) + "\n").encode(), env=env)
     if out.returncode != 0:
+        if strict:
+            raise StoreError(f"git cat-file --batch: {out.stderr.decode('utf-8', 'replace').strip()}")
         return None
     texts: dict[str, str] = {}
     data, pos = out.stdout, 0
@@ -260,25 +267,41 @@ def ref_files(root: Path, rev: str, env: dict[str, str] | None = None) -> dict[s
         header = data[pos:end].split()
         pos = end + 1
         if len(header) < 3 or header[1] == b"missing":
+            if strict:
+                raise StoreError(f"unreadable fragment in git cat-file --batch: {header!r}")
             return None
         size = int(header[2])
-        texts[header[0].decode()] = data[pos:pos + size].decode("utf-8", "replace")
+        texts[header[0].decode()] = data[pos:pos + size].decode("utf-8", "strict" if strict else "replace")
         pos += size + 1
     return {rel: texts[sha] for rel, sha in blobs.items()}
 
 
-def load_ref(root: Path, rev: str, env: dict[str, str] | None = None) -> dict | None:
-    """The list as `rev` has it (fragments, else the legacy file), or None."""
-    files = ref_files(root, rev, env)
+def load_ref(root: Path, rev: str, env: dict[str, str] | None = None, *,
+             strict: bool = False) -> dict | None:
+    """Read fragments or the legacy file at `rev`. In strict mode, None means absent."""
+    files = ref_files(root, rev, env, strict=strict)
     if files is not None:
         return join(files)
+    if strict:
+        listing = _git(root, "ls-tree", "--full-tree", rev, "--", LEGACY_LIST.as_posix(), env=env)
+        if listing.returncode != 0:
+            raise StoreError(f"git ls-tree: {listing.stderr.decode('utf-8', 'replace').strip()}")
+        if not listing.stdout:
+            return None
     shown = _git(root, "show", f"{rev}:{LEGACY_LIST.as_posix()}", env=env)
     if shown.returncode != 0:
+        if strict:
+            raise StoreError(f"git show: {shown.stderr.decode('utf-8', 'replace').strip()}")
         return None
     try:
-        return json.loads(shown.stdout.decode("utf-8", "replace"))
-    except json.JSONDecodeError:
+        doc = json.loads(shown.stdout.decode("utf-8", "strict" if strict else "replace"))
+    except json.JSONDecodeError as exc:
+        if strict:
+            raise StoreError(f"{LEGACY_LIST}: {exc}") from exc
         return None
+    if strict and not isinstance(doc, dict):
+        raise StoreError(f"{LEGACY_LIST}: expected a JSON object")
+    return doc
 
 
 def ref_identity(root: Path, rev: str = "HEAD") -> str | None:

@@ -282,6 +282,8 @@ def check_script_inputs(root: Path, build: Path, shown: str, base: str) -> int:
         say("    " + regen("python3 tools/scripts/script_test_inputs.py --build-dir {build} --write", shown))
         say("    git add test/ctest_script_inputs/")
         return 1
+    if rc == sti.BASE_READ_ERROR_EXIT:
+        return 1
     if rc != 0:
         say(f"NOT CHECKED locally: {TEST} (script_test_inputs.py --check exited {rc} on {shown})")
     return 0

@@ -205,6 +205,31 @@ class RefTests(unittest.TestCase):
                     store.load_ref(repo.root, "HEAD", env=GIT_ENV)
             git.assert_called_once()
 
+    def test_strict_ref_read_rejects_a_missing_fragment_blob(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            store.write_path(repo.root / store.FRAGMENT_DIR, sample_doc())
+            store.write_path(repo.root / store.LEGACY_LIST, {"tests": {}})
+            repo.commit("fragments and legacy file")
+            meta = store.FRAGMENT_DIR / store.META_FILE
+            oid = repo.git("rev-parse", f"HEAD:{meta.as_posix()}").stdout.strip()
+            (repo.root / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+            with self.assertRaisesRegex(store.StoreError, "unreadable fragment"):
+                store.load_ref(repo.root, "HEAD", strict=True)
+
+    def test_strict_ref_read_distinguishes_absent_and_malformed_legacy_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            legacy = repo.root / store.LEGACY_LIST
+            legacy.parent.mkdir()
+            legacy.write_text("{", encoding="utf-8")
+            repo.commit("malformed legacy list")
+            with self.assertRaisesRegex(store.StoreError, store.LEGACY_LIST.as_posix()):
+                store.load_ref(repo.root, "HEAD", strict=True)
+            legacy.unlink()
+            repo.commit("no manifest")
+            self.assertIsNone(store.load_ref(repo.root, "HEAD", strict=True))
+
 
 class GitBatchTransportTests(unittest.TestCase):
     def test_large_batch_uses_file_stdin_and_captures_raw_output(self) -> None:
