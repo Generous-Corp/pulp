@@ -149,6 +149,7 @@ bool CaptureEngine::prepare(const CaptureEngineConfig& config) {
                                       config.maximum_preallocated_bytes, retained_bytes))
                 return false;
         }
+        events_.emplace();
     }
     PULP_CATCH_ALL {
         return false;
@@ -166,11 +167,8 @@ void CaptureEngine::release() noexcept {
     CaptureCommand command;
     while (commands_.try_pop(command)) {
     }
-    CaptureEvent event;
-    while (events_.try_pop(event)) {
-    }
     commands_.reset_overflow_count();
-    events_.reset_overflow_count();
+    events_.reset();
     config_ = {};
     track_runtime_.clear();
     slots_.clear();
@@ -196,11 +194,13 @@ bool CaptureEngine::enqueue_command(const CaptureCommand& command) noexcept {
 }
 
 bool CaptureEngine::pop_event(CaptureEvent& event) noexcept {
-    return events_.try_pop(event);
+    return events_ && events_->try_pop(event);
 }
 
 void CaptureEngine::push_event(const CaptureEvent& event) noexcept {
-    if (!events_.try_push(event))
+    // Only completions can occupy the reserve. The consumer can only lower
+    // the queue depth between this check and the push.
+    if (events_->size_approx() >= kEventQueueCapacity || !events_->try_push(event))
         dropped_events_.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -320,7 +320,6 @@ void CaptureEngine::render_metronome(audio::BufferView<float>& output,
          .beat_level = session_.metronome_level,
          .accent_level = session_.metronome_level});
     if (status == ClickRenderStatus::kOverloaded && !metronome_overload_reported_) {
-        // Repeated dense blocks must not fill the durable take event queue.
         metronome_overload_reported_ = true;
         push_session_event(CaptureEventType::MetronomeOverloaded, active_sequence_);
     }
@@ -505,7 +504,9 @@ void CaptureEngine::finalize_active_takes() noexcept {
         event.frame_count = slot.frame_count;
         event.channel_count = config_.tracks[track_index].channel_count;
         event.midi_event_count = slot.midi_event_count;
-        if (events_.try_push(event)) {
+        // Each pending completion owns its slot until the consumer receives
+        // its handle and releases it. A newly completed slot has room here.
+        if (events_->try_push(event)) {
             completed_takes_.fetch_add(1, std::memory_order_relaxed);
         } else {
             dropped_events_.fetch_add(1, std::memory_order_relaxed);

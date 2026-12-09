@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -129,6 +130,7 @@ class CaptureEngine {
     static constexpr std::size_t kMaximumTracks = 32;
     static constexpr std::size_t kMaximumTakeSlotsPerTrack = 64;
     static constexpr std::size_t kCommandQueueCapacity = 128;
+    /// Queue depth at which only take completions can still be enqueued.
     static constexpr std::size_t kEventQueueCapacity = 256;
     static constexpr audio::RtSafetyClass process_rt_safety_class =
         audio::RtSafetyClass::AudioCallbackSafeAfterPrepare;
@@ -137,6 +139,7 @@ class CaptureEngine {
     void release() noexcept;
 
     bool enqueue_command(const CaptureCommand& command) noexcept;
+    /// Delivers events in publication order, including click diagnostics.
     bool pop_event(CaptureEvent& event) noexcept;
 
     /// Host-beat-mapped ranges require precise tick endpoints. Invalid timing
@@ -155,6 +158,8 @@ class CaptureEngine {
     bool recording() const noexcept;
 
   private:
+    static constexpr std::size_t kCompletionReserve = kMaximumTracks * kMaximumTakeSlotsPerTrack;
+
     enum class SlotState : std::uint8_t { Free, Recording, Completed };
 
     struct TakeSlot {
@@ -211,7 +216,8 @@ class CaptureEngine {
     std::vector<TakeSlot> slots_;
     std::array<std::atomic<float>, kMaximumTracks> input_peaks_{};
     runtime::SpscQueue<CaptureCommand, kCommandQueueCapacity> commands_;
-    runtime::SpscQueue<CaptureEvent, kEventQueueCapacity> events_;
+    std::optional<runtime::SpscQueue<CaptureEvent, kEventQueueCapacity + kCompletionReserve>>
+        events_;
     CaptureSession session_;
     std::uint64_t active_sequence_ = 0;
     timebase::SamplePosition expected_timeline_sample_;

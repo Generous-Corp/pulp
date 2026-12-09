@@ -280,6 +280,96 @@ TEST_CASE("capture coalesces prolonged click pressure without draining completio
     }
 }
 
+TEST_CASE("capture retains loop audio and MIDI when the event queue fills",
+          "[capture-completion-reserve]") {
+    constexpr std::uint32_t frames = 64;
+    constexpr std::uint32_t tracks = 5;
+    constexpr std::int32_t note_frame = 13;
+    const auto passes = GENERATE(51u, 52u);
+    CAPTURE(passes);
+    const auto map = constant_map();
+    MasterTransport transport;
+    prepare_transport(transport, map, frames, {true, {}, map.samples_to_ticks({frames})});
+    auto config = capture_config(frames, passes);
+    config.maximum_take_frames = frames;
+    config.midi_events_per_take = 1;
+    config.tracks.resize(tracks, config.tracks.front());
+    for (std::uint32_t track = 0; track < tracks; ++track) {
+        auto& route = config.tracks[track];
+        route.track_id = {10 + track};
+        route.take_lane_id = {20 + track};
+        route.input_channel = track;
+        route.monitor = false;
+    }
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    CaptureCommand start;
+    start.sequence = 7;
+    start.session.has_punch_out = true;
+    start.session.punch_out = {frames};
+    start.session.loop_enabled = true;
+    start.session.loop_end = {frames};
+    start.session.metronome_enabled = true;
+    start.session.metronome_interval = {1};
+    REQUIRE(engine.enqueue_command(start));
+
+    audio::Buffer<float> input(tracks, frames), monitor(1, frames);
+    midi::MidiBuffer midi;
+    auto output = monitor.view();
+    for (std::uint32_t pass = 0; pass < passes; ++pass) {
+        for (std::uint32_t track = 0; track < tracks; ++track) {
+            auto channel = input.channel(track);
+            for (std::uint32_t frame = 0; frame < frames; ++frame)
+                channel[frame] = static_cast<float>((pass * tracks + track) * frames + frame);
+        }
+        midi.clear();
+        auto note = midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + pass), 100);
+        note.sample_offset = note_frame;
+        midi.add(note);
+        const auto snapshot = next_block(transport, frames);
+        REQUIRE(snapshot.ranges[0].loop_pass_index == pass);
+        CaptureProcessResult result;
+        std::size_t allocations = 0;
+        {
+            test::ScopedRtProcessProbe probe;
+            result = engine.process(read_view(input), output, midi, snapshot);
+            allocations = probe.allocation_count();
+        }
+        REQUIRE(result == CaptureProcessResult::Ok);
+        REQUIRE(allocations == 0);
+    }
+
+    const auto events = drain(engine);
+    CHECK(engine.stats().completed_takes == passes * tracks);
+    CHECK(engine.stats().dropped_events == 0);
+    CHECK(engine.stats().capacity_failures == 0);
+    REQUIRE(events.size() == 2 + passes * tracks);
+    REQUIRE(events[0].type == CaptureEventType::Started);
+    REQUIRE(events[1].type == CaptureEventType::MetronomeOverloaded);
+    CHECK(events[1].sequence == start.sequence);
+    audio::Buffer<float> captured(1, frames);
+    for (std::uint32_t index = 0; index < passes * tracks; ++index) {
+        const auto& take = events[index + 2];
+        REQUIRE(take.type == CaptureEventType::TakeCompleted);
+        CHECK(take.sequence == start.sequence);
+        CHECK(take.track_id == timeline::ItemId{10 + index % tracks});
+        CHECK(take.take_lane_id == timeline::ItemId{20 + index % tracks});
+        CHECK(take.placement_start == SamplePosition{0});
+        REQUIRE(take.frame_count == frames);
+        REQUIRE(take.midi_event_count == 1);
+        REQUIRE(engine.copy_audio(take.take, captured.view()));
+        for (std::uint32_t frame = 0; frame < frames; ++frame)
+            REQUIRE(captured.channel(0)[frame] == static_cast<float>(index * frames + frame));
+        std::array<CapturedMidiEvent, 1> notes;
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(take.take, notes, copied));
+        REQUIRE(copied == 1);
+        CHECK(notes[0].take_frame == note_frame);
+        CHECK(notes[0].event.is_note_on());
+        CHECK(notes[0].event.data()[1] == 60 + index / tracks);
+    }
+}
+
 TEST_CASE("capture host punch aligns click cutoff audio and MIDI with document boundaries",
           "[capture-host-punch]") {
     const auto rate = GENERATE(44'100u, 48'000u, 96'000u);
