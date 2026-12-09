@@ -214,12 +214,6 @@ void CaptureEngine::push_session_event(CaptureEventType type, std::uint64_t sequ
     push_event(event);
 }
 
-void CaptureEngine::apply_commands() noexcept {
-    CaptureCommand command;
-    while (commands_.try_pop(command))
-        apply_command(command);
-}
-
 void CaptureEngine::apply_command(const CaptureCommand& command) noexcept {
     switch (command.type) {
     case CaptureCommandType::Start:
@@ -406,6 +400,8 @@ void CaptureEngine::append_audio(TakeSlot& slot, const CaptureTrackConfig& track
 
 void CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
                                 std::uint32_t source_offset, std::uint32_t frames) noexcept {
+    if (slot.midi_capacity_reported)
+        return;
     const auto end = source_offset + frames;
     const auto base = slot.frame_count - frames;
     for (const auto& event : input) {
@@ -414,17 +410,15 @@ void CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
             static_cast<std::uint32_t>(event.sample_offset) >= end)
             continue;
         if (slot.midi.size() >= config_.midi_events_per_take) {
-            if (!slot.midi_capacity_reported) {
-                slot.midi_capacity_reported = true;
-                capacity_failures_.fetch_add(1, std::memory_order_relaxed);
-                CaptureEvent overflow;
-                overflow.type = CaptureEventType::MidiCapacityExceeded;
-                overflow.sequence = active_sequence_;
-                overflow.track_id = config_.tracks[slot.track_index].track_id;
-                overflow.take_lane_id = config_.tracks[slot.track_index].take_lane_id;
-                push_event(overflow);
-            }
-            continue;
+            slot.midi_capacity_reported = true;
+            capacity_failures_.fetch_add(1, std::memory_order_relaxed);
+            CaptureEvent overflow;
+            overflow.type = CaptureEventType::MidiCapacityExceeded;
+            overflow.sequence = active_sequence_;
+            overflow.track_id = config_.tracks[slot.track_index].track_id;
+            overflow.take_lane_id = config_.tracks[slot.track_index].take_lane_id;
+            push_event(overflow);
+            break;
         }
         auto captured = event;
         captured.sample_offset = 0;
@@ -551,7 +545,8 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
         return CaptureProcessResult::NotPrepared;
     if (transport.frame_count == 0 || transport.frame_count > config_.maximum_block_size ||
         input.num_samples() < transport.frame_count ||
-        monitor_output.num_samples() < transport.frame_count)
+        monitor_output.num_samples() < transport.frame_count ||
+        midi_input.size() > kMaximumMidiEventsPerBlock)
         return CaptureProcessResult::InvalidBuffers;
     for (const auto& track : config_.tracks) {
         const auto input_channel = static_cast<std::size_t>(track.input_channel);
@@ -571,16 +566,16 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
             return CaptureProcessResult::InvalidTransport;
     }
 
-    apply_commands();
-    monitor_inputs(input, monitor_output, transport.frame_count);
-    render_metronome(monitor_output, transport);
-    if (!recording_)
-        return CaptureProcessResult::Ok;
-    // Check once per callback, before a marked loop wrap can complete a partial take.
+    // Stop and loop wraps must both see the gap before they can complete a take.
     if (has_previous_range_ && transport.block_index != previous_block_index_ + 1) {
         cancel_active_takes();
         has_previous_range_ = false;
     }
+    drain_commands([this](const CaptureCommand& command) noexcept { apply_command(command); });
+    monitor_inputs(input, monitor_output, transport.frame_count);
+    render_metronome(monitor_output, transport);
+    if (!recording_)
+        return CaptureProcessResult::Ok;
     previous_block_index_ = transport.block_index;
     if (!transport.is_playing)
         return CaptureProcessResult::Ok;

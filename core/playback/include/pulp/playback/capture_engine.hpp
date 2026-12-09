@@ -131,6 +131,7 @@ class CaptureEngine {
     static constexpr std::size_t kMaximumTracks = 32;
     static constexpr std::size_t kMaximumTakeSlotsPerTrack = 64;
     static constexpr std::size_t kCommandQueueCapacity = 128;
+    static constexpr std::size_t kMaximumMidiEventsPerBlock = 8'192;
     /// Queue depth at which only take completions can still be enqueued.
     static constexpr std::size_t kEventQueueCapacity = 256;
     static constexpr audio::RtSafetyClass process_rt_safety_class =
@@ -143,9 +144,11 @@ class CaptureEngine {
     /// Delivers events in publication order, including click diagnostics.
     bool pop_event(CaptureEvent& event) noexcept;
 
-    /// Host-beat-mapped ranges require precise tick endpoints. Invalid timing
-    /// leaves queued commands and any active take unchanged.
-    /// Resuming capture after a skipped block cancels the interrupted take.
+    /// Host-beat-mapped ranges require precise tick endpoints. More than
+    /// kMaximumMidiEventsPerBlock short MIDI events returns InvalidBuffers.
+    /// Rejected blocks leave commands queued and active takes untouched.
+    /// After a skipped block, interrupted takes are cancelled before commands
+    /// run. Commands arriving during the drain wait for the next valid block.
     CaptureProcessResult process(const audio::BufferView<const float>& input,
                                  audio::BufferView<float>& monitor_output,
                                  const midi::MidiBuffer& midi_input,
@@ -160,6 +163,8 @@ class CaptureEngine {
     bool recording() const noexcept;
 
   private:
+    friend struct CaptureEngineTestAccess;
+
     static constexpr std::size_t kCompletionReserve = kMaximumTracks * kMaximumTakeSlotsPerTrack;
     using EventQueue = runtime::SpscQueue<CaptureEvent, kEventQueueCapacity + kCompletionReserve>;
 
@@ -189,7 +194,15 @@ class CaptureEngine {
     static timebase::SamplePosition add_frames(timebase::SamplePosition start,
                                                std::uint32_t frames) noexcept;
 
-    void apply_commands() noexcept;
+    template <typename Apply> void drain_commands(Apply&& apply) noexcept {
+        // The consumer owns the read position. Refills can only add work
+        // beyond the queue depth observed here.
+        const auto admitted = commands_.size_approx();
+        CaptureCommand command;
+        for (std::size_t index = 0; index < admitted && commands_.try_pop(command); ++index)
+            apply(command);
+    }
+
     void apply_command(const CaptureCommand& command) noexcept;
     void start_session(const CaptureCommand& command) noexcept;
     void stop_session(const CaptureCommand& command, bool cancelled) noexcept;
