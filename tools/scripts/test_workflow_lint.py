@@ -697,7 +697,7 @@ class VellumProductSmokeTests(unittest.TestCase):
                 if platform is not None:
                     env["PLATFORM"] = platform
                 result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
-                                        env=env, capture_output=True, text=True)
+                                        env=env, capture_output=True, encoding="utf-8")
                 emitted = output.read_text(encoding="utf-8").splitlines()
                 if platform in expected:
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -764,7 +764,7 @@ class VellumProductSmokeTests(unittest.TestCase):
                 return subprocess.run(
                     ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", preflight["run"]],
                     cwd=root, env=dict(os.environ, SMOKE_PLATFORM=platform),
-                    capture_output=True, text=True,
+                    capture_output=True, encoding="utf-8",
                 )
 
             for entry in (True, "placeholder", {"url": "https://example.test/linux.tar.gz"},
