@@ -4,6 +4,8 @@
 #include <pulp/host/timeline_offline_graph.hpp>
 #include <pulp/host/timeline_offline_renderer.hpp>
 
+#include <catch2/generators/catch_generators.hpp>
+
 #include <cmath>
 
 namespace {
@@ -95,9 +97,12 @@ TEST_CASE("timeline session count-in opens at the authored tick under host tempo
         take(CompiledTempoMap::compile(points, {48'000, 1})));
     REQUIRE(tempo->ticks_to_samples({kTicksPerQuarter}) == SamplePosition{22'677});
 
+    const auto seek_frame = GENERATE(0, 5);
+    const auto performance_frame = seek_frame + 24'000;
     for (const auto rounded : {false, true}) {
         for (const auto prefix : {1, 32, 64}) {
-            DYNAMIC_SECTION("rounded clock " << rounded << ", first block " << prefix) {
+            DYNAMIC_SECTION("seek frame " << seek_frame << ", rounded clock " << rounded
+                                          << ", first block " << prefix) {
                 HostClock host;
                 host.rounded_clock = rounded;
                 MonitorSessionFixture fixture{64, tempo, 30'000, &host};
@@ -110,16 +115,16 @@ TEST_CASE("timeline session count-in opens at the authored tick under host tempo
                     REQUIRE(session.process(tap, fixture.input.const_view().slice(0, frames),
                                             &monitor, host.time(first)));
                 };
-                process(-64, 64);
+                process(seek_frame - 64, 64);
                 CHECK(fixture.monitor.storage[0][0] == 0.5f);
                 REQUIRE(session.transport().seek({0}) == TransportError::None);
 
-                for (int first = 0; first <= 24'000;) {
-                    const auto frames = first == 0 ? prefix : 64;
+                for (int first = seek_frame; first <= performance_frame;) {
+                    const auto frames = first == seek_frame ? prefix : 64;
                     process(first, frames);
-                    if (first + frames >= 24'000) {
+                    if (first + frames >= performance_frame) {
                         CAPTURE(first, frames);
-                        const auto muted = 24'000 - first;
+                        const auto muted = performance_frame - first;
                         for (const auto& channel : fixture.program.storage) {
                             CHECK(std::all_of(channel.begin(), channel.begin() + muted,
                                               [](float sample) { return sample == 0.0f; }));

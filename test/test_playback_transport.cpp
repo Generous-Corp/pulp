@@ -1,4 +1,5 @@
 #include <pulp/format/playback_context_projection.hpp>
+#include <pulp/playback/metronome.hpp>
 #include <pulp/playback/transport.hpp>
 
 #include "harness/scoped_rt_process_probe.hpp"
@@ -247,6 +248,30 @@ TEST_CASE("host-mapped document samples follow the compiled tempo map per output
         const auto expected = 1.5 * 48'000.0 / (2.0 * kTicksPerQuarter);
         REQUIRE(mapped == Catch::Approx(expected));
     }
+}
+
+TEST_CASE("precise host ranges floor fractional onsets at large tick positions") {
+    constexpr std::int64_t start = std::int64_t{1} << 52;
+    const TransportRange range{
+        .frame_count = 64,
+        .timeline_tick_start = {start},
+        .timeline_tick_end = {start + 256},
+        .host_beat_mapping = true,
+        .host_tick_start = static_cast<double>(start),
+        .host_tick_end = static_cast<double>(start + 256),
+        .has_precise_host_ticks = true,
+    };
+    const auto map = constant_map();
+    std::uint32_t offset = 0;
+    REQUIRE(host_mapped_output_offset_for_tick(range, {start + 126}, offset));
+    CHECK(offset == 31);
+    CHECK(click_tick_output_offset(range, map, {start + 126}) == 31);
+
+    REQUIRE(host_mapped_output_offset_for_tick(range, {start + 128}, offset));
+    CHECK(offset == 32);
+    CHECK(click_tick_output_offset(range, map, {start + 128}) == 32);
+    CHECK_FALSE(host_mapped_output_offset_for_tick(range, {start + 256}, offset));
+    CHECK(click_tick_output_offset(range, map, {start + 256}) == 64);
 }
 
 TEST_CASE("tempo query and transport cross a ramp analytically") {

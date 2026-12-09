@@ -78,16 +78,17 @@ std::uint32_t project_host_frame(long double tick, long double start, long doubl
     if (tick >= end)
         return frames;
 
-    const auto projected = (tick - start) * frames / (end - start);
+    const auto span = end - start;
+    const auto projected = (tick - start) * frames / span;
     if (!(projected > 0.0L))
         return 0;
     const auto nearest = std::round(projected);
-    const auto tick_at_nearest = std::lerp(start, end, nearest / frames);
-    // Endpoint error is measured in ticks. In a short block it can be much
-    // larger than the rounding error of the resulting frame offset itself.
-    const auto tick_error = 2.0L * epsilon * std::max(std::abs(start), std::abs(end));
+    // Correct endpoint roundoff near a frame boundary. Cap it in frame units
+    // so large absolute tick positions cannot round up real fractional onsets.
+    const auto frame_error = std::min(
+        1.0e-8L, 2.0L * epsilon * std::max(std::abs(start), std::abs(end)) * frames / span);
     const auto frame =
-        std::abs(tick - tick_at_nearest) <= tick_error ? nearest : std::floor(projected);
+        std::abs(projected - nearest) <= frame_error ? nearest : std::floor(projected);
     return static_cast<std::uint32_t>(frame);
 }
 
@@ -768,9 +769,9 @@ void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest&
     const auto rounded_beat_start = beat_at(elapsed_micros);
     const auto rounded_beat_end = beat_at(static_cast<long double>(rounded_end) - host_time_micros);
 
-    // Correct timestamp quantization only when the frame count, host time,
-    // and both measured beats agree with the same clock since the anchor.
-    if (elapsed_micros == std::round(exact_start) && std::isfinite(rounded_beat_start) &&
+    // The anchor and callback timestamps are rounded independently, so their
+    // difference can have up to one microsecond of quantization error.
+    if (std::abs(elapsed_micros - exact_start) <= 1.0L && std::isfinite(rounded_beat_start) &&
         std::isfinite(rounded_beat_end) &&
         beats_nearly_equal(state.beat_start, rounded_beat_start, 0.0) &&
         beats_nearly_equal(state.beat_end, rounded_beat_end, 0.0) &&
@@ -863,6 +864,7 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
     double next_loop_boundary = 0.0;
     bool crosses_loop = false;
     bool ends_at_loop = false;
+    bool wraps_between_blocks = false;
     if (block_playing && desired.loop.enabled) {
         loop_start_beat = ticks_to_beats(desired.loop.start);
         loop_end_beat = ticks_to_beats(desired.loop.end);
@@ -878,6 +880,13 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         } else {
             const auto cycle = std::floor((source_beat_start - loop_start_beat) / loop_length);
             next_loop_boundary = loop_start_beat + (cycle + 1.0) * loop_length;
+            const auto cycle_start = loop_start_beat + cycle * loop_length;
+            // A tolerated timestamp gap can straddle the boundary even when
+            // neither block's measured range contains it.
+            wraps_between_blocks = cycle >= 1.0 && has_expected_tempo_sync_beat_ &&
+                                   !playback_epoch_changed && !pending_discontinuity_ &&
+                                   expected_tempo_sync_beat_ < cycle_start &&
+                                   cycle_start <= source_beat_start;
         }
         if (source_beat_end > next_loop_boundary &&
             !beats_nearly_equal(source_beat_end, next_loop_boundary, 1.0e-9)) {
@@ -925,7 +934,10 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         append_projected_range(range, snapshot);
     };
 
-    const bool first_discontinuity = pending_discontinuity_ || explicit_seek || inferred_jump;
+    if (wraps_between_blocks)
+        ++loop_pass_index_;
+    const bool first_discontinuity =
+        pending_discontinuity_ || explicit_seek || inferred_jump || wraps_between_blocks;
     pending_discontinuity_ = false;
     if (!crosses_loop) {
         make_range(0, frame_count, local_beat_start, local_beat_end, first_discontinuity);

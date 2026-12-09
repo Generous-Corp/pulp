@@ -466,3 +466,85 @@ TEST_CASE("tempo sync continuity tolerates timestamp quantization but detects ju
     REQUIRE(transport.begin_block(256, source.time(30'000), snapshot) == TransportError::None);
     REQUIRE(snapshot.reset_requested);
 }
+
+TEST_CASE("tempo sync advances the loop pass across a rounded callback boundary",
+          "[playback][tempo-sync]") {
+    class RoundedClock final : public TempoSyncSource {
+      public:
+        TempoSyncHostTime time(std::int64_t micros) const noexcept {
+            return make_host_time(1'000'000 + micros);
+        }
+
+        TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                           TempoSyncBlockState& state) noexcept override {
+            std::int64_t end = 0;
+            if (!tempo_sync_block_end_host_time_micros(request, end))
+                return TempoSyncError::InvalidRequest;
+            if (request.command.request_beat) {
+                anchor = request.output_host_time_micros;
+                beat = request.command.beat;
+            }
+            state.beat_start = beat + (request.output_host_time_micros - anchor) / 500'000.0;
+            state.beat_end = beat + (end - anchor) / 500'000.0;
+            state.tempo_bpm = 120.0;
+            state.is_playing = true;
+            return TempoSyncError::None;
+        }
+
+      private:
+        std::int64_t anchor = 1'000'000;
+        double beat = 0.0;
+    };
+    constexpr std::int64_t loop_ticks = 9'408;
+    const auto map = constant_map();
+    RoundedClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 64,
+                                    .loop = {true, {0}, {loop_ticks}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+
+    TransportSnapshot snapshot;
+    for (const auto start : {0, 1'333, 2'667, 4'000, 5'333}) {
+        REQUIRE(transport.begin_block(64, source.time(start), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].loop_pass_index == 0);
+    }
+    REQUIRE(snapshot.ranges[0].host_tick_end < loop_ticks);
+    const auto epoch = snapshot.playback_epoch;
+
+    SECTION("the timestamp gap contains the wrap") {
+        REQUIRE(transport.begin_block(64, source.time(6'667), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].timeline_tick_start == TickPosition{0});
+        CHECK(snapshot.ranges[0].loop_pass_index == 1);
+        CHECK(snapshot.ranges[0].discontinuity);
+        CHECK(snapshot.playback_epoch == epoch);
+        CHECK_FALSE(snapshot.reset_requested);
+
+        REQUIRE(transport.begin_block(64, source.time(8'000), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].loop_pass_index == 1);
+        CHECK_FALSE(snapshot.ranges[0].discontinuity);
+    }
+
+    SECTION("a nearby seek starts a new epoch at the host beat") {
+        REQUIRE(transport.seek({loop_ticks + 1}) == TransportError::None);
+        REQUIRE(transport.begin_block(64, source.time(6'667), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].timeline_tick_start == TickPosition{1});
+        CHECK(snapshot.ranges[0].loop_pass_index == 0);
+        CHECK(snapshot.ranges[0].discontinuity);
+        CHECK(snapshot.playback_epoch == epoch + 1);
+        CHECK(snapshot.reset_requested);
+    }
+
+    SECTION("a host jump starts a new epoch at the host beat") {
+        REQUIRE(transport.begin_block(64, source.time(7'000), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].timeline_tick_start == TickPosition{470});
+        CHECK(snapshot.ranges[0].loop_pass_index == 0);
+        CHECK(snapshot.ranges[0].discontinuity);
+        CHECK(snapshot.playback_epoch == epoch + 1);
+        CHECK(snapshot.reset_requested);
+    }
+}
