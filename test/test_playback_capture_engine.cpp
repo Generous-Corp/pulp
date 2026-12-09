@@ -559,6 +559,71 @@ TEST_CASE("capture follows transport continuity across rounded host timestamps",
     }
 }
 
+TEST_CASE("capture separates loop takes across a rounded host callback boundary",
+          "[capture-host-continuity]") {
+    constexpr std::uint32_t frames = 64;
+    constexpr std::int32_t note_frame = 7;
+    constexpr std::array<std::int64_t, 6> host_times{0, 1'333, 2'667, 4'000, 5'333, 6'667};
+    const auto map = constant_map();
+    RoundedHostClock host;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = frames,
+                                    .loop = {true, {}, {9'408}},
+                                    .tempo_sync_source = &host}) == TransportError::None);
+
+    auto config = capture_config(frames, 2);
+    config.maximum_take_frames = 2 * host_times.size() * frames;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    CaptureCommand start;
+    start.session.loop_enabled = true;
+    start.session.loop_end = {5 * frames};
+    REQUIRE(engine.enqueue_command(start));
+    audio::Buffer<float> input(1, frames), monitor(1, frames);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    for (std::uint32_t block = 0; block < host_times.size(); ++block) {
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(frames, host.time(host_times[block]), snapshot) ==
+                TransportError::None);
+        fill_absolute(input, block * frames);
+        midi.clear();
+        auto note = midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + block), 100);
+        note.sample_offset = note_frame;
+        midi.add(note);
+        REQUIRE(engine.process(read_view(input), output, midi, snapshot) ==
+                CaptureProcessResult::Ok);
+    }
+    REQUIRE(engine.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    TransportSnapshot stopped;
+    REQUIRE(transport.begin_block(frames, host.time(8'000), stopped) == TransportError::None);
+    REQUIRE(engine.process(read_view(input), output, midi, stopped) == CaptureProcessResult::Ok);
+
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 4);
+    REQUIRE(events.front().type == CaptureEventType::Started);
+    REQUIRE(events.back().type == CaptureEventType::Stopped);
+    for (std::uint32_t take_index = 0; take_index < 2; ++take_index) {
+        const auto& take = events[take_index + 1];
+        REQUIRE(take.type == CaptureEventType::TakeCompleted);
+        const auto first_block = take_index * 5;
+        const auto kept_blocks = take_index == 0 ? 5u : 1u;
+        REQUIRE(take.frame_count == kept_blocks * frames);
+        audio::Buffer<float> audio(1, take.frame_count);
+        REQUIRE(engine.copy_audio(take.take, audio.view()));
+        for (std::size_t frame = 0; frame < take.frame_count; ++frame)
+            REQUIRE(audio.channel(0)[frame] == static_cast<float>(first_block * frames + frame));
+        std::array<CapturedMidiEvent, 5> notes;
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(take.take, notes, copied));
+        REQUIRE(copied == kept_blocks);
+        for (std::size_t block = 0; block < copied; ++block) {
+            CHECK(notes[block].take_frame == block * frames + note_frame);
+            CHECK(notes[block].event.data()[1] == 60 + first_block + block);
+        }
+    }
+}
+
 TEST_CASE("capture cancels a take after rejecting an intervening host block",
           "[capture-missing-block]") {
     constexpr std::uint32_t frames = 64;
