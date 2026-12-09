@@ -467,8 +467,8 @@ void apply_events(Fixture* f, const clap_input_events_t* in, bool ignore_gain = 
         auto* e = (const clap_event_param_value_t*)h;
         if (e->param_id == 2)
             f->tone = e->value;
-        else if (!ignore_gain && (e->param_id == 1 ||
-                                  (e->param_id == 3 && mode("midi_param_undeclared"))))
+        else if (!ignore_gain &&
+                 (e->param_id == 1 || (e->param_id == 3 && mode("midi_param_undeclared"))))
             f->gain = e->value;
     }
 }

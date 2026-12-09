@@ -198,10 +198,18 @@ struct ClapPlugin : Plugin {
         std::vector<std::string> dialects;
         for (uint32_t dialect : input_dialects) {
             switch (dialect) {
-            case CLAP_NOTE_DIALECT_CLAP: dialects.push_back("clap"); break;
-            case CLAP_NOTE_DIALECT_MIDI: dialects.push_back("midi1"); break;
-            case CLAP_NOTE_DIALECT_MIDI_MPE: dialects.push_back("mpe"); break;
-            case CLAP_NOTE_DIALECT_MIDI2: dialects.push_back("midi2"); break;
+            case CLAP_NOTE_DIALECT_CLAP:
+                dialects.push_back("clap");
+                break;
+            case CLAP_NOTE_DIALECT_MIDI:
+                dialects.push_back("midi1");
+                break;
+            case CLAP_NOTE_DIALECT_MIDI_MPE:
+                dialects.push_back("mpe");
+                break;
+            case CLAP_NOTE_DIALECT_MIDI2:
+                dialects.push_back("midi2");
+                break;
             }
         }
         return dialects;
@@ -241,10 +249,9 @@ struct ClapPlugin : Plugin {
                     *err = "note input port has no info";
                     return false;
                 }
-                const uint32_t supported =
-                    info.supported_dialects &
-                    (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE |
-                     CLAP_NOTE_DIALECT_MIDI2);
+                const uint32_t supported = info.supported_dialects &
+                                           (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI |
+                                            CLAP_NOTE_DIALECT_MIDI_MPE | CLAP_NOTE_DIALECT_MIDI2);
                 uint32_t dialect = info.preferred_dialect & supported;
                 if (!dialect || (dialect & (dialect - 1)))
                     dialect = supported & (~supported + 1);

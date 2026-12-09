@@ -450,8 +450,7 @@ int main(int argc, char** argv) {
             if (delivered) {
                 const auto current_values = pl->params();
                 const auto current = current_values.find(id);
-                const double tolerance =
-                    std::fabs(value) * std::numeric_limits<float>::epsilon();
+                const double tolerance = std::fabs(value) * std::numeric_limits<float>::epsilon();
                 if (current != current_values.end() && current->second != original->second &&
                     std::fabs(current->second - value) <= tolerance) {
                     midi_param_changes.push_back({frame, id, value});
