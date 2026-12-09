@@ -938,12 +938,29 @@ int main(int argc, char** argv) {
         j.num("audio_start_ms", audio_start_ms, 3);
         j.obj("rt_audio").boolean("requested", rt_audio).boolean("applied", rt_audio && rt_applied);
         j.integer("kr", rt_kr).end_obj();
+        struct BlockOverruns {
+            long long total = 0, waiting = 0;
+
+            void count(const BlockRec& b) {
+                if (b.dur_ms > g_budget_ms) {
+                    ++total;
+                    // A block that spent under half its wall time on CPU mostly waited.
+                    waiting += b.cpu_ms < 0.5 * b.dur_ms;
+                }
+            }
+        };
         {
             long long errors = 0;
+            BlockOverruns overruns;
             std::lock_guard<std::mutex> lk(g_block_mu);
-            for (auto& b : g_blocks)
+            // The run-wide tally includes startup and the measurement gaps between steps.
+            for (const auto& b : g_blocks) {
                 errors += !b.ok;
+                overruns.count(b);
+            }
             j.integer("render_errors", errors);
+            j.integer("blocks_over_budget", overruns.total)
+                .integer("blocks_over_budget_waiting", overruns.waiting);
             j.integer("view_tree_walks", g_view_tree_walks);
             j.integer("layers_alive_after_final_close", final_layers)
                 .num("final_close_settle_ms", final_settle_ms, 0);
@@ -979,7 +996,7 @@ int main(int argc, char** argv) {
             int render_errors = 0;
             for (size_t k = 1; k < s.drawables.size(); ++k)
                 gaps.push_back(s.drawables[k] - s.drawables[k - 1]);
-            int over = 0, over_waiting = 0;
+            BlockOverruns overruns;
             {
                 std::lock_guard<std::mutex> lk(g_block_mu);
                 for (auto& b : g_blocks)
@@ -987,13 +1004,7 @@ int main(int argc, char** argv) {
                         bl.push_back(b.dur_ms);
                         bl_cpu.push_back(b.cpu_ms);
                         render_errors += !b.ok;
-                        if (b.dur_ms > g_budget_ms) {
-                            ++over;
-                            // Under half the wall time on the CPU: the block waited (a lock, the
-                            // GPU, the main thread, or preemption), rather than computed.
-                            if (b.cpu_ms < 0.5 * b.dur_ms)
-                                ++over_waiting;
-                        }
+                        overruns.count(b);
                     }
             }
             double evt = 0;
@@ -1016,8 +1027,8 @@ int main(int argc, char** argv) {
             j.integer("audio_blocks", (long long)bl.size()).num("block_ms_p50", pct(bl, .5));
             j.num("block_ms_p99", pct(bl, .99));
             j.num("block_ms_max", bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()));
-            j.integer("blocks_over_budget", over)
-                .integer("blocks_over_budget_waiting", over_waiting);
+            j.integer("blocks_over_budget", overruns.total)
+                .integer("blocks_over_budget_waiting", overruns.waiting);
             j.integer("render_errors", render_errors).integer("block_count", (long long)bl.size());
             // Step slices retain the continuous sample clock. The full stream above also keeps
             // startup and measurement-gap events that have no named step.

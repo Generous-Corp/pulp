@@ -45,6 +45,7 @@
 //   midi_sysex, midi_sysex_burst, midi_ump, midi_unsupported: exercise payload capture limits.
 //   midi_port0, midi_port1: identical two-port layouts, different output destinations.
 //   midi_render_fail: emit notes but report failed rendering.
+//   midi_startup_overrun: spend CPU time over budget in the first process call.
 //   midi_precise: native notes with a tiny nonzero velocity.
 //   midi_wildcard_note_on, midi_wildcard_note_off: emit wildcard channel and key addresses.
 //   audio_midi: audio output plus notes; only the audio path is measured.
@@ -65,6 +66,8 @@
 #include <chrono>
 #include <cstring>
 #include <string>
+#include <thread>
+#include <time.h>
 #include <vector>
 
 namespace {
@@ -429,6 +432,15 @@ bool params_info(const clap_plugin_t*, uint32_t i, clap_param_info_t* info) {
     return true;
 }
 bool params_value(const clap_plugin_t* p, clap_id id, double* v) {
+    if (id == 1 && mode("midi_startup_overrun")) {
+        // The probe reads the initial parameters before opening the first step. Wait for the
+        // first process call to enter so its block start is outside every step.
+        using namespace std::chrono_literals;
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (fx(p)->blocks.load(std::memory_order_relaxed) == 0 &&
+               std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(1ms);
+    }
     if (id == 1 || (id == 3 && mode("midi_param_undeclared")))
         *v = fx(p)->gain;
     else if (id == 2)
@@ -786,6 +798,12 @@ clap_process_status p_process(const clap_plugin_t* p, const clap_process_t* pr) 
     apply_events(f, pr->in_events, mode("midi_param_ignored"));
     const uint64_t b = f->blocks++;
     if (midi_mode()) {
+        if (b == 0 && mode("midi_startup_overrun")) {
+            // Charge the render thread 25 ms of CPU time even if it is briefly preempted.
+            const uint64_t deadline = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) + 25'000'000;
+            while (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) < deadline) {
+            }
+        }
         if (mode("midi_echo") || mode("midi_raw_echo") || mode("midi_raw_pref_echo") ||
             mode("midi_ump_echo") || mode("midi_mpe_echo") || g_mode.rfind("midi_param_", 0) == 0 ||
             mode("midi_drop") || mode("midi_changed"))
