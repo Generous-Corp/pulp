@@ -459,7 +459,10 @@ class ProductMatrix:
     @classmethod
     def load(cls, path: Path) -> ProductMatrix:
         try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
+            doc = json.loads(
+                path.read_text(encoding="utf-8"),
+                object_pairs_hook=_object_without_duplicate_keys,
+            )
             cli_contract_declared = (
                 "cli_binary_stems" in doc and "common_cli_members" in doc
             )

@@ -13,8 +13,10 @@ steps.
   matrix currently gives Windows and Linux an OFF policy. The workflow checks
   that policy against the source matrix. The configure and bundling helpers
   also need a platform-specific Vellum URL, archive digest, and manifest
-  digest. The current [bundler](../../tools/scripts/bundle_vellum_sdk.py)
-  accepts only `darwin-arm64`. Exercise the flipped leg with a missing or
+  digest. The [bundler](../../tools/scripts/bundle_vellum_sdk.py)
+  selects any platform that has a lock entry, and the checked-in lock
+  supplies only `darwin-arm64`, so activating another platform needs its
+  lock entry first. Exercise the flipped leg with a missing or
   invalid lock entry and require a configure failure.
 - [ ] **Make the SDK configure, install, and staging checks agree.** Linux
   uses a separate `build-sdk/` configure with WebView enabled. Windows
@@ -109,16 +111,12 @@ steps.
   full Vellum tree. Exercise a successful artifact pair and repeat with
   a required file removed. Verify an older source matrix in a backfill so
   the current platform requirements do not leak into historical archives.
-- [ ] **Restore the CLI's own mode record before relying on it.** As tracked
-  in [issue 13504](https://github.com/Generous-Corp/pulp/issues/13504), the
-  verifier can read `pulp-cli-ui-mode.json` but the packager does not produce
-  it and the matrix has no `cli_ui_mode_floor`. Restore the producer using
-  the CLI's build cache (`build/CMakeCache.txt`), and set the floor to the
-  first release that ships it. Enable verification on each platform where
-  it is packaged. The current verifier ties the requirement to the
-  Darwin-only standalone host, so placement on Windows and Linux also
-  needs the platform gate decoupled from that host. Test the Unix and
-  Windows packagers, the pre-floor backfill, and artifacts whose CLI and SDK
+- [ ] **Rehearse the CLI's own mode record on every platform.** The packager
+  produces `pulp-cli-ui-mode.json` from the CLI's build cache
+  (`build/CMakeCache.txt`), and the matrix sets `cli_ui_mode_floor`. Both
+  release workflows import that floor from the trusted default branch. What
+  remains is to run the Unix and Windows packagers on each flipped leg,
+  replay a pre-floor backfill, and package artifacts whose CLI and SDK
   deliberately have opposite modes.
 - [ ] **Rehearse before publishing.** Verify the staged SDK against its pin,
   inspect both archive inventories, and exercise clean installs and a native

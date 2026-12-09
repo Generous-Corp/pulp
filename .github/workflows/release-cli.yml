@@ -754,7 +754,18 @@ jobs:
           from pathlib import Path
 
           selected_path = Path(sys.argv[1])
-          selected = json.loads(selected_path.read_text(encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          selected = json.loads(
+              selected_path.read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           authoritative = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
           selected["inspector_sdk_floor"] = authoritative["inspector_sdk_floor"]
           selected["capability_handoff_floor"] = authoritative[
@@ -764,6 +775,7 @@ jobs:
           selected["control_standalone_host_floor"] = authoritative[
               "control_standalone_host_floor"
           ]
+          selected["cli_ui_mode_floor"] = authoritative["cli_ui_mode_floor"]
           selected["materialized_binding_contract_floor"] = authoritative[
               "materialized_binding_contract_floor"
           ]
@@ -2407,7 +2419,18 @@ jobs:
           from pathlib import Path
 
           selected_path, authoritative_path, output_path = map(Path, sys.argv[1:])
-          selected = json.loads(selected_path.read_text(encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          selected = json.loads(
+              selected_path.read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           authoritative = json.loads(
               authoritative_path.read_text(encoding="utf-8")
           )
@@ -2420,6 +2443,7 @@ jobs:
           selected["control_standalone_host_floor"] = authoritative[
               "control_standalone_host_floor"
           ]
+          selected["cli_ui_mode_floor"] = authoritative["cli_ui_mode_floor"]
           # WHICH platforms ship is current shipping policy, not a historical
           # artifact-membership fact, so it is imported from the trusted
           # default branch like the floors above: the same active_platforms

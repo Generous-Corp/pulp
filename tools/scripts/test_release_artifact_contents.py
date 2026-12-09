@@ -1329,6 +1329,27 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                 verify.assert_not_called()
                 self.assertRegex(stderr.getvalue(), r"darwin_sdk_members.*platform_sdk_members")
 
+    def test_repeated_matrix_keys_fail_before_requirements_can_be_dropped(self) -> None:
+        text = rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8")
+        family = '"platform_sdk_members": {\n        "darwin": ['
+        self.assertIn(family, text)
+        repeated = {
+            "family key": text.replace(
+                family, family.replace('"darwin": [', '"darwin": [], "darwin": ['), 1
+            ),
+            "map field": text.replace(
+                '"platform_sdk_members":',
+                '"platform_sdk_members": {}, "platform_sdk_members":',
+                1,
+            ),
+        }
+        for name, body in repeated.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "matrix.json"
+                path.write_text(body, encoding="utf-8")
+                with self.assertRaisesRegex(rac.ContentError, "duplicate key"):
+                    rac.ProductMatrix.load(path)
+
     def test_platform_member_maps_reject_invalid_entries(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "matrix.json"

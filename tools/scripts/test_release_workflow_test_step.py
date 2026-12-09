@@ -3183,5 +3183,63 @@ class ReleaseRunnerVariableConsumersAreAudited(unittest.TestCase):
         self.assertEqual(self.EXPECTED, audited & self.EXPECTED)
 
 
+class ReleaseMatrixOverlaysImportTrustedPolicy(unittest.TestCase):
+    """The dispatch and publication overlays reserialize the selected matrix."""
+
+    WORKFLOW = REPO_ROOT / ".github/workflows/release-cli.yml"
+    MATRIX = REPO_ROOT / "tools/scripts/release_product_matrix.json"
+
+    def _overlays(self) -> list[str]:
+        bodies = re.findall(
+            r"<<'PY'\n(.*?)\n          PY", self.WORKFLOW.read_text(encoding="utf-8"), re.DOTALL
+        )
+        found = [
+            textwrap.dedent(body)
+            for body in bodies
+            if 'selected["control_standalone_host_floor"]' in body
+        ]
+        self.assertEqual(len(found), 2)
+        return found
+
+    def _run(self, index: int, selected_text: str) -> tuple[subprocess.CompletedProcess, dict]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            selected = root / "selected.json"
+            authoritative = root / "authoritative.json"
+            output = root / "output.json"
+            selected.write_text(selected_text, encoding="utf-8")
+            authoritative.write_text(self.MATRIX.read_text(encoding="utf-8"), encoding="utf-8")
+            args = [str(selected), str(authoritative)] + ([str(output)] if index else [])
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", self._overlays()[index], *args],
+                capture_output=True, text=True, check=False,
+            )
+            produced = output if index else selected
+            document = json.loads(produced.read_text(encoding="utf-8")) if result.returncode == 0 else {}
+            return result, document
+
+    def test_the_cli_ui_mode_floor_is_imported_even_when_the_source_omits_it(self) -> None:
+        authoritative = json.loads(self.MATRIX.read_text(encoding="utf-8"))
+        source = dict(authoritative)
+        del source["cli_ui_mode_floor"]
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, document = self._run(index, json.dumps(source))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(document["cli_ui_mode_floor"], authoritative["cli_ui_mode_floor"])
+
+    def test_repeated_keys_in_the_source_matrix_are_refused(self) -> None:
+        text = self.MATRIX.read_text(encoding="utf-8")
+        repeated = text.replace(
+            '"platform_sdk_members":', '"platform_sdk_members": {}, "platform_sdk_members":', 1
+        )
+        self.assertNotEqual(repeated, text)
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, _ = self._run(index, repeated)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("repeated JSON key", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
