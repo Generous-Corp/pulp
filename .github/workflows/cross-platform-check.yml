@@ -48,6 +48,15 @@ on:
         default: false
         type: boolean
 
+      x11_ref_a:
+        description: "Pre-change Pulp ref for the X11 diagnosis (requires x11_ref_b)"
+        required: false
+        type: string
+      x11_ref_b:
+        description: "Post-change Pulp ref for the X11 diagnosis (requires x11_ref_a)"
+        required: false
+        type: string
+
 permissions:
   contents: read
   # issues: write — the issue-maintenance job opens/edits/closes the
@@ -61,21 +70,97 @@ permissions:
 # still never overlap. A single repo-wide group kept only one pending run, so
 # every branch waited for every other branch's dispatch.
 #
-# A dispatch that sets windows_only or a Windows runner selector is a one-off
-# proof, not the nightly, so it gets its own group per run: a long proof on
-# main must never hold the group a pending nightly on main is waiting for.
+# Give Windows proofs and X11 diagnoses their own group per dispatch so
+# a long diagnostic on main cannot delay the nightly.
 concurrency:
-  group: cross-platform-check-${{ github.ref }}${{ (inputs.windows_only || inputs.windows_runner_selector_json) && format('-dispatch-{0}', github.run_id) || '' }}
+  group: cross-platform-check-${{ github.ref }}${{ (inputs.windows_only || inputs.windows_runner_selector_json || inputs.x11_ref_a || inputs.x11_ref_b) && format('-dispatch-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
+  x11-diagnosis:
+    name: X11 diagnosis (${{ matrix.side }})
+    if: github.event_name == 'workflow_dispatch' && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: A
+            ref: ${{ inputs.x11_ref_a }}
+          - side: B
+            ref: ${{ inputs.x11_ref_b }}
+    steps:
+      - name: Require both comparison refs
+        shell: bash
+        env:
+          X11_REF_A: ${{ inputs.x11_ref_a }}
+          X11_REF_B: ${{ inputs.x11_ref_b }}
+        run: |
+          if [[ -z "$X11_REF_A" || -z "$X11_REF_B" ]]; then
+            echo "::error::Set both x11_ref_a and x11_ref_b."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: diagnosis
+          persist-credentials: false
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          path: source
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        working-directory: source
+        shell: bash
+        run: python3 tools/ci/install_linux_build_deps.py --profile native --extra-packages 'ccache ninja-build xvfb xauth'
+
+      - name: Configure and build X11 test binaries
+        working-directory: source
+        shell: bash
+        env:
+          PULP_BUILD_JOBS: '3'
+        run: |
+          git rev-parse HEAD
+          ./setup.sh --ci --deps-only
+          python3 tools/scripts/fetch_skia_for_release.py linux-x64 --dest external/skia-build \
+            --cache-lock-timeout 300
+          cmake -S . -B build-x11 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON -DSKIA_DIR="$PWD/external/skia-build"
+          tools/ci/governed-build.sh cmake --build build-x11 --target \
+            pulp-test-native-gl-surface-x11 pulp-test-plugin-view-host-factory
+
+      - name: Repeat X11 test cases and report pass counts
+        working-directory: source
+        shell: bash
+        env:
+          PULP_TEST_REQUIRE_X11_DISPLAY: '1'
+          X11_SIDE: ${{ matrix.side }}
+        run: |
+          python3 ../diagnosis/tools/scripts/x11_diagnosis.py build-x11 \
+            --side "$X11_SIDE" --revision "$(git rev-parse HEAD)" \
+            --output "$RUNNER_TEMP/x11-results"
+
+      - name: Upload X11 test results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: x11-diagnosis-${{ matrix.side }}
+          path: ${{ runner.temp }}/x11-results/
+          if-no-files-found: ignore
+
   # ── Linux build + test ─────────────────────────────────────────────────
   # Mirrors build.yml's Linux matrix leg: same apt dependency set, same
   # `setup.sh --ci --deps-only` bootstrap, same Release configure, same
   # ctest filters. GitHub-hosted ubuntu-latest only.
   linux:
     name: Linux build + test
-    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.windows_only
+    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.windows_only && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -199,7 +284,7 @@ jobs:
   # configure, same UTF-8-code-page-wrapped ctest.
   linux-arm64:
     name: Linux ARM64 build + test
-    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.windows_only
+    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.windows_only && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -308,7 +393,7 @@ jobs:
   # GitHub-hosted windows-latest needs PULP_ALLOW_HOSTED_WINDOWS=1.
   windows-runner:
     name: Resolve Windows runner
-    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
+    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -332,7 +417,7 @@ jobs:
   windows:
     name: Windows build + test
     needs: windows-runner
-    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
+    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ${{ fromJSON(needs.windows-runner.outputs.runs_on) }}
     # A cold hosted build takes about 2.5 hours (4 vCPUs, no remote ccache) and
     # the suite about 30 minutes more; 180 cancelled the job mid-suite. The
@@ -553,7 +638,7 @@ jobs:
   # runners, see android.yml #487) and needs a KVM-capable runner.
   android:
     name: Android NDK build
-    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.windows_only
+    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.windows_only && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -658,7 +743,7 @@ jobs:
     # open nor close them, and branches now run concurrently with main. A run
     # that skipped platforms or moved Windows off the nightly's runner measured
     # something else, so it leaves the issues alone too.
-    if: ${{ always() && github.ref == 'refs/heads/main' && !inputs.windows_only && !inputs.windows_runner_selector_json }}
+    if: ${{ always() && github.ref == 'refs/heads/main' && !inputs.windows_only && !inputs.windows_runner_selector_json && !inputs.x11_ref_a && !inputs.x11_ref_b }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
