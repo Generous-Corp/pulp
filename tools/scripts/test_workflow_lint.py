@@ -908,7 +908,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 (reply / "codemodel.json").write_text(json.dumps({"configurations": [
                     {"name": configuration, "targets": refs} for configuration in configurations
                 ]}), encoding="utf-8")
-                result = subprocess.run(["bash", "-c", export["run"]], cwd=root, capture_output=True, text=True,
+                result = subprocess.run(["bash", "-c", export["run"]], cwd=root,
+                                        capture_output=True, text=True, encoding="utf-8",
                                         env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": "gpu-device"}, timeout=30)
                 if error:
                     self.assertNotEqual(result.returncode, 0)

@@ -89,9 +89,12 @@ if ! compgen -G "${reply_dir}/index-*.json" >/dev/null ||
     exit 1
 fi
 foundation="${build_dir}/foundation.json"
-python3 "${pulp_root}/tools/scripts/vellum_closure.py" manifest \
+# Keep these checkout-relative literals visible to the CTest input scanner.
+closure_exporter="tools/scripts/vellum_closure.py"
+closure_units="tools/scripts/vellum_d3_units.json"
+python3 "${pulp_root}/${closure_exporter}" manifest \
     --source-root "${pulp_root}" --build-dir "${build_dir}/build" \
-    --unit-manifest "${pulp_root}/tools/scripts/vellum_d3_units.json" --unit foundation \
+    --unit-manifest "${pulp_root}/${closure_units}" --unit foundation \
     --output "${foundation}"
 python3 -I - "${foundation}" <<'PY'
 import json, sys
