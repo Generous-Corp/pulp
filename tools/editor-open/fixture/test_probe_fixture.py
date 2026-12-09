@@ -390,8 +390,8 @@ def midi_payloads_ports_and_failed_blocks_are_observed(ctx):
             check(f, d.get("midi_complete") is False and midi_judge(d, d) == "INCONCLUSIVE",
                   f"{mode}: incomplete output was accepted")
         elif mode == "midi_sysex_burst":
-            check(f, 0 < len(events) < 18 and all(len(e) == 32768 + 3 for e in events),
-                  "SysEx capture retained the entire burst or a partial event")
+            check(f, len(events) == 15 and all(len(e) == 32768 + 3 for e in events),
+                  "SysEx capture did not charge the record as well as its payload")
             check(f, d.get("midi_complete") is False and midi_judge(d, d) == "INCONCLUSIVE",
                   "capture budget exhaustion was judged as complete output")
         elif mode == "midi_precise":
@@ -420,13 +420,40 @@ def midi_payloads_ports_and_failed_blocks_are_observed(ctx):
     return f
 
 
+@midi_case
+def midi_note_on_needs_a_channel_and_key_but_note_off_can_use_wildcards(ctx):
+    f = []
+    for mode in ("midi_wildcard_note_on", "midi_wildcard_note_off"):
+        rc, d, err, _ = ctx.run(mode, "--block", "128")
+        d = observed(f, mode, rc, d, err)
+        if not d:
+            continue
+        expected = note_schedule(d["midi_frames"], d["block"])
+        if mode == "midi_wildcard_note_on":
+            expected = [e for e in expected if e[2] == "note-off"]
+            complete = False
+        else:
+            for e in expected:
+                if e[2] == "note-off":
+                    e[4:6] = [-1, -1]
+            complete = True
+        check(f, d.get("midi_complete") is complete, f"{mode}: wrong capture completeness")
+        check(f, bool(expected) and d.get("midi_out") == expected, f"{mode}: wrong captured notes")
+    return f
+
+
 @case(windowed=True)
 def midi_parameter_response_replays_at_the_reference_sample(ctx):
     f = []
-    def run(idle, *extra):
-        script = f"label idle_before_param\nidle {idle}\nlabel param\nset_param 1 0.25\n"
-        rc, d, err, _ = ctx.run("midi_param_echo", "--block", "128", *extra, editor=True, script=script)
-        return observed(f, f"parameter script with {idle} ms delay", rc, d, err)
+    def run(idle, *extra, mode="midi_param_echo", param=1, value=0.25):
+        script = f"label idle_before_param\nidle {idle}\nlabel param\nset_param {param} {value}\n"
+        rc, d, err, _ = ctx.run(mode, "--block", "128", *extra, editor=True, script=script)
+        d = observed(f, f"{mode}: set_param {param} {value} with {idle} ms delay", rc, d, err)
+        if d:
+            check(f, d.get("attach_ok") is True and
+                  any(s.get("ops") == ["set_param"] for s in d["steps"] if s["name"] == "param"),
+                  f"{mode}: scripted parameter action did not run")
+        return d
 
     a = run(750)
     if not a:
@@ -456,6 +483,15 @@ def midi_parameter_response_replays_at_the_reference_sample(ctx):
     if late:
         check(f, late.get("midi_complete") is False and late.get("midi_param_changes") == [],
               "a missed replay deadline silently changed the stimulus")
+    for mode, param, value in (("midi_param_undeclared", 3, 0.25),
+                               ("midi_param_ignored", 1, 0.25),
+                               ("midi_param_echo", 1, 0.5)):
+        d = run(0, "--midi-param-frame", str(frame), mode=mode, param=param, value=value)
+        if d:
+            check(f, d.get("midi_complete") is False and d.get("midi_param_changes") == [],
+                  f"{mode}: an unverified parameter change received a sample receipt")
+            check(f, d["midi_out"] == note_schedule(d["midi_frames"], d["block"]),
+                  f"{mode}: replay changed the untransposed note schedule")
     return f
 
 

@@ -39,11 +39,14 @@
 //                         frame 5 fifty blocks later.
 //   midi_echo, midi_raw_echo, midi_mpe_echo, midi_ump_echo: echo the selected input dialect.
 //   midi_param_echo: transpose after a gain change.
+//   midi_param_undeclared: transpose if the host sends an unlisted gain ID.
+//   midi_param_ignored: ignore the declared gain parameter in process().
 //   midi_drop, midi_changed: drop the input or change its echoed key.
 //   midi_sysex, midi_sysex_burst, midi_ump, midi_unsupported: exercise payload capture limits.
 //   midi_port0, midi_port1: identical two-port layouts, different output destinations.
 //   midi_render_fail: emit notes but report failed rendering.
 //   midi_precise: native notes with a tiny nonzero velocity.
+//   midi_wildcard_note_on, midi_wildcard_note_off: emit wildcard channel and key addresses.
 //   audio_midi: audio output plus notes; only the audio path is measured.
 //   audio_aux_mono, audio_aux_stereo: auxiliary inputs with different channel counts.
 //   midi_no_ports         no audio ports and no note ports: nothing a host can measure.
@@ -426,7 +429,7 @@ bool params_info(const clap_plugin_t*, uint32_t i, clap_param_info_t* info) {
     return true;
 }
 bool params_value(const clap_plugin_t* p, clap_id id, double* v) {
-    if (id == 1)
+    if (id == 1 || (id == 3 && mode("midi_param_undeclared")))
         *v = fx(p)->gain;
     else if (id == 2)
         *v = fx(p)->tone;
@@ -442,7 +445,7 @@ bool params_t2v(const clap_plugin_t*, clap_id, const char* t, double* v) {
     *v = atof(t);
     return true;
 }
-void apply_events(Fixture* f, const clap_input_events_t* in) {
+void apply_events(Fixture* f, const clap_input_events_t* in, bool ignore_gain = false) {
     if (!in)
         return;
     for (uint32_t i = 0, n = in->size(in); i < n; ++i) {
@@ -450,10 +453,11 @@ void apply_events(Fixture* f, const clap_input_events_t* in) {
         if (h->space_id != CLAP_CORE_EVENT_SPACE_ID || h->type != CLAP_EVENT_PARAM_VALUE)
             continue;
         auto* e = (const clap_event_param_value_t*)h;
-        if (e->param_id == 1)
-            f->gain = e->value;
-        else if (e->param_id == 2)
+        if (e->param_id == 2)
             f->tone = e->value;
+        else if (!ignore_gain && (e->param_id == 1 ||
+                                  (e->param_id == 3 && mode("midi_param_undeclared"))))
+            f->gain = e->value;
     }
 }
 void params_flush(const clap_plugin_t* p, const clap_input_events_t* in,
@@ -543,6 +547,15 @@ void emit_midi(const clap_process_t* pr, uint64_t b) {
     e.channel = 0;
     e.key = 60;
     e.velocity = b % 100 == 0 ? (mode("midi_precise") ? 1e-30 : 100.0 / 127.0) : 0.0;
+    if (e.header.type == CLAP_EVENT_NOTE_ON && mode("midi_wildcard_note_on")) {
+        e.channel = -1;
+        pr->out_events->try_push(pr->out_events, &e.header);
+        e.channel = 0;
+        e.key = -1;
+    } else if (e.header.type == CLAP_EVENT_NOTE_OFF && mode("midi_wildcard_note_off")) {
+        e.channel = -1;
+        e.key = -1;
+    }
     pr->out_events->try_push(pr->out_events, &e.header);
 }
 
@@ -579,7 +592,7 @@ void echo_midi(Fixture* f, const clap_process_t* pr) {
                    (h->type == CLAP_EVENT_NOTE_ON || h->type == CLAP_EVENT_NOTE_OFF)) {
             auto e = *(const clap_event_note_t*)h;
             e.header.time = 5;
-            if (mode("midi_changed") || (mode("midi_param_echo") && f->gain < 0.5))
+            if (mode("midi_changed") || (g_mode.rfind("midi_param_", 0) == 0 && f->gain < 0.5))
                 ++e.key;
             pr->out_events->try_push(pr->out_events, &e.header);
         }
@@ -588,7 +601,7 @@ void echo_midi(Fixture* f, const clap_process_t* pr) {
 
 void emit_payload(const clap_process_t* pr, uint64_t b) {
     if (mode("midi_sysex_burst")) {
-        if (b >= 18)
+        if (b >= 16)
             return;
         static const auto bytes = [] {
             std::array<uint8_t, 32768> data{};
@@ -770,11 +783,11 @@ void p_reset(const clap_plugin_t*) {}
 // level the input never reaches and reports an error.
 clap_process_status p_process(const clap_plugin_t* p, const clap_process_t* pr) {
     Fixture* f = fx(p);
-    apply_events(f, pr->in_events);
+    apply_events(f, pr->in_events, mode("midi_param_ignored"));
     const uint64_t b = f->blocks++;
     if (midi_mode()) {
         if (mode("midi_echo") || mode("midi_raw_echo") || mode("midi_raw_pref_echo") ||
-            mode("midi_ump_echo") || mode("midi_mpe_echo") || mode("midi_param_echo") ||
+            mode("midi_ump_echo") || mode("midi_mpe_echo") || g_mode.rfind("midi_param_", 0) == 0 ||
             mode("midi_drop") || mode("midi_changed"))
             echo_midi(f, pr);
         else if (mode("midi_sysex") || mode("midi_sysex_burst") || mode("midi_ump") ||

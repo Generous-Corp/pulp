@@ -73,6 +73,7 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <mutex>
@@ -360,7 +361,7 @@ int main(int argc, char** argv) {
                             for (MidiOutEvent& e : midi_block)
                                 g_midi.push_back({g_blocks.size(), std::move(e)});
                     }
-                    g_blocks.push_back({t0, d, c, ok});
+                    g_blocks.push_back({t0, d, c, ok, change.has_value() && param_ok});
                 }
                 // A failed block's buffers hold whatever the plug-in left there: never output.
                 if (ok) {
@@ -409,6 +410,9 @@ int main(int argc, char** argv) {
             g_cur = &g_steps.back();
         };
         auto schedule_midi_param = [&](uint32_t id, double value) {
+            // CLAP enumerates and reads parameters on the main thread.
+            const auto original_values = pl->params();
+            const auto original = original_values.find(id);
             uint64_t frame;
             {
                 std::lock_guard<std::mutex> lk(g_block_mu);
@@ -422,23 +426,38 @@ int main(int argc, char** argv) {
                     return;
                 }
                 ++midi_param_index;
-                if (frame < next_midi_frame) {
+                if (frame < next_midi_frame || original == original_values.end() ||
+                    !std::isfinite(original->second)) {
                     g_midi_complete = false;
                     return;
                 }
                 pending_midi_param = MidiParam{frame, id, value};
             }
+            const uint64_t target_block = frame / block;
             const double until = now_ms() + 5000;
+            bool delivered = false;
             do {
                 {
                     std::lock_guard<std::mutex> lk(g_block_mu);
-                    if (g_blocks.size() > frame / block) {
-                        midi_param_changes.push_back({frame, id, value});
-                        return;
+                    if (g_blocks.size() > target_block) {
+                        const BlockRec& rendered = g_blocks[target_block];
+                        delivered = rendered.ok && rendered.midi_param_delivered;
+                        break;
                     }
                 }
                 pump(5);
             } while (now_ms() < until);
+            if (delivered) {
+                const auto current_values = pl->params();
+                const auto current = current_values.find(id);
+                const double tolerance =
+                    std::fabs(value) * std::numeric_limits<float>::epsilon();
+                if (current != current_values.end() && current->second != original->second &&
+                    std::fabs(current->second - value) <= tolerance) {
+                    midi_param_changes.push_back({frame, id, value});
+                    return;
+                }
+            }
             std::lock_guard<std::mutex> lk(g_block_mu);
             pending_midi_param.reset();
             g_midi_complete = false;

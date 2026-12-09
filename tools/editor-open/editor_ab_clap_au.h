@@ -73,12 +73,16 @@ bool out_push(const clap_output_events_t* l, const clap_event_header_t* h) {
         if (h->size < sizeof(clap_event_note_t))
             return unsupported();
         const auto* e = (const clap_event_note_t*)h;
-        if (!std::isfinite(e->velocity) || e->velocity < 0 || e->velocity > 1)
+        const bool note_on = h->type == CLAP_EVENT_NOTE_ON;
+        const int address_min = note_on ? 0 : -1;
+        if (e->note_id < -1 || e->channel < address_min || e->channel > 15 ||
+            e->key < address_min || e->key > 127 || !std::isfinite(e->velocity) ||
+            e->velocity < 0 || e->velocity > 1)
             return unsupported();
         if (!reserve_capture(4))
             return false;
         event.port = e->port_index;
-        event.kind = h->type == CLAP_EVENT_NOTE_ON ? "note-on" : "note-off";
+        event.kind = note_on ? "note-on" : "note-off";
         event.data = {(double)e->note_id, (double)e->channel, (double)e->key, e->velocity};
         break;
     }

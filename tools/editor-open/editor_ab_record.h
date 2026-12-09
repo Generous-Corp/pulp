@@ -97,6 +97,7 @@ struct BlockRec {
     double dur_ms;
     double cpu_ms; // audio thread CPU time inside process(); wall far above it means waiting
     bool ok;       // false: the plug-in reported the block failed
+    bool midi_param_delivered; // a scheduled parameter was queued for this block
 };
 // A copied output payload; SysEx buffers belong to the plug-in only during try_push().
 struct MidiOutEvent {
