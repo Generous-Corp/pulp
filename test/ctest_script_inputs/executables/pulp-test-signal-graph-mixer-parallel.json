@@ -1,4 +1,23 @@
 {
  "name": "pulp-test-signal-graph-mixer-parallel",
+ "record": {
+  "data": "undeclared",
+  "detected_sources": [
+   "test/test_signal_graph_mixer_parallel.cpp"
+  ],
+  "inputs": [],
+  "kind": "compiled",
+  "runtime_targets": [],
+  "sources": [
+   "test/test_signal_graph_mixer_parallel.cpp"
+  ],
+  "spawning_sources": [
+   "test/test_signal_graph_mixer_parallel.cpp"
+  ],
+  "spawns": "undeclared",
+  "undeclared_sources": [
+   "test/test_signal_graph_mixer_parallel.cpp"
+  ]
+ },
  "scanned": true
 }

@@ -1,0 +1,9 @@
+{
+  "domain": "host",
+  "source": "core/host/include/pulp/host/monitor_click_controls.hpp",
+  "fingerprint": "sha256:54c878e570489479e71190b26107179b56240f7e2124ee9c796770417d611b15",
+  "include": "pulp/host/monitor_click_controls.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "StateStore registration and callback reads for a caller-owned playback monitor."
+}

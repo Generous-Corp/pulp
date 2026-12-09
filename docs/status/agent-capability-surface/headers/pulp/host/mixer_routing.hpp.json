@@ -1,0 +1,9 @@
+{
+  "domain": "host",
+  "source": "core/host/include/pulp/host/mixer_routing.hpp",
+  "fingerprint": "sha256:df9631cb6d69800e90ad2a896dbc9531f7d26b08ade8b55373cf5be8dc8b0517",
+  "include": "pulp/host/mixer_routing.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Pure mixer routing calculations used by host graph authoring. Forge exemption, owner: hosting."
+}

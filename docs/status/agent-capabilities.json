@@ -15501,7 +15501,8 @@
               "pan()",
               "set_law(PanLaw law)",
               "law()",
-              "compute_gains(SampleType& l_gain, SampleType& r_gain)"
+              "compute_gains(SampleType& l_gain, SampleType& r_gain)",
+              "pan_gains(SampleType pan, PanLaw law)"
             ],
             "enums": []
           }
