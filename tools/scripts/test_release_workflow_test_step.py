@@ -694,23 +694,15 @@ class BuildWorkflowReleaseGate(unittest.TestCase):
         self.assertIsNotNone(match, f"could not locate `{step_name}` step")
         return match.group(1)
 
-    def test_windows_release_gate_checks_view_core_archive(self) -> None:
-        self.assertIn("sdk-staging/lib/pulp-view.lib", self.text)
-        self.assertIn("sdk-staging/lib/pulp-view-core.lib", self.text)
-        # The PR-time gate must scan the same two archives as the tag-time
-        # gate in release-cli.yml, or the two drift (the WebView/view-core
-        # split updated only the product matrix and broke every release at
-        # tag time while this gate stayed green).
-        self.assertIn("sdk-staging/lib/pulp-view-webview.lib", self.text)
-        self.assertNotIn(
-            "Path(r'sdk-staging/lib/pulp-view.lib').read_bytes(); "
-            "assert b'WebViewPanel'",
-            self.text,
-        )
+    def test_windows_release_gate_checks_the_installed_vellum_mode(self) -> None:
+        run_block = self._find_step_run("Verify installed SDK records Vellum UI")
+        self.assertIn("cmake --install build --prefix sdk-staging", run_block)
+        self.assertIn("--mode-only --expect-ui-from-vellum ON", run_block)
 
     def test_windows_release_gate_configures_through_the_release_profile(self) -> None:
         run_block = self._find_step_run("Configure (matches release-cli.yml)")
         self.assertIn("-DPULP_PROFILE=release", run_block)
+        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", run_block)
         self.assertNotIn("-DPULP_ENABLE_AUDIO_PROBES=OFF", run_block)
         self.assertNotIn("-DPULP_BUILD_TESTS=OFF", run_block)
 
@@ -868,30 +860,29 @@ class SdkSymbolGateBehavior(unittest.TestCase):
         )
         self.assert_gate(False, proc, "linux missing webview symbols")
 
-    def test_windows_gates_pass_split_and_backfill_fail_regression(self) -> None:
-        # release-cli.yml (tag time) and build.yml (PR time) each carry a
-        # Windows one-liner; both must accept either archive layout and
-        # both must still fail when the symbols are genuinely absent.
-        for workflow, step in (
-            (RELEASE_CLI, "Build SDK tarball (Windows)"),
-            (BUILD_WORKFLOW, "Verify installed SDK keeps WebView symbols"),
+    def test_windows_packaging_requests_a_record_for_the_vellum_build(self) -> None:
+        step = RELEASE_CLI.read_text(encoding="utf-8").split("- name: Package CLI (Windows)", 1)[1]
+        step = step.split("shell: pwsh", 1)[0]
+        self.assertRegex(
+            step,
+            r"if \(\$env:PULP_RELEASE_UI_FROM_VELLUM -eq 'ON'\) \{\s*"
+            r"\$uiModeArgs = @\('--windows-ui-from-vellum'\)",
+        )
+        self.assertIn("@uiModeArgs", step.split("python $env:PULP_RELEASE_PACKAGER", 1)[1])
+
+    def test_windows_backfill_gate_accepts_either_archive_layout(self) -> None:
+        snippet = self._windows_gate_snippet(RELEASE_CLI, "Build SDK tarball (Windows)")
+        step = RELEASE_CLI.read_text(encoding="utf-8").split("- name: Build SDK tarball (Windows)", 1)[1]
+        self.assertIn("if ($env:PULP_RELEASE_UI_FROM_VELLUM -ne 'ON') {", step.split(snippet, 1)[0])
+        for core, webview, expected in (
+            (b"", self.WV + self.FE, True),
+            (self.WV + self.FE, None, True),
+            (b"", self.FE, False),
+            (b"", None, False),
         ):
-            snippet = self._windows_gate_snippet(workflow, step)
-            label = f"{workflow.name} windows gate"
-            proc = self._run_gate(
-                snippet, unix=False, core=b"", webview=self.WV + self.FE
-            )
-            self.assert_gate(True, proc, f"{label}: post-split")
-            proc = self._run_gate(
-                snippet, unix=False, core=self.WV + self.FE, webview=None
-            )
-            self.assert_gate(True, proc, f"{label}: pre-split backfill")
-            proc = self._run_gate(
-                snippet, unix=False, core=b"", webview=self.FE
-            )
-            self.assert_gate(False, proc, f"{label}: WebViewPanel absent")
-            proc = self._run_gate(snippet, unix=False, core=b"", webview=None)
-            self.assert_gate(False, proc, f"{label}: no webview archive")
+            with self.subTest(core=core, webview=webview):
+                proc = self._run_gate(snippet, unix=False, core=core, webview=webview)
+                self.assert_gate(expected, proc, "Windows legacy SDK")
 
 
 class ReleasePathPrGateMacosRouting(unittest.TestCase):

@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import json
 import pathlib
 import shutil
 import subprocess
@@ -928,6 +929,38 @@ class MainTests(unittest.TestCase):
             with tarfile.open(out, "r:gz") as tar:
                 names = sorted(tar.getnames())
             self.assertNotIn("pulp-mcp", names)
+
+    def test_windows_vellum_zip_records_mode_from_the_configured_build(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            binary = root / "pulp.exe"
+            binary.write_bytes(b"binary")
+            wgpu = root / "wgpu_native.dll"
+            wgpu.write_bytes(b"wgpu")
+            cache = root / "CMakeCache.txt"
+            out = root / "pulp.zip"
+            args = [
+                "package_cli.py", "--binary", str(binary), "--build-dir", str(root),
+                "--platform", "windows-arm64", "--out", str(out), "--windows-ui-from-vellum",
+            ]
+            with mock.patch.object(pc, "find_wgpu_lib", return_value=wgpu), argv(args):
+                for invalid in ("", "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF\n",
+                                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n" * 2):
+                    with self.subTest(cache=invalid):
+                        cache.write_text(invalid, encoding="utf-8")
+                        with self.assertRaises(SystemExit):
+                            pc.main()
+                        self.assertFalse(out.exists())
+                cache.write_text("PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n", encoding="utf-8")
+                self.assertEqual(pc.main(), 0)
+
+            with zipfile.ZipFile(out) as z:
+                self.assertEqual(set(z.namelist()), {
+                    "pulp.exe", "wgpu_native.dll", "pulp-cli-ui-mode.json",
+                })
+                self.assertEqual(json.loads(z.read("pulp-cli-ui-mode.json")), {
+                    "schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": True,
+                })
 
     def test_main_packages_windows_zip_without_rpath_rewrite(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -148,7 +148,8 @@ class WorkflowBuildDirTests(unittest.TestCase):
         # Control: the assembly line above is present, so this count is the
         # absence of per-event divergence and not a missed search.
         runner_gated = (
-            'if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then\n'
+            'if [ "${RUNNER_OS}" = "Windows" ] || '
+            '{ [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; }; then\n'
         )
         self.assertIn('            export PULP_VELLUM=pinned\n', text)
         self.assertIn('            unset Vellum_DIR\n', text)
@@ -781,6 +782,19 @@ class MacosNinjaGeneratorTests(unittest.TestCase):
             'cmake -S . -B "$PULP_BUILD_DIR" "${gen[@]}" ${cmake_extra[@]+"${cmake_extra[@]}"} "${cmake_args[@]}"',
             self.text,
         )
+
+    def test_windows_build_configures_the_vellum_ui(self) -> None:
+        run = workflow_named_step(BUILD_WORKFLOW, "build", "Configure")["run"]
+        for arch in ("X64", "ARM64"):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as td:
+                script = 'cmake() { printf "%s\n" "$@"; };\n' + run
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=td, text=True, encoding="utf-8", capture_output=True,
+                    env={"PATH": "/usr/bin:/bin", "RUNNER_OS": "Windows",
+                         "RUNNER_ARCH": arch, "PULP_BUILD_DIR": "build"},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", result.stdout.splitlines())
 
     def test_configure_recreates_build_dir_on_generator_change(self) -> None:
         # Warm self-hosted build dirs created with Make must be wiped so

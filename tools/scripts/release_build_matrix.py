@@ -55,8 +55,8 @@ BUILD_LEGS: dict[str, dict[str, str]] = {
         "ui_from_vellum": "OFF",
     },
     "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
-    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
-    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "ON"},
+    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "ON"},
 }
 
 

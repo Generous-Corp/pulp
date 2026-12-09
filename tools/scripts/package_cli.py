@@ -66,6 +66,7 @@ extends it again to exercise pulp-mcp.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -339,10 +340,26 @@ def main() -> int:
                    help="Self-contained Node runtime bundled with import-design.")
     p.add_argument("--node-license", required=False, type=Path, default=None,
                    help="License file accompanying the bundled Node runtime.")
+    p.add_argument("--windows-ui-from-vellum", action="store_true",
+                   help="Require a Windows Vellum UI build and record its mode in the ZIP.")
     p.add_argument("--build-dir", required=True, type=Path)
     p.add_argument("--platform", required=True)
     p.add_argument("--out", required=True, type=Path)
     args = p.parse_args()
+
+    if args.windows_ui_from_vellum:
+        if not args.platform.startswith("windows-") or args.import_design_binary is not None:
+            p.error("--windows-ui-from-vellum requires Windows and excludes the Pulp importer")
+        cache = args.build_dir / "CMakeCache.txt"
+        try:
+            mode_lines = [
+                line for line in cache.read_text(encoding="utf-8").splitlines()
+                if line.startswith("PULP_UI_FROM_VELLUM_IN_TREE:")
+            ]
+        except OSError as exc:
+            p.error(f"cannot read the Windows build's UI mode: {exc}")
+        if mode_lines != ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON"]:
+            p.error("the Windows build must record exactly one Vellum UI mode of ON")
 
     if not args.binary.exists():
         print(f"FAIL: binary not at {args.binary}", file=sys.stderr)
@@ -459,6 +476,15 @@ def main() -> int:
 
         files = [staged_bin]
         names = [bin_name]
+
+        if args.windows_ui_from_vellum:
+            mode_record = stage / "pulp-cli-ui-mode.json"
+            mode_record.write_text(
+                json.dumps({"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": True}) + "\n",
+                encoding="utf-8",
+            )
+            files.append(mode_record)
+            names.append(mode_record.name)
 
         # When caller passes --cpp-binary, bundle it as
         # pulp-cpp[.exe]. The Rust pulp's `upgrade --install` looks

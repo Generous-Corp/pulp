@@ -1783,6 +1783,11 @@ Keep
 release-path configure in `build.yml` aligned; forcing the option OFF makes the
 tag build succeed but the archive verifier fail after the expensive build.
 
+The Windows functional build and MSVC release-path gate configure
+`PULP_UI_FROM_VELLUM_IN_TREE=ON` with the pinned Vellum SDK. The release-path
+gate checks the installed PulpConfig mode. A Windows release backfill uses
+the UI mode declared by the selected source's release matrix.
+
 **It also guards one option combination, for free.** The lane configures with
 `PULP_ENABLE_DESIGN_IMPORT=OFF` — the option's own documented "release/ship"
 setting — and that configuration was once unlinkable: `tools/import-design` was

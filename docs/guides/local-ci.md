@@ -24,6 +24,10 @@ because native and POSIX paths cannot be reconciled safely). The main Windows
 matrix follows the same rule, so custom runner selectors cannot bypass the
 worker governor.
 
+The Windows functional and MSVC release-path jobs in `build.yml` configure
+the UI from the pinned Vellum SDK. The MSVC release-path job checks the
+installed SDK's `PULP_SDK_UI_FROM_VELLUM` record after installation.
+
 > Setting up a dedicated machine as a persistent CI runner? See
 > [self-hosted-runner.md](self-hosted-runner.md) for the walkthrough
 > + first-run gotchas (git-lfs hook conflict, Xcode license,

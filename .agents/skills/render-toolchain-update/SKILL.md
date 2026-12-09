@@ -568,6 +568,10 @@ retain those fields in the PR/landing evidence.
 
 ## Windows GPU slices
 
+The Windows Vellum UI release still ships `wgpu_native.dll` for GPU audio.
+The SDK verifier requires that DLL and the Pulp-to-Vellum bridge libraries
+while excluding the legacy Pulp UI libraries.
+
 Read each Windows archive's `build/win-gpu/msvc-toolchain.json` before pinning
 and copy its `runtime.consumer_requirement` into `external/skia-build/VERSION.md`.
 The static libraries leave MSVC STL `__std_*` helpers for the consumer's

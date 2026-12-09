@@ -157,7 +157,7 @@ def _between(script: str, first: str, last: str) -> str:
 class SourceCutoverRecipe(unittest.TestCase):
     """The release recipe follows the checked-out source's release contract."""
 
-    def _run(self, platform, leg_policy, contract):
+    def _run(self, platform, leg_policy, contract, windows_floor=None):
         script = _step_script("Read the source's release UI contract")
         with tempfile.TemporaryDirectory() as temp:
             scripts = pathlib.Path(temp) / "tools" / "scripts"
@@ -165,6 +165,8 @@ class SourceCutoverRecipe(unittest.TestCase):
             data = {"platforms": [platform]}
             if contract is not None:
                 data["ui_from_vellum_platforms"] = contract
+            if windows_floor is not None:
+                data["windows_cli_ui_mode_floor"] = windows_floor
             (scripts / "release_product_matrix.json").write_text(json.dumps(data), encoding="utf-8")
             github_env = pathlib.Path(temp) / "github-env"
             env = dict(os.environ, MATRIX_PLATFORM=platform, PULP_RELEASE_LEG_UI_POLICY=leg_policy,
@@ -174,9 +176,58 @@ class SourceCutoverRecipe(unittest.TestCase):
             exported = github_env.read_text(encoding="utf-8") if github_env.exists() else ""
         return result, exported
 
-    def test_this_source_declares_the_arm64_cutover(self):
-        data = json.loads((RELEASE_CLI.parents[2] / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8"))
-        self.assertEqual(data.get("ui_from_vellum_platforms"), ["darwin-arm64"])
+    def test_release_matrix_and_source_agree_on_the_windows_cutover(self):
+        from release_build_matrix import BUILD_LEGS
+
+        data = json.loads((REPO_ROOT / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8"))
+        contract = data["ui_from_vellum_platforms"]
+        self.assertEqual(set(contract), {"darwin-arm64", "windows-arm64", "windows-x64"})
+        for platform in ("windows-x64", "windows-arm64"):
+            with self.subTest(platform=platform):
+                policy = BUILD_LEGS[platform]["ui_from_vellum"]
+                self.assertEqual(policy, "ON")
+                floor = data["windows_cli_ui_mode_floor"]
+                for source, source_floor, expected in (
+                    (contract, floor, "ON"),
+                    (["darwin-arm64"], None, "OFF"),
+                ):
+                    result, exported = self._run(platform, policy, source, source_floor)
+                    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                    self.assertIn(f"PULP_RELEASE_UI_FROM_VELLUM={expected}\n", exported)
+                result, exported = self._run(platform, policy, ["darwin-arm64"], floor)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(exported, "")
+
+    def test_windows_release_configure_uses_the_selected_sources_ui_mode(self):
+        script = _step_script("Configure (CLI, no WebView on Linux)")
+        for platform, mode in (
+            ("windows-x64", "ON"),
+            ("windows-arm64", "ON"),
+            ("windows-x64", "OFF"),
+            ("linux-x64", "OFF"),
+        ):
+            with self.subTest(platform=platform, mode=mode):
+                run = script.replace("${{ matrix.platform }}", platform).replace(
+                    "${{ runner.os == 'Linux' && '-DPULP_BUILD_WEBVIEW=OFF' || '-DPULP_BUILD_WEBVIEW=ON' }}",
+                    "-DPULP_BUILD_WEBVIEW=OFF" if platform == "linux-x64" else "-DPULP_BUILD_WEBVIEW=ON",
+                )
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c",
+                     'cmake() { printf "%s\n" "$@"; };\n' + run],
+                    env=dict(os.environ, RELEASE_TAG="v1.288.4", PULP_RELEASE_UI_FROM_VELLUM=mode),
+                    text=True, encoding="utf-8", capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = result.stdout.splitlines()
+                self.assertIn("-DPULP_REQUIRE_GPU_FOR_SDK=ON", args)
+                if mode == "ON":
+                    self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", args)
+                    self.assertIn("-DPULP_ENABLE_PULP_VELLUM_GRAPH=ON", args)
+                    self.assertIn("-DPULP_ENABLE_DESIGN_IMPORT=OFF", args)
+                    self.assertIn("-DPULP_ENABLE_SCENE3D=OFF", args)
+                else:
+                    self.assertNotIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", args)
+                    self.assertIn("-DPULP_ENABLE_SCENE3D=ON", args)
 
     def test_recipe_follows_the_source_contract(self):
         cases = [

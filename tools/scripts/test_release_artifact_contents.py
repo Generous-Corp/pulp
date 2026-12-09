@@ -32,6 +32,8 @@ sys.modules["release_artifact_contents"] = rac
 spec.loader.exec_module(rac)
 
 VERSION = "9.8.7"
+LEGACY_WINDOWS_VERSION = "1.288.3"
+LEGACY_WINDOWS_MATRIX = replace(rac.DEFAULT_MATRIX, windows_cli_ui_mode_floor="999999.0.0")
 ROOT = SCRIPT.parents[2]
 CONTROL_REGISTRY_DIGEST_INCLUDE = (
     ROOT / "inspect" / "include" / "pulp" / "inspect" / "control_registry_digest.inc"
@@ -492,9 +494,11 @@ def vellum_mode_sdk_overrides(platform: str) -> dict[str, bytes]:
     }
 
 
-def make_platform(root: Path, platform: str) -> tuple[set[str], set[str]]:
-    cli = set(rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION))
-    sdk = set(rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION))
+def make_platform(
+    root: Path, platform: str, matrix: rac.ProductMatrix = rac.DEFAULT_MATRIX,
+) -> tuple[set[str], set[str]]:
+    cli = set(rac.cli_members(platform, matrix, VERSION))
+    sdk = set(rac.required_sdk_members(platform, matrix, VERSION))
     write_archive(
         root / rac.cli_asset_name(platform),
         cli,
@@ -540,7 +544,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             "darwin-arm64", rac.DEFAULT_MATRIX, VERSION
         )
         windows_members = rac.cli_members(
-            "windows-x64", rac.DEFAULT_MATRIX, VERSION
+            "windows-x64", rac.DEFAULT_MATRIX, LEGACY_WINDOWS_VERSION
         )
         self.assertTrue(runtime_members)
         self.assertLessEqual(runtime_members, unix_members)
@@ -593,7 +597,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
         for platform in ("darwin-arm64", "linux-x64", "windows-x64"):
             with self.subTest(platform=platform):
                 before = rac.cli_members(platform, rac.DEFAULT_MATRIX, "0.917.0")
-                at_floor = rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION)
+                at_floor = rac.cli_members(platform, rac.DEFAULT_MATRIX, LEGACY_WINDOWS_VERSION)
                 sdk_before = rac.required_sdk_members(
                     platform, rac.DEFAULT_MATRIX, "0.917.0"
                 )
@@ -1202,26 +1206,27 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
     def test_complete_windows_x64_matrix_passes_with_bundled_fonts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            _cli, sdk = make_platform(root, "windows-x64")
+            _cli, sdk = make_platform(root, "windows-x64", LEGACY_WINDOWS_MATRIX)
             self.assertIn("pulp-sdk/lib/pulp-bundled-fonts.lib", sdk)
             rac.verify_platform(
-                root, "windows-x64", VERSION, SOURCE_SHA, native_signatures=False
+                root, "windows-x64", VERSION, SOURCE_SHA, native_signatures=False,
+                matrix=LEGACY_WINDOWS_MATRIX,
             )
 
     def test_complete_windows_arm64_matrix_passes_with_bundled_fonts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            _cli, sdk = make_platform(root, "windows-arm64")
+            _cli, sdk = make_platform(root, "windows-arm64", LEGACY_WINDOWS_MATRIX)
             self.assertIn("pulp-sdk/lib/pulp-bundled-fonts.lib", sdk)
             rac.verify_platform(
                 root, "windows-arm64", VERSION, SOURCE_SHA,
-                native_signatures=False,
+                native_signatures=False, matrix=LEGACY_WINDOWS_MATRIX,
             )
 
     def test_negative_control_windows_x64_requires_bundled_fonts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            _cli, sdk = make_platform(root, "windows-x64")
+            _cli, sdk = make_platform(root, "windows-x64", LEGACY_WINDOWS_MATRIX)
             sdk.remove("pulp-sdk/lib/pulp-bundled-fonts.lib")
             write_archive(
                 root / rac.sdk_asset_name("windows-x64"),
@@ -1232,13 +1237,13 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             with self.assertRaisesRegex(rac.ContentError, "pulp-bundled-fonts"):
                 rac.verify_platform(
                     root, "windows-x64", VERSION, SOURCE_SHA,
-                    native_signatures=False,
+                    native_signatures=False, matrix=LEGACY_WINDOWS_MATRIX,
                 )
 
     def test_negative_control_windows_arm64_requires_bundled_fonts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            _cli, sdk = make_platform(root, "windows-arm64")
+            _cli, sdk = make_platform(root, "windows-arm64", LEGACY_WINDOWS_MATRIX)
             sdk.remove("pulp-sdk/lib/pulp-bundled-fonts.lib")
             write_archive(
                 root / rac.sdk_asset_name("windows-arm64"),
@@ -1249,7 +1254,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             with self.assertRaisesRegex(rac.ContentError, "missing SDK product.*pulp-bundled-fonts"):
                 rac.verify_platform(
                     root, "windows-arm64", VERSION, SOURCE_SHA,
-                    native_signatures=False,
+                    native_signatures=False, matrix=LEGACY_WINDOWS_MATRIX,
                 )
 
     def test_negative_control_missing_format_library_fires(self) -> None:
@@ -2961,6 +2966,69 @@ class ProductionVellumModeSdk(unittest.TestCase):
         self.assertIn(dropped, members)
         with self.assertRaisesRegex(rac.ContentError, "missing SDK product.*libpulp-format"):
             self.verify(members - {dropped})
+
+
+class WindowsVellumRelease(unittest.TestCase):
+    PLATFORMS = ("windows-x64", "windows-arm64")
+    CLI_PRODUCTS = {
+        "pulp.exe", "pulp-cpp.exe", "pulp-mcp.exe", "wgpu_native.dll",
+        rac.CLI_UI_MODE_MEMBER,
+    }
+    VELLUM_LIBRARIES = {
+        f"pulp-sdk/lib/{stem}.lib"
+        for stem in ("pulp-vellum", "pulp-vellum-audio",
+                     "pulp-vellum-components", "pulp-vellum-scripted")
+    }
+
+    def test_windows_vellum_cli_requires_the_mode_record_and_keeps_wgpu(self) -> None:
+        for platform in self.PLATFORMS:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / rac.cli_asset_name(platform)
+                for omitted, mode, error in (
+                    (set(), True, None),
+                    ({rac.CLI_UI_MODE_MEMBER}, True, rac.CLI_UI_MODE_MEMBER),
+                    ({"wgpu_native.dll"}, True, "wgpu_native.dll"),
+                    (set(), False, "requires ui_from_vellum true"),
+                ):
+                    write_archive(
+                        path, self.CLI_PRODUCTS - omitted, as_zip=True, platform=platform,
+                        payload_overrides={rac.CLI_UI_MODE_MEMBER: cli_ui_mode_payload(mode)},
+                    )
+                    if error is None:
+                        rac.verify_cli_archive(path, platform, VERSION)
+                    else:
+                        with self.assertRaisesRegex(rac.ContentError, error):
+                            rac.verify_cli_archive(path, platform, VERSION)
+
+    def test_windows_vellum_sdk_checks_bridge_libs_and_rejects_legacy_ui(self) -> None:
+        for platform in self.PLATFORMS:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / rac.sdk_asset_name(platform)
+                members = set(rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION, True))
+                members.update(self.VELLUM_LIBRARIES)
+                for extra, omitted, mode, error in (
+                    (set(), set(), True, None),
+                    (set(), {"pulp-sdk/lib/pulp-vellum-audio.lib"}, True, "pulp-vellum-audio.lib"),
+                    (set(), {"pulp-sdk/lib/wgpu_native.dll"}, True, "wgpu_native.dll"),
+                    ({"pulp-sdk/lib/pulp-view-core.lib"}, set(), True, "must not ship.*pulp-view-core.lib"),
+                    (set(), set(), False, "Windows SDK requires Vellum UI mode"),
+                ):
+                    write_archive(
+                        path, (members | extra) - omitted, as_zip=True, platform=platform,
+                        payload_overrides=vellum_mode_sdk_overrides(platform) if mode else {},
+                    )
+                    if error is None:
+                        rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+                    else:
+                        with self.assertRaisesRegex(rac.ContentError, error):
+                            rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+
+    def test_windows_cli_below_the_cutover_keeps_the_importer_without_a_mode_record(self) -> None:
+        for platform in self.PLATFORMS:
+            members = rac.cli_members(platform, rac.DEFAULT_MATRIX, LEGACY_WINDOWS_VERSION)
+            self.assertIn("pulp-import-design.exe", members)
+            self.assertIn("browser_capture/node.exe", members)
+            self.assertNotIn(rac.CLI_UI_MODE_MEMBER, members)
 
 
 class StandaloneHostCapabilityMarkers(unittest.TestCase):

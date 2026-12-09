@@ -2964,20 +2964,10 @@ jobs:
           # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
           # a physical GPU.
           #
-          # The required gate builds Pulp the way the macOS SDK ships: its UI
-          # target names come from the pulp.lock-pinned Vellum SDK, which
-          # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
-          # own UI directories are left out. Vellum ships a darwin-arm64 SDK
-          # only, so the mode is Apple Silicon's. The exact-provider proof
-          # binds GPU audio to Pulp's own Skia/Dawn, which this mode does not
-          # link (Dawn is Vellum's provider library), so it is off here and
-          # runs in a default build (PulpGpuAudioProviderIdentity.cmake).
-          if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
-            # Verified pinned resolution, keeping the shared staged SDK: in
-            # pinned mode the resolver re-hashes an already-staged tree against
-            # pulp.lock's manifest digest before configure loads it, so reuse
-            # costs no download and proves the same thing a fresh stage would.
-            # What is forbidden is a runner-local SDK winning instead.
+          # Build the Windows and macOS arm64 gates with the UI from the
+          # pinned Vellum SDK. The exact-provider proof requires Pulp's own
+          # Skia/Dawn provider, so the Vellum-mode builds leave it off.
+          if [ "${RUNNER_OS}" = "Windows" ] || { [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; }; then
             export PULP_VELLUM=pinned
             unset Vellum_DIR
             cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
@@ -4604,35 +4594,33 @@ jobs:
 
       - name: Configure (matches release-cli.yml)
         run: |
+          $env:PULP_VELLUM = 'pinned'
+          Remove-Item Env:Vellum_DIR -ErrorAction SilentlyContinue
           cmake -S . -B build `
             -DCMAKE_BUILD_TYPE=Release `
             -DPULP_PROFILE=release `
             -DPULP_ENABLE_SCENE3D=OFF `
             -DPULP_ENABLE_INSPECTOR=ON `
-            -DPULP_BUILD_WEBVIEW=ON
+            -DPULP_BUILD_WEBVIEW=ON `
+            -DPULP_ENABLE_PULP_VELLUM=ON `
+            -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON `
+            -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON `
+            -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON `
+            -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON `
+            -DPULP_UI_FROM_VELLUM_IN_TREE=ON `
+            -DPULP_ENABLE_DESIGN_IMPORT=OFF
         shell: pwsh
 
       - name: Build
         run: bash tools/ci/governed-build.sh cmake --build build --config Release
         shell: pwsh
 
-      - name: Verify installed SDK keeps WebView symbols
+      - name: Verify installed SDK records Vellum UI
         shell: pwsh
         run: |
           cmake --install build --prefix sdk-staging --config Release
-          if (!(Test-Path sdk-staging/lib/pulp-view.lib)) {
-            throw "sdk-staging/lib/pulp-view.lib missing"
-          }
-          if (!(Test-Path sdk-staging/lib/pulp-view-core.lib)) {
-            throw "sdk-staging/lib/pulp-view-core.lib missing"
-          }
-          # WebView symbols live in pulp-view-webview.lib after the
-          # view-core/WebView split; accept them from either archive, matching
-          # release-cli.yml's tag-time gate. Note the gate is a substring scan
-          # over concatenated archives, so it proves "the SDK ships these
-          # symbols somewhere", not "in the correct archive" — it can no
-          # longer detect a symbol landing in the wrong library.
-          python -c "from pathlib import Path; core = Path(r'sdk-staging/lib/pulp-view-core.lib').read_bytes(); wv = Path(r'sdk-staging/lib/pulp-view-webview.lib'); data = core + (wv.read_bytes() if wv.exists() else b''); assert b'WebViewPanel' in data, 'WebViewPanel symbol missing'; assert b'make_webview_embedded_resource_fetcher' in data, 'make_webview_embedded_resource_fetcher symbol missing'"
+          if ($LASTEXITCODE -ne 0) { throw "SDK install failed" }
+          python tools/scripts/check_vellum_sdk_staging.py sdk-staging --mode-only --expect-ui-from-vellum ON
 
   # ── Windows MIDI Services SDK compile-gate (advisory) ────────────────────
   #

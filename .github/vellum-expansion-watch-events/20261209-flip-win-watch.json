@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261209-flip-win-watch",
+  "created_at": "2026-12-09T01:21:54Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "The Windows x64 and arm64 Pulp release recipe selects the existing Vellum UI integration, records its mode in the CLI ZIP, and verifies the corresponding SDK library set. The packaging workflow and archive verifier remain owned by Pulp. No design-import, Chromium, rendering, or packaging source authority moves.",
+  "tests": [
+    "python3 tools/scripts/test_package_cli.py",
+    "python3 tools/scripts/test_release_artifact_contents.py",
+    "python3 tools/scripts/test_release_cli_gpu_asset_coverage.py",
+    "python3 tools/scripts/test_release_workflow_test_step.py",
+    "python3 tools/scripts/test_workflow_build_dirs.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

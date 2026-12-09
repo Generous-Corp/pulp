@@ -26,8 +26,11 @@
     "gpu_dpr_experiment_v2_contract_floor": "0.824.0",
     "gpu_trace_human_review_contract_floor": "0.819.0",
     "ui_from_vellum_platforms": [
-        "darwin-arm64"
+        "darwin-arm64",
+        "windows-x64",
+        "windows-arm64"
     ],
+    "windows_cli_ui_mode_floor": "1.288.4",
     "ui_from_vellum_platforms_note": "Platforms whose release SDK serves its UI from Vellum. release-cli.yml reads this list from the source it builds; a source without the key is built with the recipe that has no Vellum UI mode.",
     "platforms": [
         "darwin-arm64",
@@ -175,6 +178,12 @@
             "pulp-signal-mufft"
         ]
     },
+    "windows_ui_from_vellum_library_stems": [
+        "pulp-vellum",
+        "pulp-vellum-audio",
+        "pulp-vellum-components",
+        "pulp-vellum-scripted"
+    ],
     "ui_from_vellum_absent_library_stems": [
         "pulp-bundled-fonts",
         "pulp-canvas",

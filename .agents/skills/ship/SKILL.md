@@ -1626,6 +1626,16 @@ Rust binary, then exercise a C++-owned command through
 directly. This preserves rollback/debug workflows such as
 `PULP_USE_CPP=1 pulp <args>` for existing Pulp projects.
 
+### Windows CLI and SDK UI mode
+
+The Windows release CLI and SDK share one build directory.
+`ui_from_vellum_platforms` in the selected source's release matrix controls
+the Windows configure recipe. A Vellum UI build keeps `wgpu_native.dll`
+in both archives. The CLI ZIP carries `pulp-cli-ui-mode.json` and omits
+the Pulp design-import delegate and runtime. The SDK carries the Vellum
+bridge `.lib` files and records the mode in `PulpConfig.cmake`. An older
+source backfill keeps its original Pulp UI, importer, and WebView symbol checks.
+
 ### CLI tarball also ships `pulp-mcp`
 
 The release tarball is **three** binaries — `pulp`,

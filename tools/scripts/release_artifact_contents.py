@@ -329,6 +329,11 @@ def cli_ui_mode_required(
     platform: str, matrix: "ProductMatrix", version: str | None
 ) -> bool:
     """Whether the CLI archive must record the UI mode of its own build."""
+    if platform.startswith("windows-"):
+        return (
+            version is not None
+            and version_tuple(version) >= version_tuple(matrix.windows_cli_ui_mode_floor)
+        )
     return (
         control_standalone_host_required(platform, matrix, version)
         and version is not None
@@ -432,6 +437,8 @@ class ProductMatrix:
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
+    windows_cli_ui_mode_floor: str = "999999.0.0"
+    windows_ui_from_vellum_library_stems: frozenset[str] = frozenset()
 
     @classmethod
     def load(cls, path: Path) -> ProductMatrix:
@@ -463,6 +470,12 @@ class ProductMatrix:
                     doc.get("control_broker_floor", "999999.0.0")
                 ),
                 cli_ui_mode_floor=str(doc.get("cli_ui_mode_floor", "999999.0.0")),
+                windows_cli_ui_mode_floor=str(
+                    doc.get("windows_cli_ui_mode_floor", "999999.0.0")
+                ),
+                windows_ui_from_vellum_library_stems=frozenset(
+                    doc.get("windows_ui_from_vellum_library_stems", ())
+                ),
                 control_standalone_host_floor=str(
                     doc.get("control_standalone_host_floor", "999999.0.0")
                 ),
@@ -718,6 +731,8 @@ def cli_binary_members(
 ) -> frozenset[str]:
     suffix = ".exe" if platform.startswith("windows-") else ""
     stems, _resources = effective_cli_contract(matrix, version)
+    if platform.startswith("windows-") and cli_ui_mode_required(platform, matrix, version):
+        stems = stems - {"pulp-import-design"}
     members = {f"{stem}{suffix}" for stem in stems}
     if control_broker_required(platform, matrix, version):
         members.add(CONTROL_BROKER_CLI_MEMBER)
@@ -826,6 +841,10 @@ def cli_members(
     matrix: ProductMatrix = DEFAULT_MATRIX,
     version: str | None = None,
 ) -> frozenset[str]:
+    if platform.startswith("windows-") and cli_ui_mode_required(platform, matrix, version):
+        return cli_binary_members(platform, matrix, version) | {
+            cli_runtime_member(platform), CLI_UI_MODE_MEMBER,
+        }
     _binaries, resources = effective_cli_contract(matrix, version)
     members = (
         cli_binary_members(platform, matrix, version)
@@ -919,6 +938,8 @@ def expected_pulp_libraries(
     expected.update(matrix.platform_library_stems.get(platform, ()))
     if ui_from_vellum:
         expected -= matrix.ui_from_vellum_absent_library_stems
+        if platform.startswith("windows-"):
+            expected.update(matrix.windows_ui_from_vellum_library_stems)
     return frozenset(expected)
 
 
@@ -1312,6 +1333,8 @@ def verify_cli_archive(
         # its host is judged by that; before it, by the mode the caller passes.
         if cli_ui_mode_required(platform, matrix, version):
             ui_from_vellum = cli_recorded_ui_from_vellum(archive)
+            if platform.startswith("windows-") and not ui_from_vellum:
+                raise ContentError(f"{path.name}: Windows CLI requires ui_from_vellum true")
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MEMBER, 0o700)
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MANIFEST, 0o600)
@@ -1340,6 +1363,12 @@ def verify_sdk_archive(
                 "production SDK release archive"
             )
         ui_from_vellum = sdk_ui_from_vellum(archive)
+        if (
+            platform.startswith("windows-")
+            and cli_ui_mode_required(platform, matrix, version)
+            and not ui_from_vellum
+        ):
+            raise ContentError(f"{path.name}: Windows SDK requires Vellum UI mode")
         required = required_sdk_members(platform, matrix, version, ui_from_vellum)
         missing = sorted(required - names)
         if missing:

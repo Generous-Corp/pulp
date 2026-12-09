@@ -437,16 +437,20 @@ jobs:
               print("ABSENT")
           elif not isinstance(platforms, list) or not all(isinstance(p, str) for p in platforms):
               raise SystemExit("ui_from_vellum_platforms must be a list of platform names")
+          elif sys.argv[1].startswith("windows-") and sys.argv[1] not in platforms and "windows_cli_ui_mode_floor" not in data:
+              print("LEGACY_WINDOWS_OFF")
           else:
               print("ON" if sys.argv[1] in platforms else "OFF")
           PYCONTRACT
           )"
-          case "$SOURCE_UI_FROM_VELLUM" in ON|OFF|ABSENT) ;; *) echo "::error::source release contract gave no UI mode"; exit 1 ;; esac
+          case "$SOURCE_UI_FROM_VELLUM" in ON|OFF|ABSENT|LEGACY_WINDOWS_OFF) ;; *) echo "::error::source release contract gave no UI mode"; exit 1 ;; esac
           case "$PULP_RELEASE_LEG_UI_POLICY" in ON|OFF) ;; *) echo "::error::leg UI policy '$PULP_RELEASE_LEG_UI_POLICY' is not ON or OFF"; exit 1 ;; esac
           SOURCE_PRE_CUTOVER=0
           UI_FROM_VELLUM_EXPECTED=OFF
           if [ "$SOURCE_UI_FROM_VELLUM" = ABSENT ]; then
             SOURCE_PRE_CUTOVER=1
+          elif [ "$SOURCE_UI_FROM_VELLUM" = LEGACY_WINDOWS_OFF ]; then
+            UI_FROM_VELLUM_EXPECTED=OFF
           elif [ "$SOURCE_UI_FROM_VELLUM" != "$PULP_RELEASE_LEG_UI_POLICY" ]; then
             echo "::error::the source's release contract says $SOURCE_UI_FROM_VELLUM for $MATRIX_PLATFORM but the leg's policy is $PULP_RELEASE_LEG_UI_POLICY"; exit 1
           else
@@ -1000,6 +1004,21 @@ jobs:
           # --target: with them ON every leg compiled ~89 example executables
           # and discarded them. The inspector is version-gated above and
           # stays a per-site choice.
+          VELLUM_FLAGS=()
+          if [[ "${{ matrix.platform }}" == windows-* && "$PULP_RELEASE_UI_FROM_VELLUM" == ON ]]; then
+            export PULP_VELLUM=pinned
+            unset Vellum_DIR
+            SCENE3D="-DPULP_ENABLE_SCENE3D=OFF"
+            VELLUM_FLAGS=(
+              -DPULP_ENABLE_PULP_VELLUM=ON
+              -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON
+              -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
+              -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+              -DPULP_ENABLE_DESIGN_IMPORT=OFF
+            )
+          fi
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_SKIA_AUTOFETCH=OFF \
@@ -1009,6 +1028,7 @@ jobs:
             $REQUIRE_GPU \
             $SCENE3D \
             $EXTRA_ARCH \
+            "${VELLUM_FLAGS[@]}" \
             ${{ runner.os == 'Linux' && '-DPULP_BUILD_WEBVIEW=OFF' || '-DPULP_BUILD_WEBVIEW=ON' }}
         shell: bash
 
@@ -1164,7 +1184,10 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: |
           $importDesignArgs = @()
-          if ((Test-Path build/tools/import-design/Release/pulp-import-design.exe) `
+          $uiModeArgs = @()
+          if ($env:PULP_RELEASE_UI_FROM_VELLUM -eq 'ON') {
+            $uiModeArgs = @('--windows-ui-from-vellum')
+          } elseif ((Test-Path build/tools/import-design/Release/pulp-import-design.exe) `
               -and (Test-Path build/tools/import-design/Release/browser_capture-v1)) {
             $importDesignArgs = @(
               '--import-design-binary',
@@ -1211,6 +1234,7 @@ jobs:
             --cpp-binary build/tools/cli/Release/pulp-cpp.exe `
             --mcp-binary build/tools/mcp/Release/pulp-mcp.exe `
             @importDesignArgs `
+            @uiModeArgs `
             --build-dir build `
             --platform ${{ matrix.platform }} `
             --out pulp-${{ matrix.platform }}.zip
@@ -1598,18 +1622,20 @@ jobs:
               throw 'Failed to stamp official SDK provenance'
             }
           }
-          if (!(Test-Path sdk-staging/lib/pulp-view.lib)) {
-            throw "sdk-staging/lib/pulp-view.lib missing"
+          if ($env:PULP_RELEASE_UI_FROM_VELLUM -ne 'ON') {
+            if (!(Test-Path sdk-staging/lib/pulp-view.lib)) {
+              throw "sdk-staging/lib/pulp-view.lib missing"
+            }
+            if (!(Test-Path sdk-staging/lib/pulp-view-core.lib)) {
+              throw "sdk-staging/lib/pulp-view-core.lib missing"
+            }
+            # WebView symbols live in pulp-view-webview.lib after the
+            # view-core/WebView split; old-tag backfills predate the split, so
+            # accept the symbols from either archive. Substring scan over
+            # concatenated archives: proves the SDK ships the symbols
+            # somewhere, not that they are in the correct archive.
+            python -c "from pathlib import Path; core = Path(r'sdk-staging/lib/pulp-view-core.lib').read_bytes(); wv = Path(r'sdk-staging/lib/pulp-view-webview.lib'); data = core + (wv.read_bytes() if wv.exists() else b''); assert b'WebViewPanel' in data, 'WebViewPanel symbol missing'; assert b'make_webview_embedded_resource_fetcher' in data, 'make_webview_embedded_resource_fetcher symbol missing'"
           }
-          if (!(Test-Path sdk-staging/lib/pulp-view-core.lib)) {
-            throw "sdk-staging/lib/pulp-view-core.lib missing"
-          }
-          # WebView symbols live in pulp-view-webview.lib after the
-          # view-core/WebView split; old-tag backfills predate the split, so
-          # accept the symbols from either archive. Substring scan over
-          # concatenated archives: proves the SDK ships the symbols
-          # somewhere, not that they are in the correct archive.
-          python -c "from pathlib import Path; core = Path(r'sdk-staging/lib/pulp-view-core.lib').read_bytes(); wv = Path(r'sdk-staging/lib/pulp-view-webview.lib'); data = core + (wv.read_bytes() if wv.exists() else b''); assert b'WebViewPanel' in data, 'WebViewPanel symbol missing'; assert b'make_webview_embedded_resource_fetcher' in data, 'make_webview_embedded_resource_fetcher symbol missing'"
           Rename-Item sdk-staging pulp-sdk
           $sourceEpoch = [int64](git show -s --format=%ct HEAD).Trim()
           python $env:PULP_SDK_ARCHIVE_HELPER `
