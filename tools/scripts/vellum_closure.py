@@ -1928,6 +1928,11 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
         if dependency and resolver.fetchcontent_base:
             external_candidate = resolver.fetchcontent_base / rel.removeprefix("@build/_deps/")
             if external_candidate.is_file():
+                if (candidate.is_file() and candidate.resolve() != external_candidate.resolve()
+                        and candidate.read_bytes() != external_candidate.read_bytes()):
+                    raise SystemExit(
+                        f"generated input {rel} exists in both the configured FetchContent base and "
+                        f"the build tree with different bytes: {external_candidate} and {candidate}")
                 candidate = external_candidate
         row = {"path": rel, "producer_paths": sorted(set(producer_map.get(rel) or []))}
         recipe = generated_digest(rel, candidate, source)

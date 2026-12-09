@@ -199,10 +199,12 @@ endif()
 #
 # `$<COMPILE_ONLY:...>` is the one expression whose meaning cannot be recovered
 # after stripping: it is a usage requirement that is deliberately NOT linked, so
-# keeping its operand would invent an edge. It is skipped whole.
+# keeping its operand would invent an edge. The operand is removed from its
+# expression and any linked siblings that remain are kept.
 function(_pulp_link_floor_entry_targets out_var)
     set(_result "")
     foreach(_entry IN LISTS ARGN)
+        string(REGEX REPLACE "\\$<COMPILE_ONLY:([^<>]|\\$<[^<>]*>)*>" "" _entry "${_entry}")
         if(_entry MATCHES "COMPILE_ONLY")
             continue()
         endif()

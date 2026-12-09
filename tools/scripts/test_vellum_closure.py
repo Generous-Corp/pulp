@@ -2944,6 +2944,28 @@ class PlatformManifestTests(unittest.TestCase):
             self.assertEqual(manifest["generated_inputs"][0]["sha256"], hashlib.sha256(revision.read_bytes()).hexdigest())
             self.assertEqual(manifest["generated_inputs"][0]["producer_dependency"]["name"], "sdl3")
 
+    def test_generated_input_with_different_bytes_in_two_fetchcontent_bases_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            checkout, build, _ = ResolverTests.make_checkout(root, name="brotli")
+            configured = root / "fc/sdl3-build/include-revision"
+            default = build / "_deps/sdl3-build/include-revision"
+            for directory, text in ((configured, "#define SDL_REVISION 1\n"), (default, "#define SDL_REVISION 2\n")):
+                directory.mkdir(parents=True)
+                (directory / "SDL_revision.h").write_text(text, encoding="utf-8")
+            with (build / "CMakeCache.txt").open("a", encoding="utf-8") as f:
+                f.write(f"FETCHCONTENT_BASE_DIR:PATH={root / 'fc'}\n")
+            source = root / "pulp"
+            source.mkdir()
+            (source / "unit.cpp").write_text('#include "SDL_revision.h"\n', encoding="utf-8")
+            remote = ResolverTests.SOURCE
+            pins = {"brotli": {"source": remote, "pin": "a" * 40}, "sdl3": {"source": remote, "pin": "b" * 40}}
+            with unittest.mock.patch("vellum_closure.fetchcontent_pins", return_value=pins):
+                with self.assertRaisesRegex(SystemExit, r"both the configured FetchContent base and the build tree"):
+                    self.manifest(source, build, ["unit.cpp"], [str(default)])
+                (default / "SDL_revision.h").write_text("#define SDL_REVISION 1\n", encoding="utf-8")
+                self.manifest(source, build, ["unit.cpp"], [str(default)])
+
     def test_platform_export_records_fetchcontent_base_inside_source_tree(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td).resolve()

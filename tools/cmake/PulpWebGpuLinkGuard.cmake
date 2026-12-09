@@ -15,6 +15,9 @@ function(_pulp_check_webgpu_link_providers root)
         # FindSkia puts the Dawn archive path inside skia::skia's interface.
         # Check target spellings too, before aliases are resolved.
         foreach(_item IN LISTS _items _targets)
+            # Drop only the compile-only operands; their linked siblings in
+            # the same expression still count.
+            string(REGEX REPLACE "\\$<COMPILE_ONLY:([^<>]|\\$<[^<>]*>)*>" "" _item "${_item}")
             if(_item MATCHES "COMPILE_ONLY")
                 continue()
             endif()

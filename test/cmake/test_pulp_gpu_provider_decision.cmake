@@ -93,7 +93,7 @@ set(CMAKE_C_LINK_GROUP_USING_fixture_SUPPORTED TRUE)
 set(CMAKE_C_LINK_GROUP_USING_fixture "" "")
 add_library(image MODULE ../link-guard/stub.c)
 target_link_libraries(image PRIVATE
-    "$<LINK_GROUP:fixture,${CMAKE_BINARY_DIR}/libwgpu_native.a,${CMAKE_BINARY_DIR}/lib${SECOND_ARCHIVE}.a>")
+    "$<LINK_GROUP:fixture,${CMAKE_BINARY_DIR}/libwgpu_native.a,${CMAKE_BINARY_DIR}/lib${SECOND_ARCHIVE}.a$<COMPILE_ONLY:${CMAKE_BINARY_DIR}/libaudio_stub.a>>")
 include("${GUARD}")
 _pulp_check_webgpu_link_providers("${CMAKE_CURRENT_SOURCE_DIR}")
 ]=])
