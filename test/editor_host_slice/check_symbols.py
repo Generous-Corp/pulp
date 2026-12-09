@@ -247,10 +247,9 @@ def dependency_candidates(install_name: str, loader: Path, executable: Path,
 def unique_disk_image(install_name: str, candidates: list[Path], arch: str) -> Path | None:
     """Resolve the first disk or proven cache candidate in runpath order."""
     for candidate in candidates:
-        if candidate.is_file():
-            if image_supports_macos(candidate, arch, dylib=True):
-                return candidate.resolve()
-            continue
+        if candidate.is_file() and image_supports_macos(candidate, arch, dylib=True):
+            return candidate.resolve()
+        # An ineligible disk image tells us nothing about this path in the cache.
         if system_library(str(candidate)):
             cached = shared_cache_contains(candidate, arch)
             if cached is None:
@@ -288,23 +287,52 @@ def shared_cache_identity(path: Path) -> Path:
     return Path(canonical.decode("utf-8"))
 
 
-def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
-    """Check the selected slice's platform and, for dependencies, its file type."""
-    if arch not in run("xcrun", "lipo", "-archs", str(path)).split():
-        return False
-    commands = run("otool", "-arch", arch, "-hvl" if dylib else "-l", str(path))
+def macos_slice(commands: str, *, dylib: bool) -> bool | None:
+    """Read the slice's platform and, for dependencies, its file type."""
     if dylib:
-        filetypes = re.findall(r"^MH_\S+[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+(\S+)", commands, re.MULTILINE)
-        if commands.startswith("Archive :") or filetypes != ["DYLIB"]:
+        filetypes = re.findall(r"^MH_\S+[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+(\S+)",
+                               commands, re.MULTILINE)
+        if commands.startswith("Archive :"):
             return False
+        if len(filetypes) != 1:
+            return None
+        if filetypes[0] != "DYLIB":
+            return False
+    platform_seen = False
     for block in re.split(r"^Load command \d+$", commands, flags=re.MULTILINE)[1:]:
         if re.search(r"^\s*cmd LC_VERSION_MIN_MACOSX$", block, re.MULTILINE):
             return True
+        if re.search(r"^\s*cmd LC_VERSION_MIN_(?:IPHONEOS|TVOS|WATCHOS)$", block, re.MULTILINE):
+            platform_seen = True
         if re.search(r"^\s*cmd LC_BUILD_VERSION$", block, re.MULTILINE):
             platform = re.search(r"^\s*platform (\S+)$", block, re.MULTILINE)
-            if platform and platform[1] in ("1", "MACOS", "macos"):
-                return True
-    return False
+            if platform:
+                if platform[1] in ("1", "MACOS", "macos"):
+                    return True
+                platform_seen = True
+    return False if platform_seen else None
+
+
+def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
+    """Check the exact slice and refuse uncertain compatible dylib selection."""
+    slices = run("xcrun", "lipo", "-archs", str(path)).split()
+    if dylib and arch == "arm64":
+        for subtype in slices:
+            if subtype.split(".", 1)[0] != "arm64e":
+                continue
+            # dyld can prefer arm64e even for an arm64 executable. The slice's
+            # load commands and exports must agree with the slice dyld selects.
+            message = f"cannot verify compatible {subtype} slice for arm64 dependency {path}"
+            try:
+                commands = run("otool", "-arch", subtype, "-hvl", str(path))
+            except (OSError, subprocess.CalledProcessError) as error:
+                raise ValueError(message) from error
+            if macos_slice(commands, dylib=True) is not False:
+                raise ValueError(message)
+    if arch not in slices:
+        return False
+    commands = run("otool", "-arch", arch, "-hvl" if dylib else "-l", str(path))
+    return macos_slice(commands, dylib=dylib) is True
 
 
 def system_library(path: str) -> bool:

@@ -207,6 +207,41 @@ class SharedCacheInspection(unittest.TestCase):
                         cs.unique_disk_image(str(alias), [alias], arch)
             cdll.assert_not_called()
 
+    def verify_foreign_cache_candidate(self, *, has_disk_file):
+        candidate = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+        request = "@rpath/Foundation"
+        with tempfile.TemporaryDirectory() as directory:
+            fallback = Path(directory) / candidate.name
+            fallback.touch()
+            is_file = Path.is_file
+            with (
+                patch.object(Path, "is_file",
+                             lambda path: has_disk_file if path == candidate else is_file(path)),
+                patch.object(cs, "image_supports_macos",
+                             side_effect=lambda path, arch, *, dylib: path == fallback),
+                patch.object(cs.sys, "platform", "darwin"),
+                patch.object(platform, "machine", return_value="arm64"),
+                patch.object(cs, "shared_cache_contains", wraps=cs.shared_cache_contains) as cache,
+            ):
+                self.assertEqual(cs.unique_disk_image(request, [fallback], "x86_64"), fallback.resolve())
+                with self.assertRaisesRegex(ValueError, "cannot inspect dyld shared cache candidate"):
+                    cs.unique_disk_image(request, [candidate, fallback], "x86_64")
+                cache.assert_called_once_with(candidate, "x86_64")
+
+                cache.return_value = False
+                self.assertEqual(cs.unique_disk_image(request, [candidate, fallback], "x86_64"),
+                                 fallback.resolve())
+                cache.return_value = True
+                with patch.object(cs, "shared_cache_identity", return_value=candidate):
+                    self.assertEqual(cs.unique_disk_image(request, [candidate, fallback], "x86_64"),
+                                     candidate)
+
+    def test_foreign_cache_candidate_with_ineligible_disk_file(self):
+        self.verify_foreign_cache_candidate(has_disk_file=True)
+
+    def test_foreign_cache_candidate_without_disk_file(self):
+        self.verify_foreign_cache_candidate(has_disk_file=False)
+
     def test_unavailable_cache_api_is_unknown(self):
         with patch.object(cs.sys, "platform", "darwin"), patch.object(platform, "machine", return_value="arm64"):
             for error in (AttributeError("unavailable"), OSError("unavailable")):
@@ -840,6 +875,34 @@ class MachOBindingCensus(unittest.TestCase):
         self.assertFalse(cs.image_supports_macos(universal, "x86_64"))
 
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_compatible_arm64e_slice_does_not_hide_earlier_provider(self):
+        def image(subtype, filetype, platform):
+            command = struct.pack("<6I", 0x32, 24, platform, 0x000D0000, 0x000D0000, 0)
+            return (struct.pack("<8I", 0xFEEDFACF, 0x0100000C, subtype, filetype,
+                                1, len(command), 0x80, 0) + command)
+
+        candidate = self.root / "earlier.dylib"
+        fallback = self.root / "later.dylib"
+        fallback.write_bytes(image(0, 6, 1))
+        request = "@rpath/provider.dylib"
+        for filetype, platform in ((6, 7), (1, 1)):
+            with self.subTest(filetype=filetype, platform=platform):
+                candidate.write_bytes(image(2, filetype, platform))
+                self.assertEqual(cs.unique_disk_image(request, [candidate, fallback], "arm64"),
+                                 fallback)
+
+        for subtype in (0x80000002, 0x81000002):
+            with self.subTest(subtype=subtype):
+                candidate.write_bytes(image(subtype, 6, 1))
+                with self.assertRaisesRegex(ValueError, "cannot verify compatible.*arm64e"):
+                    cs.unique_disk_image(request, [candidate, fallback], "arm64")
+
+        universal = self.root / "universal.dylib"
+        cs.run("xcrun", "lipo", "-create", str(fallback), str(candidate), "-output", str(universal))
+        with self.assertRaisesRegex(ValueError, "cannot verify compatible.*arm64e"):
+            cs.unique_disk_image(request, [universal, fallback], "arm64")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_static_archive_does_not_hide_later_dylib(self):
         runtime = Path(cs.run("xcrun", "clang", "-print-resource-dir").strip()) / "lib/darwin"
         archive = runtime / "libclang_rt.osx.a"
@@ -847,6 +910,11 @@ class MachOBindingCensus(unittest.TestCase):
         if not archive.is_file() or not dylib.is_file():
             self.skipTest("requires the macOS Clang runtime libraries")
         arch = platform.machine()
+        if len(cs.run("xcrun", "lipo", "-archs", str(dylib)).split()) > 1:
+            # Isolate archive rejection from subtype selection in the fallback.
+            exact_slice = self.root / dylib.name
+            cs.run("xcrun", "lipo", str(dylib), "-thin", arch, "-output", str(exact_slice))
+            dylib = exact_slice
         request = "@rpath/libprovider.dylib"
         self.assertEqual(cs.unique_disk_image(request, [dylib], arch), dylib.resolve())
         self.assertEqual(cs.unique_disk_image(request, [archive, dylib], arch), dylib.resolve())
