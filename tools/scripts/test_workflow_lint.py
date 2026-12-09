@@ -16,7 +16,12 @@ Run:
 
 from __future__ import annotations
 
+import copy
 import re
+import struct
+import subprocess
+import sys
+import zlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +33,9 @@ from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "workflow-lint.yml"
+sys.path.insert(0, str(REPO_ROOT / "tools/ci"))
+import vellum_product_smoke as product_smoke  # noqa: E402
+
 ACTIONLINT_CONFIG = REPO_ROOT / ".github" / "actionlint.yaml"
 STEWARD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "shipyard-merge-steward.yml"
 
@@ -638,6 +646,151 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
             forbidden_pull_request_types(".github/workflows/version-skill-check.yml", workflow),
             {"labeled"},
         )
+
+
+class VellumProductSmokeTests(unittest.TestCase):
+    def test_workflow_is_dispatch_only_and_uses_native_hosted_runners(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
+        workflow = _load(path.read_text(encoding="utf-8"))
+        self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
+        job = workflow["jobs"]["smoke"]
+        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual(job["strategy"]["matrix"]["include"], [
+            {"platform": "windows-x64", "runner": "windows-latest", "vs-arch": "x64"},
+            {"platform": "windows-arm64", "runner": "windows-11-arm", "vs-arch": "ARM64"},
+            {"platform": "linux-x64", "runner": "ubuntu-24.04"},
+            {"platform": "linux-arm64", "runner": "ubuntu-24.04-arm"},
+        ])
+        steps = {step["name"]: step for step in job["steps"] if "name" in step}
+        preflight = steps["Check Vellum configure prerequisites"]["run"]
+        self.assertIn('vellum_product_smoke.py sdk "$SMOKE_PLATFORM"', preflight)
+        configure = steps["Configure Pulp with Vellum UI"]["run"]
+        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", configure)
+        self.assertIn("-DPULP_EDITOR_AUTOMATION_EXTENSION=ON", configure)
+        build = steps["Build PulpTone CLAP and its probes"]
+        self.assertEqual(build["id"], "build")
+        self.assertIn("--target PulpTone_CLAP pulp-tone-editor-probe pulp-tone-clap-render-probe pulp-cli", build["run"])
+        self.assertIn("vellum_product_smoke.py product",
+                      steps["Check PulpTone CLAP audio and editor"]["run"])
+        gpu = steps["Check GPU audio when hardware is available"]
+        self.assertIn("steps.build.outcome == 'success'", gpu["if"])
+        self.assertIn("vellum_product_smoke.py gpu", gpu["run"])
+        self.assertEqual(steps["Upload smoke evidence"]["if"], "${{ !cancelled() }}")
+        self.assertFalse(any("continue-on-error" in step for step in job["steps"]))
+
+    def test_sdk_preflight_reports_missing_platform_closure(self) -> None:
+        legacy = {"vellum": {"sdk_url": "https://example.test/darwin.tar.gz"}}
+        for platform in product_smoke.PLATFORMS:
+            with self.subTest(platform=platform):
+                with self.assertRaisesRegex(ValueError, f"{platform}: configure blocked.*closure"):
+                    product_smoke.require_sdk(legacy, platform)
+        lock = {"vellum": {"sdk": {"linux-x64": {"url": "https://example.test/linux.tar.gz"}}}}
+        product_smoke.require_sdk(lock, "linux-x64")
+        with self.assertRaisesRegex(ValueError, "linux-arm64: configure blocked"):
+            product_smoke.require_sdk(lock, "linux-arm64")
+
+    def setUp(self) -> None:
+        self.metrics = {
+            "schema": "pulp.audio.summarize.v1", "sample_rate": 48000,
+            "frames": product_smoke.FRAMES, "num_channels": 2,
+            "channels": [dict(peak=0.2, nan_samples=0, inf_samples=0) for _ in range(2)],
+        }
+        self.probe = {
+            "schema": "pulp.gpu-probe-result.v1",
+            "recipe_id": product_smoke.STFT_RECIPE,
+            "verdict": "pass",
+            "adapter": {"class": "hardware", "status": "authentic", "name": "A test GPU"},
+            "passes": [dict(verdict="pass", work_completed=True) for _ in range(4)],
+        }
+
+    def test_audio_requires_finite_nonsilent_stereo_and_a_silent_control(self) -> None:
+        product_smoke.check_audio(self.metrics, with_note=True)
+        for field, invalid in (("peak", 0), ("peak", float("nan")), ("peak", float("inf")),
+                               ("nan_samples", 1), ("inf_samples", 1)):
+            with self.subTest(field=field, invalid=invalid):
+                metrics = copy.deepcopy(self.metrics)
+                # Both output channels must satisfy the audio contract.
+                metrics["channels"][1][field] = invalid
+                with self.assertRaises(ValueError):
+                    product_smoke.check_audio(metrics, with_note=True)
+        with self.assertRaisesRegex(ValueError, "without a MIDI note"):
+            product_smoke.check_audio(self.metrics, with_note=False)
+        for channel in self.metrics["channels"]:
+            channel["peak"] = 0
+        product_smoke.check_audio(self.metrics, with_note=False)
+
+    def test_editor_pixel_judge_rejects_a_blank_frame(self) -> None:
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return (struct.pack(">I", len(data)) + kind + data +
+                    struct.pack(">I", zlib.crc32(kind + data)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "editor.png"
+            for blank in (False, True):
+                rows = b"".join(
+                    b"\0" + b"".join(bytes((0 if blank else col * 16, 0, 0)) for col in range(16))
+                    for _ in range(16)
+                )
+                path.write_bytes(
+                    b"\x89PNG\r\n\x1a\n" +
+                    chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0)) +
+                    chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+                )
+                result = subprocess.run(
+                    [sys.executable, product_smoke.PNG_JUDGE, path], capture_output=True
+                )
+                self.assertEqual(result.returncode, int(blank), result.stderr.decode())
+
+    def test_gpu_requires_hardware_and_completed_work(self) -> None:
+        self.assertIn("4/4", product_smoke.check_gpu_probe(self.probe, 0))
+        for name in ("Microsoft WARP", "llvmpipe (LLVM 18)"):
+            self.probe["adapter"]["name"] = name
+            self.probe["verdict"] = "unverified"
+            self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(self.probe, 2))
+            with self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe(self.probe, 0)
+        self.probe["adapter"]["name"] = "A test GPU"
+        self.probe["verdict"] = "pass"
+        self.probe["passes"][2]["work_completed"] = False
+        with self.assertRaisesRegex(ValueError, "hardware work"):
+            product_smoke.check_gpu_probe(self.probe, 0)
+
+    def test_only_adapter_unavailability_can_skip_without_an_adapter(self) -> None:
+        self.probe["adapter"] = {"class": "unknown", "status": "unavailable"}
+        self.probe["verdict"] = "unavailable"
+        for step in self.probe["passes"]:
+            step["code"] = "gpu_stft_adapter_unavailable"
+        self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(self.probe, 2))
+        self.probe["passes"][0]["code"] = "native_probes_unavailable"
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 2)
+
+    def test_gpu_provider_disabled_control_requires_typed_failure(self) -> None:
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 0, disabled=True)
+        self.probe["verdict"] = "fail"
+        for step in self.probe["passes"]:
+            step["work_completed"] = False
+        self.probe["passes"][0]["code"] = "stft_window_mismatch"
+        self.assertIn("0/4", product_smoke.check_gpu_probe(self.probe, 1, disabled=True))
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 2, disabled=True)
+
+    def test_ctest_receipt_rejects_a_skip_or_missing_test(self) -> None:
+        cases = [f'<testcase name="{name}" status="run"/>' for name in product_smoke.GPU_TESTS]
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = Path(tmp) / "ctest.xml"
+            for entries, passes in (
+                (cases, True), (cases[1:], False),
+                ([cases[0][:-2] + "><skipped/></testcase>", *cases[1:]], False),
+                ([cases[0][:-2] + "><failure/></testcase>", *cases[1:]], False),
+            ):
+                junit.write_text("<testsuite>" + "".join(entries) + "</testsuite>", encoding="utf-8")
+                if passes:
+                    product_smoke.check_gpu_tests(junit)
+                else:
+                    with self.assertRaises(ValueError):
+                        product_smoke.check_gpu_tests(junit)
 
 
 class WorkflowLintWorkflowTests(unittest.TestCase):

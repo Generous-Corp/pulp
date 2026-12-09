@@ -9,6 +9,8 @@
 .github/actionlint.yaml
 .github/workflows/**
 tools/scripts/test_release_cache_isolation.py
+tools/ci/vellum_product_smoke.py
+test/fixtures/create_templates_in_tree/png_colors.py
 tools/scripts/test_release_package_step.py
 tools/ci/release_package_cli.sh
 tools/ci/release_path_changed.py
