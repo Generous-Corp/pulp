@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -16,7 +17,12 @@ ROOT = Path(__file__).resolve().parents[2]
 PNG_JUDGE = ROOT / "test/fixtures/create_templates_in_tree/png_colors.py"
 PLATFORMS = ("windows-x64", "windows-arm64", "linux-x64", "linux-arm64")
 FRAMES = 24000
+SAMPLE_RATE = 48000
 STFT_RECIPE = "gpu-audio.stft.v1"
+# The per-bin absolute and relative limits in the GPU probe recipe registry.
+STFT_TOLERANCE = {"absolute": 1e-2, "relative": 1e-2}
+STFT_SAMPLES = 1024
+FLOAT_WAV_GUID = bytes.fromhex("0300000000001000800000aa00389b71")
 # gpu-audio.stft.v1 semantic order from the GPU probe recipe registry.
 STFT_STAGES = ("prepare", "forward", "magnitude", "oracle")
 STFT_COMPLETED_CODES = (
@@ -46,19 +52,55 @@ def require_sdk(lock: dict, platform: str) -> None:
 def check_audio(metrics: dict, *, with_note: bool) -> None:
     channels = metrics["channels"]
     if (metrics["schema"] != "pulp.audio.summarize.v1" or
-            metrics["sample_rate"] != 48000 or metrics["frames"] != FRAMES or
+            metrics["sample_rate"] != SAMPLE_RATE or metrics["frames"] != FRAMES or
             metrics["num_channels"] != 2 or len(channels) != 2):
         raise ValueError("PulpTone render metrics have the wrong format or extent")
     for index, channel in enumerate(channels):
         if channel["nan_samples"] != 0 or channel["inf_samples"] != 0:
             raise ValueError(f"channel {index} contains non-finite samples")
-        peak = channel["peak"]
-        if not math.isfinite(peak) or peak < 0:
-            raise ValueError(f"channel {index} has an invalid peak")
-        if with_note and peak <= 1e-4:
-            raise ValueError(f"channel {index} is silent with a MIDI note")
-        if not with_note and peak > 1e-7:
-            raise ValueError(f"channel {index} produced audio without a MIDI note")
+        check_peak(channel["peak"], index, with_note=with_note)
+
+
+def check_peak(peak: float, index: int, *, with_note: bool) -> None:
+    if not math.isfinite(peak) or peak < 0:
+        raise ValueError(f"channel {index} has an invalid peak")
+    if with_note and peak <= 1e-4:
+        raise ValueError(f"channel {index} is silent with a MIDI note")
+    if not with_note and peak > 1e-7:
+        raise ValueError(f"channel {index} produced audio without a MIDI note")
+
+
+def check_rendered_wav(path: Path, *, with_note: bool) -> None:
+    # The CLAP probe uses CHOC's RIFF writer with no metadata chunks.
+    frame_bytes = struct.calcsize("<ff")
+    data_bytes = FRAMES * frame_bytes
+    riff_size = 4 + (8 + 28) + (8 + 40) + (8 + data_bytes)
+    riff = struct.pack("<4sI4s4sI", b"RIFF", riff_size, b"WAVE", b"JUNK", 28)
+    fmt = struct.pack("<4sIHHIIHHHH", b"fmt ", 40, 0xFFFE, 2, SAMPLE_RATE,
+                      SAMPLE_RATE * frame_bytes, frame_bytes, 32, 22, 32)
+    with path.open("rb") as file:
+        if file.read(len(riff)) != riff:
+            raise ValueError("invalid RIFF extent or JUNK header")
+        file.read(28)
+        if file.read(len(fmt)) != fmt:
+            raise ValueError("expected 48 kHz stereo extensible WAV with 32-bit samples")
+        file.read(4)  # Speaker mask.
+        if file.read(16) != FLOAT_WAV_GUID:
+            raise ValueError("expected IEEE float WAV")
+        if file.read(8) != struct.pack("<4sI", b"data", data_bytes):
+            raise ValueError(f"expected {FRAMES} declared WAV frames")
+        samples = file.read(data_bytes + 1)
+    if len(samples) != data_bytes:
+        raise ValueError(f"expected {FRAMES} complete WAV frames")
+
+    peaks = [0.0, 0.0]
+    for frame in struct.iter_unpack("<ff", samples):
+        for index, sample in enumerate(frame):
+            if not math.isfinite(sample):
+                raise ValueError(f"channel {index} contains non-finite samples")
+            peaks[index] = max(peaks[index], abs(sample))
+    for index, peak in enumerate(peaks):
+        check_peak(peak, index, with_note=with_note)
 
 
 def check_gpu_probe(report: dict, returncode: int, *, disabled: bool = False) -> str:
@@ -89,7 +131,7 @@ def check_gpu_probe(report: dict, returncode: int, *, disabled: bool = False) ->
     sample_count = report["numeric_sample_count"]
     oracle = passes[-1]
     expected, observed, error = (oracle[key] for key in ("expected", "observed", "absolute_error"))
-    if (type(sample_count) is not int or sample_count != 1024 or
+    if (type(sample_count) is not int or sample_count != STFT_SAMPLES or
             any(type(value) not in (int, float) for value in (expected, observed, error)) or
             expected != 0 or not 0 <= observed <= sys.float_info.max or observed != error):
         raise ValueError("GPU audio STFT has incomplete or inconsistent numeric evidence")
@@ -154,9 +196,12 @@ def check_product(build: Path, evidence: Path) -> None:
         wav = evidence / f"{name}.wav"
         metrics = evidence / f"{name}.json"
         subprocess.run([render, clap, wav, metrics, name], check=True)
-        if wav.stat().st_size == 0:
-            raise ValueError(f"{name}: missing audio data")
-        check_audio(load_json(metrics), with_note=name == "note")
+        with_note = name == "note"
+        check_audio(load_json(metrics), with_note=with_note)
+        try:
+            check_rendered_wav(wav, with_note=with_note)
+        except ValueError as exc:
+            raise ValueError(f"{wav.name}: {exc}") from exc
     summary("Audio PASS: finite stereo MIDI render and silent no-note control")
 
     # The editor launch guard treats CI as headless, even with an Xvfb display.
@@ -170,19 +215,48 @@ def check_product(build: Path, evidence: Path) -> None:
     summary("Editor PASS: the CLAP editor captured a non-blank frame")
 
 
+def check_stft_oracle(report: dict, payload: Path) -> None:
+    if report.get("tolerance") != STFT_TOLERANCE:
+        raise ValueError("GPU audio STFT receipt has the wrong recipe tolerance")
+
+    def read_bins(name: str) -> tuple[float, ...]:
+        with (payload / name).open("rb") as file:
+            contents = file.read(STFT_SAMPLES * 4 + 1)
+        if len(contents) != STFT_SAMPLES * 4:
+            raise ValueError(f"GPU audio STFT has the wrong bin count in {name}")
+        return struct.unpack(f"<{STFT_SAMPLES}f", contents)
+
+    reference = read_bins("expected-magnitude.f32")
+    errors = read_bins("absolute-error.f32")
+    for index, (expected, error) in enumerate(zip(reference, errors)):
+        allowed = STFT_TOLERANCE["absolute"] + STFT_TOLERANCE["relative"] * expected
+        # The recipe compares doubles before serializing each bin as float32.
+        if (not math.isfinite(expected) or expected < 0 or
+                not 0 <= error <= allowed * (1 + 2e-7)):
+            raise ValueError(f"GPU audio STFT bin {index} exceeds the recipe tolerance")
+    if not math.isclose(report["passes"][-1]["observed"], max(errors),
+                        rel_tol=1e-7, abs_tol=1e-45):
+        raise ValueError("GPU audio STFT receipt disagrees with the per-bin errors")
+
+
 def run_gpu_probe(cli: Path, destination: Path, *, disabled: bool = False) -> str:
     destination.mkdir()
     env = dict(os.environ)
     if disabled:
         env["PULP_GPU_AUDIO_FORCE"] = "unavailable"
     receipt = destination / "receipt.json"
+    payload = destination / "payload"
     with receipt.open("wb") as output:
         run = subprocess.run(
             [cli, "gpu", "probe", "--recipe", STFT_RECIPE,
-             "--artifacts", destination / "payload", "--json"],
+             "--artifacts", payload, "--json"],
             stdout=output, env=env,
         )
-    return check_gpu_probe(load_json(receipt), run.returncode, disabled=disabled)
+    report = load_json(receipt)
+    verdict = check_gpu_probe(report, run.returncode, disabled=disabled)
+    if not disabled:
+        check_stft_oracle(report, payload)
+    return verdict
 
 
 def check_gpu(build: Path, evidence: Path) -> None:
@@ -205,7 +279,8 @@ def check_gpu(build: Path, evidence: Path) -> None:
     subprocess.run(
         ["ctest", "--test-dir", build, "-C", "Release", "--output-on-failure",
          "--no-tests=error", "--output-junit", junit, "-R", pattern],
-        check=True, env={**os.environ, "PULP_REQUIRE_GPU_ADAPTER": "1"},
+        check=True, env={**os.environ, "PULP_REQUIRE_GPU_ADAPTER": "1",
+                         "PULP_SMOKE_REQUIRE_HARDWARE_CONVOLVER": "1"},
     )
     check_gpu_tests(junit)
     summary(f"GPU audio PASS: {len(GPU_TESTS)}/{len(GPU_TESTS)} CTest cases ran, zero skips")

@@ -658,6 +658,10 @@ class VellumProductSmokeTests(unittest.TestCase):
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
         workflow = _load(path.read_text(encoding="utf-8"))
+        self.assertEqual(workflow["concurrency"], {
+            "group": "vellum-product-smoke-${{ github.ref }}-${{ inputs.platform }}",
+            "cancel-in-progress": "false",
+        })
         smoke = workflow["jobs"]["smoke"]
         self.assertEqual(smoke["strategy"]["matrix"],
                          "${{ fromJSON(needs.select-platform.outputs.matrix) }}")
@@ -873,13 +877,58 @@ class VellumProductSmokeTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, int(blank), result.stderr.decode())
 
+    @staticmethod
+    def float_wav(left: float, right: float, *, frames: int = 24000,
+                  channels: int = 2) -> bytes:
+        # Match the CLAP probe's CHOC RIFF writer, including JUNK and the float GUID.
+        fmt = (struct.pack("<HHIIHHHHI", 0xFFFE, channels, 48000, 48000 * channels * 4,
+                           channels * 4, 32, 22, 32, 0)
+               + bytes.fromhex("0300000000001000800000aa00389b71"))
+        samples = struct.pack("<" + "f" * channels, *(left, right)[:channels]) * frames
+        body = b"WAVE" + b"".join(
+            kind + struct.pack("<I", len(data)) + data
+            for kind, data in ((b"JUNK", bytes(28)), (b"fmt ", fmt), (b"data", samples))
+        )
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
+    def test_product_checks_the_rendered_wav_independently_of_metrics(self) -> None:
+        tone, silence = self.float_wav(0.2, -0.2), self.float_wav(0, 0)
+        controls = (
+            ("truncated data", tone[:-4], silence),
+            ("invalid WAV", b"audio", silence),
+            ("wrong frame count", self.float_wav(0.2, -0.2, frames=23999), silence),
+            ("wrong channel count", self.float_wav(0.2, 0, channels=1), silence),
+            ("nonfinite sample", self.float_wav(0.2, float("nan")), silence),
+            ("silent note channel", self.float_wav(0.2, 0), silence),
+            ("no-note signal", tone, self.float_wav(0, -0.2)),
+        )
+        quiet_metrics = copy.deepcopy(self.metrics)
+        for channel in quiet_metrics["channels"]:
+            channel["peak"] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            (evidence / "note.json").write_text(json.dumps(self.metrics), encoding="utf-8")
+            (evidence / "no-note.json").write_text(json.dumps(quiet_metrics), encoding="utf-8")
+            with (mock.patch.object(product_smoke, "target_paths", return_value=(evidence,) * 4),
+                  mock.patch.object(product_smoke.subprocess, "run"),
+                  mock.patch.object(product_smoke, "summary")):
+                (evidence / "note.wav").write_bytes(tone)
+                (evidence / "no-note.wav").write_bytes(silence)
+                product_smoke.check_product(evidence, evidence)
+                for label, note_wav, no_note_wav in controls:
+                    with self.subTest(defect=label):
+                        (evidence / "note.wav").write_bytes(note_wav)
+                        (evidence / "no-note.wav").write_bytes(no_note_wav)
+                        with self.assertRaisesRegex(ValueError, r"\.wav:"):
+                            product_smoke.check_product(evidence, evidence)
+
     def test_editor_child_omits_ci_without_mutating_other_environments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp)
             clap, editor, render, cli = (evidence / name for name in
                                          ("PulpTone.clap", "editor", "render", "pulp-cli"))
-            for name in ("note", "no-note"):
-                (evidence / f"{name}.wav").write_bytes(b"audio")
+            (evidence / "note.wav").write_bytes(self.float_wav(0.2, -0.2))
+            (evidence / "no-note.wav").write_bytes(self.float_wav(0, 0))
             child_env = {"PATH": "fixture-path", "DISPLAY": ":42"}
             with (mock.patch.dict(product_smoke.os.environ, {**child_env, "CI": "true"},
                                   clear=True),
@@ -920,6 +969,48 @@ class VellumProductSmokeTests(unittest.TestCase):
             with self.subTest(name=name):
                 result = product_smoke.check_gpu_probe(self.software_probe(name), 2)
                 self.assertIn("SKIP (UNMEASURED)", result)
+
+    def test_stft_receipts_enforce_the_recipe_oracle_tolerance(self) -> None:
+        for receipt, returncode, verdict in (
+            (self.probe, 0, "4/4"),
+            (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
+        ):
+            for error, accepted in ((2.8e-6, True), (0.03, True), (0.030001, False), (1.0, False)):
+                with self.subTest(returncode=returncode, error=error):
+                    receipt["tolerance"] = {"absolute": 0.01, "relative": 0.01}
+                    receipt["passes"][-1].update(observed=error, absolute_error=error)
+
+                    def emit_probe(args, *, stdout, env):
+                        stdout.write(json.dumps(receipt).encode())
+                        payload = Path(args[args.index("--artifacts") + 1])
+                        payload.mkdir()
+                        for name, values in (
+                            ("expected-magnitude.f32", [2.0] + [0.0] * 1023),
+                            ("absolute-error.f32", [error] + [0.0] * 1023),
+                        ):
+                            (payload / name).write_bytes(struct.pack("<1024f", *values))
+                        return subprocess.CompletedProcess(args, returncode)
+
+                    with (tempfile.TemporaryDirectory() as tmp,
+                          mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe)):
+                        destination = Path(tmp) / "probe"
+                        if accepted:
+                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
+                        else:
+                            with self.assertRaisesRegex(ValueError, "STFT.*tolerance"):
+                                product_smoke.run_gpu_probe(Path("pulp"), destination)
+
+    def test_hardware_ctest_requires_gpu_convolver_delivery(self) -> None:
+        with (mock.patch.object(product_smoke, "target_paths", return_value=(Path("pulp"),) * 4),
+              mock.patch.object(product_smoke, "run_gpu_probe", return_value="Hardware STFT"),
+              mock.patch.object(product_smoke, "check_gpu_tests"),
+              mock.patch.object(product_smoke, "summary"),
+              mock.patch.object(product_smoke.subprocess, "run") as run):
+            product_smoke.check_gpu(Path("build"), Path("evidence"))
+        ctest = run.call_args_list[-1]
+        self.assertEqual(ctest.args[0][0], "ctest")
+        self.assertIn("GpuConvolver matches direct convolution", ctest.args[0][-1])
+        self.assertEqual(ctest.kwargs["env"].get("PULP_SMOKE_REQUIRE_HARDWARE_CONVOLVER"), "1")
 
     def test_gpu_rejects_malformed_or_contradictory_execution_receipts(self) -> None:
         controls = (
