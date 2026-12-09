@@ -285,7 +285,8 @@ def check_midi_timeline(f, d):
         lo, hi = step.get("midi_begin_frame", -1), step.get("midi_end_frame", -1)
         check(f, 0 <= lo <= hi <= frames and lo % block == hi % block == 0,
               f"{step['name']}: invalid MIDI interval {lo}, {hi}")
-        check(f, lo >= previous_end and (hi - lo) // block == step.get("audio_blocks"),
+        expected_blocks = 0 if step["name"] == "state" else step.get("audio_blocks")
+        check(f, lo >= previous_end and (hi - lo) // block == expected_blocks,
               f"{step['name']}: overlapping bounds or wrong block count")
         previous_end = hi
         check(f, step.get("midi_out") == [e for e in events if lo <= e[0] < hi],
@@ -307,6 +308,11 @@ def midi_only_plugins_report_their_buses_and_notes(ctx):
         check_midi_timeline(f, d)
         peak, n = wav_peak(run_dir / "out.wav")
         check(f, n > 0 and peak == 0, f"midi_only: output is not silence (peak {peak}, {n} samples)")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import editor_ab
+        rows = {row["gate"]: row["verdict"] for row in editor_ab.gates([d], [d])}
+        for name in ("audio-unchanged", "audio-with-editor", "audio-level-spectrum"):
+            check(f, rows.get(name) == "n/a", f"MIDI-only audio gate {name}: {rows.get(name)}")
     rc, d, err, _ = ctx.run("midi_no_ports", timeout=30)
     check(f, rc == 3 and d is None and "no audio output port and no note output port" in err,
           f"midi_no_ports: exit {rc}, wrote JSON {d is not None}, stderr {err.strip()[-200:]!r}")
@@ -332,21 +338,29 @@ def midi_judge(a, b, common_extent=False):
 @midi_case
 def midi_input_drives_notes_in_each_supported_dialect(ctx):
     f, reference = [], None
-    for mode in ("midi_echo", "midi_raw_echo", "midi_ump_echo", "midi_drop", "midi_changed"):
+    for mode, dialect in (("midi_echo", "clap"), ("midi_raw_echo", "midi1"),
+                          ("midi_raw_pref_echo", "midi1"), ("midi_mpe_echo", "mpe"),
+                          ("midi_ump_echo", "midi2"), ("midi_drop", "clap"), ("midi_changed", "clap")):
         rc, d, err, _ = ctx.run(mode, "--block", "128")
         d = observed(f, mode, rc, d, err)
         if not d:
             continue
         events, frames, block = d.get("midi_out", []), d.get("midi_frames", 0), d["block"]
+        check(f, d.get("midi_input_dialects") == [dialect], f"{mode}: wrong input dialect receipt")
         expected = note_schedule(frames, block)
         if mode == "midi_echo":
             reference = d
             check_midi_timeline(f, d)
             check(f, midi_judge(d, d) == "pass", "echo control did not pass")
-        elif mode == "midi_raw_echo":
-            expected = [[e[0], 0, "midi", 0x90 if e[2] == "note-on" else 0x80, 60,
+        elif dialect in ("midi1", "mpe"):
+            channel = 1 if dialect == "mpe" else 0
+            expected = [[e[0], 0, "midi", (0x90 if e[2] == "note-on" else 0x80) | channel, 60,
                          100 if e[2] == "note-on" else 0] for e in expected]
-            check(f, bool(events) and events == expected, f"raw input did not produce on/off responses: {events[:4]}")
+            check(f, bool(events) and events == expected, f"{mode}: wrong on/off responses: {events[:4]}")
+            if mode == "midi_raw_pref_echo" and reference:
+                check(f, reference["bus_layout"] == d["bus_layout"] and
+                      midi_judge(reference, d, common_extent=True) == "INCONCLUSIVE",
+                      "same-layout echoes with different preferences got a MIDI verdict")
         elif mode == "midi_ump_echo":
             expected = [[e[0], 0, "midi2", 0x40903c00 if e[2] == "note-on" else 0x40803c00,
                          0xc9920000 if e[2] == "note-on" else 0, 0, 0] for e in expected]
@@ -365,7 +379,8 @@ def midi_input_drives_notes_in_each_supported_dialect(ctx):
 @midi_case
 def midi_payloads_ports_and_failed_blocks_are_observed(ctx):
     f, port_control = [], None
-    for mode in ("midi_sysex", "midi_ump", "midi_unsupported", "midi_render_fail", "midi_precise", "midi_port0", "midi_port1"):
+    for mode in ("midi_sysex", "midi_sysex_burst", "midi_ump", "midi_unsupported", "midi_render_fail",
+                 "midi_precise", "midi_port0", "midi_port1"):
         rc, d, err, _ = ctx.run(mode, "--block", "128")
         d = observed(f, mode, rc, d, err)
         if not d:
@@ -374,6 +389,11 @@ def midi_payloads_ports_and_failed_blocks_are_observed(ctx):
         if mode in ("midi_unsupported", "midi_render_fail"):
             check(f, d.get("midi_complete") is False and midi_judge(d, d) == "INCONCLUSIVE",
                   f"{mode}: incomplete output was accepted")
+        elif mode == "midi_sysex_burst":
+            check(f, 0 < len(events) < 18 and all(len(e) == 32768 + 3 for e in events),
+                  "SysEx capture retained the entire burst or a partial event")
+            check(f, d.get("midi_complete") is False and midi_judge(d, d) == "INCONCLUSIVE",
+                  "capture budget exhaustion was judged as complete output")
         elif mode == "midi_precise":
             expected = note_schedule(d.get("midi_frames", 0), d["block"])
             for event in expected:
@@ -397,6 +417,45 @@ def midi_payloads_ports_and_failed_blocks_are_observed(ctx):
                 check(f, midi_judge(d, d) == "pass", "port control did not pass")
             elif port_control:
                 check(f, midi_judge(port_control, d, common_extent=True) == "FAIL", "changed output port passed")
+    return f
+
+
+@case(windowed=True)
+def midi_parameter_response_replays_at_the_reference_sample(ctx):
+    f = []
+    def run(idle, *extra):
+        script = f"label idle_before_param\nidle {idle}\nlabel param\nset_param 1 0.25\n"
+        rc, d, err, _ = ctx.run("midi_param_echo", "--block", "128", *extra, editor=True, script=script)
+        return observed(f, f"parameter script with {idle} ms delay", rc, d, err)
+
+    a = run(750)
+    if not a:
+        return f
+    changes = a.get("midi_param_changes", [])
+    check(f, a.get("midi_complete") is True and len(changes) == 1 and changes[0][1:] == [1, 0.25],
+          f"reference did not record the applied parameter: {changes!r}")
+    if not changes:
+        return f
+    frame = changes[0][0]
+    b = run(0, "--midi-param-frame", str(frame))
+    if not b:
+        return f
+    start = lambda d: next(s["midi_begin_frame"] for s in d["steps"] if s["name"] == "param")
+    check(f, start(a) - start(b) >= 50 * a["block"], "script action did not move across a note boundary")
+    check(f, b.get("midi_complete") is True and b.get("midi_param_changes") == changes,
+          "candidate changed the parameter at a different sample")
+    for d in (a, b):
+        block = d["block"]
+        expected = note_schedule(d["midi_frames"], block)
+        for e in expected:
+            if e[0] - 5 >= frame:
+                e[5] = 61
+        check(f, expected and expected[0][5] == 60 and expected[-1][5] == 61 and d["midi_out"] == expected,
+              "note response did not change at the scheduled sample")
+    late = run(0, "--midi-param-frame", "0")
+    if late:
+        check(f, late.get("midi_complete") is False and late.get("midi_param_changes") == [],
+              "a missed replay deadline silently changed the stimulus")
     return f
 
 

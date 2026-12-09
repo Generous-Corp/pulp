@@ -1612,13 +1612,15 @@ MIDI_LAYOUT = {"audio_in": 0, "audio_out": 0, "note_in": 1, "note_out": 1,
                "audio_inputs": [], "audio_outputs": []}
 
 
-def midi_run(events=None, layout=MIDI_LAYOUT, **over):
+def midi_run(events=None, layout=MIDI_LAYOUT, frames=2048, **over):
     """A complete MIDI-only observation, with short-message shorthand for test inputs."""
     r = run(**over)
     r["bus_layout"] = dict(layout)
     r["block"] = 64
-    r["midi_frames"] = 2048
+    r["midi_frames"] = frames
     r["midi_complete"] = True
+    r.setdefault("midi_input_dialects", ["clap"] * layout["note_in"])
+    r.setdefault("midi_param_changes", [])
     for s in r["steps"]:
         s.update(midi_out=[], midi_begin_frame=0, midi_end_frame=0)
     knob = next(s for s in r["steps"] if s["name"] == "knob")
@@ -1657,18 +1659,68 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate(a, b_ok, "midi-output"), "pass")
         self.assertEqual(gate(a, b_bad, "midi-output"), "FAIL")
         row = next(g for g in editor_ab.gates(a, b_ok) if g["gate"] == "midi-output")
-        self.assertIn("1 stream within A's range", row["evidence"])
+        self.assertIn("count ranges in 1 variable intervals", row["evidence"])
+
+    def test_variable_events_do_not_hide_moved_repeatable_events(self):
+        stable = [[10, 0x90, 60, 100], [500, 0x80, 60, 0]]
+        optional = [700, 0xb0, 7, 90]
+        a = [midi_run(stable + [optional]), midi_run(stable)]
+        self.assertEqual(gate(a, [midi_run(stable)], "midi-output"), "pass")
+        moved_stable = [[200, *stable[0][1:]], stable[1]]
+        self.assertEqual(gate(a, [midi_run(moved_stable)], "midi-output"), "FAIL")
+        moved_optional = [1400, *optional[1:]]
+        self.assertEqual(gate(a, [midi_run(stable + [moved_optional])], "midi-output"), "FAIL")
+
+    def test_payload_counts_do_not_follow_unrelated_variable_output(self):
+        note = [96, 0x90, 60, 100]
+        unrelated = [[frame, 0xb0, 1, 32] for frame in (180, 270, 360)]
+        a = [midi_run([note, *unrelated]), midi_run([])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        b = [midi_run([[350, *note[1:]]])]
+        self.assertEqual(gate(a, b, "midi-output"), "FAIL")
+
+    def test_repeatable_payloads_keep_timing_when_their_order_varies(self):
+        note = [96, 0x90, 60, 100]
+        a = [midi_run([[80, 0xb0, 7, 90], note]), midi_run([note, [100, 0xb0, 7, 90]])]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        b = [midi_run([[80, 0xb0, 7, 90], [350, *note[1:]]])]
+        self.assertEqual(gate(a, b, "midi-output"), "FAIL")
+
+    def test_repeatable_event_order_at_the_same_sample_is_checked(self):
+        events = [[96, 0xb0, 7, 90], [96, 0x90, 60, 100]]
+        a = [midi_run(events)]
+        self.assertEqual(gate(a, a, "midi-output"), "pass")
+        self.assertEqual(gate(a, [midi_run(events[::-1])], "midi-output"), "FAIL")
+
+    def test_same_layout_with_different_input_dialects_is_inconclusive(self):
+        a, b = midi_run(), midi_run(midi_input_dialects=["midi1"])
+        self.assertEqual(gate([a], [b], "bus-layout"), "pass")
+        self.assertEqual(gate([a], [a], "midi-output"), "pass")
+        row = gate_row([a], [b], "midi-output")
+        self.assertEqual(row["verdict"], "INCONCLUSIVE")
+        self.assertIn("stimulus dialects differ", row["evidence"])
+
+    def test_a_different_applied_parameter_schedule_is_inconclusive(self):
+        a, b = [with_step(midi_run(midi_param_changes=[[frame, 1, 0.25]]), "knob", ops=["set_param"])
+                for frame in (256, 512)]
+        self.assertEqual(gate([a], [a], "midi-output"), "pass")
+        self.assertEqual(gate([a], [b], "midi-output"), "INCONCLUSIVE")
 
     def test_a_different_bus_layout_fails(self):
         b = [midi_run(layout={"audio_in": 0, "audio_out": 2, "note_in": 1, "note_out": 1}) for _ in range(5)]
         self.assertEqual(gate([midi_run() for _ in range(5)], b, "bus-layout"), "FAIL")
 
     def test_midi_only_runs_skip_the_audio_gates(self):
-        rows = {g["gate"]: g["verdict"] for g in editor_ab.gates([midi_run() for _ in range(5)],
-                                                                 [midi_run() for _ in range(5)])}
-        self.assertEqual(rows["audio-with-editor"], "n/a")
-        self.assertEqual(rows["audio-level-spectrum"], "n/a")
+        a = [midi_run() for _ in range(5)]
+        b = [with_step(midi_run(output_rms_db_editor_closed=-200), "knob", blocks_over_budget=3,
+                       blocks_over_budget_waiting=1) for _ in range(5)]
+        rows = {g["gate"]: g["verdict"] for g in editor_ab.gates(a, b)}
+        for name in ("audio-unchanged", "audio-with-editor", "audio-level-spectrum"):
+            self.assertEqual(rows[name], "n/a", name)
         self.assertEqual(rows["bus-layout"], "pass")
+        timing = next(r for r in editor_ab.summarize(a, b) if r["metric"] == "blocks_over_budget_computing")
+        self.assertEqual(timing["b"], 2)
+        self.assertEqual(timing["verdict"], "FAIL")
 
     def test_ports_are_compared_in_exact_and_range_paths(self):
         layout = dict(MIDI_LAYOUT, note_out=2)
@@ -1713,7 +1765,7 @@ class MidiOutput(unittest.TestCase):
 
     def test_missing_failed_and_unsupported_observations_are_inconclusive(self):
         a = midi_run()
-        for key in ("midi_out", "midi_complete", "midi_frames"):
+        for key in ("midi_out", "midi_complete", "midi_frames", "midi_input_dialects", "midi_param_changes"):
             b = copy.deepcopy(a)
             del b[key]
             self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
@@ -1727,10 +1779,14 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
 
     def test_shortened_candidate_does_not_hide_missing_tail(self):
-        a, b = midi_run(), midi_run()
-        b["midi_frames"] = 1024
-        b["steps"][3]["midi_end_frame"] = 1024
-        self.assertEqual(gate([a] * 3, [b] * 3, "midi-output"), "INCONCLUSIVE")
+        early = [[10, 0x90, 60, 100]]
+        a = midi_run(early + [[2000, 0x80, 60, 0]])
+        b = midi_run(early, frames=1984)
+        self.assertEqual(gate([a], [a], "midi-output"), "pass")
+        self.assertEqual(gate([a], [b], "midi-output"), "INCONCLUSIVE")
+        self.assertEqual(gate([a, b], [a], "midi-output"), "INCONCLUSIVE")
+        self.assertEqual(gate([midi_run(early)], [b], "midi-output"), "pass")
+        self.assertEqual(gate([midi_run(early)], [midi_run(early, frames=1024)], "midi-output"), "INCONCLUSIVE")
 
     def test_hybrid_audio_plugin_does_not_get_a_midi_gate(self):
         r = midi_run(layout=dict(MIDI_LAYOUT, audio_out=2, audio_outputs=[2]))

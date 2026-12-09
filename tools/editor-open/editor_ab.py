@@ -85,6 +85,8 @@ import struct
 import subprocess
 import sys
 import time
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -621,6 +623,7 @@ def watch_steps(run):
 def gates(a_runs, b_runs):
     """Behaviour gates. Each: name, verdict (pass/FAIL/INCONCLUSIVE/VOID/FLAG/n/a), evidence."""
     out = []
+    midi_only = all(is_midi_only(r) for r in a_runs + b_runs)
 
     def g(name, verdict, evidence, **extra):
         out.append({"gate": name, "verdict": verdict, "evidence": evidence, **extra})
@@ -727,7 +730,9 @@ def gates(a_runs, b_runs):
     over = max(ssum(r, any_step, "blocks_over_budget") for r in b_runs)
     comp_b, comp_a = max(computing(r) for r in b_runs), max(computing(r) for r in a_runs)
     rt_bad = rt_policy_problem(a_runs + b_runs)
-    if ra is None or rb is None:
+    if midi_only:
+        g("audio-unchanged", "n/a", "MIDI-only plug-in: no audio output on either side (recorded bus layout)")
+    elif ra is None or rb is None:
         g("audio-unchanged", "INCONCLUSIVE", "no editor-closed RMS")
     elif render_errors(a_runs + b_runs):
         g("audio-unchanged", "INCONCLUSIVE", f"render calls failed (A {render_errors(a_runs)}, B "
@@ -781,7 +786,6 @@ def gates(a_runs, b_runs):
         g("bus-layout", "pass" if same else "FAIL",
           f"A {bus_layout(a_runs[0])}, B {bus_layout(b_runs[0])}"
           + ("" if same else "; the runs did not all negotiate the same buses"))
-    midi_only = bool(layouts) and all(is_midi_only(r) for r in a_runs + b_runs)
     if midi_only:
         for name in ("audio-with-editor", "audio-level-spectrum"):
             g(name, "n/a", "MIDI-only plug-in: no audio output on either side (recorded bus layout)")
@@ -1166,9 +1170,28 @@ def midi_events(run):
     if not is_midi_only(run):
         raise ValueError("not a MIDI-only layout")
     if run.get("midi_complete") is not True or render_errors([run]):
-        raise ValueError("unsupported output or failed render; MIDI observation is incomplete")
+        raise ValueError("MIDI observation is incomplete (output capture, render or stimulus)")
     if type(frames) is not int or type(block) is not int or block <= 0 or frames <= 0 or frames % block:
         raise ValueError("missing or invalid continuous sample extent")
+    layout = bus_layout(run)
+    dialects = run.get("midi_input_dialects")
+    if (not isinstance(dialects, list) or len(dialects) != layout["note_in"]
+            or any(d not in ("clap", "midi1", "mpe", "midi2") for d in dialects)):
+        raise ValueError("missing or invalid MIDI input dialects")
+    changes = run.get("midi_param_changes")
+    if (not isinstance(changes, list)
+            or len(changes) != sum(s.get("ops", []).count("set_param") for s in run["steps"])):
+        raise ValueError("missing or incomplete MIDI parameter schedule")
+    previous = -1
+    for change in changes:
+        if not isinstance(change, list) or len(change) != 3:
+            raise ValueError("invalid MIDI parameter change")
+        frame, param, value = change
+        if (type(frame) is not int or not previous < frame < frames or frame % block
+                or type(param) is not int or not 0 <= param <= 0xffffffff
+                or type(value) not in (int, float) or not math.isfinite(value)):
+            raise ValueError("invalid MIDI parameter change")
+        previous = frame
     events = run.get("midi_out")
     if not isinstance(events, list):
         raise ValueError("missing continuous midi_out array")
@@ -1178,7 +1201,7 @@ def midi_events(run):
             raise ValueError("invalid MIDI event")
         frame, port, kind, *data = ev
         if (type(frame) is not int or not previous <= frame < frames or frame < 0
-                or type(port) is not int or not 0 <= port < bus_layout(run)["note_out"]):
+                or type(port) is not int or not 0 <= port < layout["note_out"]):
             raise ValueError("invalid event frame or port")
         if any(type(x) not in (int, float) or not math.isfinite(x) for x in data):
             raise ValueError("invalid event payload")
@@ -1207,57 +1230,144 @@ def midi_events(run):
     return out
 
 
-def midi_output_verdict(a_runs, b_runs):
-    """Compare port, kind and full payload on the shared sample clock, including unnamed gaps.
+def midi_positions(events):
+    positions = defaultdict(list)
+    for i, event in enumerate(events):
+        positions[event[1:]].append((event[0], i))
+    return positions
 
-    A stable reference requires ordered events within one block. A variable reference uses
-    its event and per-payload count ranges over the same interval, retaining port identity.
-    """
-    from collections import Counter
+
+def next_midi_match(event, positions, after, tolerance):
+    """Find the first unused occurrence of this payload within the timing tolerance."""
+    frame = event[0]
+    occurrences = positions.get(event[1:], ())
+    lower = (frame - tolerance, 0)
+    if after is not None:
+        lower = max(lower, (after[0], after[1] + 1))
+    pos = bisect_left(occurrences, lower)
+    if pos < len(occurrences) and occurrences[pos][0] <= frame + tolerance:
+        return occurrences[pos]
+    return None
+
+
+def midi_variable_intervals(residuals, tolerance):
+    """Bound variability for each payload independently of other output in the same interval."""
+    frames = defaultdict(set)
+    for events in residuals:
+        for event in events:
+            frames[None].add(event[0])
+            frames[event[1:]].add(event[0])
+    intervals = {}
+    for payload, positions in frames.items():
+        starts, ends = [], []
+        for frame in sorted(positions):
+            start, end = frame - tolerance, frame + tolerance
+            if ends and start <= ends[-1]:
+                ends[-1] = end
+            else:
+                starts.append(start)
+                ends.append(end)
+        intervals[payload] = starts, ends
+    return intervals
+
+
+def midi_residual_counts(events, intervals):
+    counts = Counter()
+    for event in events:
+        frame = event[0]
+        for payload in (None, event[1:]):
+            starts, ends = intervals.get(payload, ((), ()))
+            i = bisect_right(starts, frame) - 1
+            if i < 0 or frame > ends[i]:
+                i = -1
+            counts[payload, i] += 1
+    return counts
+
+
+def midi_output_verdict(a_runs, b_runs):
+    """Compare ordered, repeatable output and local reference variability on the sample clock."""
 
     try:
         a_lists = [midi_events(r) for r in a_runs]
         b_lists = [midi_events(r) for r in b_runs]
-    except (KeyError, TypeError, ValueError) as e:
+    except (KeyError, OverflowError, TypeError, ValueError) as e:
         return "INCONCLUSIVE", str(e)
     records = a_runs + b_runs
     if len({(r.get("rate"), r["block"]) for r in records}) != 1:
         return "INCONCLUSIVE", "sample rate or block size differs between runs"
+    for key, label in (("midi_input_dialects", "selected MIDI stimulus dialects"),
+                       ("midi_param_changes", "applied MIDI parameter schedules")):
+        if any(r[key] != records[0][key] for r in records[1:]):
+            return "INCONCLUSIVE", f"{label} differ between runs"
     frames = min(r["midi_frames"] for r in records)
     tol = a_runs[0]["block"]
-    # A candidate cannot shorten the reference observation to conceal its missing tail.
-    if any(r["midi_frames"] + tol < min(a["midi_frames"] for a in a_runs) for r in b_runs):
-        return "INCONCLUSIVE", "candidate MIDI observation ends before the reference interval"
-    a_lists = [[e for e in events if e[0] < frames] for events in a_lists]
+    if (any(events and events[-1][0] >= frames for events in a_lists)
+            or min(r["midi_frames"] for r in b_runs) + tol < min(r["midi_frames"] for r in a_runs)):
+        return "INCONCLUSIVE", "a shorter MIDI observation removes reference evidence"
     b_lists = [[e for e in events if e[0] < frames] for events in b_lists]
     ref = a_lists[0]
+    positions = [midi_positions(events) for events in a_lists[1:]]
+    last_by_payload = [{} for _ in positions]
+    matched = [[] for _ in a_lists]
+    repeatable, ordered = [], []
+    last_order = [-1] * len(a_lists)
+    for i, event in enumerate(ref):
+        payload = event[1:]
+        matches = [next_midi_match(event, pos, last.get(payload), tol)
+                   for pos, last in zip(positions, last_by_payload)]
+        if None in matches:
+            continue
+        for last, match in zip(last_by_payload, matches):
+            last[payload] = match
+        indices = [i, *[match[1] for match in matches]]
+        for used, index in zip(matched, indices):
+            used.append(index)
+        # A change in relative order between two payloads does not make either one's timing variable.
+        if all(index > previous for index, previous in zip(indices, last_order)):
+            ordered.append(len(repeatable))
+            last_order = indices
+        repeatable.append(event)
 
-    def payloads(events):
-        return [e[1:] for e in events]
+    def residual(events, used):
+        used = set(used)
+        return [event for i, event in enumerate(events) if i not in used]
 
-    def timed_match(got):
-        return payloads(ref) == payloads(got) and all(abs(r[0] - g[0]) <= tol for r, g in zip(ref, got))
-
-    evidence = f"continuous samples [0, {frames}), including startup and transitions; "
+    residuals = [residual(events, used) for events, used in zip(a_lists, matched)]
+    intervals = midi_variable_intervals(residuals, tol)
+    counts = [midi_residual_counts(events, intervals) for events in residuals]
+    keys = set().union(*counts)
+    ranges = {key: (min(c[key] for c in counts), max(c[key] for c in counts)) for key in keys}
+    variable_intervals = len(intervals.get(None, ((), ()))[0])
+    evidence = (f"continuous samples [0, {frames}), including startup and transitions; "
+                f"{len(repeatable)} repeatable events checked within {tol} frames, {len(ordered)} in order; "
+                f"count ranges in {variable_intervals} variable intervals")
     probs = []
-    if all(timed_match(events) for events in a_lists):
-        evidence += f"ports, payloads and order matched with timing within {tol} frames"
-        for i, got in enumerate(b_lists):
-            if not timed_match(got):
-                probs.append(f"B run {i} differs (A {len(ref)} events, B {len(got)})")
-    else:
-        evidence += "1 stream within A's range because A's own runs vary"
-        counts = [len(events) for events in a_lists]
-        per_key = [Counter(payloads(events)) for events in a_lists]
-        keys = set().union(*per_key)
-        for i, got in enumerate(b_lists):
-            c = Counter(payloads(got))
-            if not min(counts) <= len(got) <= max(counts):
-                probs.append(f"B run {i} emitted {len(got)} events, A {min(counts)}-{max(counts)}")
-            for key in keys | set(c):
-                lo, hi = min(pc[key] for pc in per_key), max(pc[key] for pc in per_key)
+    for i, got in enumerate(b_lists):
+        pos, last, used = midi_positions(got), {}, []
+        for event in repeatable:
+            payload = event[1:]
+            match = next_midi_match(event, pos, last.get(payload), tol)
+            if match is None:
+                probs.append(f"B run {i} misses a repeatable event at sample {event[0]}")
+                break
+            last[payload] = match
+            used.append(match[1])
+        else:
+            if any(used[a] >= used[b] for a, b in zip(ordered, ordered[1:])):
+                probs.append(f"B run {i} changes repeatable event order")
+                continue
+            c = midi_residual_counts(residual(got, used), intervals)
+            for payload, index in ranges.keys() | c.keys():
+                key = (payload, index)
+                lo, hi = ranges.get(key, (0, 0))
                 if not lo <= c[key] <= hi:
-                    probs.append(f"B run {i} sent {list(key)} {c[key]} times, A {lo}-{hi}")
+                    if index >= 0:
+                        starts, ends = intervals[payload]
+                        where = f"at samples {max(0, starts[index])}-{min(frames - 1, ends[index])}"
+                    else:
+                        where = "outside the variable intervals"
+                    what = "all events" if payload is None else f"port {payload[0]} {payload[1]} payload"
+                    probs.append(f"B run {i} differs {where} for {what} (B {c[key]}, A {lo}-{hi})")
                     break
     if probs:
         return "FAIL", evidence + "; " + "; ".join(probs[:6])
@@ -1885,10 +1995,15 @@ def main(argv=None):
     try:
         for scale in scales:
             runs = {"a": [], "b": []}
+            midi_replay = ()
             for i in range(args.runs):
                 for side, bundle in (("a", args.a), ("b", args.b)):
                     base = out / f"{args.label}-{scale}x-{side}-{i}"
-                    runs[side].append(run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav"))
+                    run = run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav", extra=midi_replay)
+                    runs[side].append(run)
+                    if i == 0 and side == "a":
+                        midi_replay = tuple(arg for frame, _, _ in run.get("midi_param_changes", [])
+                                            for arg in ("--midi-param-frame", str(frame)))
                     print(f"editor_ab: {args.label} {scale}x {side} {i + 1}/{args.runs}", file=sys.stderr)
             saved["runs"][scale] = runs
             if not args.no_frame_check:

@@ -450,6 +450,9 @@ struct Plugin {
         out->clear();
         return true;
     }
+    virtual std::vector<std::string> midi_input_dialects() const {
+        return {};
+    }
     // The buses prepare() negotiated: main audio channels, all audio buses and note port counts;
     // -1 where the format does not report them.
     struct BusLayout {

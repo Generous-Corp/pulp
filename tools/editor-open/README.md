@@ -72,24 +72,30 @@ What the comparison controls for, so a difference is the plug-in's and not the h
   shift.
 - A MIDI-only plug-in (a CLAP with no audio output and at least one note output port) is
   measured by the MIDI it emits. Every input port receives note 60 on at block zero and every
-  hundredth block, then off fifty blocks later, using its supported CLAP, MIDI 1.0 or MIDI 2.0
-  dialect. This stimulus does not require `--instrument`.
+  hundredth block, then off fifty blocks later, using its selected CLAP, MIDI 1.0, MPE or MIDI
+  2.0 dialect. MPE uses a one-member lower zone. This stimulus does not require `--instrument`.
   `bus_layout` records the main audio channel counts, ordered `audio_inputs`/`audio_outputs`
-  channel arrays, and note port counts. A and B must negotiate the same layout. Only MIDI-only
-  layouts skip the audio gates; silence and audio plug-ins with note outputs still use them.
+  channel arrays, and note port counts. A and B must negotiate the same layout. The MIDI verdict
+  also requires identical `midi_input_dialects` in port order. For MIDI-only layouts, all three
+  audio-output gates are n/a. Processing overruns still appear in the timing rows.
+  `midi_param_changes` records each scripted `set_param` as `[frame, id, value]`. Subsequent runs
+  at the same scale replay those changes on the first reference run's sample clock. The probe
+  accepts one `--midi-param-frame <frame>` per change in script order. A missed frame makes MIDI
+  evidence incomplete. The state round-trip runs after the MIDI observation ends at final close.
   The run's `midi_out` contains `[frame, port, kind, payload...]` on a continuous sample clock
   beginning at the first processed block. Startup and transition events remain in that stream.
   Each step also contains its slice, with absolute `midi_begin_frame`/`midi_end_frame` bounds.
   Kinds are `note-on`/`note-off` (note ID, channel, key, velocity), `midi` (three bytes),
   `sysex` (all bytes), and `midi2` (four words). Payloads retain the output port and precision.
   `midi_complete=false` marks unsupported, malformed or over-capacity output, or failed renders;
-  those records and missing observations make the MIDI gate inconclusive. Capture accepts up
-  to 4096 events per block and 65536 bytes per SysEx event.
-  The MIDI gate compares the shared interval from sample zero through the shortest complete
-  run, reported in its evidence; a candidate ending earlier than every reference by more than
-  one block is inconclusive. Stable references require matching ports, payloads and order,
-  within one block of the reference timing. Variable references use event-count and
-  per-port/payload-count ranges over that interval. MIDI-only AU (aumi) is not measured yet.
+  those records and missing stimulus or output observations make the MIDI gate inconclusive.
+  Capture accepts up to 4096 events per block, 65536 bytes per SysEx event, and a 4 MiB per-run
+  budget that accounts for each record and its stored payload.
+  The MIDI gate reports the common sample interval. It is inconclusive if that interval cuts
+  off any reference event, or if a candidate ends more than one block before every reference.
+  Repeatable events must match by port and full payload within one block of reference timing.
+  Consistent event order is checked across runs. Count ranges apply near unmatched reference
+  events and stay local to each payload. MIDI-only AU (aumi) is not measured yet.
 - `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
   each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
   Each run records whether the detail was requested and each step whether its reading succeeded.

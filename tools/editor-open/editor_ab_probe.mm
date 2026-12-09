@@ -65,6 +65,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -73,6 +74,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -156,6 +158,7 @@ int main(int argc, char** argv) {
         // System libraries to load before the plug-in's load is timed: a host has them loaded
         // already, so their first-load cost is not the plug-in's (editor_ab.py lists them).
         std::vector<std::string> preload, preloaded, preload_failed;
+        std::vector<uint64_t> replay_param_frames;
         for (int i = 1; i < argc; ++i) {
             std::string a = argv[i];
             auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -165,7 +168,15 @@ int main(int argc, char** argv) {
                 bundle = next();
             else if (a == "--script")
                 script = next();
-            else if (a == "--out")
+            else if (a == "--midi-param-frame") {
+                const std::string v = next();
+                uint64_t frame = 0;
+                const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), frame);
+                if (ec != std::errc{} || end != v.data() + v.size())
+                    bad_arg = a + " needs a whole sample frame";
+                else
+                    replay_param_frames.push_back(frame);
+            } else if (a == "--out")
                 out = next();
             else if (a == "--wav")
                 wav = next();
@@ -192,6 +203,9 @@ int main(int argc, char** argv) {
             else
                 bad_arg = "unknown argument " + a;
         }
+        if (std::any_of(replay_param_frames.begin(), replay_param_frames.end(),
+                        [&](uint64_t frame) { return frame % block != 0; }))
+            bad_arg = "--midi-param-frame must be on a block boundary";
         if (!bad_arg.empty()) {
             fprintf(stderr, "editor-ab-probe: %s\n", bad_arg.c_str());
             return 2;
@@ -256,6 +270,17 @@ int main(int argc, char** argv) {
         }
         const double latency = pl->latency_samples();
         const bool measure_midi = pl->bus_layout().midi_only();
+        struct MidiParam {
+            uint64_t frame;
+            uint32_t id;
+            double value;
+        };
+        // These three values share g_block_mu with the completed block count.
+        std::optional<MidiParam> pending_midi_param;
+        std::optional<size_t> midi_capture_end;
+        uint64_t next_midi_frame = 0;
+        std::vector<MidiParam> midi_param_changes;
+        size_t midi_param_index = 0;
         g_budget_ms = block * 1000.0 / rate;
 
         // Audio thread: real-time paced, the whole run. Input: a 440 Hz sine at -12 dBFS plus
@@ -309,9 +334,18 @@ int main(int argc, char** argv) {
                     il[i] = s;
                     ir[i] = s;
                 }
-                const bool midi_only = measure_midi;
-                const bool on = midi_only ? blocks % 100 == 0 : instrument && blocks == 0;
-                const bool off = midi_only && blocks % 100 == 50;
+                const bool on = measure_midi ? blocks % 100 == 0 : instrument && blocks == 0;
+                const bool off = measure_midi && blocks % 100 == 50;
+                std::optional<MidiParam> change;
+                if (measure_midi) {
+                    std::lock_guard<std::mutex> lk(g_block_mu);
+                    next_midi_frame = frame + block;
+                    if (pending_midi_param && pending_midi_param->frame == frame) {
+                        change = pending_midi_param;
+                        pending_midi_param.reset();
+                    }
+                }
+                const bool param_ok = !change || pl->set_param(change->id, change->value);
                 const double t0 = now_ms();
                 const uint64_t c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
                 const bool ok = pl->process(in, ob, block, on, off);
@@ -320,11 +354,11 @@ int main(int argc, char** argv) {
                 const bool complete = pl->take_midi_out(&midi_block);
                 {
                     std::lock_guard<std::mutex> lk(g_block_mu);
-                    if (midi_only) {
-                        g_midi_complete = g_midi_complete && complete && ok;
+                    if (measure_midi && !midi_capture_end) {
+                        g_midi_complete = g_midi_complete && complete && ok && param_ok;
                         if (ok)
-                            for (const MidiOutEvent& e : midi_block)
-                                g_midi.push_back({g_blocks.size(), e});
+                            for (MidiOutEvent& e : midi_block)
+                                g_midi.push_back({g_blocks.size(), std::move(e)});
                     }
                     g_blocks.push_back({t0, d, c, ok});
                 }
@@ -373,6 +407,41 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(g_mu);
             g_steps.push_back(s);
             g_cur = &g_steps.back();
+        };
+        auto schedule_midi_param = [&](uint32_t id, double value) {
+            uint64_t frame;
+            {
+                std::lock_guard<std::mutex> lk(g_block_mu);
+                if (replay_param_frames.empty()) {
+                    // Give subsequent runs time to reach the same UI action before this block.
+                    frame = next_midi_frame + (uint64_t)std::ceil(rate * 0.5 / block) * block;
+                } else if (midi_param_index < replay_param_frames.size()) {
+                    frame = replay_param_frames[midi_param_index];
+                } else {
+                    g_midi_complete = false;
+                    return;
+                }
+                ++midi_param_index;
+                if (frame < next_midi_frame) {
+                    g_midi_complete = false;
+                    return;
+                }
+                pending_midi_param = MidiParam{frame, id, value};
+            }
+            const double until = now_ms() + 5000;
+            do {
+                {
+                    std::lock_guard<std::mutex> lk(g_block_mu);
+                    if (g_blocks.size() > frame / block) {
+                        midi_param_changes.push_back({frame, id, value});
+                        return;
+                    }
+                }
+                pump(5);
+            } while (now_ms() < until);
+            std::lock_guard<std::mutex> lk(g_block_mu);
+            pending_midi_param.reset();
+            g_midi_complete = false;
         };
         begin("audio_editor_closed");
         pump(2000);
@@ -668,20 +737,27 @@ int main(int argc, char** argv) {
                     g_cur->note += shots_dir.empty() ? std::string("snapshot: no --shots-dir ")
                                                      : snapshot(shots_dir + "/" + n + ".png");
                 } else if (op == "set_param") {
-                    uint32_t id;
-                    double v;
+                    double id, v;
                     in >> id >> v;
-                    pl->set_param(id, v);
+                    if (measure_midi)
+                        schedule_midi_param((uint32_t)id, v);
+                    else
+                        pl->set_param((uint32_t)id, v);
                     pump(50);
                 }
             }
         }
         begin("idle_end");
         pump(2000);
-        begin("state");
         std::string state_note;
-        const bool state_ok = check_state(pl.get(), &state_note);
-        g_cur->note += state_note;
+        bool state_ok = false;
+        auto observe_state = [&]() {
+            begin("state");
+            state_ok = check_state(pl.get(), &state_note);
+            g_cur->note += state_note;
+        };
+        if (!measure_midi)
+            observe_state();
         const std::string loaded_images = loaded_plugin_images();
         // The final close is a step like any other, followed by an observation window: a layer
         // the editor leaves drawing shows up here as drawables_no_window and presents.
@@ -705,6 +781,17 @@ int main(int argc, char** argv) {
             final_layers = layers_alive_now();
         }
         finish();
+        if (measure_midi) {
+            {
+                std::lock_guard<std::mutex> lk(g_block_mu);
+                // The state round-trip makes its own wall-clock parameter changes.
+                midi_capture_end = g_blocks.size();
+                if (!replay_param_frames.empty() && midi_param_index != replay_param_frames.size())
+                    g_midi_complete = false;
+            }
+            observe_state();
+            finish();
+        }
         {
             std::lock_guard<std::mutex> lk(g_mu);
             g_cur = nullptr; // hooks stop recording into steps
@@ -786,9 +873,17 @@ int main(int argc, char** argv) {
             j.end_arr();
         };
         if (layout.midi_only()) {
-            j.integer("midi_frames", (long long)(g_blocks.size() * block))
+            j.integer("midi_frames", (long long)(*midi_capture_end * block))
                 .boolean("midi_complete", g_midi_complete)
-                .arr("midi_out");
+                .arr("midi_input_dialects");
+            for (const std::string& dialect : pl->midi_input_dialects())
+                j.str(nullptr, dialect);
+            j.end_arr().arr("midi_param_changes");
+            for (const MidiParam& change : midi_param_changes) {
+                j.arr().integer(nullptr, (long long)change.frame).integer(nullptr, change.id);
+                j.real(nullptr, change.value).end_arr();
+            }
+            j.end_arr().arr("midi_out");
             for (const MidiRec& m : g_midi)
                 write_midi(m);
             j.end_arr();
@@ -909,10 +1004,10 @@ int main(int argc, char** argv) {
             // startup and measurement-gap events that have no named step.
             if (layout.midi_only()) {
                 size_t first = 0;
-                while (first < g_blocks.size() && g_blocks[first].t_ms < s.start_ms)
+                while (first < *midi_capture_end && g_blocks[first].t_ms < s.start_ms)
                     ++first;
                 size_t end = first;
-                while (end < g_blocks.size() && g_blocks[end].t_ms < s.end_ms)
+                while (end < *midi_capture_end && g_blocks[end].t_ms < s.end_ms)
                     ++end;
                 j.integer("midi_begin_frame", (long long)(first * block))
                     .integer("midi_end_frame", (long long)(end * block))
