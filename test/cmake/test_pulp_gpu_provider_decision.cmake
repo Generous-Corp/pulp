@@ -84,3 +84,32 @@ foreach(_provider IN ITEMS skia::skia Vellum::SkiaDawnProvider VellumGpuRuntime:
     endforeach()
 endforeach()
 message(STATUS "PASS: separate WebGPU images configure and mixed-provider images are refused")
+
+file(MAKE_DIRECTORY "${_fixture_dir}/group-guard")
+file(WRITE "${_fixture_dir}/group-guard/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 3.24)
+project(webgpu_group_guard C)
+set(CMAKE_C_LINK_GROUP_USING_fixture_SUPPORTED TRUE)
+set(CMAKE_C_LINK_GROUP_USING_fixture "" "")
+add_library(image MODULE ../link-guard/stub.c)
+target_link_libraries(image PRIVATE
+    "$<LINK_GROUP:fixture,${CMAKE_BINARY_DIR}/libwgpu_native.a,${CMAKE_BINARY_DIR}/lib${SECOND_ARCHIVE}.a>")
+include("${GUARD}")
+_pulp_check_webgpu_link_providers("${CMAKE_CURRENT_SOURCE_DIR}")
+]=])
+foreach(_second_archive IN ITEMS audio_stub dawn_combined)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -S "${_fixture_dir}/group-guard"
+            -B "${_fixture_dir}/group-guard/${_second_archive}"
+            "-DGUARD=${CMAKE_CURRENT_LIST_DIR}/../../tools/cmake/PulpWebGpuLinkGuard.cmake"
+            "-DSECOND_ARCHIVE=${_second_archive}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_second_archive STREQUAL "dawn_combined")
+        if(_rc EQUAL 0 OR NOT _err MATCHES "image links both wgpu-native")
+            message(FATAL_ERROR "Mixed WebGPU link group escaped or failed unexpectedly:\n${_out}${_err}")
+        endif()
+    elseif(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "Single-provider WebGPU link group failed:\n${_out}${_err}")
+    endif()
+endforeach()
+message(STATUS "PASS: one link group cannot name both WebGPU providers")

@@ -1306,6 +1306,29 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                         rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION),
                     )
 
+    def test_ambiguous_sdk_member_fields_fail_before_archive_verification(self) -> None:
+        for platform_members in ({}, {"darwin": ["pulp-sdk/lib/libausdk.a"]}):
+            with self.subTest(platform_members=platform_members), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+                document["darwin_sdk_members"] = document["platform_sdk_members"]["darwin"]
+                document["platform_sdk_members"] = platform_members
+                path = root / "matrix.json"
+                path.write_text(json.dumps(document), encoding="utf-8")
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(rac, "verify_platform") as verify,
+                    mock.patch.object(sys, "stderr", stderr),
+                    mock.patch.object(sys, "stdout", io.StringIO()),
+                ):
+                    status = rac.main([
+                        str(root), "--platform", "darwin-arm64", "--version", VERSION,
+                        "--source-sha", SOURCE_SHA, "--matrix", str(path),
+                    ])
+                self.assertEqual(status, 1)
+                verify.assert_not_called()
+                self.assertRegex(stderr.getvalue(), r"darwin_sdk_members.*platform_sdk_members")
+
     def test_platform_member_maps_reject_invalid_entries(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "matrix.json"

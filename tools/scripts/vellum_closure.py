@@ -726,6 +726,9 @@ class ExternalResolver:
             return "@build/_deps/" + rel.as_posix()
         return None
 
+    def is_fetchcontent_source(self, path: Path) -> bool:
+        return self._locate(path) is not None
+
     def _skia_root(self, path: Path) -> tuple[Path, str] | None:
         for parent in (path, *path.parents):
             if SKIA_CACHE_RE.fullmatch(parent.name) and (parent / SKIA_RECEIPT).is_file():
@@ -816,6 +819,8 @@ class ExternalResolver:
         if system:
             return system["path"]
         path = codemodel_path(raw, self.source)
+        if self.is_fetchcontent_source(path):
+            return self.identify(path.as_posix(), digest=False)["path"]
         fetchcontent_build = self.fetchcontent_build_relative(path)
         if fetchcontent_build:
             return fetchcontent_build
@@ -1772,6 +1777,8 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
     resolver = ExternalResolver(source, build)
 
     def normalized_path(path: Path) -> str:
+        if resolver.is_fetchcontent_source(path):
+            return path.as_posix()
         return resolver.fetchcontent_build_relative(path) or norm_path(str(path), source, build)
 
     by_name = {data.get("name"): data for data in targets.values()}

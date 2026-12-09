@@ -22,9 +22,10 @@ function(_pulp_check_webgpu_link_providers root)
                OR _item MATCHES "(^|[<:, ])-lwgpu_native($|[>, ])"
                OR _item MATCHES "(^|[/\\\\:,<> ])(lib)?wgpu_native(\\.dll\\.lib|\\.dll|\\.lib|\\.a|\\.dylib|\\.so(\\.[0-9]+)*)($|[>,; ])")
                 set(_wgpu "${_item}")
-            elseif(_item MATCHES "(^|[<:, ])(${_vellum_dawn_target}|VellumGpuRuntime::(Device|Bootstrap)|skia::dawn)($|[>, ])"
-                   OR _item MATCHES "(^|[<:, ])-ldawn_combined($|[>, ])"
-                   OR _item MATCHES "(^|[/\\\\:,<> ])(lib)?dawn_combined(\\.lib|\\.a)($|[>,; ])")
+            endif()
+            if(_item MATCHES "(^|[<:, ])(${_vellum_dawn_target}|VellumGpuRuntime::(Device|Bootstrap)|skia::dawn)($|[>, ])"
+               OR _item MATCHES "(^|[<:, ])-ldawn_combined($|[>, ])"
+               OR _item MATCHES "(^|[/\\\\:,<> ])(lib)?dawn_combined(\\.lib|\\.a)($|[>,; ])")
                 set(_dawn "${_item}")
             endif()
         endforeach()

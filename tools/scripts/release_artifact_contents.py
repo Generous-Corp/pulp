@@ -469,6 +469,11 @@ class ProductMatrix:
                     "CLI contract fields must be declared together"
                 )
             platforms = tuple(doc["platforms"])
+            if "darwin_sdk_members" in doc and "platform_sdk_members" in doc:
+                raise ContentError(
+                    f"invalid release product matrix {path}: "
+                    "declare only one of darwin_sdk_members and platform_sdk_members"
+                )
             sdk_members = (
                 doc["platform_sdk_members"]
                 if "platform_sdk_members" in doc

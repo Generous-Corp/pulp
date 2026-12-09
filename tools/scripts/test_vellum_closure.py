@@ -2900,7 +2900,7 @@ class PlatformManifestTests(unittest.TestCase):
             bundled = build / "_deps/undeclared-src/dep.c"
             bundled.parent.mkdir(parents=True)
             bundled.write_text("int bundled;\n", encoding="utf-8")
-            with self.assertRaisesRegex(SystemExit, r"unresolved external input: @build/_deps/undeclared-src/dep\.c"):
+            with self.assertRaisesRegex(SystemExit, r"unresolved external input: .*?/build/_deps/undeclared-src/dep\.c"):
                 self.manifest(source, build, [str(bundled)])
             self.assertFalse((build / "unit.json").exists())
 
@@ -2943,6 +2943,32 @@ class PlatformManifestTests(unittest.TestCase):
                              "@build/_deps/sdl3-build/include-revision/SDL_revision.h")
             self.assertEqual(manifest["generated_inputs"][0]["sha256"], hashlib.sha256(revision.read_bytes()).hexdigest())
             self.assertEqual(manifest["generated_inputs"][0]["producer_dependency"]["name"], "sdl3")
+
+    def test_platform_export_records_fetchcontent_base_inside_source_tree(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td).resolve()
+            checkout, build, pin = ResolverTests.make_checkout(source, name="brotli")
+            base = source / "cache"
+            checkout = checkout.rename(base / "brotli-src")
+            (build / "CMakeCache.txt").write_text(f"FETCHCONTENT_BASE_DIR:PATH={base}\n", encoding="utf-8")
+            (source / "unit.cpp").write_text('#include "a.h"\n', encoding="utf-8")
+            dep_source = checkout / "include/a.h"
+            dep_include = checkout / "include"
+            remote = ResolverTests.SOURCE
+            pins = {"brotli": {"source": remote, "pin": pin}}
+            with unittest.mock.patch("vellum_closure.fetchcontent_pins", return_value=pins):
+                manifest = self.manifest(source, build, ["unit.cpp", str(dep_source)], [str(dep_include)])
+                self.assertEqual(manifest["files"], ["unit.cpp"])
+                self.assertEqual(manifest["targets"][0]["sources"], ["unit.cpp"])
+                include = f"@external/brotli/{pin}/include"
+                self.assertEqual(manifest["targets"][0]["include_dirs"], [include])
+                self.assertEqual(manifest["public_include_dirs"], [include])
+                self.assertEqual(manifest["external_inputs"], [
+                    {"path": f"{include}/a.h", "source": remote, "pin": pin,
+                     "sha256": hashlib.sha256(dep_source.read_bytes()).hexdigest()}])
+                dep_source.write_text("int modified;\n", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, r"unresolved external input: .*brotli-src/include/a\.h"):
+                    self.manifest(source, build, ["unit.cpp", str(dep_source)], [str(dep_include)])
 
     def test_darwin_manifest_retains_existing_source_spelling(self):
         with tempfile.TemporaryDirectory() as td:
