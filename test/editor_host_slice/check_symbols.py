@@ -408,6 +408,10 @@ def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
             # Skipping unclassified metadata could credit a later provider.
             raise ValueError(f"cannot classify macOS slice of dependency {path}")
         if result is True:
+            if dylib and arch == "x86_64" and "x86_64h" in slices:
+                # Haswell dyld selects x86_64h before validation. If that slice fails,
+                # dyld rejects the whole image even when its generic slice is loadable.
+                raise ValueError(f"cannot verify Intel slice selection for {arch} dependency {path}")
             return True
     if dylib and arch == "x86_64h" and "x86_64" in slices:
         # Haswell dyld falls back to generic Intel when no Haswell slice is eligible.

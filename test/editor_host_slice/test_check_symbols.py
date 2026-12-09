@@ -1003,7 +1003,8 @@ class MachOBindingCensus(unittest.TestCase):
                 self.write_intel_slice(haswell, 8, filetype=filetype, platform=platform)
                 combine()
                 self.assertEqual(cs.unique_disk_image(request, [haswell, later], "x86_64"), later)
-                self.assertEqual(cs.unique_disk_image(request, [universal, later], "x86_64"), universal)
+                with self.assertRaisesRegex(ValueError, "cannot verify Intel slice selection"):
+                    cs.unique_disk_image(request, [universal, later], "x86_64")
 
         self.write_intel_slice(haswell, 8)
         combine()
@@ -1020,6 +1021,11 @@ class MachOBindingCensus(unittest.TestCase):
         self.write_intel_slice(haswell, 8, platform=0)
         with self.assertRaisesRegex(ValueError, "cannot verify compatible x86_64h slice"):
             cs.unique_disk_image(request, [haswell, later], "x86_64")
+
+        self.write_intel_slice(haswell, 8, filetype=1)
+        self.write_intel_slice(generic, 3, platform=7)
+        combine()
+        self.assertEqual(cs.unique_disk_image(request, [universal, later], "x86_64"), later)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_haswell_executable_with_generic_dependency(self):
