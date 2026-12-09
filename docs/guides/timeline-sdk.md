@@ -650,8 +650,11 @@ about 1.33 ms. With caller-owned devices, set `post_device_audio_source` and
 replaces the direct device-to-bus edge and restores it when the route is
 removed. Before committing a live audibility edit, call
 `preflight_mixer_audibility_edit` with the proposed sequence. A
-`MissingPostDeviceRoute` result identifies the track that needs a route,
-including a different track affected by solo.
+`MissingPostDeviceRoute` result identifies a caller-owned device track whose
+explicit mute or polarity flip needs a route. Solo never needs one: a
+caller-owned device track without a post-device route stays audible under
+another track's solo, as if it were solo-safe, because the binding cannot
+silence output it does not own.
 
 `ArrangementAudioRenderer` is for offline stateless renders and applies
 the authored mixer immediately. Live callers can use the graph binding or a

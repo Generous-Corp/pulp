@@ -4198,6 +4198,7 @@ do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 
 For live mixer audibility commands, validate the proposed sequence with
 `TimelineGraphPlaybackBinding::preflight_mixer_audibility_edit` before committing it.
-A missing route diagnostic names the affected track, which can differ from the
-soloed track. The AgentView outline returns authored mixer flags. CLI and MCP
+A missing route diagnostic names the track whose explicit mute or polarity flip
+needs the route. Solo alone never refuses: an unrouted caller-owned device track
+stays audible under another track's solo. The AgentView outline returns authored mixer flags. CLI and MCP
 apply them through the same `set_track_mixer` envelope.

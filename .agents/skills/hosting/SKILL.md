@@ -15,8 +15,9 @@ Give caller-owned device tracks an explicit post-device mixer route before
 enabling live mute, solo in place, or polarity edits. Before committing the
 edit, call `TimelineGraphPlaybackBinding::preflight_mixer_audibility_edit`
 with the proposed sequence. A missing-route refusal identifies the track
-whose audio would be affected, including a different track suppressed by
-solo. The prepared binding keeps the post-device mixer in the audio route
+whose explicit mute or polarity flip needs the route. A caller-owned device
+track without a post-device route stays audible under another track's solo,
+as if solo-safe, so solo alone never refuses a program. The prepared binding keeps the post-device mixer in the audio route
 at unity so its first audibility change can ramp from the previous output.
 
 ## Graph-owned Control indexing
