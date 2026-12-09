@@ -284,6 +284,11 @@ def check_output(output, inputs):
     for path, identity in inputs.items():
         if output == path or (destination is not None and os.path.samestat(destination, identity)):
             raise ValueError(f"output aliases an input: {path}")
+        live = path.stat()
+        if destination is not None and os.path.samestat(destination, live):
+            raise ValueError(f"output aliases an input: {path}")
+        if not os.path.samestat(live, identity):
+            raise ValueError(f"input file changed before publication: {path}")
 
 
 def saved_json(value, depth=0):

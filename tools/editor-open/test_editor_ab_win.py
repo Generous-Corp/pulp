@@ -661,6 +661,55 @@ class WindowsJudgeTest(unittest.TestCase):
                 else:
                     self.assertEqual(b.read_bytes(), originals[b])
 
+    def test_publish_refuses_rebuilt_input_at_temporary_creation(self):
+        for redirect in (False, True):
+            with (self.subTest(redirect=redirect), tempfile.TemporaryDirectory() as directory,
+                  redirect_stdout(io.StringIO()) as report):
+                root = Path(directory).resolve()
+                measured = root / "measured"
+                measured.mkdir()
+                destination = root / "output"
+                destination.mkdir()
+                probe, a, b = root / "probe.exe", root / "a.clap", measured / "b.clap"
+                for path in (probe, a, b):
+                    path.write_bytes(path.name.encode())
+                rebuilt = measured / "rebuilt.clap"
+                rebuilt.write_bytes(b"rebuilt input")
+                original = b.stat()
+                if redirect:
+                    link = root / "redirect"
+                    try:
+                        link.symlink_to(measured, target_is_directory=True)
+                    except (NotImplementedError, OSError) as exc:
+                        self.skipTest(f"directory symlink unavailable: {exc}")
+                temporary_file = tempfile.NamedTemporaryFile
+
+                def rebuild_then_create(**kwargs):
+                    rebuilt.replace(b)
+                    self.assertFalse(os.path.samestat(b.stat(), original))
+                    if redirect:
+                        destination.rmdir()
+                        link.rename(destination)
+                    return temporary_file(**kwargs)
+
+                output = destination / b.name
+                args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b),
+                        "--out", str(output)]
+                with (patch.object(win, "collect", return_value=saved_runs()),
+                      patch.object(win.tempfile, "NamedTemporaryFile", side_effect=rebuild_then_create)
+                      as create):
+                    code = editor_ab.main(args)
+                create.assert_called_once()
+                self.assertEqual(b.read_bytes(), b"rebuilt input")
+                self.assertEqual(code, 2)
+                reason = json.loads(report.getvalue())["reason"]
+                if redirect and os.name != "nt":
+                    self.assertIn("output aliases an input", reason)
+                else:
+                    self.assertIn("input file changed before publication", reason)
+                self.assertEqual(set(destination.iterdir()), {output} if redirect else set())
+                self.assertEqual(set(measured.iterdir()), {b})
+
     @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
     def test_publish_keeps_measured_inputs_open_during_replacement(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
