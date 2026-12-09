@@ -185,6 +185,28 @@ class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
         self.assertFalse(ok)
 
 
+class SharedCacheInspection(unittest.TestCase):
+    def test_unavailable_cache_api_is_unknown(self):
+        with patch.object(cs.sys, "platform", "darwin"):
+            for error in (AttributeError("unavailable"), OSError("unavailable")):
+                with self.subTest(error=type(error).__name__), patch.object(cs.ctypes, "CDLL", side_effect=error):
+                    self.assertIsNone(cs.shared_cache_contains(Path("/usr/lib/libSystem.B.dylib")))
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires the running macOS shared cache")
+    def test_native_cache_presence_and_absence(self):
+        present = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+        if cs.shared_cache_contains(present) is None:
+            self.skipTest("shared cache inspection API is unavailable")
+        self.assertTrue(cs.shared_cache_contains(present))
+        absent = Path("/usr/lib/swift/libpulp-census-absent-control.dylib")
+        self.assertFalse(cs.shared_cache_contains(absent))
+        with tempfile.TemporaryDirectory() as directory:
+            installed = Path(directory) / absent.name
+            installed.touch()
+            self.assertEqual(cs.unique_disk_image("@rpath/" + absent.name, [absent, installed]), installed.resolve())
+            self.assertEqual(cs.unique_disk_image("@rpath/" + present.name, [present, installed]), present)
+
+
 class MachOBindingCensus(unittest.TestCase):
     # Constructor variants with identical demangled names.
     IMPORT = "__ZN6vellum4view4ViewC1Ev"
@@ -399,7 +421,8 @@ class MachOBindingCensus(unittest.TestCase):
             patch.object(cs, "run", side_effect=self.tool_output),
             patch.object(cs, "symbols", side_effect=self.symbol_names),
             patch.object(cs.subprocess, "run", side_effect=self.demangle),
-            patch.object(cs, "mirror_spelling", return_value="vellum"),
+            patch.object(cs, "mirror_spelling", return_value=getattr(self, "spelling", "vellum")),
+            patch.object(cs, "shared_cache_contains", return_value=getattr(self, "cached", True)),
             patch.object(cs, "census_executable"),
             patch.object(cs, "map_objects", return_value=["knob_panel.o"]),
             patch.object(cs, "objc_classes", side_effect=lambda path: {"Class"} if path.resolve() in (self.ui, self.ui_argument) else set()),
@@ -475,7 +498,8 @@ class MachOBindingCensus(unittest.TestCase):
         self.ui_rpaths = [str(self.sdk), "/usr/lib/swift"]
         self.assert_census_passes()
         self.ui_rpaths.reverse()
-        self.assert_census_fails("earlier runpath candidate may be in the dyld shared cache")
+        self.cached = None
+        self.assert_census_fails("cannot inspect dyld shared cache candidate")
 
     def test_cache_framework_redirect_can_only_resolve_into_system_roots(self):
         webkit = Path("/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit")
@@ -490,6 +514,10 @@ class MachOBindingCensus(unittest.TestCase):
             patch.object(Path, "resolve", lambda path: resolved if path == webkit else resolve(path)),
         ):
             self.assert_census_passes()
+            self.extra_images[self.provider] = (str(self.provider),
+                ["@rpath/WebKit.framework/Versions/A/WebKit"], ["/System/Library/Frameworks"])
+            self.assert_census_passes()
+            self.extra_images[self.provider] = (str(self.provider), [str(webkit)], [])
             resolved = outside
             self.assert_census_fails(f"cannot verify dependency {webkit}")
 
@@ -513,6 +541,80 @@ class MachOBindingCensus(unittest.TestCase):
                 self.ui_exports[raw] = self.NAMES[raw]
                 self.assert_census_fails(f"exports no mirrored UI symbol in either spelling (first: {self.NAMES[raw]})")
                 del self.ui_exports[raw]
+
+    def test_special_name_ownership_in_bindings_and_exports(self):
+        specials = {
+            "__ZTch0_h8_N6vellum4view4View5cloneEv":
+                "covariant return thunk to vellum::view::View::clone()",
+            "__ZGVZN6vellum4view4makeIiEEvT_E5local":
+                "guard variable for void vellum::view::make<int>(int)::local",
+        }
+        specials.update({raw.replace("6vellum", "4pulp"): name.replace("vellum::", "pulp::")
+                         for raw, name in list(specials.items())})
+        self.NAMES = {**self.NAMES, **specials}
+        for raw, name in specials.items():
+            with self.subTest(raw=raw):
+                self.spelling = "pulp" if "4pulp" in raw else "vellum"
+                correct = self.IMPORT.replace("6vellum", "4pulp") if self.spelling == "pulp" else self.IMPORT
+                self.NAMES[correct] = f"{self.spelling}::view::View::View()"
+                self.imports = {correct: 1, raw: 1}
+                self.exports = set(self.imports)
+                self.fixup_targets = None
+                self.assert_census_passes()
+                self.fixup_targets = [(correct, 1), (raw, -3)]
+                self.assert_census_fails(self.BINDING_FAILURE)
+                self.fixup_targets = None
+                self.ui_exports[raw] = name
+                self.assert_census_fails("exports no mirrored UI symbol")
+                del self.ui_exports[raw]
+        for raw, name in specials.items():
+            pulp_raw = raw.replace("6vellum", "4pulp")
+            self.assertEqual(cs.ui_namespace(pulp_raw, name.replace("vellum::", "pulp::")), "pulp")
+        other = "__ZGVZN5other4makeIiEEN6vellum4view4ViewET_E5local"
+        name = "guard variable for vellum::view::View other::make<int>(int)::local"
+        self.assertIsNone(cs.ui_namespace(other, name))
+        self.NAMES[other] = name
+        self.imports[other] = 0
+        self.ui_exports[other] = name
+        self.assert_census_passes()
+
+    def test_wrong_spelling_with_positive_sdk_ordinal_is_rejected(self):
+        for spelling in ("vellum", "pulp"):
+            correct = self.IMPORT if spelling == "vellum" else self.IMPORT.replace("6vellum", "4pulp")
+            wrong = self.IMPORT.replace("6vellum", "4pulp") if spelling == "vellum" else self.IMPORT
+            self.NAMES = {**self.NAMES, correct: f"{spelling}::view::View::View()",
+                          wrong: f"{'pulp' if spelling == 'vellum' else 'vellum'}::view::View::View()"}
+            self.spelling = spelling
+            self.imports = {correct: 1}
+            self.exports = {correct, wrong}
+            self.fixup_targets = [(correct, 1)]
+            self.assert_census_passes()
+            for chain_only in (True, False):
+                with self.subTest(spelling=spelling, chain_only=chain_only):
+                    self.imports = {correct: 1} if chain_only else {correct: 1, wrong: 1}
+                    self.fixup_targets = [(correct, 1), (wrong, 1)]
+                    self.assert_census_fails("wrong mirror spelling")
+
+    def test_absent_cache_candidate_allows_later_sdk_provider(self):
+        self.ui_libs = [f"@rpath/{self.provider.name}"]
+        self.ui_rpaths = ["/usr/lib/swift", str(self.sdk)]
+        self.cached = False
+        self.assert_census_passes()
+        self.cached = True
+        self.assert_census_fails("outside the installed SDK")
+        self.cached = None
+        self.assert_census_fails("cannot inspect dyld shared cache candidate")
+
+    def test_cache_only_runpath_dependency_resolves_in_search_order(self):
+        cache_name = "@rpath/Foundation.framework/Versions/C/Foundation"
+        self.extra_images[self.provider] = (str(self.provider), [cache_name],
+                                            ["/System/Library/Frameworks"])
+        self.assert_census_passes()
+        self.exe_libs.append(cache_name)
+        self.exe_rpaths = ["/System/Library/Frameworks"]
+        self.assert_census_passes()
+        self.cached = False
+        self.assert_census_fails("cannot verify direct dependency")
 
     def test_xcode_15_bind_indexes_are_hexadecimal(self):
         for row in (

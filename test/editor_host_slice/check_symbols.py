@@ -22,6 +22,7 @@ something, so a probe that silently matches nothing fails instead of passing.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import re
 import struct
 import subprocess
@@ -31,7 +32,9 @@ from collections import defaultdict
 from pathlib import Path
 
 # Itanium nested names encode the owning scope before the member name and type.
-NESTED_NAME = re.compile(r"^__?Z*N[rVK]*[RO]?")
+CALL_OFFSET = r"(?:h[n]?\d+_|v[n]?\d+_[n]?\d+_)"
+NESTED_NAME = re.compile(
+    rf"^__?Z(?:(?:Tc{CALL_OFFSET}{CALL_OFFSET}|T{CALL_OFFSET}|GV))?Z?N[rVK]*[RO]?")
 UI_SCOPE = re.compile(r"(4pulp|6vellum)(?:4view|6canvas|6render)(?=[^EI])")
 # Special names such as vtables and thunks carry a demangler prefix.
 DEMANGLED_UI = re.compile(
@@ -63,17 +66,16 @@ def vellum_ui_checks(spelling: str, undefined: dict[str, str],
                      exported: dict[str, str]) -> list[tuple[bool, str]]:
     """The Vellum-side library's symbol checks, for an SDK of `spelling`.
 
-    It must reference the mirror in the SDK's own spelling, so the control
-    cannot pass on a library that reached Pulp's view instead. With a vellum::
-    SDK any pulp:: UI reference is Pulp's own and fails. It must export no
-    mirrored UI symbol in either spelling.
+    Every mirrored reference must use the SDK's spelling, with at least one
+    such reference as a control. It must export no mirrored UI symbol in
+    either spelling.
     """
     checks = [(any(ui_namespace(raw, name) == spelling for raw, name in undefined.items()),
                f"vellum-ui: control - it references mirrored {spelling}::view names")]
-    if spelling != "pulp":
-        pulp_refs = [name for raw, name in undefined.items() if ui_namespace(raw, name) == "pulp"]
-        checks.append((not pulp_refs, "vellum-ui: references no pulp::view/canvas/render name"
-                       + (f" (first: {pulp_refs[0]})" if pulp_refs else "")))
+    for other in set(MIRROR_SPELLINGS) - {spelling}:
+        wrong_refs = [name for raw, name in undefined.items() if ui_namespace(raw, name) == other]
+        checks.append((not wrong_refs, f"vellum-ui: references no {other}::view/canvas/render name"
+                       + (f" (first: {wrong_refs[0]})" if wrong_refs else "")))
     leaked = [name for raw, name in exported.items() if ui_namespace(raw, name)]
     checks.append((not leaked, "vellum-ui: exports no mirrored UI symbol in either spelling"
                    + (f" (first: {leaked[0]})" if leaked else "")))
@@ -218,21 +220,30 @@ def dependency_candidates(install_name: str, loader: Path, executable: Path,
 
 
 def unique_disk_image(install_name: str, candidates: list[Path]) -> Path | None:
-    image = None
-    possible_cache_image = None
+    """Resolve the first disk or proven cache candidate in runpath order."""
     for candidate in candidates:
         if candidate.is_file():
-            resolved = candidate.resolve()
-            if possible_cache_image is not None:
-                raise ValueError(f"{install_name}: earlier runpath candidate may be in the dyld shared cache"
-                                 f" ({possible_cache_image})")
-            if image is not None and image != resolved:
-                raise ValueError(f"ambiguous Mach-O load identity for {install_name}")
-            image = resolved
-        elif image is None and system_library(str(candidate)):
-            # A missing file under a system root can still win this lookup.
-            possible_cache_image = candidate
-    return image
+            return candidate.resolve()
+        if system_library(str(candidate)):
+            cached = shared_cache_contains(candidate)
+            if cached is None:
+                raise ValueError(f"{install_name}: cannot inspect dyld shared cache candidate {candidate}")
+            if cached:
+                return candidate
+    return None
+
+
+def shared_cache_contains(path: Path) -> bool | None:
+    """Query the running system cache; unavailable inspection is not absence."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        contains = ctypes.CDLL(None)._dyld_shared_cache_contains_path
+        contains.argtypes = [ctypes.c_char_p]
+        contains.restype = ctypes.c_bool
+        return bool(contains(str(path).encode("utf-8")))
+    except (AttributeError, OSError):
+        return None
 
 
 def system_library(path: str) -> bool:
@@ -274,8 +285,8 @@ def verify_load_identities(executable: Path, arch: str) -> None:
             candidates = dependency_candidates(lib, loader, executable, search)
             image = unique_disk_image(lib, candidates)
             keys = {str(path) for path in candidates} | {str(path.resolve()) for path in candidates}
-            if system_library(lib):
-                lookups.append((lib, keys, Path(lib).resolve()))
+            if system_library(lib) or (image is not None and system_library(str(image))):
+                lookups.append((lib, keys, image or Path(lib).resolve()))
                 continue
             if image is None:
                 raise ValueError(f"cannot verify dependency {lib} of {loader}")
@@ -314,7 +325,9 @@ def mirror_binding_checks(
             continue
         image = bindings.get(raw)
         path = resolved.get(image) if image is not None else None
-        if image is None:
+        if namespaces[raw] != spelling:
+            reason = f"wrong mirror spelling; expected {spelling}::"
+        elif image is None:
             reason = "no unique positive dylib ordinal in dyld fixups"
         elif path is None:
             reason = f"{image} could not be resolved"
@@ -345,7 +358,7 @@ def direct_provider_check(executable_libraries: dict[str, Path | None],
                           providers: set[Path]) -> tuple[bool, str]:
     identities = {file_identity(path) for path in providers}
     direct = [lib for lib, path in executable_libraries.items()
-              if "vellum-mirror" in lib or (path is not None and file_identity(path) in identities)]
+              if "vellum-mirror" in lib or (path is not None and path.is_file() and file_identity(path) in identities)]
     if direct:
         return False, f"vellum: loads no mirror provider directly (first: {direct[0]})"
     # System libraries can exist only in the dyld shared cache. An unresolved
@@ -508,7 +521,7 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
               for lib in exe_libs}
     ui_identity = file_identity(ui)
     ui_paths = {path for path in direct.values()
-                if path is not None and file_identity(path) == ui_identity}
+                if path is not None and path.is_file() and file_identity(path) == ui_identity}
     if len(ui_paths) != 1:
         raise ValueError(f"expected a unique resolved direct dependency for {ui} in {executable}")
     ui = ui_paths.pop()
