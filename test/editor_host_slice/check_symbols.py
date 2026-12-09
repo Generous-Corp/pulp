@@ -366,6 +366,17 @@ def image_magic(path: Path) -> bytes:
         return image.read(4)
 
 
+def require_ineligible_dylib_slice(path: Path, arch: str, subtype: str) -> None:
+    # Dependency traversal and export checks both read the executable's architecture.
+    message = f"cannot verify compatible {subtype} slice for {arch} dependency {path}"
+    try:
+        commands = run("otool", "-arch", subtype, "-hvl", str(path))
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(message) from error
+    if macos_slice(commands, dylib=True) is not False:
+        raise ValueError(message)
+
+
 def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
     """Check the exact slice and refuse uncertain compatible dylib selection."""
     if dylib:
@@ -382,28 +393,26 @@ def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
         if not any(signature.startswith(magic) for signature in signatures):
             return False
     slices = run("xcrun", "lipo", "-archs", str(path)).split()
-    if dylib and arch == "arm64":
+    if arch == "unknown" or (dylib and arch in ("x86_64", "x86_64h") and "unknown" in slices):
+        raise ValueError(f"cannot verify architecture for {path}")
+    preferred = {"arm64": "arm64e", "x86_64": "x86_64h"}.get(arch)
+    if dylib and preferred:
+        # dyld can prefer a specialized slice even for a generic executable.
         for subtype in slices:
-            if subtype.split(".", 1)[0] != "arm64e":
-                continue
-            # dyld can prefer arm64e even for an arm64 executable. The slice's
-            # load commands and exports must agree with the slice dyld selects.
-            message = f"cannot verify compatible {subtype} slice for arm64 dependency {path}"
-            try:
-                commands = run("otool", "-arch", subtype, "-hvl", str(path))
-            except (OSError, subprocess.CalledProcessError) as error:
-                raise ValueError(message) from error
-            if macos_slice(commands, dylib=True) is not False:
-                raise ValueError(message)
-    if arch not in slices:
-        return False
-    commands = run("otool", "-arch", arch, "-hvl" if dylib else "-l", str(path))
-    result = macos_slice(commands, dylib=dylib)
-    if result is None and dylib:
-        # An unclassifiable slice is unproven, not ineligible: skipping it could
-        # credit a later provider while this earlier candidate stays unverified.
-        raise ValueError(f"cannot classify macOS slice of dependency {path}")
-    return result is True
+            if subtype.split(".", 1)[0] == preferred:
+                require_ineligible_dylib_slice(path, arch, subtype)
+    if arch in slices:
+        commands = run("otool", "-arch", arch, "-hvl" if dylib else "-l", str(path))
+        result = macos_slice(commands, dylib=dylib)
+        if result is None and dylib:
+            # Skipping unclassified metadata could credit a later provider.
+            raise ValueError(f"cannot classify macOS slice of dependency {path}")
+        if result is True:
+            return True
+    if dylib and arch == "x86_64h" and "x86_64" in slices:
+        # Haswell dyld falls back to generic Intel when no Haswell slice is eligible.
+        require_ineligible_dylib_slice(path, arch, "x86_64")
+    return False
 
 
 def system_library(path: str) -> bool:

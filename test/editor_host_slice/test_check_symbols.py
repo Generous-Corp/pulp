@@ -975,6 +975,78 @@ class MachOBindingCensus(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot verify compatible.*arm64e"):
             cs.unique_disk_image(request, [universal, fallback], "arm64")
 
+    def write_intel_slice(self, path, subtype, *, filetype=6, platform=1):
+        payload = self.export_payload()
+        commands = (struct.pack("<6I", 0x32, 24, platform, 0x000D0000, 0x000D0000, 0)
+                    + struct.pack("<4I", 0x80000033, 16, 72, len(payload)))
+        header = struct.pack("<8I", 0xFEEDFACF, 0x01000007, subtype, filetype,
+                             2, len(commands), 0x80, 0)
+        path.write_bytes(header + commands + payload)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_haswell_slice_does_not_hide_earlier_provider(self):
+        haswell = self.root / "haswell.dylib"
+        generic = self.root / "generic.dylib"
+        universal = self.root / "universal.dylib"
+        later = self.root / "later.dylib"
+        self.write_intel_slice(generic, 3)
+        self.write_intel_slice(later, 3)
+        self.exports = {self.OTHER_CTOR}
+        request = "@rpath/provider.dylib"
+        self.assertEqual(cs.unique_disk_image(request, [later], "x86_64"), later)
+
+        def combine():
+            cs.run("xcrun", "lipo", "-create", str(generic), str(haswell), "-output", str(universal))
+
+        for filetype, platform in ((6, 7), (1, 1)):
+            with self.subTest(filetype=filetype, platform=platform):
+                self.write_intel_slice(haswell, 8, filetype=filetype, platform=platform)
+                combine()
+                self.assertEqual(cs.unique_disk_image(request, [haswell, later], "x86_64"), later)
+                self.assertEqual(cs.unique_disk_image(request, [universal, later], "x86_64"), universal)
+
+        self.write_intel_slice(haswell, 8)
+        combine()
+        self.assertEqual(cs.run("xcrun", "lipo", "-archs", str(haswell)).split(), ["x86_64h"])
+        self.assertEqual(cs.strong_exports(universal, "x86_64"), {self.IMPORT})
+        self.assertEqual(cs.strong_exports(universal, "x86_64h"), {self.OTHER_CTOR})
+        self.assertEqual(cs.unique_disk_image(request, [later, haswell], "x86_64"), later)
+        self.assertEqual(cs.unique_disk_image(request, [universal, later], "x86_64h"), universal)
+        for candidate in (haswell, universal):
+            with self.subTest(candidate=candidate.name):
+                with self.assertRaisesRegex(ValueError, "cannot verify compatible x86_64h slice"):
+                    cs.unique_disk_image(request, [candidate, later], "x86_64")
+
+        self.write_intel_slice(haswell, 8, platform=0)
+        with self.assertRaisesRegex(ValueError, "cannot verify compatible x86_64h slice"):
+            cs.unique_disk_image(request, [haswell, later], "x86_64")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_haswell_executable_with_generic_dependency(self):
+        generic = self.root / "generic.dylib"
+        haswell = self.root / "haswell.dylib"
+        self.write_intel_slice(haswell, 8)
+        request = "@rpath/provider.dylib"
+
+        self.write_intel_slice(generic, 3, platform=7)
+        self.assertEqual(cs.unique_disk_image(request, [generic, haswell], "x86_64h"), haswell)
+        self.write_intel_slice(generic, 3)
+        with self.assertRaisesRegex(ValueError, "cannot verify compatible x86_64 slice"):
+            cs.unique_disk_image(request, [generic, haswell], "x86_64h")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_unidentified_intel_subtype_stops_resolution(self):
+        earlier = self.root / "earlier.dylib"
+        later = self.root / "later.dylib"
+        self.write_intel_slice(earlier, 4)
+        request = "@rpath/provider.dylib"
+        for arch, subtype in (("x86_64", 3), ("x86_64h", 8)):
+            with self.subTest(arch=arch):
+                self.write_intel_slice(later, subtype)
+                self.assertEqual(cs.unique_disk_image(request, [later], arch), later)
+                with self.assertRaisesRegex(ValueError, "cannot verify architecture"):
+                    cs.unique_disk_image(request, [earlier, later], arch)
+
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_unclassifiable_slice_does_not_hide_later_provider(self):
         def image(platform):
