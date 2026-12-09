@@ -2,6 +2,16 @@ name: Vellum PulpTone product smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Native platform with a pinned Vellum SDK
+        required: true
+        type: choice
+        options:
+          - windows-x64
+          - windows-arm64
+          - linux-x64
+          - linux-arm64
 
 permissions:
   contents: read
@@ -11,24 +21,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  select-platform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Resolve the selected smoke platform
+        id: matrix
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          runners = {
+              "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
+              "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
+              "linux-x64": {"runner": "ubuntu-24.04"},
+              "linux-arm64": {"runner": "ubuntu-24.04-arm"},
+          }
+          platform = os.environ.get("PLATFORM", "")
+          if platform not in runners:
+              raise SystemExit("Unsupported or missing smoke platform")
+
+          matrix = {"include": [{"platform": platform, **runners[platform]}]}
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"matrix={json.dumps(matrix)}", file=output)
+          PY
+
   smoke:
     name: PulpTone Vellum smoke (${{ matrix.platform }})
+    needs: select-platform
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: windows-x64
-            runner: windows-latest
-            vs-arch: x64
-          - platform: windows-arm64
-            runner: windows-11-arm
-            vs-arch: ARM64
-          - platform: linux-x64
-            runner: ubuntu-24.04
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
+      matrix: ${{ fromJSON(needs.select-platform.outputs.matrix) }}
     env:
       SMOKE_PLATFORM: ${{ matrix.platform }}
       SMOKE_BUILD: build-vellum-product-smoke

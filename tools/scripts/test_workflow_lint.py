@@ -19,6 +19,8 @@ from __future__ import annotations
 import copy
 import contextlib
 import io
+import json
+import os
 import re
 import struct
 import subprocess
@@ -652,22 +654,72 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
 
 
 class VellumProductSmokeTests(unittest.TestCase):
-    def test_workflow_is_dispatch_only_and_uses_native_hosted_runners(self) -> None:
+    def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
         workflow = _load(path.read_text(encoding="utf-8"))
+        smoke = workflow["jobs"]["smoke"]
+        self.assertEqual(smoke["strategy"]["matrix"],
+                         "${{ fromJSON(needs.select-platform.outputs.matrix) }}")
+        self.assertEqual(smoke["needs"], "select-platform")
+        self.assertEqual(smoke["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual(smoke["env"]["SMOKE_PLATFORM"], "${{ matrix.platform }}")
+        self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke"})
+        expected = {
+            "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
+            "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
+            "linux-x64": {"runner": "ubuntu-24.04"},
+            "linux-arm64": {"runner": "ubuntu-24.04-arm"},
+        }
         self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
-        job = workflow["jobs"]["smoke"]
-        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
-        self.assertEqual(job["strategy"]["matrix"]["include"], [
-            {"platform": "windows-x64", "runner": "windows-latest", "vs-arch": "x64"},
-            {"platform": "windows-arm64", "runner": "windows-11-arm", "vs-arch": "ARM64"},
-            {"platform": "linux-x64", "runner": "ubuntu-24.04"},
-            {"platform": "linux-arm64", "runner": "ubuntu-24.04-arm"},
-        ])
+        inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"platform"})
+        choice = inputs["platform"]
+        self.assertEqual(choice["type"], "choice")
+        self.assertEqual(choice["required"], "true")
+        self.assertNotIn("default", choice)
+        self.assertEqual(choice["options"], list(expected))
+
+        selector = workflow["jobs"]["select-platform"]
+        self.assertNotIn("continue-on-error", selector)
+        step = next(step for step in selector["steps"] if step.get("id") == "matrix")
+        self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("if", smoke)
+        self.assertEqual(selector["outputs"]["matrix"], "${{ steps.matrix.outputs.matrix }}")
+        self.assertEqual(step["env"]["PLATFORM"], "${{ inputs.platform }}")
+        for platform in (*expected, None, "", "all", "macos-arm64", "WINDOWS-X64",
+                         "linux-x64 ", "linux-x64\nwindows-x64"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                output.touch()
+                env = dict(os.environ, GITHUB_OUTPUT=str(output))
+                env.pop("PLATFORM", None)
+                if platform is not None:
+                    env["PLATFORM"] = platform
+                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+                                        env=env, capture_output=True, text=True)
+                emitted = output.read_text(encoding="utf-8").splitlines()
+                if platform in expected:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len(emitted), 1, emitted)
+                    key, matrix = emitted[0].split("=", 1)
+                    self.assertEqual(key, "matrix")
+                    self.assertEqual(json.loads(matrix), {
+                        "include": [{"platform": platform, **expected[platform]}],
+                    })
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Unsupported or missing smoke platform", result.stderr)
+                    self.assertEqual(emitted, [])
+
+    def test_workflow_keeps_product_and_hardware_checks_separate(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
+        job = _load(path.read_text(encoding="utf-8"))["jobs"]["smoke"]
         steps = {step["name"]: step for step in job["steps"] if "name" in step}
         preflight = steps["Check Vellum configure prerequisites"]["run"]
         self.assertIn('vellum_product_smoke.py sdk "$SMOKE_PLATFORM"', preflight)
-        configure = steps["Configure Pulp with Vellum UI"]["run"]
+        configure_step = steps["Configure Pulp with Vellum UI"]
+        self.assertEqual(configure_step["env"]["VS_ARCH"], "${{ matrix.vs-arch }}")
+        configure = configure_step["run"]
         self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", configure)
         self.assertIn("-DPULP_EDITOR_AUTOMATION_EXTENSION=ON", configure)
         self.assertIn("-DPULP_ENABLE_GPU=ON", configure)
@@ -675,12 +727,15 @@ class VellumProductSmokeTests(unittest.TestCase):
         build = steps["Build PulpTone CLAP and its probes"]
         self.assertEqual(build["id"], "build")
         self.assertIn("--target PulpTone_CLAP pulp-tone-editor-probe pulp-tone-clap-render-probe pulp-cli", build["run"])
-        self.assertIn("vellum_product_smoke.py product",
-                      steps["Check PulpTone CLAP audio and editor"]["run"])
+        product = steps["Check PulpTone CLAP audio and editor"]
+        self.assertIn("vellum_product_smoke.py product", product["run"])
+        self.assertNotIn("if", product)
         gpu = steps["Check GPU audio when hardware is available"]
-        self.assertIn("steps.build.outcome == 'success'", gpu["if"])
+        self.assertEqual(gpu["if"], "${{ !cancelled() && steps.build.outcome == 'success' }}")
         self.assertIn("vellum_product_smoke.py gpu", gpu["run"])
-        self.assertEqual(steps["Upload smoke evidence"]["if"], "${{ !cancelled() }}")
+        upload = steps["Upload smoke evidence"]
+        self.assertEqual(upload["if"], "${{ !cancelled() }}")
+        self.assertEqual(upload["with"]["name"], "vellum-product-smoke-${{ matrix.platform }}")
         self.assertFalse(any("continue-on-error" in step for step in job["steps"]))
 
     def test_sdk_preflight_reports_missing_platform_closure(self) -> None:
