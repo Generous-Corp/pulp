@@ -176,10 +176,7 @@ void CaptureEngine::release() noexcept {
     slots_.clear();
     session_ = {};
     active_sequence_ = 0;
-    expected_timeline_sample_ = {};
-    expected_host_tick_ = 0.0;
-    expected_host_beat_mapping_ = false;
-    has_expected_timeline_sample_ = false;
+    has_previous_range_ = false;
     metronome_overload_reported_ = false;
     recording_ = false;
     prepared_ = false;
@@ -248,8 +245,7 @@ void CaptureEngine::start_session(const CaptureCommand& command) noexcept {
     }
     session_ = command.session;
     active_sequence_ = command.sequence;
-    expected_timeline_sample_ = {};
-    has_expected_timeline_sample_ = false;
+    has_previous_range_ = false;
     metronome_overload_reported_ = false;
     recording_ = true;
     recording_snapshot_.store(true, std::memory_order_release);
@@ -268,7 +264,7 @@ void CaptureEngine::stop_session(const CaptureCommand& command, bool cancelled) 
     const auto sequence = active_sequence_;
     recording_ = false;
     active_sequence_ = 0;
-    has_expected_timeline_sample_ = false;
+    has_previous_range_ = false;
     recording_snapshot_.store(false, std::memory_order_release);
     push_session_event(cancelled ? CaptureEventType::Cancelled : CaptureEventType::Stopped,
                        sequence);
@@ -331,20 +327,17 @@ void CaptureEngine::render_metronome(audio::BufferView<float>& output,
 }
 
 void CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept {
-    if (!has_expected_timeline_sample_)
+    if (!has_previous_range_)
         return;
-    if (range.host_beat_mapping == expected_host_beat_mapping_ &&
-        (range.host_beat_mapping ? range.host_tick_start == expected_host_tick_
-                                 : range.timeline_sample_start == expected_timeline_sample_))
+    const bool same_clock_and_epoch = range.host_beat_mapping == previous_host_beat_mapping_ &&
+                                      range.playback_epoch == previous_playback_epoch_;
+    // Host endpoints are rounded independently. Transport owns their continuity.
+    if (same_clock_and_epoch && !range.discontinuity &&
+        range.loop_pass_index == previous_loop_pass_index_ &&
+        (range.host_beat_mapping || range.timeline_sample_start == expected_timeline_sample_))
         return;
-    const auto loop_end_plus_one =
-        session_.loop_end.value == std::numeric_limits<std::int64_t>::max()
-            ? session_.loop_end
-            : timebase::SamplePosition{session_.loop_end.value + 1};
-    if (session_.loop_enabled && range.discontinuity &&
-        expected_timeline_sample_ >= session_.loop_end &&
-        expected_timeline_sample_ <= loop_end_plus_one &&
-        range.timeline_sample_start == session_.loop_start) {
+    if (same_clock_and_epoch && session_.loop_enabled && range.discontinuity &&
+        range.loop_pass_index != 0 && range.loop_pass_index - 1 == previous_loop_pass_index_) {
         finalize_active_takes();
     } else {
         cancel_active_takes();
@@ -475,9 +468,10 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
         }
     }
     expected_timeline_sample_ = range_end;
-    expected_host_tick_ = range.host_tick_end;
-    expected_host_beat_mapping_ = range.host_beat_mapping;
-    has_expected_timeline_sample_ = true;
+    previous_playback_epoch_ = range.playback_epoch;
+    previous_loop_pass_index_ = range.loop_pass_index;
+    previous_host_beat_mapping_ = range.host_beat_mapping;
+    has_previous_range_ = true;
     // A clamped end at frame_count can mean either this boundary or a future
     // block. Preserve a take across callbacks until the punch actually arrives.
     if (session_.has_punch_out &&

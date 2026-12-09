@@ -215,9 +215,10 @@ class CaptureEngine {
     CaptureSession session_;
     std::uint64_t active_sequence_ = 0;
     timebase::SamplePosition expected_timeline_sample_;
-    double expected_host_tick_ = 0.0;
-    bool expected_host_beat_mapping_ = false;
-    bool has_expected_timeline_sample_ = false;
+    std::uint64_t previous_playback_epoch_ = 0;
+    std::uint64_t previous_loop_pass_index_ = 0;
+    bool previous_host_beat_mapping_ = false;
+    bool has_previous_range_ = false;
     bool metronome_overload_reported_ = false;
     bool recording_ = false;
     bool prepared_ = false;

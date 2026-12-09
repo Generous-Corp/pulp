@@ -2,6 +2,7 @@
 #include "timebase_test_helpers.hpp"
 
 #include <pulp/playback/capture_engine.hpp>
+#include <pulp/playback/tempo_sync.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -78,6 +79,32 @@ TransportSnapshot host_capture_block(const CompiledTempoMap& map, std::uint32_t 
     range.timeline_sample_start = map.ticks_to_samples(range.timeline_tick_start);
     return snapshot;
 }
+
+class RoundedHostClock final : public TempoSyncSource {
+  public:
+    TempoSyncHostTime time(std::int64_t micros) const noexcept {
+        return make_host_time(micros);
+    }
+
+    TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                       TempoSyncBlockState& state) noexcept override {
+        std::int64_t end_micros = 0;
+        if (!tempo_sync_block_end_host_time_micros(request, end_micros))
+            return TempoSyncError::InvalidRequest;
+        constexpr double beats_per_microsecond = 2.0 / 1'000'000.0;
+        const auto start_beat = request.output_host_time_micros * beats_per_microsecond;
+        if (request.command.request_beat)
+            beat_offset_ = request.command.beat - start_beat;
+        state = {.tempo_bpm = 120.0,
+                 .beat_start = beat_offset_ + start_beat,
+                 .beat_end = beat_offset_ + end_micros * beats_per_microsecond,
+                 .is_playing = true};
+        return TempoSyncError::None;
+    }
+
+  private:
+    double beat_offset_ = 0.0;
+};
 
 void fill_absolute(audio::Buffer<float>& buffer, std::int64_t start) {
     for (std::size_t frame = 0; frame < buffer.num_samples(); ++frame)
@@ -358,6 +385,84 @@ TEST_CASE("capture host punch remains one take across irregular blocks", "[captu
         REQUIRE(captured.channel(0)[frame] == static_cast<float>(frame + 3'000));
 }
 
+TEST_CASE("capture follows transport continuity across rounded host timestamps",
+          "[capture-host-continuity]") {
+    constexpr std::uint32_t frames = 64;
+    constexpr std::int32_t note_frame = 7;
+    const bool seek = GENERATE(false, true);
+    CAPTURE(seek);
+    const auto map = constant_map();
+    RoundedHostClock host;
+    MasterTransport transport;
+    MasterTransportConfig transport_config;
+    transport_config.max_buffer_size = frames;
+    transport_config.tempo_sync_source = &host;
+    REQUIRE(transport.prepare(map, transport_config) == TransportError::None);
+
+    auto config = capture_config(frames);
+    config.maximum_take_frames = 3 * frames;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command(CaptureCommand{}));
+    audio::Buffer<float> input(1, frames), monitor(1, frames);
+    midi::MidiBuffer midi;
+    auto output = monitor.view();
+    const auto process_at = [&](std::int64_t micros, std::uint32_t block) {
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(frames, host.time(micros), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        fill_absolute(input, block * frames);
+        midi.clear();
+        auto note = midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + block), 100);
+        note.sample_offset = note_frame;
+        midi.add(note);
+        REQUIRE(engine.process(read_view(input), output, midi, snapshot) ==
+                CaptureProcessResult::Ok);
+        return snapshot;
+    };
+
+    const auto first = process_at(0, 0);
+    const auto second = process_at(1'333, 1);
+    const auto third = process_at(2'667, 2);
+    REQUIRE(second.ranges[0].host_tick_end < third.ranges[0].host_tick_start);
+    REQUIRE_FALSE(third.ranges[0].discontinuity);
+    REQUIRE(third.playback_epoch == first.playback_epoch);
+    if (seek) {
+        REQUIRE(transport.seek({4 * kTicksPerQuarter}) == TransportError::None);
+        const auto after_seek = process_at(4'000, 3);
+        REQUIRE(after_seek.ranges[0].discontinuity);
+        REQUIRE(after_seek.playback_epoch == third.playback_epoch + 1);
+    }
+    REQUIRE(engine.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    process_at(seek ? 5'333 : 4'000, seek ? 4 : 3);
+
+    const auto events = drain(engine);
+    REQUIRE(events.size() == (seek ? 4 : 3));
+    REQUIRE(events.front().type == CaptureEventType::Started);
+    if (seek) {
+        REQUIRE(events[1].type == CaptureEventType::TakeCancelled);
+        REQUIRE(events[1].frame_count == 3 * frames);
+    }
+    REQUIRE(events.back().type == CaptureEventType::Stopped);
+    const auto& take = events[events.size() - 2];
+    const auto kept_blocks = seek ? 1u : 3u;
+    const auto first_block = seek ? 3u : 0u;
+    REQUIRE(take.type == CaptureEventType::TakeCompleted);
+    REQUIRE(take.frame_count == kept_blocks * frames);
+    audio::Buffer<float> captured(1, kept_blocks * frames);
+    REQUIRE(engine.copy_audio(take.take, captured.view()));
+    for (std::uint32_t frame = 0; frame < kept_blocks * frames; ++frame)
+        REQUIRE(captured.channel(0)[frame] == static_cast<float>(first_block * frames + frame));
+    std::array<CapturedMidiEvent, 3> notes;
+    std::size_t copied = 0;
+    REQUIRE(engine.copy_midi(take.take, notes, copied));
+    REQUIRE(copied == kept_blocks);
+    for (std::size_t block = 0; block < copied; ++block) {
+        CHECK(notes[block].take_frame == block * frames + note_frame);
+        CHECK(notes[block].event.data()[1] == 60 + first_block + block);
+    }
+}
+
 TEST_CASE("capture preserves host loop takes and cancels a seeked take", "[capture-host-punch]") {
     const auto map =
         require_compiled_tempo_map(std::array{TempoPoint{{0}, 60.0}}, RationalRate{44'100, 1});
@@ -382,10 +487,13 @@ TEST_CASE("capture preserves host loop takes and cancels a seeked take", "[captu
     wrapped.ranges[1] = host_capture_block(map, 0, 240, 32.0).ranges[0];
     wrapped.ranges[1].sample_offset = 17;
     wrapped.ranges[1].discontinuity = true;
+    wrapped.ranges[1].loop_pass_index = 1;
     fill_absolute(input, 239);
     REQUIRE(engine.process(read_view(input), output, midi, wrapped) == CaptureProcessResult::Ok);
 
     auto seeked = host_capture_block(map, 32, 17, 32.0);
+    seeked.playback_epoch = 1;
+    seeked.ranges[0].playback_epoch = 1;
     seeked.ranges[0].discontinuity = true;
     fill_absolute(input, 1'000);
     REQUIRE(engine.process(read_view(input), output, midi, seeked) == CaptureProcessResult::Ok);
@@ -618,6 +726,7 @@ TEST_CASE("capture engine finalizes a fractional host-loop pass at its explicit 
     after_wrap.ranges[0].timeline_sample_start = {0};
     after_wrap.ranges[0].timeline_tick_end = {1};
     after_wrap.ranges[0].discontinuity = true;
+    after_wrap.ranges[0].loop_pass_index = 1;
     output_view = output.view();
     REQUIRE(engine.process(read_view(input), output_view, midi, after_wrap) ==
             CaptureProcessResult::Ok);
