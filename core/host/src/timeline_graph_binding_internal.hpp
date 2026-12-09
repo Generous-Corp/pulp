@@ -27,6 +27,29 @@ inline TimelineGraphAdmission reject(TimelineGraphAdmissionCode code, std::uint6
     return {code, actual, limit, item, node};
 }
 
+/// Whether applying this track's compiled mixer needs a post-device route the
+/// binding owns. A device track silenced only because another track is soloed
+/// does not: the binding cannot silence output it does not own, so that track
+/// stays audible, as if it were solo-safe, instead of refusing the program.
+/// An explicit mute, a polarity flip, or any gain or balance change still
+/// needs the route. Without the authored track the mute is assumed explicit.
+inline bool mixer_requires_post_device_route(const playback::PlaybackProgram& program,
+                                             timeline::ItemId track_id,
+                                             const playback::TrackMixerProgram& mixer) {
+    if (mixer.transparent())
+        return false;
+    if (mixer.audible)
+        return true;
+    const auto& project = program.project_owner();
+    const auto* sequence = project ? project->find_sequence(program.sequence_id()) : nullptr;
+    const auto* authored = sequence ? sequence->find_track(track_id) : nullptr;
+    if (authored == nullptr || authored->mixer().muted)
+        return true;
+    auto solo_suppressed = mixer;
+    solo_suppressed.audible = true;
+    return !solo_suppressed.transparent();
+}
+
 inline bool checked_add(std::uint64_t& value, std::uint64_t add) noexcept {
     if (add > std::numeric_limits<std::uint64_t>::max() - value)
         return false;

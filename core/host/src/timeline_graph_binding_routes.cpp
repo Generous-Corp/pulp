@@ -56,7 +56,8 @@ TimelineGraphAdmission validate_timeline_graph_routes(
             }
         }
         if (!program_track->ordered_device_placement_ids().empty() &&
-            !program_track->mixer().transparent() && !has_post_source && !resolver_owned_candidate)
+            mixer_requires_post_device_route(program, route.track_id, program_track->mixer()) &&
+            !has_post_source && !resolver_owned_candidate)
             return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1, route.track_id);
         if (has_post_source) {
             const auto* source = graph.node(route.post_device_audio_source);
@@ -205,7 +206,10 @@ TimelineGraphAdmission TimelineGraphPlaybackBinding::preflight_mixer_audibility_
     const auto audible = timeline::resolve_audibility(proposed.tracks());
     for (std::size_t index = 0; index < audible.size(); ++index) {
         const auto& track = proposed.tracks()[index];
-        if ((!audible[index] || track.mixer().phase_inverted) && !track.device_chain().empty() &&
+        // Solo alone never needs a route: an unowned device output stays audible.
+        const bool needs_route = (!audible[index] && track.mixer().muted) ||
+                                 track.mixer().phase_inverted;
+        if (needs_route && !track.device_chain().empty() &&
             !std::binary_search(current->post_device_routed_track_ids.begin(),
                                 current->post_device_routed_track_ids.end(), track.id()))
             return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1, track.id());
