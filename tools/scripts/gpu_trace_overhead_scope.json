@@ -67,6 +67,7 @@
     "docs/status/cli-commands.yaml",
     "docs/status/gpu-vellum-handoff.yaml",
     "docs/status/pulp-tooling-disposition.json",
+    "docs/status/pulp-ui-deletion-inventory.json",
     "docs/status/tools.yaml",
     "docs/validation/gpu-trace-overhead/README.md",
     "experimental/pulp-rs/CMakeLists.txt",
