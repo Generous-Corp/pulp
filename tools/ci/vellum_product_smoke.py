@@ -22,7 +22,6 @@ STFT_RECIPE = "gpu-audio.stft.v1"
 # The per-bin absolute and relative limits in the GPU probe recipe registry.
 STFT_TOLERANCE = {"absolute": 1e-2, "relative": 1e-2}
 STFT_SAMPLES = 1024
-FLOAT_WAV_GUID = bytes.fromhex("0300000000001000800000aa00389b71")
 # gpu-audio.stft.v1 semantic order from the GPU probe recipe registry.
 STFT_STAGES = ("prepare", "forward", "magnitude", "oracle")
 STFT_COMPLETED_CODES = (
@@ -71,22 +70,17 @@ def check_peak(peak: float, index: int, *, with_note: bool) -> None:
 
 
 def check_rendered_wav(path: Path, *, with_note: bool) -> None:
-    # The CLAP probe uses CHOC's RIFF writer with no metadata chunks.
+    # The CLAP probe's stereo Float32 output uses the canonical RIFF header.
     frame_bytes = struct.calcsize("<ff")
     data_bytes = FRAMES * frame_bytes
-    riff_size = 4 + (8 + 28) + (8 + 40) + (8 + data_bytes)
-    riff = struct.pack("<4sI4s4sI", b"RIFF", riff_size, b"WAVE", b"JUNK", 28)
-    fmt = struct.pack("<4sIHHIIHHHH", b"fmt ", 40, 0xFFFE, 2, SAMPLE_RATE,
-                      SAMPLE_RATE * frame_bytes, frame_bytes, 32, 22, 32)
+    riff = struct.pack("<4sI4s", b"RIFF", 36 + data_bytes, b"WAVE")
+    fmt = struct.pack("<4sIHHIIHH", b"fmt ", 16, 3, 2, SAMPLE_RATE,
+                      SAMPLE_RATE * frame_bytes, frame_bytes, 32)
     with path.open("rb") as file:
         if file.read(len(riff)) != riff:
-            raise ValueError("invalid RIFF extent or JUNK header")
-        file.read(28)
+            raise ValueError("invalid WAV RIFF header or extent")
         if file.read(len(fmt)) != fmt:
-            raise ValueError("expected 48 kHz stereo extensible WAV with 32-bit samples")
-        file.read(4)  # Speaker mask.
-        if file.read(16) != FLOAT_WAV_GUID:
-            raise ValueError("expected IEEE float WAV")
+            raise ValueError("expected 48 kHz stereo IEEE Float32 WAV")
         if file.read(8) != struct.pack("<4sI", b"data", data_bytes):
             raise ValueError(f"expected {FRAMES} declared WAV frames")
         samples = file.read(data_bytes + 1)
@@ -215,6 +209,17 @@ def check_product(build: Path, evidence: Path) -> None:
     summary("Editor PASS: the CLAP editor captured a non-blank frame")
 
 
+def round_float32(value: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def float32_upper_midpoint(value: float) -> float:
+    bits = struct.unpack("<I", struct.pack("<f", value))[0]
+    successor = struct.unpack("<f", struct.pack("<I", bits + 1))[0]
+    # At the finite limit, use the next value in an unbounded exponent range.
+    return (value + min(successor, 2.0 ** 128)) * 0.5
+
+
 def check_stft_oracle(report: dict, payload: Path) -> None:
     if report.get("tolerance") != STFT_TOLERANCE:
         raise ValueError("GPU audio STFT receipt has the wrong recipe tolerance")
@@ -229,13 +234,21 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
     reference = read_bins("expected-magnitude.f32")
     errors = read_bins("absolute-error.f32")
     for index, (expected, error) in enumerate(zip(reference, errors)):
-        allowed = STFT_TOLERANCE["absolute"] + STFT_TOLERANCE["relative"] * expected
-        # The recipe compares doubles before serializing each bin as float32.
-        if (not math.isfinite(expected) or expected < 0 or
-                not 0 <= error <= allowed * (1 + 2e-7)):
+        if not math.isfinite(expected) or expected < 0:
+            raise ValueError(f"GPU audio STFT bin {index} has an invalid expected magnitude")
+        # The midpoint bounds every double that could round to this expected bin.
+        # Round the product outward to cover both fused and separate recipe arithmetic.
+        upper = float32_upper_midpoint(abs(expected))
+        relative = math.nextafter(STFT_TOLERANCE["relative"] * upper, math.inf)
+        allowed = STFT_TOLERANCE["absolute"] + relative
+        # Rounding is monotonic, so an in-tolerance error cannot round any higher.
+        if not 0 <= error <= round_float32(allowed):
             raise ValueError(f"GPU audio STFT bin {index} exceeds the recipe tolerance")
-    if not math.isclose(report["passes"][-1]["observed"], max(errors),
-                        rel_tol=1e-7, abs_tol=1e-45):
+
+    # The recipe takes the maximum of the same errors it serializes per bin.
+    aggregate = report["passes"][-1]["observed"]
+    if (aggregate > float.fromhex("0x1.fffffep127") or
+            round_float32(aggregate) != max(errors)):
         raise ValueError("GPU audio STFT receipt disagrees with the per-bin errors")
 
 

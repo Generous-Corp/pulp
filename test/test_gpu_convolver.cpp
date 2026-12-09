@@ -47,6 +47,13 @@ namespace {
 constexpr const char* kNoGpu =
     "no GPU compute device available (Skia/Dawn not built, or no adapter)";
 
+class TestConvolver : public pulp::gpu_audio::GpuConvolver {
+  public:
+    using GpuConvolver::GpuConvolver;
+    using GpuConvolver::staged_cpu_blocks;
+    using GpuConvolver::staged_gpu_blocks;
+};
+
 // Direct linear convolution reference: y[n] = sum_k ir[k] * x[n-k].
 std::vector<float> direct_convolution(const std::vector<float>& x, const std::vector<float>& ir) {
     std::vector<float> y(x.size(), 0.0f);
@@ -171,7 +178,7 @@ TEST_CASE("GpuConvolver matches direct convolution", "[gpu_audio][convolver][gpu
         ir[i] = std::cos(0.05f * i) * std::exp(-0.01f * i);
     }
 
-    GpuConvolver node(CH, BS, SR, ir);
+    TestConvolver node(CH, BS, SR, ir);
     // Golden check of the GPU math: decide every block on the GPU inside its
     // call (see render_full_tail).
     REQUIRE(node.set_provider_policy(GpuConvolver::ProviderPolicy::StagedBlocking));
@@ -1655,12 +1662,10 @@ namespace {
 using pulp::test::FakeGpuCompute;
 constexpr float kGpuMark = 1.01f;
 
-class InjectableConvolver : public GpuConvolver {
+class InjectableConvolver : public TestConvolver {
   public:
-    using GpuConvolver::GpuConvolver;
+    using TestConvolver::TestConvolver;
     using GpuConvolver::staged_breaker_trips;
-    using GpuConvolver::staged_cpu_blocks;
-    using GpuConvolver::staged_gpu_blocks;
     using GpuConvolver::staged_latched_reason;
     // `hosted` stands in for a transport's pipelining opt-in (what
     // GpuAudioTransport::prepare() does), so the worker-pipeline behaviour can

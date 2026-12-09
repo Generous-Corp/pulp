@@ -879,15 +879,14 @@ class VellumProductSmokeTests(unittest.TestCase):
 
     @staticmethod
     def float_wav(left: float, right: float, *, frames: int = 24000,
-                  channels: int = 2) -> bytes:
-        # Match the CLAP probe's CHOC RIFF writer, including JUNK and the float GUID.
-        fmt = (struct.pack("<HHIIHHHHI", 0xFFFE, channels, 48000, 48000 * channels * 4,
-                           channels * 4, 32, 22, 32, 0)
-               + bytes.fromhex("0300000000001000800000aa00389b71"))
+                  channels: int = 2, format_tag: int = 3) -> bytes:
+        # The CLAP probe writes Float32 with the canonical mono/stereo header.
+        fmt = struct.pack("<HHIIHH", format_tag, channels, 48000, 48000 * channels * 4,
+                          channels * 4, 32)
         samples = struct.pack("<" + "f" * channels, *(left, right)[:channels]) * frames
         body = b"WAVE" + b"".join(
             kind + struct.pack("<I", len(data)) + data
-            for kind, data in ((b"JUNK", bytes(28)), (b"fmt ", fmt), (b"data", samples))
+            for kind, data in ((b"fmt ", fmt), (b"data", samples))
         )
         return b"RIFF" + struct.pack("<I", len(body)) + body
 
@@ -895,6 +894,10 @@ class VellumProductSmokeTests(unittest.TestCase):
         tone, silence = self.float_wav(0.2, -0.2), self.float_wav(0, 0)
         controls = (
             ("truncated data", tone[:-4], silence),
+            ("trailing data", tone + bytes(1), silence),
+            ("wrong RIFF extent", tone[:4] + struct.pack("<I", len(tone)) + tone[8:], silence),
+            ("wrong data extent", tone[:40] + struct.pack("<I", 192008) + tone[44:], silence),
+            ("integer format tag", self.float_wav(0.2, -0.2, format_tag=1), silence),
             ("invalid WAV", b"audio", silence),
             ("wrong frame count", self.float_wav(0.2, -0.2, frames=23999), silence),
             ("wrong channel count", self.float_wav(0.2, 0, channels=1), silence),
@@ -975,10 +978,19 @@ class VellumProductSmokeTests(unittest.TestCase):
             (self.probe, 0, "4/4"),
             (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
         ):
-            for error, accepted in ((2.8e-6, True), (0.03, True), (0.030001, False), (1.0, False)):
-                with self.subTest(returncode=returncode, error=error):
+            for error, aggregate, failure in (
+                (2.8e-6, 2.8e-6, None),
+                (0.03, 0.03, None),
+                # The rounded bin can exceed the tolerance at the stored expected 2.0.
+                (0.030000001192092896, 0.0300000011, None),
+                (0.030000003054738045, 0.030000003054738045, "STFT.*tolerance"),
+                (2.80000017482962e-6, 2.8e-6, "STFT.*disagrees"),
+                (0.030001, 0.030001, "STFT.*tolerance"),
+                (1.0, 1.0, "STFT.*tolerance"),
+            ):
+                with self.subTest(returncode=returncode, error=error, aggregate=aggregate):
                     receipt["tolerance"] = {"absolute": 0.01, "relative": 0.01}
-                    receipt["passes"][-1].update(observed=error, absolute_error=error)
+                    receipt["passes"][-1].update(observed=aggregate, absolute_error=aggregate)
 
                     def emit_probe(args, *, stdout, env):
                         stdout.write(json.dumps(receipt).encode())
@@ -994,11 +1006,11 @@ class VellumProductSmokeTests(unittest.TestCase):
                     with (tempfile.TemporaryDirectory() as tmp,
                           mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe)):
                         destination = Path(tmp) / "probe"
-                        if accepted:
-                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
-                        else:
-                            with self.assertRaisesRegex(ValueError, "STFT.*tolerance"):
+                        if failure:
+                            with self.assertRaisesRegex(ValueError, failure):
                                 product_smoke.run_gpu_probe(Path("pulp"), destination)
+                        else:
+                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
 
     def test_hardware_ctest_requires_gpu_convolver_delivery(self) -> None:
         with (mock.patch.object(product_smoke, "target_paths", return_value=(Path("pulp"),) * 4),
