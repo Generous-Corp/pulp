@@ -55,6 +55,63 @@ class WindowsJudgeTest(unittest.TestCase):
         self.assertTrue(all(row["control_hits"] == 10 for row in report["metrics"].values()))
         self.assertIn("GPU memory", report["unmeasured"])
 
+    def test_constant_baseline_bias_is_insensitive(self):
+        metric = "editor_open_to_content_ms"
+        for a, aa in ((10, 19), (19, 10)):
+            with self.subTest(a=a, aa=aa):
+                saved = saved_runs({metric: 8})
+                for block in saved["blocks"]:
+                    block["a"] = observation(**{metric: a - 10})
+                    block["aa"] = observation(**{metric: aa - 10})
+                    block["controls"][metric] = observation(**{metric: 17})
+
+                report, code = win.evaluate(saved)
+                row = report["metrics"][metric]
+                self.assertEqual((report["verdict"], code), ("INSENSITIVE", 3))
+                self.assertEqual(row["verdict"], "INSENSITIVE")
+                self.assertEqual(row["aa_offset"], aa - a)
+                self.assertEqual(row["aa_iqr"], 0)
+                self.assertEqual(row["paired_deltas"], [-1] * 10)
+                self.assertEqual(row["control_hits"], 10)
+
+    def test_baseline_bias_budget_boundary(self):
+        metric = "editor_open_to_content_ms"
+        for offset, verdict in ((-8.25, "INSENSITIVE"), (-8, "pass"),
+                                (8, "pass"), (8.25, "INSENSITIVE")):
+            with self.subTest(offset=offset):
+                saved = saved_runs()
+                for block in saved["blocks"]:
+                    block["aa"] = observation(**{metric: offset})
+                    block["controls"][metric] = observation(**{metric: 20})
+
+                report, _ = win.evaluate(saved)
+                row = report["metrics"][metric]
+                self.assertEqual(row["verdict"], verdict)
+                self.assertEqual(row["aa_offset"], offset)
+                self.assertEqual(row["control_hits"], 10)
+
+    def test_fractional_event_bias_budget_boundary(self):
+        metric = "main_ms_per_event"
+        # One 0.0001 ms increment in the saved total spans 32 events.
+        for event, verdict, code in ((0.899996875, "smoke pass", 0),
+                                     (0.9, "smoke pass", 0),
+                                     (0.900003125, "INSENSITIVE", 3)):
+            for a, aa in ((0.7, event), (event, 0.7)):
+                with self.subTest(a=a, aa=aa):
+                    saved = saved_runs()
+                    for block in saved["blocks"]:
+                        for arm, timing in (("a", a), ("aa", aa), ("b", a)):
+                            block[arm]["steps"][0].update(
+                                event_ms_total=32 * timing, event_ms=[timing] * 32,
+                            )
+
+                    report, actual_code = self.evaluate_saved(saved)
+                    row = report["metrics"][metric]
+                    self.assertEqual(row["aa_offset"], aa - a)
+                    self.assertEqual(row["aa_iqr"], 0)
+                    self.assertEqual((row["control_hits"], row["control_count"]), (10, 10))
+                    self.assertEqual((report["verdict"], actual_code), (verdict, code))
+
     def test_each_injected_candidate_defect_fails_only_its_metric(self):
         for metric, threshold in win.THRESHOLDS.items():
             with self.subTest(metric=metric):

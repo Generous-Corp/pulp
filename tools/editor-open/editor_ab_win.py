@@ -161,7 +161,13 @@ def evaluate(saved):
         # A block whose control record is absent counts as a miss.
         control_count = len(quiet)
         deltas = [row["b"][metric] - max(row["a"][metric], row["aa"][metric]) for row in quiet]
-        if (floor > threshold or floor > baseline or abs(offset) >= threshold
+        # Subtraction can put an exact-budget offset just above the threshold.
+        # The tolerance is smaller than the probe's measurement increments.
+        abs_offset = abs(offset)
+        bias_exceeds_budget = abs_offset > threshold and not math.isclose(
+            abs_offset, threshold, rel_tol=1e-12,
+        )
+        if (bias_exceeds_budget or floor > threshold or floor > baseline
                 or control_count < 10 or hits * 10 < control_count * 9):
             verdict = "INSENSITIVE"
         else:
