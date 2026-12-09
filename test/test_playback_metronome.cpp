@@ -240,7 +240,7 @@ TEST_CASE("playback host count-in retains authored tick window boundaries",
     CHECK(window->end == SamplePosition{22'677});
     CHECK(window->end_tick == TickPosition{kTicksPerQuarter});
 
-    const auto host_block = [&](std::uint32_t first, std::uint32_t frames) {
+    const auto host_block = [&](std::int64_t first, std::uint32_t frames) {
         return TransportSnapshot{
             .tempo_map = &tempo,
             .sample_rate = tempo.sample_rate(),
@@ -265,6 +265,23 @@ TEST_CASE("playback host count-in retains authored tick window boundaries",
     CHECK(click_tick_output_offset(range, tempo, window->end_tick) == 192);
     CHECK(click_tick_output_offset(range, tempo, {0}) == 0);
     CHECK(click_tick_output_offset(range, tempo, {2 * kTicksPerQuarter}) == 257);
+
+    const auto last_frame = host_block(23'937, 64).ranges[0];
+    CHECK(click_tick_output_offset(last_frame, tempo, window->end_tick) == 63);
+    std::uint32_t event_offset = 0;
+    REQUIRE(host_mapped_output_offset_for_tick(last_frame, window->end_tick, event_offset));
+    CHECK(event_offset == 63);
+    CHECK_FALSE(host_mapped_output_offset_for_tick(host_block(23'936, 64).ranges[0],
+                                                   window->end_tick, event_offset));
+    REQUIRE(host_mapped_output_offset_for_tick(host_block(24'000, 64).ranges[0], window->end_tick,
+                                               event_offset));
+    CHECK(event_offset == 0);
+
+    // Sample bounds map by 127/120. The first is exactly at frame 32, while
+    // the negative document position is 1/120 of a frame before frame 63.
+    CHECK(click_window_output_offset(host_block(23'971, 64).ranges[0], tempo, {22'680}) == 32);
+    CHECK(click_window_output_offset(host_block(-24'048, 64).ranges[0], tempo, {-22'663}) == 62);
+
     std::size_t count = 0;
     ScheduledClick onset{};
     REQUIRE(for_each_scheduled_click(block,

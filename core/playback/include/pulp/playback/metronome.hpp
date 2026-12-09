@@ -91,51 +91,15 @@ enum class ClickRenderStatus {
 /// Maps a document sample boundary to a range-local frame in [0, frame_count].
 /// Precise host ranges floor the projection to match onset offsets. A host
 /// range without precise ticks returns zero.
-inline std::uint32_t click_window_output_offset(const TransportRange& range,
-                                                const timebase::CompiledTempoMap& tempo_map,
-                                                timebase::SamplePosition sample) noexcept {
-    if (!range.host_beat_mapping) {
-        if (sample <= range.timeline_sample_start)
-            return 0;
-        const auto distance = static_cast<std::uint64_t>(sample.value) -
-                              static_cast<std::uint64_t>(range.timeline_sample_start.value);
-        return static_cast<std::uint32_t>(std::min<std::uint64_t>(distance, range.frame_count));
-    }
-
-    if (!range.has_precise_host_ticks)
-        return 0;
-
-    // The bound is a document sample and can fall between ticks. Preserve
-    // its fractional tick until flooring on the same output grid as onsets.
-    const auto tick = tempo_map.fractional_samples_to_ticks(sample.value);
-    const auto start = static_cast<long double>(range.host_tick_start);
-    const auto end = static_cast<long double>(range.host_tick_end);
-    if (tick <= start)
-        return 0;
-    if (tick >= end)
-        return range.frame_count;
-    const auto offset = (tick - start) * range.frame_count / (end - start);
-    return offset >= 0.0L
-               ? static_cast<std::uint32_t>(std::min<long double>(offset, range.frame_count))
-               : 0;
-}
+std::uint32_t click_window_output_offset(const TransportRange& range,
+                                         const timebase::CompiledTempoMap& tempo_map,
+                                         timebase::SamplePosition sample) noexcept;
 
 /// Maps an authored tick boundary to [0, frame_count] using the same host
 /// projection as click onsets. Document-clock ranges retain sample rounding.
-inline std::uint32_t click_tick_output_offset(const TransportRange& range,
-                                              const timebase::CompiledTempoMap& tempo_map,
-                                              timebase::TickPosition tick) noexcept {
-    if (!range.host_beat_mapping)
-        return click_window_output_offset(range, tempo_map, tempo_map.ticks_to_samples(tick));
-    const auto document_tick = static_cast<long double>(tick.value);
-    if (!range.has_precise_host_ticks || document_tick <= range.host_tick_start)
-        return 0;
-    if (document_tick >= range.host_tick_end)
-        return range.frame_count;
-    std::uint32_t offset = 0;
-    (void)host_mapped_output_offset_for_tick(range, tick, offset);
-    return offset;
-}
+std::uint32_t click_tick_output_offset(const TransportRange& range,
+                                       const timebase::CompiledTempoMap& tempo_map,
+                                       timebase::TickPosition tick) noexcept;
 
 namespace detail {
 

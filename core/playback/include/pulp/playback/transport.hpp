@@ -345,6 +345,14 @@ class MasterTransport {
     bool pending_discontinuity_ = false;
     bool has_expected_tempo_sync_beat_ = false;
     double expected_tempo_sync_beat_ = 0.0;
+    struct TempoSyncFrameAnchor {
+        std::int64_t host_time_micros = 0;
+        std::int64_t frames = 0;
+        double beat = 0.0;
+
+        void project(const TempoSyncBlockRequest& request, TempoSyncBlockState& state,
+                     bool reanchor) noexcept;
+    } tempo_sync_frame_anchor_;
 };
 
 } // namespace pulp::playback

@@ -4,6 +4,8 @@
 #include <pulp/host/timeline_offline_graph.hpp>
 #include <pulp/host/timeline_offline_renderer.hpp>
 
+#include <cmath>
+
 namespace {
 
 struct MonitorSessionFixture {
@@ -50,46 +52,87 @@ TEST_CASE("timeline session count-in opens at the authored tick under host tempo
           "[host][timeline][monitor][metronome]") {
     class HostClock final : public TempoSyncSource {
       public:
-        TempoSyncHostTime time() const noexcept {
-            return make_host_time(0);
+        TempoSyncHostTime time(std::int64_t frame) noexcept {
+            first_frame = frame;
+            return make_host_time(1'000'000 + std::llround(frame * 1'000'000.0 / 48'000.0));
         }
         TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
                                            TempoSyncBlockState& state) noexcept override {
-            if (request.command.request_beat)
-                beat = request.command.beat;
+            if (request.command.request_beat) {
+                anchor_beat = request.command.beat;
+                anchor_frame = first_frame;
+                anchor_micros = request.output_host_time_micros;
+            }
             if (request.command.request_playing)
                 playing = request.command.playing;
             state.tempo_bpm = 120.0;
-            state.beat_start = beat;
-            state.beat_end = beat + request.frame_count / 24'000.0;
             state.is_playing = playing;
-            beat = state.beat_end;
+            if (rounded_clock) {
+                std::int64_t end_micros = 0;
+                if (!tempo_sync_block_end_host_time_micros(request, end_micros))
+                    return TempoSyncError::InvalidRequest;
+                state.beat_start =
+                    anchor_beat + (request.output_host_time_micros - anchor_micros) / 500'000.0;
+                state.beat_end = anchor_beat + (end_micros - anchor_micros) / 500'000.0;
+            } else {
+                const auto elapsed_frames = first_frame - anchor_frame;
+                state.beat_start = anchor_beat + elapsed_frames / 24'000.0;
+                state.beat_end = anchor_beat + (elapsed_frames + request.frame_count) / 24'000.0;
+            }
             return TempoSyncError::None;
         }
-        double beat = 0.0;
+        bool rounded_clock = false;
+
+      private:
+        std::int64_t first_frame = 0;
+        std::int64_t anchor_frame = 0;
+        std::int64_t anchor_micros = 0;
+        double anchor_beat = 0.0;
         bool playing = false;
-    } host;
+    };
     const std::array points{TempoPoint{{0}, 127.0}};
     const auto tempo = std::make_shared<const CompiledTempoMap>(
         take(CompiledTempoMap::compile(points, {48'000, 1})));
     REQUIRE(tempo->ticks_to_samples({kTicksPerQuarter}) == SamplePosition{22'677});
-    MonitorSessionFixture fixture{257, tempo, 30'000, &host};
-    auto& session = *fixture.session;
-    session.state().set_value(MonitorClickControls::kCountInBars, 1.0f);
-    REQUIRE(session.start({kTicksPerQuarter}));
-    auto tap = fixture.program.view();
-    auto monitor = fixture.monitor.view();
-    REQUIRE(session.process(tap, fixture.input.const_view(), &monitor, host.time()));
-    CHECK(fixture.monitor.storage[0][0] == 0.5f);
 
-    host.beat = 23'808.0 / 24'000.0;
-    REQUIRE(session.process(tap, fixture.input.const_view(), &monitor, host.time()));
-    for (const auto& channel : fixture.program.storage) {
-        CHECK(std::all_of(channel.begin(), channel.begin() + 192,
-                          [](float sample) { return sample == 0.0f; }));
-        CHECK(channel[192] != 0.0f);
+    for (const auto rounded : {false, true}) {
+        for (const auto prefix : {1, 32, 64}) {
+            DYNAMIC_SECTION("rounded clock " << rounded << ", first block " << prefix) {
+                HostClock host;
+                host.rounded_clock = rounded;
+                MonitorSessionFixture fixture{64, tempo, 30'000, &host};
+                auto& session = *fixture.session;
+                session.state().set_value(MonitorClickControls::kCountInBars, 1.0f);
+                REQUIRE(session.start({kTicksPerQuarter}));
+                const auto process = [&](int first, int frames) {
+                    auto tap = fixture.program.view().slice(0, frames);
+                    auto monitor = fixture.monitor.view().slice(0, frames);
+                    REQUIRE(session.process(tap, fixture.input.const_view().slice(0, frames),
+                                            &monitor, host.time(first)));
+                };
+                process(-64, 64);
+                CHECK(fixture.monitor.storage[0][0] == 0.5f);
+                REQUIRE(session.transport().seek({0}) == TransportError::None);
+
+                for (int first = 0; first <= 24'000;) {
+                    const auto frames = first == 0 ? prefix : 64;
+                    process(first, frames);
+                    if (first + frames >= 24'000) {
+                        CAPTURE(first, frames);
+                        const auto muted = 24'000 - first;
+                        for (const auto& channel : fixture.program.storage) {
+                            CHECK(std::all_of(channel.begin(), channel.begin() + muted,
+                                              [](float sample) { return sample == 0.0f; }));
+                            if (muted < frames)
+                                CHECK(channel[muted] != 0.0f);
+                        }
+                        CHECK(fixture.monitor.storage == fixture.program.storage);
+                    }
+                    first += frames;
+                }
+            }
+        }
     }
-    CHECK(fixture.monitor.storage == fixture.program.storage);
 }
 
 TEST_CASE("timeline session refuses unavailable count-in channels without muting playback",
