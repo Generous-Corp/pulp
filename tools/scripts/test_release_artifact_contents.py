@@ -3984,7 +3984,9 @@ class ArchiveFramingRegression(unittest.TestCase):
             with path.open("wb") as handle:
                 handle.seek(offset)  # sparse prefix
                 handle.write(central + end)
-            self.assertEqual(path.read_bytes()[-22 + 16:-22 + 20], b"PK\x05\x06")
+            with path.open("rb") as handle:
+                handle.seek(-22 + 16, os.SEEK_END)
+                self.assertEqual(handle.read(4), b"PK\x05\x06")
             rac._require_zip_directory(path)
             # An ambiguous comment is still refused.
             bad = end[:-2] + (3).to_bytes(2, "little") + b"abc"
@@ -4265,8 +4267,14 @@ class SdkUiSourceDetection(unittest.TestCase):
             },
         )
 
-    def verify(self, root: Path, matrix: "rac.ProductMatrix" = RULE_MATRIX) -> None:
-        rac.verify_platform(root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False, matrix=matrix)
+    def verify(
+        self, root: Path, matrix: "rac.ProductMatrix" = RULE_MATRIX,
+        *, native_signatures: bool = False,
+    ) -> None:
+        rac.verify_platform(
+            root, "darwin-arm64", VERSION, SOURCE_SHA,
+            native_signatures=native_signatures, matrix=matrix,
+        )
 
     # A release below cli_ui_mode_floor: its CLI archive carries no record of
     # its own mode.
@@ -4307,6 +4315,31 @@ class SdkUiSourceDetection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "ON", False)
             self.verify(Path(td))
+
+    def test_native_signatures_refuse_unsigned_sdk_importer_when_required(self) -> None:
+        importer = "pulp-sdk/bin/pulp-import-design"
+
+        def codesign(args, **_kwargs):
+            if args[-1].endswith("/" + importer):
+                return subprocess.CompletedProcess(args, 1, "", "importer unsigned")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            rac.sys, "platform", "darwin"
+        ), mock.patch.object(rac.subprocess, "run", side_effect=codesign):
+            root = Path(td)
+            self._platform(root, STANDALONE_GPU_CAPABILITIES, "OFF", False)
+            with self.assertRaisesRegex(
+                rac.ContentError, f"{importer}: invalid or missing code signature: importer unsigned"
+            ):
+                self.verify(root, native_signatures=True)
+
+            self._platform(root, STANDALONE_GPU_CAPABILITIES, "ON", False)
+            self.verify(root, native_signatures=True)
+
+            pre_handoff = replace(RULE_MATRIX, capability_handoff_floor="999999.0.0")
+            self._platform(root, STANDALONE_GPU_CAPABILITIES, "OFF", False, pre_handoff)
+            self.verify(root, pre_handoff, native_signatures=True)
 
     def test_cli_host_is_judged_by_the_cli_record_not_the_sdk(self) -> None:
         contract = sorted(

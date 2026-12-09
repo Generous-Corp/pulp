@@ -1982,6 +1982,13 @@ def bundled_runtime_members(expected: frozenset[str] | set[str]) -> frozenset[st
     )
 
 
+def sdk_executable_members(
+    platform: str, matrix: ProductMatrix, version: str, required: frozenset[str]
+) -> frozenset[str]:
+    importer = f"pulp-sdk/{importer_path(platform).as_posix()}"
+    return sdk_binary_members(platform, matrix, version) | (required & {importer})
+
+
 def require_executable(archive: Archive, names: frozenset[str]) -> None:
     # ZIPs created by Compress-Archive do not retain POSIX modes; Windows has no
     # executable bit contract. Unix tarballs do, and installers rely on it.
@@ -2425,9 +2432,8 @@ def verify_sdk_archive(
         if not platform.startswith("windows-"):
             require_executable(
                 archive,
-                sdk_binary_members(platform, matrix, version)
-                | bundled_runtime_members(required)
-                | (frozenset({f"pulp-sdk/{importer_path(platform).as_posix()}"}) & required),
+                sdk_executable_members(platform, matrix, version, required)
+                | bundled_runtime_members(required),
             )
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_SDK_MEMBER, 0o700)
@@ -2466,20 +2472,27 @@ def verify_native_macos_signatures(
     if sys.platform != "darwin":
         raise ContentError("--native-signatures for Darwin archives requires a macOS runner")
 
-    targets = {
-        cli_asset_name(platform): cli_binary_members(platform, matrix, version)
-        | frozenset({cli_runtime_member(platform)}),
-        sdk_asset_name(platform): sdk_binary_members(platform, matrix, version)
-        | frozenset({"pulp-sdk/lib/libwgpu_native.dylib"}),
-    }
+    sdk_name = sdk_asset_name(platform)
     with tempfile.TemporaryDirectory(prefix="pulp-release-signatures-") as td:
         root = Path(td)
-        for asset_name, members in targets.items():
+        for asset_name in (cli_asset_name(platform), sdk_name):
             asset = asset_dir / asset_name
+            is_sdk = asset_name == sdk_name
             context = nullcontext(_archives[asset_name]) if _archives is not None else Archive(
-                asset, require_archive_format(asset, platform, sdk=asset_name.startswith("pulp-sdk-"))
+                asset, require_archive_format(asset, platform, sdk=is_sdk)
             )
             with context as archive:
+                if is_sdk:
+                    required = required_sdk_members(
+                        platform, matrix, version, sdk_ui_from_vellum(archive)
+                    )
+                    members = sdk_executable_members(platform, matrix, version, required) | {
+                        "pulp-sdk/lib/libwgpu_native.dylib"
+                    }
+                else:
+                    members = cli_binary_members(platform, matrix, version) | {
+                        cli_runtime_member(platform)
+                    }
                 # Bundled Node ships as an executable, so it is signed too.
                 for member in sorted(members | bundled_runtime_members(archive.members)):
                     data = archive.read(member, limit=256 * 1024 * 1024)
