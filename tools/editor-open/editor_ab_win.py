@@ -104,25 +104,29 @@ def evaluate(saved):
         times = [block[key] for key in ("calibration_before_ms", "calibration_after_ms")]
         if not all(numeric(t) and t > 0 for t in times):
             raise ValueError("invalid calibration")
+        if max(times) > 1.05 * min(times):
+            continue
         runs = {arm: read_run(block[arm]) for arm in ("a", "aa", "b")}
         controls = block.get("controls", {})
         runs.update((metric, read_run(run)) for metric, run in controls.items() if metric in READERS)
         paths.update(path for path, _ in runs.values())
-        if max(times) <= 1.05 * min(times):
-            quiet.append({arm: values for arm, (_, values) in runs.items()})
+        quiet.append({arm: values for arm, (_, values) in runs.items()})
 
-    if len(paths) != 1:
+    if len(paths) > 1:
         raise ValueError("arms used different render paths, adapters, geometry, or architectures")
-    path = paths.pop()
     result = {
-        "path_receipt": dict(zip(("backend", "render_path", "adapter_name", "adapter_class",
-                                  "width", "height", "dpi", "architecture"), path)),
-        "scope": "fallback path measured" if path[3] in ("software", "warp") else "HWND smoke",
         "quiet_blocks": len(quiet),
         "total_blocks": len(blocks),
         "unmeasured": UNMEASURED,
         "metrics": {},
     }
+    if paths:
+        path = paths.pop()
+        result["path_receipt"] = dict(zip(
+            ("backend", "render_path", "adapter_name", "adapter_class",
+             "width", "height", "dpi", "architecture"), path,
+        ))
+        result["scope"] = "fallback path measured" if path[3] in ("software", "warp") else "HWND smoke"
     if len(quiet) < 5 or len(quiet) / len(blocks) < 0.7:
         return result | {"verdict": "NOISY"}, 3
 
@@ -144,7 +148,7 @@ def evaluate(saved):
                 or len(control_deltas) < 10 or hits * 10 < len(control_deltas) * 9):
             verdict = "INSENSITIVE"
         else:
-            verdict = "FAIL" if all(delta >= limit for delta in deltas) else "pass"
+            verdict = "pass" if all(delta < limit for delta in deltas) else "FAIL"
         result["metrics"][metric] = dict(
             verdict=verdict, baseline=baseline, paired_deltas=deltas, aa_iqr=floor,
             threshold=threshold, regression_limit=limit,
@@ -167,8 +171,11 @@ def collect(probe, a, b, controls, count, calibrate=calibration_ms):
     files = {path.resolve() for path in (probe, a, b, *controls.values())}
 
     def digest(path):
+        hasher = hashlib.sha256()
         with path.open("rb") as handle:
-            return hashlib.file_digest(handle, "sha256").hexdigest()
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
 
     pinned = {path: digest(path) for path in files}
     blocks = []

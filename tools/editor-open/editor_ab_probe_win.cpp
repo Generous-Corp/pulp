@@ -242,7 +242,7 @@ class Session {
         }
     }
 
-    static const void* CLAP_ABI extension(const clap_host_t*, const char* id) {
+    static const void* CLAP_ABI extension(const clap_host_t* host, const char* id) {
         static const editor_ab_content_host_t frames{content};
         static const clap_host_thread_check_t threads{is_main, is_audio};
         static const clap_host_timer_support_t timers{register_timer, unregister_timer};
@@ -250,8 +250,10 @@ class Session {
             return &frames;
         if (!std::strcmp(id, CLAP_EXT_THREAD_CHECK))
             return &threads;
-        if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT))
-            return &timers;
+        if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) {
+            const auto& self = from(host);
+            return self.window_ && self.timer_ ? &timers : nullptr;
+        }
         return nullptr;
     }
 
@@ -354,10 +356,14 @@ int wmain(int argc, wchar_t** argv) {
         return fail(3, "cannot load an embedded Win32 CLAP editor");
     if (!session.open())
         return fail(4, "initial CLAP editor open failed");
+    // Input-triggered paint must never turn a startup timeout into first content.
+    auto initial = session.observation();
     std::vector<double> events;
-    if (!session.interact(events))
-        events.clear();
-    const auto initial = session.observation();
+    if (initial.first_content_ms >= 0) {
+        if (!session.interact(events))
+            events.clear();
+        initial.path_changed = session.observation().path_changed;
+    }
     const auto first_close = session.close();
     if (!session.open())
         return fail(4, "CLAP editor reopen failed");

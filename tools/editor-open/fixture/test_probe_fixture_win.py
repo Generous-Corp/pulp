@@ -11,6 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import editor_ab_win as win
 
 
+def check_planted_backend(base, planted):
+    base_path, _ = win.read_run(base)
+    planted_path, _ = win.read_run(planted)
+    assert planted_path == ("fixture-other-gdi", *base_path[1:]), (base_path, planted_path)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--probe", required=True, type=Path)
@@ -36,6 +42,8 @@ def main():
         base_run = invoke(args.fixture)
         base_path, base = win.read_run(base_run)
         assert base_path[:4] == ("gdi", "cpu-raster", "none", "none"), base_path
+        timer_path, _ = win.read_run(invoke(args.fixture, "timer"))
+        assert timer_path == base_path, timer_path
 
         for mode, metric in (
             ("open", "editor_open_to_content_ms"), ("reopen", "reopen_to_content_ms"),
@@ -49,7 +57,14 @@ def main():
         missing = invoke(args.fixture, "missing")
         assert missing["editor_first_content_ms"] < 0, missing
         assert missing["reopens"][0]["first_content_ms"] < 0, missing
-        assert win.receipt(invoke(args.fixture, "different")) != base_path
+
+        input_content = invoke(args.fixture, "input-content")
+        assert input_content["editor_first_content_ms"] < 0, input_content
+        moves = next(step for step in input_content["steps"] if step["name"] == "mouse_move")
+        assert moves["events"] == 0, moves
+        assert input_content["reopens"][0]["first_content_ms"] < 0, input_content
+
+        check_planted_backend(base_run, invoke(args.fixture, "different"))
 
 
 if __name__ == "__main__":

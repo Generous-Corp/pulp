@@ -101,8 +101,8 @@ Run `ctest --test-dir build -C Release -R '^editor-ab-win-' --output-on-failure`
 desktop session. The native test loads the fixture by path and exercises each metric through a
 real child HWND. Its planted faults deliberately exceed the smoke thresholds.
 
-Use `editor_ab.py win32` with Python 3.11 or newer. The probe opens the first CLAP descriptor
-in an off-screen HWND, sends 32 mouse moves, closes, reopens, then closes again. It reports
+Use `editor_ab.py win32`. The probe opens the first CLAP descriptor in an off-screen HWND,
+sends 32 mouse moves once first content is reported, closes, reopens, then closes again. It reports
 elapsed time through synchronous event dispatch, time to first content on both opens,
 synchronous hide and destroy time, and peak process working set in bytes.
 
@@ -116,12 +116,12 @@ The judge compares fresh A, A' and B processes in rotating order and hashes the 
 binaries before and after collection. Use fixed dependencies alongside each binary. Supply
 the same binary as A and B to exercise the A/A collection path. The regression threshold is
 the larger of twice the paired A/A IQR and the metric threshold (8 ms for each open, 5 ms for
-close, 16 MiB for RSS, and the larger of 0.2 ms and 10% of A for event time). A likely
-regression must clear the threshold in every retained pair. A control must clear it in at
+close, 16 MiB for RSS, and the larger of 0.2 ms and 10% of A for event time). A sensitive
+metric passes only when every retained pair is below the threshold. A control must reach it in at
 least 90% of at least ten retained blocks. Too few clean blocks, excessive A/A spread, or a
 missed control keep the affected result inconclusive. The calibration runs around each
-A/A/B group. Groups with over 5% drift are discarded. UTM runs also need an independently
-verified quiet host and guest.
+A/A/B group. Groups with over 5% drift are discarded before their receipts are checked.
+UTM runs also need an independently verified quiet host and guest.
 
 Editors supply first-content and renderer evidence through the optional host extension in
 [editor_ab_content.h](editor_ab_content.h). CPU paths report their actual raster backend.

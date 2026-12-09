@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import editor_ab_win as win
+from fixture.test_probe_fixture_win import check_planted_backend
 
 
 def observation(**defects):
@@ -55,6 +56,22 @@ class WindowsJudgeTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertEqual([k for k, v in report["metrics"].items() if v["verdict"] == "FAIL"],
                                  [metric])
+
+    def test_one_clean_pair_cannot_hide_a_regression(self):
+        for metric, threshold in win.THRESHOLDS.items():
+            with self.subTest(metric=metric):
+                saved = saved_runs({metric: threshold * 2})
+                saved["blocks"][0]["b"] = observation()
+                report, code = win.evaluate(saved)
+                self.assertEqual(code, 1)
+                self.assertEqual(report["metrics"][metric]["verdict"], "FAIL")
+
+    def test_pair_at_threshold_fails(self):
+        saved = saved_runs()
+        saved["blocks"][0]["b"] = observation(close_ms=win.THRESHOLDS["close_ms"])
+        report, code = win.evaluate(saved)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["metrics"]["close_ms"]["verdict"], "FAIL")
 
     def test_missing_or_undetectable_control_is_insensitive(self):
         for metric in win.THRESHOLDS:
@@ -110,6 +127,39 @@ class WindowsJudgeTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertGreater(report["metrics"]["editor_open_to_content_ms"]["aa_iqr"], 8)
 
+    def test_drifted_blocks_do_not_contribute_receipts(self):
+        for backend in (None, "other-gdi"):
+            with self.subTest(backend=backend):
+                saved = saved_runs()
+                block = saved_runs()["blocks"][0]
+                for obs in (block["b"], *block["b"]["reopens"]):
+                    obs["path_receipt"]["backend"] = backend
+                block["calibration_after_ms"] = 110
+                saved["blocks"].append(block)
+
+                report, code = win.evaluate(saved)
+                self.assertEqual(code, 0)
+                self.assertEqual(report["quiet_blocks"], 10)
+                self.assertEqual(report["path_receipt"]["backend"], "gdi")
+
+    def test_all_drifted_blocks_are_noisy_without_a_renderer(self):
+        saved = saved_runs()
+        for block in saved["blocks"]:
+            block["calibration_after_ms"] = 110
+        report, code = win.evaluate(saved)
+        self.assertEqual(code, 3)
+        self.assertEqual(report["verdict"], "NOISY")
+        self.assertNotIn("path_receipt", report)
+
+    def test_fixture_requires_the_planted_backend(self):
+        base = observation()
+        planted = observation()
+        for obs in (planted, *planted["reopens"]):
+            obs["path_receipt"]["backend"] = "fixture-other-gdi"
+        check_planted_backend(base, planted)
+        with self.assertRaises(AssertionError):
+            check_planted_backend(base, base)
+
     def test_incomplete_interaction_is_refused(self):
         saved = saved_runs()
         saved["blocks"][0]["b"]["steps"][0]["event_ms"].pop()
@@ -131,12 +181,17 @@ class WindowsJudgeTest(unittest.TestCase):
                 Path(argv[6]).write_text(dumps(observation()), encoding="utf-8")
                 return CompletedProcess(argv, 0)
 
-            with patch.object(win.subprocess, "run", side_effect=run):
+            # Exercise the collector with the hashlib API available before Python 3.11.
+            with patch.dict(vars(win.hashlib)), patch.object(win.subprocess, "run", side_effect=run):
+                vars(win.hashlib).pop("file_digest", None)
                 saved = win.collect(probe, a, b, {}, 2, calibrate=lambda: 10)
             self.assertEqual(sequence, ["a.clap", "b.clap", "a.clap", "a.clap", "a.clap", "b.clap"])
             self.assertEqual(list(saved["blocks"][0])[:3], ["a", "b", "aa"])
             self.assertEqual(list(saved["blocks"][1])[:3], ["aa", "a", "b"])
-            self.assertEqual(len(saved["sha256"]), 3)
+            self.assertEqual(saved["sha256"], {
+                str(path.resolve()): win.hashlib.sha256(path.name.encode()).hexdigest()
+                for path in (probe, a, b)
+            })
 
 
 if __name__ == "__main__":

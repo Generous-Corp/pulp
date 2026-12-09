@@ -1,6 +1,7 @@
 #include "../editor_ab_content.h"
 
 #include <clap/clap.h>
+#include <clap/ext/timer-support.h>
 #include <windows.h>
 
 #include <chrono>
@@ -57,7 +58,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
         const bool drawn = dc && FillRect(dc, &background, GetSysColorBrush(COLOR_WINDOW)) &&
                            FillRect(dc, &control, GetSysColorBrush(COLOR_HIGHLIGHT));
         EndPaint(hwnd, &paint);
-        if (drawn && fixture->probe && mode != "missing") {
+        if (drawn && fixture->probe && mode != "missing" &&
+            (mode != "input-content" || fixture->handling_event)) {
             const char* backend = mode == "different" ? "fixture-other-gdi" : "gdi";
             fixture->probe->frame(fixture->host, backend, "cpu-raster", "none", "none");
         }
@@ -75,6 +77,14 @@ bool CLAP_ABI create(const clap_plugin_t* plugin, const char* api, bool floating
         return false;
     auto& fixture = self(plugin);
     ++fixture.opens;
+    if (mode == "timer") {
+        const auto* timer = static_cast<const clap_host_timer_support_t*>(
+            fixture.host->get_extension(fixture.host, CLAP_EXT_TIMER_SUPPORT));
+        clap_id id = CLAP_INVALID_ID;
+        if (!timer || !timer->register_timer(fixture.host, 16, &id) || id == CLAP_INVALID_ID ||
+            !timer->unregister_timer(fixture.host, id))
+            return false;
+    }
     if ((mode == "open" && fixture.opens == 1) || (mode == "reopen" && fixture.opens == 2))
         Sleep(45);
     if (mode == "rss" && !fixture.allocation) {
@@ -153,7 +163,8 @@ bool CLAP_ABI plugin_init(const clap_plugin_t* plugin) {
     auto& fixture = self(plugin);
     fixture.probe = static_cast<const editor_ab_content_host_t*>(
         fixture.host->get_extension(fixture.host, EDITOR_AB_CONTENT_EXT));
-    return true;
+    return mode != "timer" ||
+           fixture.host->get_extension(fixture.host, CLAP_EXT_TIMER_SUPPORT) == nullptr;
 }
 
 void CLAP_ABI plugin_destroy(const clap_plugin_t* plugin) {
@@ -163,7 +174,12 @@ void CLAP_ABI plugin_destroy(const clap_plugin_t* plugin) {
     delete &fixture;
 }
 
+void CLAP_ABI on_timer(const clap_plugin_t*, clap_id) {}
+
 const void* CLAP_ABI extension(const clap_plugin_t*, const char* id) {
+    static const clap_plugin_timer_support_t timer{on_timer};
+    if (mode == "timer" && std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0)
+        return &timer;
     return std::strcmp(id, CLAP_EXT_GUI) == 0 ? &gui : nullptr;
 }
 
