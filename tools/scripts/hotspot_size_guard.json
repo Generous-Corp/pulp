@@ -117,7 +117,7 @@
     },
     {
       "path": "core/host/src/timeline_graph_binding_routes.cpp",
-      "max_loc": 225,
+      "max_loc": 219,
       "note": "Timeline binding route validation and mixer-edge reconciliation helpers"
     },
     {

@@ -3440,11 +3440,26 @@
           },
           {
             "name": "--out",
-            "kind": "option",
-            "required": true
+            "kind": "option"
+          },
+          {
+            "name": "--stems",
+            "kind": "option"
           },
           {
             "name": "--sample-rate",
+            "kind": "option"
+          },
+          {
+            "name": "--start-tick",
+            "kind": "option"
+          },
+          {
+            "name": "--end-tick",
+            "kind": "option"
+          },
+          {
+            "name": "--tail",
             "kind": "option"
           },
           {
@@ -3667,6 +3682,11 @@
                 "kind": "option"
               }
             ],
+            "subcommands": []
+          },
+          {
+            "name": "render",
+            "arguments": [],
             "subcommands": []
           },
           {
