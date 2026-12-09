@@ -185,6 +185,9 @@ jobs:
           while IFS= read -r line; do
             if [ -n "$line" ]; then args+=("$line"); fi
           done <<< "$CONFIGURE_ARGS"
+          # CMake reads file-api query files before processing CMakeLists.txt.
+          mkdir -p build-closure/.cmake/api/v1/query
+          touch build-closure/.cmake/api/v1/query/codemodel-v2
           # The default configure with Skia and the GPU backend: the same
           # shape the Darwin closures were exported from.
           cmake -S . -B build-closure -DCMAKE_BUILD_TYPE=Release \

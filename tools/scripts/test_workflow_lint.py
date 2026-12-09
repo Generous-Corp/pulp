@@ -845,6 +845,22 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
         self.assertRegex(step, r"(?m)^\s{10}flags:\s*''\s*$")
 
 
+class VellumPlatformClosureWorkflowTests(unittest.TestCase):
+    def test_closure_codemodel_query_exists_before_configure(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
+        job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]
+        step = next(step for step in job["steps"] if step.get("name") == "Configure")
+        commands = step["run"].splitlines()
+        query_directory = "build-closure/.cmake/api/v1/query"
+        create_directory = f"mkdir -p {query_directory}"
+        create_query = f"touch {query_directory}/codemodel-v2"
+        configure = next(line for line in commands if line.startswith("cmake -S . -B build-closure "))
+        self.assertIn(create_directory, commands)
+        self.assertIn(create_query, commands)
+        self.assertLess(commands.index(create_directory), commands.index(create_query))
+        self.assertLess(commands.index(create_query), commands.index(configure))
+
+
 class ActionMajorPinTests(unittest.TestCase):
     """Every workflow must agree on one non-retired major per action.
 

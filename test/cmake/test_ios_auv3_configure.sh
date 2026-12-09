@@ -76,6 +76,15 @@ if [[ ${status} -ne 0 ]]; then
     exit 1
 fi
 
+if [[ ! -f "${build_dir}/build/.cmake/api/v1/query/codemodel-v2" ]]; then
+    echo "FAIL: iOS Simulator configure did not write the closure codemodel query"
+    exit 1
+fi
+if [[ ! -s "${build_dir}/build/vellum-unit-headers.txt" ]]; then
+    echo "FAIL: iOS Simulator configure did not write a nonempty Vellum unit header manifest"
+    exit 1
+fi
+
 if ! grep -q 'Pulp iOS AUv3: PulpSineSynth (type: aumu, subtype: PsSn)' "${log}"; then
     echo "FAIL: expected 'Pulp iOS AUv3: PulpSineSynth (type: aumu, subtype: PsSn)' status message"
     grep -i 'auv3\|pulp_add_ios_auv3' "${log}" >&2 || true
