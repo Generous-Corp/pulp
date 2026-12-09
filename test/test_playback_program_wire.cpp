@@ -81,7 +81,8 @@ AutomationLane mixer_lane(std::uint64_t lane_id, TrackMixerParameter parameter, 
 /// lane superseding an authored constant, and a bare second track whose ranges
 /// are all empty, so every `(first, count)` range has both a populated and an
 /// empty case in one payload.
-std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f, bool solo_inverted = false) {
+std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f,
+                                            bool solo_inverted = false) {
     std::vector<NoteEvent> notes{
         {{30}, {0}, {kTicksPerQuarter}, 0xffff, 60, 0},
         {{31}, {kTicksPerQuarter}, {kTicksPerQuarter / 2}, 0x4000, 67, 3},
@@ -109,8 +110,10 @@ std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f, bool
     automated.automation_lanes.push_back(device_lane(50, 41, 7, first_lane_value));
     automated.automation_lanes.push_back(device_lane(51, 40, 9, 0.75f));
     automated.automation_lanes.push_back(mixer_lane(52, TrackMixerParameter::Gain, 0.5f));
-    automated.mixer = {.gain_linear = 0.75f, .pan = -0.25f,
-                       .soloed = solo_inverted, .phase_inverted = solo_inverted};
+    automated.mixer = {.gain_linear = 0.75f,
+                       .pan = -0.25f,
+                       .soloed = solo_inverted,
+                       .phase_inverted = solo_inverted};
 
     auto plain = take(Track::create({11}, "plain", {}));
     auto sequence = take(Sequence::create(

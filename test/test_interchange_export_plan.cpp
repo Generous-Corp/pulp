@@ -406,9 +406,9 @@ TEST_CASE("mixer audibility losses are named and require per-concept consent", "
     auto sequence = take_value(Sequence::create({3}, "sequence", TickDuration{400}, {track}));
     const auto project =
         take_value(Project::create(ProjectInput{{1}, "mixed", 100, {3}, {}, {sequence}}));
-    constexpr std::array audible_controls{
-        Concept::MixerTrackMute, Concept::MixerTrackSolo,
-        Concept::MixerTrackSoloSafe, Concept::MixerTrackPhaseInvert};
+    constexpr std::array audible_controls{Concept::MixerTrackMute, Concept::MixerTrackSolo,
+                                          Concept::MixerTrackSoloSafe,
+                                          Concept::MixerTrackPhaseInvert};
 
     for (const auto format : {Format::Smf, Format::DawProject}) {
         const auto plan = plan_export(project, format);

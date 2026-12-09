@@ -500,8 +500,8 @@ DecodedAudioAssetPool::decode_media(timeline::ItemId id, std::span<const std::ui
 
     // Registry dispatch is by extension. The built-in readers for these
     // extensions register first and enforce the ceilings during decode.
-    constexpr std::array<std::string_view, 7> supported{
-        ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga"};
+    constexpr std::array<std::string_view, 7> supported{".flac", ".aif", ".aiff", ".aifc",
+                                                        ".mp3",  ".ogg", ".oga"};
     if (std::find(supported.begin(), supported.end(), ext) == supported.end() ||
         bytes.size() > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max()))
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
@@ -520,20 +520,24 @@ DecodedAudioAssetPool::decode_media(timeline::ItemId id, std::span<const std::ui
             return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
 
         const auto& registry = audio::FormatRegistry::instance();
-        auto decoded = registry.read(snapshot.path_string(), {
-            .max_frames = decode_limits.max_frames,
-            .max_channels = decode_limits.max_channels,
-            .max_output_bytes = decode_limits.max_output_bytes,
-            .refuse_truncated = true,
-        });
+        auto decoded = registry.read(snapshot.path_string(),
+                                     {
+                                         .max_frames = decode_limits.max_frames,
+                                         .max_channels = decode_limits.max_channels,
+                                         .max_output_bytes = decode_limits.max_output_bytes,
+                                         .refuse_truncated = true,
+                                     });
         if (!decoded)
             return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
         const auto content_hash =
             timeline::ContentHash::from_hex(runtime::sha256_hex(bytes.data(), bytes.size()));
         if (!content_hash)
             return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
-        return runtime::Ok(DecodedAudioAsset{
-            id, std::make_shared<const audio::AudioFileData>(std::move(*decoded)), *content_hash, {}});
+        return runtime::Ok(
+            DecodedAudioAsset{id,
+                              std::make_shared<const audio::AudioFileData>(std::move(*decoded)),
+                              *content_hash,
+                              {}});
     }
     PULP_CATCH_ALL {
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);

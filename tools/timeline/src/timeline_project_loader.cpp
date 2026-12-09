@@ -216,10 +216,11 @@ load_assets(const LoadedProject& project,
                 ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga"};
             const bool other_format = std::find(other_extensions.begin(), other_extensions.end(),
                                                 extension) != other_extensions.end();
-            auto audio = other_format ? playback::DecodedAudioAssetPool::decode_media(
-                                            asset.id, byte_span, extension, limits)
-                                      : playback::DecodedAudioAssetPool::decode_wav(
-                                            asset.id, byte_span, limits);
+            auto audio =
+                other_format
+                    ? playback::DecodedAudioAssetPool::decode_media(asset.id, byte_span, extension,
+                                                                    limits)
+                    : playback::DecodedAudioAssetPool::decode_wav(asset.id, byte_span, limits);
             if (!audio) {
                 decode_error = audio.error();
                 continue;

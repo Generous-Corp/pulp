@@ -834,13 +834,12 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                                {"replacement", SchemaValueKind::String, false},
                                {"sequence_id", SchemaValueKind::U64String},
                                {"track_id", SchemaValueKind::U64String}}));
-    schemas.push_back(builtin("pulp.timeline.command.set_track_mixer", SchemaDomain::Command,
-                              {{"expected", SchemaValueKind::Object, true,
-                                "pulp.timeline.track_mixer"},
-                               {"replacement", SchemaValueKind::Object, true,
-                                "pulp.timeline.track_mixer"},
-                               {"sequence_id", SchemaValueKind::U64String},
-                               {"track_id", SchemaValueKind::U64String}}));
+    schemas.push_back(
+        builtin("pulp.timeline.command.set_track_mixer", SchemaDomain::Command,
+                {{"expected", SchemaValueKind::Object, true, "pulp.timeline.track_mixer"},
+                 {"replacement", SchemaValueKind::Object, true, "pulp.timeline.track_mixer"},
+                 {"sequence_id", SchemaValueKind::U64String},
+                 {"track_id", SchemaValueKind::U64String}}));
     schemas.push_back(builtin("pulp.timeline.command.set_track_freeze", SchemaDomain::Command,
                               {{"expected", SchemaValueKind::Object, false},
                                {"replacement", SchemaValueKind::Object, false},

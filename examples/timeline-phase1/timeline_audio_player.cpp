@@ -73,13 +73,13 @@ void append_fourcc(std::vector<std::uint8_t>& bytes, const char (&text)[5]) {
 
 } // namespace
 
-TimelineAudioPlayerProcessor::TimelineAudioPlayerProcessor(
-    std::span<const std::uint8_t> wav_bytes, audio::WavDecodeLimits limits)
+TimelineAudioPlayerProcessor::TimelineAudioPlayerProcessor(std::span<const std::uint8_t> wav_bytes,
+                                                           audio::WavDecodeLimits limits)
     : TimelineAudioPlayerProcessor(wav_bytes, ".wav", limits) {}
 
-TimelineAudioPlayerProcessor::TimelineAudioPlayerProcessor(
-    std::span<const std::uint8_t> bytes, std::string_view extension,
-    audio::WavDecodeLimits limits) {
+TimelineAudioPlayerProcessor::TimelineAudioPlayerProcessor(std::span<const std::uint8_t> bytes,
+                                                           std::string_view extension,
+                                                           audio::WavDecodeLimits limits) {
     auto decoded = playback::DecodedAudioAssetPool::decode_media({2}, bytes, extension, limits);
     if (decoded) {
         content_hash_ = decoded.value().content_hash;

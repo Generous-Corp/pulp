@@ -584,8 +584,7 @@ migrate_mixer_flags(std::string_view source, BoundedJsonSink& output, bool upgra
     const auto* version = member(root, "version");
     const auto flags_version = track_schema_policy.mixer_flags_introduced_version;
     const auto from = upgrading ? flags_version - 1 : flags_version;
-    if (!data || !version || !valid_version(*version, from) ||
-        !valid_track_data_shape(*data, from))
+    if (!data || !version || !valid_version(*version, from) || !valid_track_data_shape(*data, from))
         return migration_fail<SchemaWriteSuccess>();
 
     const auto* mixer = member(*data, "mixer");

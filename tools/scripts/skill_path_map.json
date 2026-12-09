@@ -879,7 +879,6 @@
         "docs/reference/interchange-matrix.md",
         "core/project_package/**",
         "core/host/include/pulp/host/recording_track_parameters.hpp",
-        "docs/guides/timeline-sdk.md",
         "core/timeline_editor/**",
         "examples/timeline-sdk-consumer/**",
         "test/test_timeline_*.cpp",

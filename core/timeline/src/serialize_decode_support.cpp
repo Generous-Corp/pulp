@@ -147,9 +147,8 @@ decode_track_freeze(const JsonValue* freeze, std::string path) {
         *decoded_render_plan}});
 }
 
-runtime::Result<TrackMixer, PersistenceError> decode_track_mixer(const JsonValue* mixer,
-                                                                 std::string mixer_path,
-                                                                 bool supports_flags) {
+runtime::Result<TrackMixer, PersistenceError>
+decode_track_mixer(const JsonValue* mixer, std::string mixer_path, bool supports_flags) {
     if (!mixer)
         return runtime::Ok(TrackMixer{});
     auto gain = required_decode_member(*mixer, "gain_linear_bits", mixer_path);

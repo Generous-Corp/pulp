@@ -25,9 +25,9 @@ std::filesystem::path fixture(const char* filename) {
 
 TEST_CASE("asset pool decodes supported media files within WAV-equivalent ceilings",
           "[playback][asset-decode]") {
-    for (const auto* filename : {"wav-pcm16-mono-canonical44.wav", "flac-fixed-blocksize-mono.flac",
-                                 "aiff-pcm16-mono.aiff", "mp3-cbr-mono.mp3",
-                                 "ogg-vorbis-mono.ogg"}) {
+    for (const auto* filename :
+         {"wav-pcm16-mono-canonical44.wav", "flac-fixed-blocksize-mono.flac",
+          "aiff-pcm16-mono.aiff", "mp3-cbr-mono.mp3", "ogg-vorbis-mono.ogg"}) {
         CAPTURE(filename);
         const auto path = fixture(filename).string();
         const auto reference = FormatRegistry::instance().read(path);
@@ -74,10 +74,9 @@ TEST_CASE("asset pool refuses excessive channel count and zero decode ceilings",
     REQUIRE(control);
     REQUIRE(control.value().audio->num_channels() == 2);
 
-    for (const auto limits : {WavDecodeLimits{.max_channels = 1},
-                              WavDecodeLimits{.max_frames = 0},
-                              WavDecodeLimits{.max_channels = 0},
-                              WavDecodeLimits{.max_output_bytes = 0}}) {
+    for (const auto limits :
+         {WavDecodeLimits{.max_channels = 1}, WavDecodeLimits{.max_frames = 0},
+          WavDecodeLimits{.max_channels = 0}, WavDecodeLimits{.max_output_bytes = 0}}) {
         CAPTURE(limits.max_frames, limits.max_channels, limits.max_output_bytes);
         const auto refused = DecodedAudioAssetPool::decode_file({3}, path, limits);
         REQUIRE_FALSE(refused);
@@ -94,9 +93,9 @@ TEST_CASE("asset pool file decode refuses truncated media and invalid requests",
     REQUIRE(info->truncated);
     REQUIRE(FormatRegistry::instance().read(path));
 
-    for (const auto* filename : {"wav-data-past-eof.wav", "flac-truncated-midframe.flac",
-                                 "mp3-truncated-frame.mp3", "ogg-truncated-page.ogg",
-                                 "aiff-ssnd-past-eof.aiff"}) {
+    for (const auto* filename :
+         {"wav-data-past-eof.wav", "flac-truncated-midframe.flac", "mp3-truncated-frame.mp3",
+          "ogg-truncated-page.ogg", "aiff-ssnd-past-eof.aiff"}) {
         CAPTURE(filename);
         const auto truncated = DecodedAudioAssetPool::decode_file({3}, fixture(filename).string());
         REQUIRE_FALSE(truncated);

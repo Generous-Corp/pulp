@@ -186,10 +186,11 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
         envelope(
             "pulp.timeline.command.set_clip_sequence_ref",
             R"({"clip_id":"7","expected":{"sequence_id":"30","source_start":"0"},"replacement":{"sequence_id":"30","source_start":"100"},"sequence_id":"5","track_id":"6"})"),
-        envelope("pulp.timeline.command.set_track_mixer",
-                 R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
-                 R"("replacement":{"gain_linear_bits":"1056964608","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
-                 R"("sequence_id":"5","track_id":"6"})"),
+        envelope(
+            "pulp.timeline.command.set_track_mixer",
+            R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
+            R"("replacement":{"gain_linear_bits":"1056964608","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
+            R"("sequence_id":"5","track_id":"6"})"),
         envelope("pulp.timeline.command.insert_track",
                  R"({"before_track_id":"34","sequence_id":"5","track":)" +
                      std::string(parsed->raw(track)) + "}"),
@@ -214,15 +215,16 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
                  R"({"clip_id":"7","expected":[)" + transformed_note +
                      R"(],"sequence_id":"5","track_id":"6"})"),
         envelope("pulp.timeline.command.insert_device",
-                 R"({"before_device_id":"8","placement":)" +
-                     std::string(parsed->raw(device)) +
+                 R"({"before_device_id":"8","placement":)" + std::string(parsed->raw(device)) +
                      R"(,"sequence_id":"5","track_id":"6"})"),
         envelope("pulp.timeline.command.remove_device",
                  R"({"device_id":"8","sequence_id":"5","track_id":"6"})"),
-        envelope("pulp.timeline.command.move_device",
-                 R"({"device_id":"8","expected_before_device_id":"9","replacement_before_device_id":"10","sequence_id":"5","track_id":"6"})"),
-        envelope("pulp.timeline.command.retarget_device",
-                 R"({"device_id":"8","expected":{"binding_key":"","bypassed":false,"device_kind":"unresolved","position":"pre_fader","slot_kind":"audio_to_audio","wet_dry_bits":1065353216},"replacement":{"binding_key":"pulp.effect.delay","bypassed":true,"device_kind":"built_in","position":"post_fader","slot_kind":"audio_to_audio","wet_dry_bits":1056964608},"sequence_id":"5","track_id":"6"})"),
+        envelope(
+            "pulp.timeline.command.move_device",
+            R"({"device_id":"8","expected_before_device_id":"9","replacement_before_device_id":"10","sequence_id":"5","track_id":"6"})"),
+        envelope(
+            "pulp.timeline.command.retarget_device",
+            R"({"device_id":"8","expected":{"binding_key":"","bypassed":false,"device_kind":"unresolved","position":"pre_fader","slot_kind":"audio_to_audio","wet_dry_bits":1065353216},"replacement":{"binding_key":"pulp.effect.delay","bypassed":true,"device_kind":"built_in","position":"post_fader","slot_kind":"audio_to_audio","wet_dry_bits":1056964608},"sequence_id":"5","track_id":"6"})"),
         envelope("pulp.timeline.command.set_device_state",
                  R"({"device_id":"8","expected":")" + std::string(64, 'd') +
                      R"(","replacement":")" + std::string(64, 'e') +
@@ -299,8 +301,8 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
         envelope("pulp.timeline.command.remove_modulation_route",
                  R"({"route_id":"18","sequence_id":"5","track_id":"6"})"),
         envelope("pulp.timeline.command.set_modulation_route",
-                 "{\"expected\":" + std::string(parsed->raw(route)) +
-                     R"(,"replacement":)" + std::string(parsed->raw(route)) +
+                 "{\"expected\":" + std::string(parsed->raw(route)) + R"(,"replacement":)" +
+                     std::string(parsed->raw(route)) +
                      R"(,"route_id":"18","sequence_id":"5","track_id":"6"})"),
     };
     std::string batch = "[";
@@ -350,7 +352,8 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
     REQUIRE(std::holds_alternative<RemoveSequence>(commands[32]));
     REQUIRE(std::holds_alternative<SetClipSequenceRef>(commands[33]));
     REQUIRE(std::holds_alternative<SetTrackMixer>(commands[34]));
-    REQUIRE(std::get<SetTrackMixer>(commands[34]).replacement == TrackMixer{0.5f, 0.0f, true, true, true, true});
+    REQUIRE(std::get<SetTrackMixer>(commands[34]).replacement ==
+            TrackMixer{0.5f, 0.0f, true, true, true, true});
     REQUIRE(std::holds_alternative<InsertTrack>(commands[35]));
     REQUIRE(std::get<InsertTrack>(commands[35]).before_track_id == ItemId{34});
     REQUIRE(std::get<InsertTrack>(commands[35]).track.id() == ItemId{6});

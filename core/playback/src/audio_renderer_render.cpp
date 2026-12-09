@@ -715,8 +715,8 @@ ArrangementAudioTrackRenderer::process(const PlaybackProgramBlock& block,
     mixer.audible = true;
     mixer.phase_inverted = false;
     if (transport.is_playing && arrangement_selected && audio_program != nullptr)
-        status = render_audio_program(*audio_program, mixer, transport, program.tempo_map(),
-                                      output, realtime_stretch, &program, view.program);
+        status = render_audio_program(*audio_program, mixer, transport, program.tempo_map(), output,
+                                      realtime_stretch, &program, view.program);
     mixer_ramp_.apply(polarity, output, program.tempo_map().sample_rate());
 
     RendererCarryState carry = shell_.state_snapshot();

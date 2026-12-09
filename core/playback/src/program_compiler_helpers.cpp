@@ -27,9 +27,9 @@ TrackMixerProgram resolve_track_mixer(const timeline::Track& track,
                                       const TrackAutomationProgram* automation, bool audible) {
     const auto authored = track.mixer();
     TrackMixerProgram mixer{.gain_linear = authored.gain_linear,
-                           .pan = authored.pan,
-                           .audible = audible,
-                           .phase_inverted = authored.phase_inverted};
+                            .pan = authored.pan,
+                            .audible = audible,
+                            .phase_inverted = authored.phase_inverted};
     if (!automation)
         return mixer;
     for (const auto& program : automation->programs()) {

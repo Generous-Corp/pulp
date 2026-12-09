@@ -572,8 +572,8 @@ TEST_CASE("bounce stems retain compensation across pre-roll and tail") {
     const auto result = render_timeline_offline(graph, binding, *program, std::move(topology),
                                                 config, options, true);
     INFO("code " << static_cast<int>(result.code) << " admission "
-                 << static_cast<int>(result.admission.code) << " actual " << result.admission.actual << " item "
-                 << result.admission.item.value << " process "
+                 << static_cast<int>(result.admission.code) << " actual " << result.admission.actual
+                 << " item " << result.admission.item.value << " process "
                  << static_cast<int>(result.process.code));
     REQUIRE(result);
     REQUIRE(result.stems.size() == 2);

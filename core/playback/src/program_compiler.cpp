@@ -1013,8 +1013,8 @@ CompileTaskStatus ProgramCompilerTask::run_slice(const CompileSliceBudget& budge
                     new AudioTrackRendererProgram(track.id(), std::move(current_audio_clips_)));
             }
             auto automation_program = std::move(current_automation_.program);
-            const auto mixer = detail::resolve_track_mixer(
-                track, automation_program.get(), audible_tracks_[track_index_]);
+            const auto mixer = detail::resolve_track_mixer(track, automation_program.get(),
+                                                           audible_tracks_[track_index_]);
             sequence_bookkeeping_.finish_flattened_track(*sequence_flattener_);
             tracks_.push_back(std::shared_ptr<const TrackProgram>(new TrackProgram(
                 track.id(), generation_, provider, requested_state_policy, state_policy,

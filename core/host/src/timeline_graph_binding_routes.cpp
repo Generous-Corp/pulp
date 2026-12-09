@@ -49,15 +49,14 @@ TimelineGraphAdmission validate_timeline_graph_routes(
             // Resolver ownership follows device kind across the entire chain.
             if (authored) {
                 const auto chain = authored->device_chain();
-                resolver_owned_candidate = !chain.empty() &&
-                    std::ranges::all_of(chain, [](const auto& placement) {
+                resolver_owned_candidate =
+                    !chain.empty() && std::ranges::all_of(chain, [](const auto& placement) {
                         return placement.configuration.device_kind == timeline::DeviceKind::BuiltIn;
                     });
             }
         }
-        if (!program_track->ordered_device_placement_ids().empty() &&
-            mixer_requires_post_device_route(program, route.track_id, program_track->mixer()) &&
-            !has_post_source && !resolver_owned_candidate)
+        if (mixer_requires_post_device_route(program, *program_track) && !has_post_source &&
+            !resolver_owned_candidate)
             return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1, route.track_id);
         if (has_post_source) {
             const auto* source = graph.node(route.post_device_audio_source);
@@ -207,8 +206,8 @@ TimelineGraphAdmission TimelineGraphPlaybackBinding::preflight_mixer_audibility_
     for (std::size_t index = 0; index < audible.size(); ++index) {
         const auto& track = proposed.tracks()[index];
         // Solo alone never needs a route: an unowned device output stays audible.
-        const bool needs_route = (!audible[index] && track.mixer().muted) ||
-                                 track.mixer().phase_inverted;
+        const bool needs_route =
+            (!audible[index] && track.mixer().muted) || track.mixer().phase_inverted;
         if (needs_route && !track.device_chain().empty() &&
             !std::binary_search(current->post_device_routed_track_ids.begin(),
                                 current->post_device_routed_track_ids.end(), track.id()))

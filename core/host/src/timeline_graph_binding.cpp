@@ -126,9 +126,7 @@ TimelineGraphPlaybackBinding::adopt_program(const playback::PlaybackProgram& pro
         const auto* track = program.find_track(id);
         if (track == nullptr)
             return reject(TimelineGraphAdmissionCode::MissingTrack, 0, 1, id);
-        if (!track->ordered_device_placement_ids().empty() &&
-            detail::timeline_graph_binding::mixer_requires_post_device_route(program, id,
-                                                                             track->mixer()) &&
+        if (mixer_requires_post_device_route(program, *track) &&
             !std::binary_search(previous->post_device_routed_track_ids.begin(),
                                 previous->post_device_routed_track_ids.end(), id))
             return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1, id);

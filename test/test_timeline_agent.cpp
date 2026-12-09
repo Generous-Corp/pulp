@@ -1057,7 +1057,8 @@ TEST_CASE("timeline agent derives duration-less render length from a selected fr
     REQUIRE(rendered->num_frames() == 32);
 }
 
-TEST_CASE("Timeline render resolves hash-verified media by locator extension", "[timeline][agent]") {
+TEST_CASE("Timeline render resolves hash-verified media by locator extension",
+          "[timeline][agent]") {
     TempDirectory temp;
     for (const auto* filename : {"flac-fixed-blocksize-mono.flac", "aiff-pcm16-mono.aiff",
                                  "mp3-cbr-mono.mp3", "ogg-vorbis-mono.ogg"}) {
@@ -1071,13 +1072,15 @@ TEST_CASE("Timeline render resolves hash-verified media by locator extension", "
         REQUIRE(std::filesystem::copy_file(source, untyped,
                                            std::filesystem::copy_options::overwrite_existing));
         REQUIRE(std::filesystem::copy_file(source, typed));
-        const tools::timeline::ProjectSource project = tools::timeline::ProjectSource::inline_json(
-            project_json(typed, reference->num_frames(), {}, true,
-                         {{AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(untyped)},
-                          {AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(typed)}},
-                         {reference->sample_rate, 1}));
+        const tools::timeline::ProjectSource project =
+            tools::timeline::ProjectSource::inline_json(project_json(
+                typed, reference->num_frames(), {}, true,
+                {{AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(untyped)},
+                 {AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(typed)}},
+                {reference->sample_rate, 1}));
         const auto output = temp.path() / "render.wav";
-        const auto rendered = tools::timeline::render(project, output.string(), reference->sample_rate);
+        const auto rendered =
+            tools::timeline::render(project, output.string(), reference->sample_rate);
         REQUIRE(rendered);
         const auto decoded_output = audio::read_audio_file(output.string());
         REQUIRE(decoded_output);

@@ -1039,11 +1039,12 @@ TEST_CASE("Timeline CLI applies and clears the track mixer flags") {
         R"({"gain_linear_bits":"1065353216","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true})";
     const auto apply = [&](const auto& input, const auto& output, const std::string& expected,
                            const std::string& replacement) {
-        write_text(commands, R"([{"data":{"expected":)" + expected +
-                                 R"(,"replacement":)" + replacement +
-                                 R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":1}])");
-        REQUIRE(run_cli(quote(PULP_CLI_BIN) + " seq apply " + quote(input) + " " +
-                        quote(commands) + " --out " + quote(output)) == 0);
+        write_text(
+            commands,
+            R"([{"data":{"expected":)" + expected + R"(,"replacement":)" + replacement +
+                R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":1}])");
+        REQUIRE(run_cli(quote(PULP_CLI_BIN) + " seq apply " + quote(input) + " " + quote(commands) +
+                        " --out " + quote(output)) == 0);
     };
     apply(project, changed, defaults, flags);
     REQUIRE(read_text(changed).find("\"mixer\":" + flags) != std::string::npos);

@@ -809,8 +809,7 @@ bool write_track(EncodeContext& context, const Track& track) {
                 if ((mixer.muted && !context.writer.append(",\"muted\":true")) ||
                     !context.writer.append(",\"pan_bits\":") ||
                     !context.writer.u64(std::bit_cast<std::uint32_t>(mixer.pan), true) ||
-                    (mixer.phase_inverted &&
-                     !context.writer.append(",\"phase_inverted\":true")) ||
+                    (mixer.phase_inverted && !context.writer.append(",\"phase_inverted\":true")) ||
                     (mixer.solo_safe && !context.writer.append(",\"solo_safe\":true")) ||
                     (mixer.soloed && !context.writer.append(",\"soloed\":true")) ||
                     !context.writer.character('}'))

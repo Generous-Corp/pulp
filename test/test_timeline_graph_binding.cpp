@@ -707,8 +707,8 @@ TEST_CASE("timeline graph binding ramps the first mute on a transparent device t
     REQUIRE(neutral);
 
     SignalGraph graph;
-    const auto instrument = graph.add_plugin_node(std::make_unique<ConstantInstrumentSlot>(),
-                                                   0, 1, "instrument");
+    const auto instrument =
+        graph.add_plugin_node(std::make_unique<ConstantInstrumentSlot>(), 0, 1, "instrument");
     const auto bus = graph.add_output_node(1);
     REQUIRE(graph.connect(instrument, 0, bus, 0));
     REQUIRE(graph.prepare(48'000.0, 64));
@@ -745,8 +745,8 @@ TEST_CASE("timeline graph binding ramps the first mute on a transparent device t
     REQUIRE(output.storage[0].front() == 2.0f);
     REQUIRE(output.storage[0].back() == 2.0f);
 
-    programs.publish(instrument_mixer_project(*map, {.muted = true}, TrackMixer{}), map,
-                     no_assets, 2);
+    programs.publish(instrument_mixer_project(*map, {.muted = true}, TrackMixer{}), map, no_assets,
+                     2);
     auto muted = programs.store.read();
     REQUIRE(muted);
     REQUIRE(binding.adopt_program(*muted));
@@ -765,8 +765,8 @@ TEST_CASE("timeline graph binding keeps an unowned device track audible under an
     REQUIRE(neutral);
 
     SignalGraph graph;
-    const auto instrument = graph.add_plugin_node(std::make_unique<ConstantInstrumentSlot>(),
-                                                   0, 1, "instrument");
+    const auto instrument =
+        graph.add_plugin_node(std::make_unique<ConstantInstrumentSlot>(), 0, 1, "instrument");
     const auto bus = graph.add_output_node(1);
     REQUIRE(graph.connect(instrument, 0, bus, 0));
     REQUIRE(graph.prepare(48'000.0, 64));
@@ -790,8 +790,8 @@ TEST_CASE("timeline graph binding keeps an unowned device track audible under an
     const auto unity = output.storage[0];
     REQUIRE(unity.front() != 0.0f);
 
-    programs.publish(instrument_mixer_project(*map, {}, TrackMixer{.soloed = true}), map,
-                     no_assets, 2);
+    programs.publish(instrument_mixer_project(*map, {}, TrackMixer{.soloed = true}), map, no_assets,
+                     2);
     auto soloed = programs.store.read();
     REQUIRE(soloed);
     REQUIRE_FALSE(soloed->find_track({10})->mixer().audible);
@@ -802,8 +802,8 @@ TEST_CASE("timeline graph binding keeps an unowned device track audible under an
     REQUIRE(binding.process(out, input.const_view(), snapshot(*soloed, 64, 64)));
     REQUIRE(output.storage[0] == unity);
 
-    programs.publish(instrument_mixer_project(*map, {.muted = true}, TrackMixer{}), map,
-                     no_assets, 3);
+    programs.publish(instrument_mixer_project(*map, {.muted = true}, TrackMixer{}), map, no_assets,
+                     3);
     auto muted = programs.store.read();
     REQUIRE(muted);
     REQUIRE(binding.adopt_program(*muted).code ==

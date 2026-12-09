@@ -405,9 +405,9 @@ TEST_CASE("A pre-modulation document opens and reads as empty collections",
     const auto document =
         serialized(project_of(take_result(make_track(base_track({}, {}, {})))));
     const auto current_track = track_envelope(document);
-    const auto v8_track = take_result(
-        registry().migrate(SchemaDomain::Document, "pulp.timeline.track", current_track_version(),
-                           8, current_track, {}));
+    const auto v8_track =
+        take_result(registry().migrate(SchemaDomain::Document, "pulp.timeline.track",
+                                       current_track_version(), 8, current_track, {}));
 
     const auto at = document.find(current_track);
     REQUIRE(at != std::string::npos);
@@ -432,8 +432,7 @@ TEST_CASE("A pre-modulation document may not carry modulation members",
     const auto at = document.find(stamp);
     REQUIRE(at != std::string::npos);
     auto smuggled = document;
-    smuggled.replace(at, stamp.size(),
-                     R"("type_name":"pulp.timeline.track","version":8)");
+    smuggled.replace(at, stamp.size(), R"("type_name":"pulp.timeline.track","version":8)");
 
     REQUIRE_FALSE(deserialize_project(smuggled, registry()));
 

@@ -375,14 +375,17 @@ TEST_CASE("a census records track mixer state and the lanes that automate it",
         REQUIRE(created.has_value());
         return std::move(created).value();
     };
-    auto track = take_value(Track::create(
-        TrackInput{.id = {6},
-                   .name = "mixed",
-                   .automation_lanes = {lane({20}, TrackMixerParameter::Gain),
-                                        lane({30}, TrackMixerParameter::Pan)},
-                   .mixer = TrackMixer{.gain_linear = 0.5f, .pan = -0.25f, .muted = true,
-                                       .soloed = true, .solo_safe = true,
-                                       .phase_inverted = true}}));
+    auto track = take_value(
+        Track::create(TrackInput{.id = {6},
+                                 .name = "mixed",
+                                 .automation_lanes = {lane({20}, TrackMixerParameter::Gain),
+                                                      lane({30}, TrackMixerParameter::Pan)},
+                                 .mixer = TrackMixer{.gain_linear = 0.5f,
+                                                     .pan = -0.25f,
+                                                     .muted = true,
+                                                     .soloed = true,
+                                                     .solo_safe = true,
+                                                     .phase_inverted = true}}));
     auto sequence = take_value(Sequence::create({3}, "sequence", TickDuration{100}, {track}));
     const ConceptCensus counted = census(
         take_value(Project::create(ProjectInput{{1}, "project", 100, {3}, {}, {sequence}})));

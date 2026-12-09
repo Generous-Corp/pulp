@@ -217,7 +217,8 @@ class TimelineGraphPlaybackBinding {
     /// Check the proposed sequence before committing a live mixer command.
     /// A missing post-device route names the track requiring it, which can
     /// differ from the edited track when solo in place changes audibility.
-    TimelineGraphAdmission preflight_mixer_audibility_edit(const timeline::Sequence& proposed) const;
+    TimelineGraphAdmission
+    preflight_mixer_audibility_edit(const timeline::Sequence& proposed) const;
 
     /// Dimension-changing prepare for a host lifecycle boundary where audio
     /// process(), MIDI injection, and anticipation are stopped. External plugins
