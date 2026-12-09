@@ -16,6 +16,17 @@ import bundle_vellum_sdk as bundle
 
 
 class BundleVellumSdkTests(unittest.TestCase):
+    def test_locked_sdk_refuses_repeated_lock_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "pulp.lock"
+            path.write_text(
+                '{"schema": "pulp.lock.v2", "vellum": {"tag": "v1.0.0", "sdk": '
+                '{"darwin-arm64": {"digest": "a", "digest": "b"}}}}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "repeated JSON key"):
+                bundle.locked_sdk(path, "darwin-arm64")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)

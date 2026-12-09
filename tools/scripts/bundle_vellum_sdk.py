@@ -36,13 +36,14 @@ from pathlib import Path, PurePosixPath
 
 RELEASE_MODULE = Path(__file__).resolve().parents[2] / "tools/deps/vellum_release.py"
 sys.path.insert(0, str(RELEASE_MODULE.parent))
+import pulp_lock  # noqa: E402
 import vellum_release  # noqa: E402
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def locked_sdk(path: Path, platform: str) -> tuple[str, dict]:
-    lock = json.loads(path.read_text(encoding="utf-8"))
+    lock = pulp_lock.load(path)  # rejects repeated keys
     if not isinstance(lock, dict) or lock.get("schema") != "pulp.lock.v2":
         raise ValueError(f"{path} has an invalid pulp.lock schema")
     vellum = lock.get("vellum")
