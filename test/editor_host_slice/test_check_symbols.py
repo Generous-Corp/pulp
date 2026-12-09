@@ -95,5 +95,36 @@ class MirrorSpelling(unittest.TestCase):
                     cs.mirror_spelling(self.make_sdk(Path(text), *spellings))
 
 
+
+class ResolvesTheMirrorFromALinkedVellumLibrary(unittest.TestCase):
+    REFS = ["vellum::view::View::layout_children()", "typeinfo for vellum::view::View"]
+
+    def got(self, exports: dict[str, set[str]]) -> dict[str, bool]:
+        return {what.split(" (first")[0]: ok
+                for ok, what in cs.mirror_resolution_checks("vellum", self.REFS, exports)}
+
+    def test_the_per_plugin_provider_exporting_them_passes(self):
+        got = self.got({"libvellum-skia-dawn-provider-cec9b0edeb87.dylib": set(self.REFS)})
+        self.assertTrue(all(got.values()), got)
+
+    def test_the_older_view_core_library_still_passes(self):
+        got = self.got({"libvellum-mirror-view-core.dylib": set(self.REFS)})
+        self.assertTrue(all(got.values()), got)
+
+    def test_a_reference_no_linked_vellum_library_exports_fails(self):
+        got = self.got({"libvellum-skia-dawn-provider-cec9b0edeb87.dylib": {self.REFS[0]}})
+        self.assertFalse(got["vellum-ui: resolves its mirrored references from a linked Vellum SDK library"])
+
+    def test_exports_from_a_non_vellum_library_do_not_count(self):
+        got = self.got({"libsomething-else.dylib": set(self.REFS)})
+        self.assertFalse(got["vellum-ui: control - it links a Vellum SDK library"])
+        self.assertFalse(got["vellum-ui: resolves its mirrored references from a linked Vellum SDK library"])
+
+    def test_no_mirrored_reference_at_all_fails(self):
+        got = {what.split(" (first")[0]: ok for ok, what in cs.mirror_resolution_checks(
+            "vellum", ["std::terminate()"], {"libvellum-x.dylib": set(self.REFS)})}
+        self.assertFalse(got["vellum-ui: resolves its mirrored references from a linked Vellum SDK library"])
+
+
 if __name__ == "__main__":
     unittest.main()

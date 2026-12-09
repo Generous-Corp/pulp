@@ -75,6 +75,31 @@ def vellum_ui_checks(spelling: str, undefined: list[str], exported: list[str]) -
     checks.append((not leaked, "vellum-ui: exports no mirrored UI symbol in either spelling"
                    + (f" (first: {leaked[0]})" if leaked else "")))
     return checks
+def mirror_resolution_checks(
+    spelling: str, undefined: list[str], linked_exports: dict[str, set[str]]
+) -> list[tuple[bool, str]]:
+    """The Vellum-side library's mirrored references resolve from a Vellum SDK
+    library it links, whatever that library is called: the mirrored units once
+    shipped as a view-core library and now live in the per-plug-in provider.
+
+    `linked_exports` maps each linked library to the names it exports.
+    """
+    pattern = mirror_ui(spelling)
+    references = {name for name in undefined if pattern.search(name)}
+    vellum = {lib: names for lib, names in linked_exports.items() if "vellum" in Path(lib).name}
+    unresolved = sorted(
+        name for name in references if not any(name in names for names in vellum.values())
+    )
+    return [
+        (bool(vellum), "vellum-ui: control - it links a Vellum SDK library"),
+        (
+            bool(references) and not unresolved,
+            "vellum-ui: resolves its mirrored references from a linked Vellum SDK library"
+            + (f" (first unresolved: {unresolved[0]})" if unresolved else ""),
+        ),
+    ]
+
+
 UI_STACK = re.compile(r"vellum|\bRml::|\bSk[A-Z]\w*|\bsk_|\bwgpu|\bdawn", re.IGNORECASE)
 IN_TREE_UI_OBJECTS = re.compile(
     r"/(libpulp-(view|canvas|render)[\w-]*\.a|core/(view|canvas|render)/)"
@@ -205,9 +230,15 @@ def main() -> int:
     if spelling:
         for ok, what in vellum_ui_checks(spelling, ui_undefined, ui_exported):
             check(ok, what)
-    ui_libs = linked_libraries(args.vellum_ui)
-    check(any("vellum-mirror-view-core" in lib for lib in ui_libs),
-          "vellum-ui: resolves them from Vellum's view-core library")
+    linked_exports: dict[str, set[str]] = {}
+    for lib in linked_libraries(args.vellum_ui):
+        name = Path(lib).name
+        candidate = args.vellum_prefix / "lib" / name
+        if "vellum" in name and candidate.is_file():
+            linked_exports[name] = set(symbols(candidate, defined=True, exported_only=True))
+    if spelling:
+        for ok, what in mirror_resolution_checks(spelling, ui_undefined, linked_exports):
+            check(ok, what)
     ui_objects = map_objects(args.map_dir / f"{args.vellum_ui.name}.map")
     check(any("knob_panel" in o for o in ui_objects), "vellum-ui: control - its link map lists knob_panel")
     pulp_objects = [o for o in ui_objects if re.search(r"/libpulp-[\w-]+\.a|/core/", o)]
