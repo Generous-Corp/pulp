@@ -637,6 +637,8 @@ MAX_ARCHIVE_ENTRY_BYTES = 4 * 1024**3
 MAX_ARCHIVE_TOTAL_BYTES = 16 * 1024**3
 MAX_ARCHIVE_METADATA_BYTES = 64 * 1024**2
 MAX_ARCHIVE_PATH_DEPTH = 128
+# Depth and entry limits alone still permit millions of distinct trie nodes.
+MAX_ARCHIVE_PATH_NODES = 200_000
 
 
 def fold_member_path(name: str) -> str:
@@ -725,6 +727,7 @@ def validate_archive_entries(
     kinds: dict[str, str] = {}
     members: dict[str, Member] = {}
     paths = _ArchivePathNode()
+    node_count = 1
     for raw_name, kind, mode in entries:
         if kind not in ("file", "dir"):
             raise ContentError(
@@ -752,7 +755,12 @@ def validate_archive_entries(
                     f"{archive_name}: archive entry {folded!r} lies under the file {node.file_name!r}"
                 )
             if part not in node.children:
+                if node_count >= MAX_ARCHIVE_PATH_NODES:
+                    raise ContentError(
+                        f"{archive_name}: archive path nodes exceeds the {MAX_ARCHIVE_PATH_NODES} limit"
+                    )
                 node.children[part] = _ArchivePathNode()
+                node_count += 1
             node = node.children[part]
         if kind == "file":
             if node.children:
@@ -1212,15 +1220,21 @@ def _require_tar_framing(path: Path) -> None:
                 extension = info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
                 size = info.size
                 if not extension:
-                    # TarInfo strips directory slashes, including malformed
-                    # repeated ones. Check stored USTAR/V7 and extension paths
-                    # before relying on its normalized inventory names.
-                    if info.isdir():
+                    # Overrides can hide an unsafe base path, and TarInfo
+                    # strips repeated directory slashes. Validate every stored
+                    # path independently before using normalized inventory names.
+                    if info.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
                         raw_name = header[:100].split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
                         prefix = header[345:500].split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
                         if prefix and info.type not in tarfile.GNU_TYPES:
                             raw_name = prefix + "/" + raw_name
-                        archive_entry_path(raw_name, True)
+                        # PAX/GNU writers truncate long fallback names to 100
+                        # bytes, which can land on a separator even for a file.
+                        truncated_override = (
+                            (bool(pending_paths) or "path" in global_pax)
+                            and b"\0" not in header[:100]
+                        )
+                        archive_entry_path(raw_name, info.isdir() or truncated_override)
                     for stored_path in pending_paths:
                         archive_entry_path(stored_path, info.isdir())
                     if "path" in global_pax:
@@ -1823,7 +1837,7 @@ def require_product_access(
     if readable:
         unreadable = sorted(name for name in required if not archive.members[name].mode & 0o400)
         if unreadable:
-            raise ContentError(f"{archive.path.name}: required SDK file(s) lack owner read permission: {unreadable}")
+            raise ContentError(f"{archive.path.name}: required product file(s) lack owner read permission: {unreadable}")
 
 
 def require_member_modes(archive: Archive, platform: str) -> None:
@@ -2034,7 +2048,7 @@ def verify_cli_archive(
                 f"{path.name}: CLI product matrix mismatch; missing={missing}, "
                 f"unexpected={unexpected}"
             )
-        require_product_access(archive, platform, expected)
+        require_product_access(archive, platform, expected, readable=True)
         if source_root is not None:
             verify_cli_runtime_bytes(archive, expected, source_root)
         if not platform.startswith("windows-"):

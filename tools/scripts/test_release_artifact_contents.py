@@ -2654,7 +2654,7 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
             ("directory-named link", entry("pulp-extra/", 0o120777), unsupported),
             ("file with a DOS directory attribute", entry("pulp-extra", 0o100644, 0x10), unsupported),
             ("drive letter", entry("C:/pulp-extra", 0o100644), unsafe),
-            ("backslash", entry("pulp\\extra", 0o100644), unsafe),
+            ("backslash", (entry("pulp_extra", 0o100644), b"pulp\\extra"), unsafe),
             ("parent segment", entry("../pulp-extra", 0o100644), unsafe),
             ("absolute", entry("/pulp-extra", 0o100644), unsafe),
             ("dot segment", entry("./pulp-extra", 0o100644), unsafe),
@@ -2682,6 +2682,33 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
         else:
             rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
 
+    def _append_zip_entry(self, path: Path, entry) -> None:
+        # ZipInfo rewrites host separators on Windows. Keep the malformed
+        # bytes out of its constructor and patch both stored records instead.
+        info, stored_name = entry if isinstance(entry, tuple) else (entry, None)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # ZipFile warns on a duplicate name
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr(info, b"")
+        if stored_name is not None:
+            raw_name = info.filename.encode()
+            data = path.read_bytes()
+            self.assertEqual(len(raw_name), len(stored_name))
+            self.assertEqual(data.count(raw_name), 2)
+            path.write_bytes(data.replace(raw_name, stored_name))
+
+    def test_malformed_zip_fixture_preserves_backslashes_on_windows(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path, _members = self._write(Path(td), "windows-x64", "cli", "zip")
+            # Exercise ZipInfo's Windows constructor behavior on every host.
+            with mock.patch.object(zipfile.os, "sep", "\\"):
+                entry = next(item for label, item, _ in self._cases("zip", "LICENSE")
+                             if label == "backslash")
+                self._append_zip_entry(path, entry)
+            self.assertEqual(path.read_bytes().count(b"pulp\\extra"), 2)
+            with self.assertRaisesRegex(rac.ContentError, "unsafe archive member path"):
+                self._verify(path, "windows-x64", "cli")
+
     def test_unaltered_archives_verify(self) -> None:
         for platform, which, fmt in self.LAYOUTS:
             with self.subTest(platform=platform, archive=which, fmt=fmt), \
@@ -2701,10 +2728,7 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
                         if fmt == "tar":
                             add_tar_entry(path, item)
                         else:
-                            with warnings.catch_warnings():
-                                warnings.simplefilter("ignore")  # ZipFile warns on a duplicate name
-                                with zipfile.ZipFile(path, "a") as archive:
-                                    archive.writestr(item, b"")
+                            self._append_zip_entry(path, item)
                     with self.assertRaisesRegex(rac.ContentError, expected):
                         self._verify(path, platform, which)
 
@@ -3041,6 +3065,25 @@ class ArchiveEntryValidationMatrix(unittest.TestCase):
                 with self.assertRaisesRegex(rac.ContentError, "owner read"):
                     self._verify(path, "linux-x64", "sdk")
 
+    def test_required_cli_runtime_files_require_owner_read(self) -> None:
+        products = ("browser_capture/capture.mjs", rac.MATERIALIZED_BINDING_CONTRACT_CLI_MEMBER,
+                    "browser_capture/interaction_plan_protocol.json")
+        for platform in ("linux-x64", "darwin-arm64", "windows-x64"):
+            for member in products:
+                with self.subTest(platform=platform, member=member), tempfile.TemporaryDirectory() as td:
+                    fmt = "zip" if platform.startswith("windows-") else "tar"
+                    path, members = self._write(Path(td), platform, "cli", fmt)
+                    self.assertIn(member, members)
+                    for mode in (0o444, 0o044, 0o000):
+                        with self.subTest(mode=oct(mode)):
+                            write_archive(path, members, as_zip=fmt == "zip", platform=platform,
+                                          mode_overrides={member: mode})
+                            if mode & 0o400 or platform.startswith("windows-"):
+                                self._verify(path, platform, "cli")
+                            else:
+                                with self.assertRaisesRegex(rac.ContentError, "owner read"):
+                                    self._verify(path, platform, "cli")
+
     def test_library_inventory_folds_complete_filenames(self) -> None:
         for platform, fmt in (("linux-x64", "tar"), ("windows-x64", "zip"), ("windows-x64", "tar")):
             for stem in ("pulp-punctuation.", "pulp-punctuation "):
@@ -3362,6 +3405,59 @@ class ArchiveFramingRegression(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(rac.ContentError, "unsafe archive member path"):
                             self._validate(path, "tar")
+
+    def test_tar_name_overrides_do_not_hide_unsafe_base_paths(self):
+        for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE,
+                     tarfile.GNUTYPE_LONGNAME):
+            if kind == tarfile.GNUTYPE_LONGNAME:
+                payload = b"safe/file\0"
+                info = tarfile.TarInfo("././@LongLink")
+                info.type = kind
+                info.size = len(payload)
+                extension = info.tobuf(format=tarfile.GNU_FORMAT) + payload + bytes(-len(payload) % 512)
+            else:
+                extension = self._pax_record(kind, [("path", "safe/file")])
+            for base in ("/escape", "../escape", "dir/../escape", "dir\\escape",
+                         "/" + "p/" * 60 + "file", "../" + "p/" * 60 + "file"):
+                with self.subTest(kind=kind, base=base), tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "archive.tar.gz"
+                    path.write_bytes(gzip.compress(extension + self._tar_bytes()))
+                    self._validate(path, "tar")
+                    raw = extension + self._tar_bytes(((base, b"x"),))
+                    path.write_bytes(gzip.compress(raw))
+                    # The effective name alone appears harmless to tarfile.
+                    with tarfile.open(path, "r:gz") as archive:
+                        self.assertEqual(archive.getnames(), ["safe/file"])
+                    with self.assertRaisesRegex(rac.ContentError, "unsafe archive member path"):
+                        self._validate(path, "tar")
+
+    def test_archive_path_node_budget_bounds_distinct_deep_paths(self):
+        # Scale down the total budget, retaining the attack's maximum depth
+        # and distinct first components, so an unbounded trie fails cheaply.
+        depth = rac.MAX_ARCHIVE_PATH_DEPTH
+        entries = tuple((f"root{i}/" + "d/" * (depth - 2) + "file", b"x")
+                        for i in range(3))
+        limit = 1 + 2 * depth  # root plus two disjoint paths
+        for fmt in ("zip", "tar"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / ("archive.zip" if fmt == "zip" else "archive.tar.gz")
+
+                def write(items):
+                    raw = self._zip_bytes(items) if fmt == "zip" else gzip.compress(
+                        self._tar_bytes(items, fmt=tarfile.PAX_FORMAT))
+                    path.write_bytes(raw)
+
+                with mock.patch.object(rac, "MAX_ARCHIVE_PATH_NODES", limit), mock.patch.object(
+                    rac, "_ArchivePathNode", wraps=rac._ArchivePathNode,
+                ) as nodes:
+                    write(entries[:2])
+                    self._validate(path, fmt)
+                    self.assertEqual(nodes.call_count, limit)
+                    nodes.reset_mock()
+                    write(entries)
+                    with self.assertRaisesRegex(rac.ContentError, "archive path nodes exceeds"):
+                        self._validate(path, fmt)
+                    self.assertEqual(nodes.call_count, limit)
 
     def test_tar_pax_sizes_and_global_metadata_are_bounded(self):
         record = self._pax_record
