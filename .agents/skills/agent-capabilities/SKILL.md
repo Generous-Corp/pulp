@@ -2318,3 +2318,8 @@ caller owns sidecars and selects the range and poly-pressure policies.
 ## Commit IDs are 40 or 64 hex
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+The timeline track audibility capability resolves one sequence on the control
+thread. The playback ramp supports the hosted mixer and has an infrastructure
+disposition. The Forge catalog exemption is owned by Timeline/Playback because
+the hosted mixer reads a pinned playback program.

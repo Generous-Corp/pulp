@@ -18,6 +18,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -263,7 +264,8 @@ stretch_sibling_project(const CompiledTempoMap& map, std::uint64_t frames = 32'7
 }
 
 [[maybe_unused]] std::shared_ptr<const Project>
-instrument_mixer_project(const CompiledTempoMap& map) {
+instrument_mixer_project(const CompiledTempoMap& map, TrackMixer mixer = {0.25f, 0.0f},
+                         std::optional<TrackMixer> second_mixer = std::nullopt) {
     auto content = take(MidiContent::create({note(map, 101, 5, 20)}));
     auto clip = take(Clip::create({100}, {0}, map.samples_to_ticks({128}) - TickPosition{0},
                                   std::move(content)));
@@ -272,10 +274,15 @@ instrument_mixer_project(const CompiledTempoMap& map) {
         .name = "instrument",
         .clips = {std::move(clip)},
         .device_chain = {{{20}}},
-        .mixer = {0.25f, 0.0f},
+        .mixer = mixer,
     }));
+    std::vector<Track> tracks{std::move(track)};
+    if (second_mixer) {
+        tracks.push_back(take(Track::create(TrackInput{
+            .id = {11}, .name = "second track", .mixer = *second_mixer})));
+    }
     auto sequence = take(Sequence::create({2}, "root", std::nullopt, std::nullopt,
-                                          std::vector<Track>{std::move(track)}));
+                                          std::move(tracks)));
     return std::make_shared<const Project>(take(Project::create(
         ProjectInput{{1}, "instrument mixer", 1'000, {2}, {}, {std::move(sequence)}})));
 }

@@ -189,9 +189,12 @@ static_assert(std::endian::native == std::endian::little,
 /// one encoding. In the other direction a version 3 reader accepts a version 2
 /// payload — the two sections absent, read as empty — so a producer and a
 /// consumer can be upgraded in either order.
-inline constexpr std::uint16_t kProgramWireVersion = 3;
+inline constexpr std::uint16_t kProgramWireLegacyVersion = 3;
+/// Track records with audibility or polarity bits require a version 4 reader.
+inline constexpr std::uint16_t kProgramWireMixerMinReaderVersion = 4;
+inline constexpr std::uint16_t kProgramWireVersion = kProgramWireMixerMinReaderVersion;
 
-/// The floor written into a payload that carries no controller events: the
+/// The floor written into a payload with neither controller events nor mixer flags: the
 /// version whose readers can still render it exactly. Bump only when a reader
 /// at an earlier version would misread the bytes rather than merely miss data.
 inline constexpr std::uint16_t kProgramWireMinReaderVersion = 2;
@@ -373,7 +376,7 @@ struct ProgramWireError {
 /// reader has to trust before it can walk them.
 struct ProgramWireHeader {
     std::uint32_t magic = kProgramWireMagic;
-    std::uint16_t version = kProgramWireVersion;
+    std::uint16_t version = kProgramWireLegacyVersion;
     std::uint16_t min_reader_version = kProgramWireMinReaderVersion;
     std::uint32_t header_bytes = 0;
     std::uint32_t section_count = 0;

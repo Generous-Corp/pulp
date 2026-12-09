@@ -1019,7 +1019,7 @@ fails a command that exists in the artifact and not in this table.
 | `SetTakeComp` | `pulp.timeline.command.set_take_comp` | Replaces a take lane's canonical comp segments under an exact value gate. |
 | `SetTempoMap` | `pulp.timeline.command.set_tempo_map` | Replaces the complete project tempo map under an exact value gate. |
 | `SetTrackFreeze` | `pulp.timeline.command.set_track_freeze` | Publishes or clears a pre-rendered track artifact under an exact value gate. |
-| `SetTrackMixer` | `pulp.timeline.command.set_track_mixer` | Replaces track gain and pan under an exact optimistic-value gate. |
+| `SetTrackMixer` | `pulp.timeline.command.set_track_mixer` | Replaces gain, balance, mute, solo, solo-safe, and polarity under an exact optimistic-value gate. |
 | `SetTrackName` | `pulp.timeline.command.set_track_name` | Replaces a track's authored name under an exact optimistic-value gate. |
 | `SetTrackTuning` | `pulp.timeline.command.set_track_tuning` | Replaces one track's tuning override under an exact value gate. |
 
@@ -4168,3 +4168,9 @@ failure in some unrelated suite. Register a suite that enables it (as
 `pulp-test-timeline-graph-binding` and `pulp-test-timeline-offline-renderer`
 do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 `realtime-pool-resource-locks` ctest fails a registration that leaves it out.
+
+For live mixer audibility commands, validate the proposed sequence with
+`TimelineGraphPlaybackBinding::preflight_mixer_audibility_edit` before committing it.
+A missing route diagnostic names the affected track, which can differ from the
+soloed track. The AgentView outline returns authored mixer flags. CLI and MCP
+apply them through the same `set_track_mixer` envelope.

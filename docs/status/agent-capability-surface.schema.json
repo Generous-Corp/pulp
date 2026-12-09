@@ -55,7 +55,7 @@
         "properties": {
           "domain": {
             "type": "string",
-            "enum": ["audio", "host", "midi", "music", "playback", "sequence", "signal", "timebase"]
+            "enum": ["audio", "host", "midi", "music", "playback", "sequence", "signal", "timebase", "timeline"]
           },
           "source": { "type": "string", "minLength": 1 },
           "fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },

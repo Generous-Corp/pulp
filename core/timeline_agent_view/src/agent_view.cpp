@@ -231,13 +231,6 @@ std::optional<std::string> track_omitted_hash(const timeline::Track& track,
     const auto mixer = track.mixer();
     out.f32(mixer.gain_linear);
     out.f32(mixer.pan);
-    if (mixer.has_audibility_controls()) {
-        out.text("mixer-audibility");
-        out.boolean(mixer.muted);
-        out.boolean(mixer.soloed);
-        out.boolean(mixer.solo_safe);
-        out.boolean(mixer.phase_inverted);
-    }
     out.boolean(track.freeze().has_value());
     if (track.freeze()) {
         media_ref(out, track.freeze()->media);
@@ -599,6 +592,11 @@ runtime::Result<Outline, Error> AgentView::outline(DocumentRevision expected_rev
             track_summary.sequence_id = sequence.id();
             track_summary.id = track.id();
             track_summary.name = track.name();
+            const auto mixer = track.mixer();
+            track_summary.muted = mixer.muted;
+            track_summary.soloed = mixer.soloed;
+            track_summary.solo_safe = mixer.solo_safe;
+            track_summary.phase_inverted = mixer.phase_inverted;
             auto track_omitted = track_omitted_hash(track, budget);
             if (!track_omitted)
                 return runtime::Err(Error{ErrorCode::LimitExceeded, expected_revision,
@@ -615,6 +613,13 @@ runtime::Result<Outline, Error> AgentView::outline(DocumentRevision expected_rev
             track_content.id(track.id());
             track_content.text(track.name());
             track_content.text(track_summary.omitted.sha256);
+            if (mixer.has_audibility_controls()) {
+                track_content.text("mixer-audibility");
+                track_content.boolean(mixer.muted);
+                track_content.boolean(mixer.soloed);
+                track_content.boolean(mixer.solo_safe);
+                track_content.boolean(mixer.phase_inverted);
+            }
             for (const auto& clip : track_summary.clips)
                 track_content.text(clip.content_sha256);
             auto hash = track_content.finish();

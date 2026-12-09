@@ -112,6 +112,14 @@ void record_track(ConceptCensus& out, const timeline::Project& project,
         out.record(Concept::MixerTrackGain, id, limits);
     if (mixer.pan != 0.0f)
         out.record(Concept::MixerTrackPan, id, limits);
+    if (mixer.muted)
+        out.record(Concept::MixerTrackMute, id, limits);
+    if (mixer.soloed)
+        out.record(Concept::MixerTrackSolo, id, limits);
+    if (mixer.solo_safe)
+        out.record(Concept::MixerTrackSoloSafe, id, limits);
+    if (mixer.phase_inverted)
+        out.record(Concept::MixerTrackPhaseInvert, id, limits);
 
     for (const timeline::AutomationLane& lane : track.automation_lanes()) {
         std::visit(timeline::AutomationTargetCases{

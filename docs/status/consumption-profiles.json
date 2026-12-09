@@ -775,6 +775,7 @@
       "pulp/playback/track_automation_program.hpp",
       "pulp/playback/track_automation_renderer.hpp",
       "pulp/playback/track_mixer_program.hpp",
+      "pulp/playback/track_mixer_ramp.hpp",
       "pulp/playback/transport.hpp"
     ],
     "core/project_package/include": [
@@ -1396,6 +1397,7 @@
       "pulp/timeline/schema_release.hpp",
       "pulp/timeline/serialize.hpp",
       "pulp/timeline/smf.hpp",
+      "pulp/timeline/track_audibility.hpp",
       "pulp/timeline/transaction.hpp",
       "pulp/timeline/tuning.hpp",
       "pulp/timeline/undo.hpp",

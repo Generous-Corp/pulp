@@ -81,6 +81,7 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/timebase/groove_timing_reach.hpp": "Pulp::timebase",
     "pulp/timeline/compile_context.hpp": "Pulp::timeline",
     "pulp/timeline/model.hpp": "Pulp::timeline",
+    "pulp/timeline/track_audibility.hpp": "Pulp::timeline",
     "pulp/timeline/note_modifier.hpp": "Pulp::timeline",
     "pulp/signal/saturator.hpp": "Pulp::signal",
     "pulp/signal/analysis_frontends.hpp": "Pulp::signal",
@@ -190,6 +191,13 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {
+        "include": "pulp/playback/track_mixer_ramp.hpp",
+        "fingerprint": "sha256:49011e444a7b885fce08b633b2f57dfb7d6080b98d4dd98fea270f97d0d1e082",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Callback-owned interpolation of a track multiplier for the hosted playback mixer.",
+    },
     {'include': 'pulp/midi/detail/sysex_bytes.hpp', 'fingerprint': 'sha256:48962f63d4eda0319ab2f323873f7f808eb072b05b9bfa62ca4e0d7d1aa7802f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection.'},
     {'include': 'pulp/midi/sysex_accumulator.hpp', 'fingerprint': 'sha256:2340943679c7aef93d84033719138c54d0e23f063d82ff5c4ca107427deaf12a', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Assembles framed SysEx from live transport bytes, including interleaved realtime and aborted messages.'},
     {'include': 'pulp/host/signal_graph_control.hpp', 'fingerprint': 'sha256:a5ec96c0088ae008f86367e0a94cfc0de42e9e86ab66b3716606dcb9adf89fa4', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Product graph authority over existing typed edits and strict graph-file reload; no independent executor or DSP capability.'},
@@ -1239,7 +1247,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:6050c1569f5e90b404fc4dc8a95498964a796a418a1fe62a9ec4929bb8e57e2f",
+        "fingerprint": "sha256:610086c5e9b9d00c2608c97576d78045b3a9a60871bb535cf9a7b5a333eef4de",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1491,7 +1499,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/program_compiler.hpp",
-        "fingerprint": "sha256:ff4c9febf95f0752b9c77e3ac113fce02cb3bff99c2cdc5e1a870b0135bb6412",
+        "fingerprint": "sha256:c0259e9a1d0fb5db6ae422afb9bfb4a242a887c19929136946b0a1bd482c3f53",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1518,7 +1526,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/program_wire.hpp",
-        "fingerprint": "sha256:f9c86057b4ad3169207bf924d797ca0ccdf931c691b42c65d2212073740f554b",
+        "fingerprint": "sha256:254f7f7f4fe813105f85366ae47638ce0d25a0f82c74f00722f3f4e68f795e33",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1638,7 +1646,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/track_mixer_program.hpp",
-        "fingerprint": "sha256:88c89096272bdd2c56b6b756fd426a7c7e09861286032a3e29ed7df47f966396",
+        "fingerprint": "sha256:8799f22d68df9a324779301fc877fa6e80386494d2b7e1367473b1512a28f69a",
         "disposition": "capability_support",
         "capability_keys": ["sequence.controller-playback"],
         "rationale": (

@@ -717,7 +717,7 @@ ArrangementAudioTrackRenderer::process(const PlaybackProgramBlock& block,
     if (transport.is_playing && arrangement_selected && audio_program != nullptr)
         status = render_audio_program(*audio_program, mixer, transport, program.tempo_map(),
                                       output, realtime_stretch, &program, view.program);
-    mixer_ramp_.apply(polarity, output);
+    mixer_ramp_.apply(polarity, output, program.tempo_map().sample_rate());
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();
@@ -773,7 +773,7 @@ AudioRenderStatus TrackMixerTrackRenderer::process(const PlaybackProgramBlock& b
     mixer.audible = true;
     mixer.phase_inverted = false;
     apply_track_mixer(mixer, transport, program.tempo_map(), output);
-    mixer_ramp_.apply(polarity, output);
+    mixer_ramp_.apply(polarity, output, program.tempo_map().sample_rate());
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();

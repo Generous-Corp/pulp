@@ -108,7 +108,8 @@ std::string project_json(const std::filesystem::path& source,
 // shape is refused there. The two leaves are the only difference between the
 // two projects, which is what makes the media one a control rather than a
 // second happy path.
-std::string nested_project_json(const std::filesystem::path& source, bool note_leaf) {
+std::string nested_project_json(const std::filesystem::path& source, bool note_leaf,
+                                TrackMixer mixer = {0.5f, 0.0f}) {
     constexpr std::uint64_t frame_count = 24;
     auto child_clip =
         note_leaf
@@ -121,7 +122,7 @@ std::string nested_project_json(const std::filesystem::path& source, bool note_l
     child_input.id = {11};
     child_input.name = "child";
     child_input.clips = {child_clip};
-    child_input.mixer = TrackMixer{0.5f, 0.0f};
+    child_input.mixer = mixer;
     auto child_track = take(Track::create(std::move(child_input)));
     auto child = take(Sequence::create({10}, "child",
                                        timebase::TickDuration{timebase::kTicksPerQuarter},
@@ -999,6 +1000,16 @@ TEST_CASE("pulp seq validate reports nested composition refusals and fails close
     REQUIRE(composed.find(R"("diagnostics":[])") != std::string::npos);
     REQUIRE(composed.find(R"("ok":true)") != std::string::npos);
 
+    for (const auto mixer : {TrackMixer{.solo_safe = true}, TrackMixer{.phase_inverted = true}}) {
+        write_text(media_path, nested_project_json(source_path, false, mixer));
+        REQUIRE(run_cli(cli + " seq validate " + quote(media_path) + " > " + quote(out_path) +
+                        " 2>&1") != 0);
+        const auto nested_mixer = read_text(out_path);
+        REQUIRE(nested_mixer.find(R"("code":"NestedMixerAudibilityUnsupported")") !=
+                std::string::npos);
+        REQUIRE(nested_mixer.find(R"("item":"11")") != std::string::npos);
+    }
+
     // A project that cannot be opened is not a compile refusal, and must not be
     // reported as an empty diagnostic list.
     const auto unreadable_path = temp.path() / "unreadable.json";
@@ -1036,6 +1047,14 @@ TEST_CASE("Timeline CLI applies and clears the track mixer flags") {
     };
     apply(project, changed, defaults, flags);
     REQUIRE(read_text(changed).find("\"mixer\":" + flags) != std::string::npos);
+    const auto outline_path = temp.path() / "outline.json";
+    REQUIRE(run_cli(quote(PULP_CLI_BIN) + " seq view outline " + quote(changed) + " > " +
+                    quote(outline_path)) == 0);
+    const auto outline = read_text(outline_path);
+    for (const auto token : {R"("muted":true)", R"("soloed":true)", R"("solo_safe":true)",
+                             R"("phase_inverted":true)"}) {
+        REQUIRE(outline.find(token) != std::string::npos);
+    }
     apply(changed, restored, flags, defaults);
     REQUIRE(read_text(restored) == original);
 }

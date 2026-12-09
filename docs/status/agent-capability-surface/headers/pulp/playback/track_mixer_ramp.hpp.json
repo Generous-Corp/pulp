@@ -1,0 +1,9 @@
+{
+  "domain": "playback",
+  "source": "core/playback/include/pulp/playback/track_mixer_ramp.hpp",
+  "fingerprint": "sha256:49011e444a7b885fce08b633b2f57dfb7d6080b98d4dd98fea270f97d0d1e082",
+  "include": "pulp/playback/track_mixer_ramp.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Callback-owned interpolation of a track multiplier for the hosted playback mixer."
+}

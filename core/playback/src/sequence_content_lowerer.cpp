@@ -108,6 +108,7 @@ enum class NestingTransformation : std::uint8_t {
     PlacementAnchor,
     TrackFader,
     TrackPan,
+    TrackAudibility,
     TrackDeviceChain,
     TrackAutomationLane,
     TrackModulator,
@@ -125,7 +126,7 @@ enum class NestingTransformation : std::uint8_t {
 ///
 /// A freeze and a selected take lane are one construct with two payloads: a
 /// track-scoped rendered artifact anchored in absolute samples, chosen as the
-/// alternative to flattening. The eighteen nesting observations above are
+/// alternative to flattening. The nesting observations above are
 /// therefore the same eighteen questions for both, and are asked once.
 ///
 /// Only `ArtifactRate` has to know which payload it holds, because a freeze
@@ -526,6 +527,10 @@ class SequenceContentLowerer::Impl {
         case NestingTransformation::TrackPan:
             return any_track(
                 [](const timeline::Track& walked) { return walked.mixer().pan != 0.0f; });
+        case NestingTransformation::TrackAudibility:
+            return any_track([](const timeline::Track& walked) {
+                return walked.mixer().has_audibility_controls();
+            });
         case NestingTransformation::TrackDeviceChain:
             return any_track(
                 [](const timeline::Track& walked) { return !walked.device_chain().empty(); });

@@ -60,7 +60,7 @@ from agent_capability_transaction import recover_transaction, write_transaction
 SCHEMA = "pulp.agent-capabilities.v1"
 SCHEMA_MINOR = 1
 MANIFEST_REVISION = 100
-SURFACE_INVENTORY_VERSION = 257
+SURFACE_INVENTORY_VERSION = 258
 WRITE_TRANSACTION_FILE = pathlib.Path(
     "tools/agent-capabilities/.capability-write-transaction.json"
 )
@@ -210,7 +210,8 @@ def coverage_from_surface(
     domains: dict[str, dict[str, Any]] = {}
     for domain in sorted(DOMAINS):
         domains[domain] = {
-            "state": "partial" if domain in ROOT_DOMAINS else "not_inventoried",
+            "state": "partial" if domain in ROOT_DOMAINS or domain == "timeline"
+            else "not_inventoried",
             "capabilities": sum(row["domain"] == domain for row in rows),
         }
     return {

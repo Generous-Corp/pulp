@@ -2313,6 +2313,7 @@
         {
           "kind": "Object",
           "name": "expected",
+          "ref": "pulp.timeline.track_mixer",
           "required": true,
           "schema_field": "expected",
           "value_type": "json"
@@ -2320,6 +2321,7 @@
         {
           "kind": "Object",
           "name": "replacement",
+          "ref": "pulp.timeline.track_mixer",
           "required": true,
           "schema_field": "replacement",
           "value_type": "json"
@@ -3240,6 +3242,7 @@
         {
           "kind": "Object",
           "name": "mixer",
+          "ref": "pulp.timeline.track_mixer",
           "required": false,
           "schema_field": "mixer",
           "value_type": "json"
@@ -3290,7 +3293,57 @@
       ],
       "name": "timeline:track",
       "schema_type": "pulp.timeline.track",
-      "version": 9
+      "version": 10
+    },
+    {
+      "domain": "Document",
+      "flags": [
+        {
+          "kind": "U64String",
+          "name": "gain-linear-bits",
+          "required": true,
+          "schema_field": "gain_linear_bits",
+          "value_type": "uint"
+        },
+        {
+          "kind": "Boolean",
+          "name": "muted",
+          "required": false,
+          "schema_field": "muted",
+          "value_type": "bool"
+        },
+        {
+          "kind": "U64String",
+          "name": "pan-bits",
+          "required": true,
+          "schema_field": "pan_bits",
+          "value_type": "uint"
+        },
+        {
+          "kind": "Boolean",
+          "name": "phase-inverted",
+          "required": false,
+          "schema_field": "phase_inverted",
+          "value_type": "bool"
+        },
+        {
+          "kind": "Boolean",
+          "name": "solo-safe",
+          "required": false,
+          "schema_field": "solo_safe",
+          "value_type": "bool"
+        },
+        {
+          "kind": "Boolean",
+          "name": "soloed",
+          "required": false,
+          "schema_field": "soloed",
+          "value_type": "bool"
+        }
+      ],
+      "name": "timeline:track-mixer",
+      "schema_type": "pulp.timeline.track_mixer",
+      "version": 1
     },
     {
       "domain": "Document",

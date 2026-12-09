@@ -199,7 +199,11 @@ TEST_CASE("AgentView omission hashes ignore visible rows and detect omitted muta
     REQUIRE(base_track.omitted.sha256 != mixed.sequences[0].tracks[0].omitted.sha256);
     const auto muted =
         take(pin(project_with({30, 10, 20}, "track", 1000, 1.0f, 1000, 1000, true)).outline({7}));
-    REQUIRE(base_track.omitted.sha256 != muted.sequences[0].tracks[0].omitted.sha256);
+    const auto& muted_track = muted.sequences[0].tracks[0];
+    REQUIRE_FALSE(base_track.muted);
+    REQUIRE(muted_track.muted);
+    REQUIRE(base_track.omitted.sha256 == muted_track.omitted.sha256);
+    REQUIRE(base_track.content_sha256 != muted_track.content_sha256);
     REQUIRE(base.sequences[0].omitted.sha256 != resized.sequences[0].omitted.sha256);
     REQUIRE(base.omitted.sha256 != frontier.omitted.sha256);
 

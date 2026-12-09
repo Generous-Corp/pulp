@@ -7,6 +7,8 @@
   "owned_paths": [
     ".agents/skills/playback/SKILL.md",
     ".agents/skills/timeline/SKILL.md",
+    "core/host/include/pulp/host/timeline_graph_binding.hpp",
+    "core/host/src/timeline_graph_binding_routes.cpp",
     "core/playback/include/pulp/playback/audio_renderer.hpp",
     "core/playback/include/pulp/playback/program_compiler.hpp",
     "core/playback/include/pulp/playback/program_wire.hpp",
@@ -20,6 +22,11 @@
     "core/playback/src/sequence_content_lowerer.cpp",
     "core/timeline/include/pulp/timeline/recording.hpp",
     "core/timeline/include/pulp/timeline/track_audibility.hpp",
+    "core/timeline/schema/timeline_cli_verbs.json",
+    "core/timeline/schema/timeline_facade.js",
+    "core/timeline/schema/timeline_mcp_tools.json",
+    "core/timeline/schema/timeline_schema.json",
+    "core/timeline/schema/timeline_types.d.ts",
     "core/timeline/src/schema_json_preflight.cpp",
     "core/timeline/src/schema_registry.cpp",
     "core/timeline/src/serialize_decode_support.cpp",
@@ -30,7 +37,9 @@
     "core/timeline/src/track_schema_migrations.cpp",
     "core/timeline/src/track_schema_migrations.hpp",
     "core/timeline/src/track_schema_policy.hpp",
+    "core/timeline_agent_view/include/pulp/timeline_agent_view/agent_view.hpp",
     "core/timeline_agent_view/src/agent_view.cpp",
+    "docs/guides/timeline-sdk.md",
     "docs/status/sequencer-exposure/rows/track-mixer-audibility.json",
     "test/fuzz/timeline_document_oracle.cpp",
     "test/test_cli_timeline.cpp",
@@ -40,10 +49,12 @@
     "test/test_timeline_agent_view.cpp",
     "test/test_timeline_command_persistence.cpp",
     "test/test_timeline_document_fuzz.cpp",
+    "test/test_timeline_graph_binding.cpp",
     "test/test_timeline_modulation.cpp",
     "test/test_timeline_nesting_playback.cpp",
     "test/test_timeline_track_mixer.cpp",
-    "tools/timeline/src/timeline_agent.cpp"
+    "tools/timeline/src/timeline_agent.cpp",
+    "tools/timeline/src/timeline_agent_view.cpp"
   ],
   "evidence": [
     {
@@ -73,6 +84,13 @@
           "path": "core/timeline/include/pulp/timeline/track_audibility.hpp",
           "needles": [
             "resolve_audibility"
+          ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/timeline_graph_binding.hpp",
+          "needles": [
+            "preflight_mixer_audibility_edit"
           ]
         }
       ],
@@ -166,7 +184,7 @@
     },
     "live_product_control": {
       "disposition": "gap",
-      "rationale": "A product-facing mixer operation and end-to-end product receipt are pending.",
+      "rationale": "The host SDK validates the proposed sequence before a mixer edit and identifies caller-owned tracks that require a post-device route. Timeline/Playback owns the remaining StateStore registration, product control operation and end-to-end product receipt.",
       "owner": "timeline-playback",
       "dependencies": [
         "product-a-sparse-live-edit-closure"
@@ -174,10 +192,19 @@
     },
     "design_time_agent_manifest": {
       "disposition": "gap",
-      "rationale": "A dedicated mixer audibility descriptor and its agent capability projection are pending.",
+      "rationale": "The curated timeline.track-audibility descriptor binds the pure sequence audibility resolver. Manifest and installed binding probe regeneration are pending. Forge catalog exemption owner is Timeline/Playback because the hosted mixer reads a pinned timeline playback program.",
       "owner": "timeline-playback",
       "dependencies": [
         "timeline-design-time-capability-rows"
+      ],
+      "evidence": [
+        {
+          "kind": "capability_definition",
+          "path": "tools/scripts/agent_capability_catalog_timing.py",
+          "needles": [
+            "key=\"timeline.track-audibility\""
+          ]
+        }
       ]
     }
   }

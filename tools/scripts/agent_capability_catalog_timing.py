@@ -773,6 +773,48 @@ EXPORTS = [
         ],
     ),
     capability(
+        key="timeline.track-audibility",
+        domain="timeline",
+        summary="Resolve mute, solo in place, and solo-safe for tracks in one sequence.",
+        rt_class="control",
+        lifecycle={
+            "construction": "none",
+            "prepare": "none",
+            "process": "control",
+            "reset": "none",
+            "release": "control",
+        },
+        state_model="Pure resolution returning one owned boolean per input track.",
+        seed_model="none",
+        determinism={
+            "repeatability": "bit_exact",
+            "block_partition": "not_applicable",
+            "platform_scope": "cross_platform",
+            "transport_history": "irrelevant",
+        },
+        input_domain="Ordered authored tracks with mute, solo, and solo-safe flags.",
+        output_domain="An audibility bit per track in input order. Explicit mute wins.",
+        units=["boolean"],
+        latency="zero",
+        tail="none",
+        scheduling="pure",
+        bindings=[
+            binding(
+                role="entrypoint",
+                kind="cpp_function",
+                include="pulp/timeline/track_audibility.hpp",
+                qualified_name="pulp::timeline::resolve_audibility",
+                target="Pulp::timeline",
+            ),
+        ],
+        _link_probes=[{
+            "role": "entrypoint",
+            "binding": "pulp::timeline::resolve_audibility",
+            "operation": "function_call",
+            "arguments": "std::span<const pulp::timeline::Track>{}",
+        }],
+    ),
+    capability(
         key="timeline.groove-template",
         domain="timeline",
         summary=(

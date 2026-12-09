@@ -356,3 +356,15 @@ TEST_CASE("The post-device mixer ramps through mute and phase changes across cal
     REQUIRE(render().back() == -1.0f);
     REQUIRE(render() == std::vector<float>(32, -1.0f));
 }
+
+TEST_CASE("The track mixer ramp preserves its duration across sample rates", "[playback][mixer]") {
+    constexpr timebase::RationalRate rate{96'000, 1};
+    TrackMixerRamp ramp;
+    Output output(1, 128);
+    std::ranges::fill(output.storage[0], 1.0f);
+    ramp.apply(1.0f, output.view(), rate);
+    ramp.apply(0.0f, output.view(), rate);
+    REQUIRE(output.storage[0].front() == 127.0f / 128.0f);
+    REQUIRE(output.storage[0][63] == 0.5f);
+    REQUIRE(output.storage[0].back() == 0.0f);
+}

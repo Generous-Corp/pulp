@@ -526,8 +526,8 @@ export interface PulpTimelineCommandSetTrackFreeze {
 
 /** `pulp.timeline.command.set_track_mixer` — domain Command, schema version 1. */
 export interface PulpTimelineCommandSetTrackMixer {
-  expected: Record<string, unknown>;
-  replacement: Record<string, unknown>;
+  expected: PulpTimelineTrackMixer;
+  replacement: PulpTimelineTrackMixer;
   sequence_id: number | string;
   track_id: number | string;
 }
@@ -708,7 +708,7 @@ export interface PulpTimelineTakeLane {
   takes: readonly unknown[];
 }
 
-/** `pulp.timeline.track` — domain Document, schema version 9. */
+/** `pulp.timeline.track` — domain Document, schema version 10. */
 export interface PulpTimelineTrack {
   active_take_lane_id: number | string;
   automation_lanes: readonly unknown[];
@@ -717,13 +717,23 @@ export interface PulpTimelineTrack {
   freeze?: Record<string, unknown>;
   id: number | string;
   macros?: readonly unknown[];
-  mixer?: Record<string, unknown>;
+  mixer?: PulpTimelineTrackMixer;
   modulation_routes?: readonly unknown[];
   modulators?: readonly unknown[];
   name: string;
   record_armed: boolean;
   take_lanes: readonly unknown[];
   tuning?: PulpTimelineTuning;
+}
+
+/** `pulp.timeline.track_mixer` — domain Document, schema version 1. */
+export interface PulpTimelineTrackMixer {
+  gain_linear_bits: number | string;
+  muted?: boolean;
+  pan_bits: number | string;
+  phase_inverted?: boolean;
+  solo_safe?: boolean;
+  soloed?: boolean;
 }
 
 /** `pulp.timeline.tuning` — domain Document, schema version 1. */
@@ -826,6 +836,7 @@ export type TimelineSchemaTypeName =
   | "pulp.timeline.take"
   | "pulp.timeline.take_lane"
   | "pulp.timeline.track"
+  | "pulp.timeline.track_mixer"
   | "pulp.timeline.tuning";
 
 /** Maps each schema-type name to its generated interface. */
@@ -920,5 +931,6 @@ export interface TimelineSchemaTypeMap {
   "pulp.timeline.take": PulpTimelineTake;
   "pulp.timeline.take_lane": PulpTimelineTakeLane;
   "pulp.timeline.track": PulpTimelineTrack;
+  "pulp.timeline.track_mixer": PulpTimelineTrackMixer;
   "pulp.timeline.tuning": PulpTimelineTuning;
 }

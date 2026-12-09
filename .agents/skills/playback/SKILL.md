@@ -1788,3 +1788,9 @@ frames of a file whose header declares more than it holds, and report
 file and returns `InvalidAsset`, because media metadata and the timeline
 assume the declared length. Keep that refusal in the decode call: after it,
 a cut-off asset is indistinguishable from a short one.
+
+Use the stateless `ArrangementAudioRenderer` for offline rendering. Live
+mixer changes use a persistent track renderer, with the post-device
+`TrackMixerTrackRenderer` handling hosted instruments and effect tails.
+Mute and polarity ramps last about 1.33 ms across sample rates. Program-wire
+payloads carrying these mixer bits require a version 4 reader.

@@ -228,7 +228,9 @@ enum class AudioRenderStatus : std::uint8_t {
     RealtimeStretchUnsupportedScrubbing,
 };
 
-/// Renders every arrangement-selected audio track in PlaybackProgram order.
+/// Offline, stateless render of every arrangement-selected audio track in
+/// PlaybackProgram order. Each call applies the authored mixer immediately.
+/// Live mixer edits require a persistent track renderer or graph binding.
 /// The output is always cleared first. Mixing is deterministic float addition;
 /// samples are deliberately not clipped or normalized in the engine core.
 class ArrangementAudioRenderer {

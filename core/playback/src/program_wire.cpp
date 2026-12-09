@@ -358,6 +358,7 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
     // outcome the format refuses to make possible. So the flag and the reader
     // floor move together, and both are fixed by the counts, which keeps one
     // program at one encoding.
+    bool carries_mixer_flags = false;
     const bool carries_controllers = layout.counts[ProgramWireSection::ControllerEvents] != 0;
     for (std::size_t i = 0; i < kSectionCount; ++i) {
         ProgramWireSectionEntry entry;
@@ -441,6 +442,7 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
             record.flags |= kProgramWireTrackInaudible;
         if (mixer.phase_inverted)
             record.flags |= kProgramWireTrackPhaseInverted;
+        carries_mixer_flags |= !mixer.audible || mixer.phase_inverted;
         writer.put(record, at(ProgramWireSection::Tracks, t));
 
         for (const auto id : track.ordered_clip_ids())
@@ -517,8 +519,13 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
     }
 
     ProgramWireHeader header;
-    header.min_reader_version = carries_controllers ? kProgramWireControllerMinReaderVersion
-                                                    : kProgramWireMinReaderVersion;
+    if (carries_mixer_flags) {
+        header.version = kProgramWireMixerMinReaderVersion;
+        header.min_reader_version = kProgramWireMixerMinReaderVersion;
+    } else {
+        header.min_reader_version = carries_controllers ? kProgramWireControllerMinReaderVersion
+                                                        : kProgramWireMinReaderVersion;
+    }
     header.header_bytes = static_cast<std::uint32_t>(sizeof(ProgramWireHeader));
     header.section_count = static_cast<std::uint32_t>(kSectionCount);
     header.payload_bytes = layout.payload_bytes;
@@ -811,6 +818,11 @@ ViewResult ProgramWireDecoder::decode(std::span<const std::byte> bytes) noexcept
                              kProgramWireTrackPhaseInverted)) != 0)
             return ViewResult(
                 runtime::Err(Error{Code::InvalidEnum, section_id(ProgramWireSection::Tracks), t}));
+        if ((track.flags & (kProgramWireTrackInaudible | kProgramWireTrackPhaseInverted)) != 0 &&
+            (header.version < kProgramWireMixerMinReaderVersion ||
+             header.min_reader_version < kProgramWireMixerMinReaderVersion))
+            return ViewResult(runtime::Err(
+                Error{Code::UnsupportedVersion, section_id(ProgramWireSection::Tracks), t}));
         if (track.automation_lane_count != 0 &&
             (track.flags & kProgramWireTrackHasAutomationProgram) == 0)
             return ViewResult(runtime::Err(Error{Code::NonCanonicalRangeOwnership,

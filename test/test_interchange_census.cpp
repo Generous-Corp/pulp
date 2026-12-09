@@ -380,13 +380,21 @@ TEST_CASE("a census records track mixer state and the lanes that automate it",
                    .name = "mixed",
                    .automation_lanes = {lane({20}, TrackMixerParameter::Gain),
                                         lane({30}, TrackMixerParameter::Pan)},
-                   .mixer = TrackMixer{0.5f, -0.25f}}));
+                   .mixer = TrackMixer{.gain_linear = 0.5f, .pan = -0.25f, .muted = true,
+                                       .soloed = true, .solo_safe = true,
+                                       .phase_inverted = true}}));
     auto sequence = take_value(Sequence::create({3}, "sequence", TickDuration{100}, {track}));
     const ConceptCensus counted = census(
         take_value(Project::create(ProjectInput{{1}, "project", 100, {3}, {}, {sequence}})));
 
     REQUIRE(counted.contains(Concept::MixerTrackGain));
     REQUIRE(counted.contains(Concept::MixerTrackPan));
+    const std::array audibility{Concept::MixerTrackMute, Concept::MixerTrackSolo,
+                                Concept::MixerTrackSoloSafe, Concept::MixerTrackPhaseInvert};
+    for (const auto concept_id : audibility) {
+        REQUIRE(counted.count(concept_id) == 1);
+        REQUIRE(counted.owners(concept_id)[0] == ItemId{6});
+    }
     REQUIRE(counted.contains(Concept::AutomationTrackGain));
     REQUIRE(counted.contains(Concept::AutomationTrackPan));
     REQUIRE(counted.owners(Concept::AutomationTrackGain)[0] == ItemId{20});
@@ -400,6 +408,8 @@ TEST_CASE("a census records track mixer state and the lanes that automate it",
         Project::create(ProjectInput{{1}, "project", 100, {3}, {}, {plain_sequence}})));
     REQUIRE_FALSE(untouched.contains(Concept::MixerTrackGain));
     REQUIRE_FALSE(untouched.contains(Concept::MixerTrackPan));
+    for (const auto concept_id : audibility)
+        REQUIRE_FALSE(untouched.contains(concept_id));
 }
 
 namespace {

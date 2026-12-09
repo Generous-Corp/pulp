@@ -526,7 +526,7 @@ TEST_CASE("program wire round trips a compiled program to a structurally equal v
 
     // Spot-check the structure the equality walk covers, so a matches() that
     // silently returned true would still be caught here.
-    REQUIRE(view.header().version == kProgramWireVersion);
+    REQUIRE(view.header().version == kProgramWireLegacyVersion);
     REQUIRE(view.producer_epoch() == kEpoch);
     REQUIRE(view.program().generation == fixture.program->generation());
     REQUIRE(view.program().document_revision == 7);
@@ -597,6 +597,15 @@ TEST_CASE("Program wire carries resolved solo audibility and phase inversion", "
     REQUIRE((view.tracks()[0].flags & kProgramWireTrackInaudible) == 0);
     REQUIRE((view.tracks()[1].flags & kProgramWireTrackInaudible) != 0);
     REQUIRE(program_wire_matches(view, *program, kTempoPoints, kEpoch));
+    REQUIRE(view.header().version == kProgramWireVersion);
+    REQUIRE(view.header().min_reader_version == kProgramWireVersion);
+
+    auto dishonest_header = view.header();
+    dishonest_header.min_reader_version = kProgramWireLegacyVersion;
+    std::memcpy(bytes.span().data(), &dishonest_header, sizeof(dishonest_header));
+    const auto refused = decode_program_wire(bytes.span());
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error().code == ProgramWireErrorCode::UnsupportedVersion);
 }
 
 TEST_CASE("program wire encoding is canonical and byte stable", "[playback][wire]") {
@@ -625,7 +634,7 @@ TEST_CASE("program wire encoding is canonical and byte stable", "[playback][wire
     ProgramWireHeader header;
     std::memcpy(&header, bytes.data(), sizeof(header));
     REQUIRE(header.magic == kProgramWireMagic);
-    REQUIRE(header.version == kProgramWireVersion);
+    REQUIRE(header.version == kProgramWireLegacyVersion);
     REQUIRE(header.min_reader_version == kProgramWireMinReaderVersion);
     REQUIRE(header.header_bytes == sizeof(ProgramWireHeader));
     REQUIRE(header.section_count == kSectionCount);
@@ -1160,7 +1169,7 @@ TEST_CASE("program wire carries a track's controller events across the boundary"
     // rendering the notes with the expression silently gone.
     ProgramWireHeader header;
     std::memcpy(&header, buffer.span().data(), sizeof(header));
-    REQUIRE(header.version == kProgramWireVersion);
+    REQUIRE(header.version == kProgramWireLegacyVersion);
     REQUIRE(header.min_reader_version == kProgramWireControllerMinReaderVersion);
     REQUIRE(header.min_reader_version > kProgramWireMinReaderVersion);
     for (const auto section :

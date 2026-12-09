@@ -697,6 +697,63 @@ TEST_CASE("timeline graph mixer controls hosted instrument output after the devi
         }));
 }
 
+TEST_CASE("timeline graph binding ramps the first mute on a transparent device track") {
+    const auto map = tempo_map();
+    const auto no_assets = take(DecodedAudioAssetPool::create({}));
+    const auto original = instrument_mixer_project(*map, {}, TrackMixer{});
+    ProgramHarness programs;
+    programs.publish(original, map, no_assets, 1);
+    auto neutral = programs.store.read();
+    REQUIRE(neutral);
+
+    SignalGraph graph;
+    const auto instrument = graph.add_plugin_node(std::make_unique<ConstantInstrumentSlot>(),
+                                                   0, 1, "instrument");
+    const auto bus = graph.add_output_node(1);
+    REQUIRE(graph.connect(instrument, 0, bus, 0));
+    REQUIRE(graph.prepare(48'000.0, 64));
+    const std::array devices{TimelineDeviceGraphRoute{{20}, instrument}};
+    std::array routes{
+        TimelineTrackGraphRoute{
+            .track_id = {10},
+            .audio_destination = bus,
+            .midi_destination = instrument,
+            .device_routes = devices,
+        },
+        TimelineTrackGraphRoute{.track_id = {11}, .audio_destination = bus},
+    };
+    TimelineGraphPlaybackBinding binding(graph, programs.store);
+    REQUIRE(binding.prepare(*neutral, routes, config(1), 48'000.0, 64));
+    const auto solo = instrument_mixer_project(*map, {}, TrackMixer{.soloed = true});
+    const auto& proposed = *solo->find_sequence({2});
+    REQUIRE(binding.preflight_mixer_audibility_edit(*original->find_sequence({2})));
+    const auto blocked = binding.preflight_mixer_audibility_edit(proposed);
+    REQUIRE(blocked.code == TimelineGraphAdmissionCode::MissingPostDeviceRoute);
+    REQUIRE(blocked.item == ItemId{10});
+
+    routes.front().post_device_audio_source = instrument;
+    routes.front().post_mixer_audio_destination = bus;
+    REQUIRE(binding.prepare(*neutral, routes, config(1), 48'000.0, 64));
+    REQUIRE(binding.preflight_mixer_audibility_edit(proposed));
+
+    Buffer input(1, 64);
+    Buffer output(1, 64);
+    auto out = output.view();
+    REQUIRE(binding.process(out, input.const_view(), snapshot(*neutral, 64)));
+    REQUIRE(output.storage[0].front() == 2.0f);
+    REQUIRE(output.storage[0].back() == 2.0f);
+
+    programs.publish(instrument_mixer_project(*map, {.muted = true}, TrackMixer{}), map,
+                     no_assets, 2);
+    auto muted = programs.store.read();
+    REQUIRE(muted);
+    REQUIRE(binding.adopt_program(*muted));
+    REQUIRE(binding.process(out, input.const_view(), snapshot(*muted, 64, 64)));
+    REQUIRE(output.storage[0].front() == 2.0f * (63.0f / 64.0f));
+    REQUIRE(output.storage[0][31] == 1.0f);
+    REQUIRE(output.storage[0].back() == 0.0f);
+}
+
 TEST_CASE("timeline graph binding owns the authored basic instrument topology") {
     constexpr std::size_t kFrames = 64;
     const auto map = tempo_map();

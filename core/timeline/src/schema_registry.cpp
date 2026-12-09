@@ -382,6 +382,13 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                                {"follow", SchemaValueKind::Object},
                                {"id", SchemaValueKind::U64String},
                                {"launch_quantize", SchemaValueKind::Object}}));
+    schemas.push_back(builtin("pulp.timeline.track_mixer", SchemaDomain::Document,
+                              {{"gain_linear_bits", SchemaValueKind::U64String},
+                               {"muted", SchemaValueKind::Boolean, false},
+                               {"pan_bits", SchemaValueKind::U64String},
+                               {"phase_inverted", SchemaValueKind::Boolean, false},
+                               {"solo_safe", SchemaValueKind::Boolean, false},
+                               {"soloed", SchemaValueKind::Boolean, false}}));
     auto track = builtin(std::string(detail::track_schema_policy.type_name), SchemaDomain::Document,
                          {{"active_take_lane_id", SchemaValueKind::U64String},
                           {"automation_lanes", SchemaValueKind::Array},
@@ -390,7 +397,7 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                           {"freeze", SchemaValueKind::Object, false},
                           {"id", SchemaValueKind::U64String},
                           {"macros", SchemaValueKind::Array, false},
-                          {"mixer", SchemaValueKind::Object, false},
+                          {"mixer", SchemaValueKind::Object, false, "pulp.timeline.track_mixer"},
                           {"modulation_routes", SchemaValueKind::Array, false},
                           {"modulators", SchemaValueKind::Array, false},
                           {"name", SchemaValueKind::String},
@@ -828,8 +835,10 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                                {"sequence_id", SchemaValueKind::U64String},
                                {"track_id", SchemaValueKind::U64String}}));
     schemas.push_back(builtin("pulp.timeline.command.set_track_mixer", SchemaDomain::Command,
-                              {{"expected", SchemaValueKind::Object},
-                               {"replacement", SchemaValueKind::Object},
+                              {{"expected", SchemaValueKind::Object, true,
+                                "pulp.timeline.track_mixer"},
+                               {"replacement", SchemaValueKind::Object, true,
+                                "pulp.timeline.track_mixer"},
                                {"sequence_id", SchemaValueKind::U64String},
                                {"track_id", SchemaValueKind::U64String}}));
     schemas.push_back(builtin("pulp.timeline.command.set_track_freeze", SchemaDomain::Command,

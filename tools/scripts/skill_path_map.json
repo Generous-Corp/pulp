@@ -538,6 +538,8 @@
     "playback": {
       "paths": [
         "core/playback/**",
+        "core/host/src/timeline_graph_binding_routes.cpp",
+        "test/support/timeline_graph_binding_test_support.hpp",
         "core/format/include/pulp/format/playback_context_projection.hpp",
         "test/test_playback_*.cpp",
         "test/test_timeline_replay_golden.cpp",
@@ -859,6 +861,10 @@
         "core/dawproject/**",
         "core/smf/**",
         "core/timeline/**",
+        "core/timeline_agent_view/**",
+        "core/host/include/pulp/host/timeline_graph_binding.hpp",
+        "docs/guides/timeline-sdk.md",
+        "docs/reference/interchange-matrix.md",
         "core/project_package/**",
         "core/timeline_editor/**",
         "examples/timeline-sdk-consumer/**",

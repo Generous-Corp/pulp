@@ -737,8 +737,8 @@ export const timelineSchema = Object.freeze({
     domain: "Command",
     version: 1,
     fields: Object.freeze([
-      Object.freeze({ name: "expected", kind: "Object", jsType: "object", required: true }),
-      Object.freeze({ name: "replacement", kind: "Object", jsType: "object", required: true }),
+      Object.freeze({ name: "expected", kind: "Object", jsType: "object", required: true, ref: "pulp.timeline.track_mixer" }),
+      Object.freeze({ name: "replacement", kind: "Object", jsType: "object", required: true, ref: "pulp.timeline.track_mixer" }),
       Object.freeze({ name: "sequence_id", kind: "U64String", jsType: "string", required: true }),
       Object.freeze({ name: "track_id", kind: "U64String", jsType: "string", required: true }),
     ]),
@@ -982,7 +982,7 @@ export const timelineSchema = Object.freeze({
   "pulp.timeline.track": Object.freeze({
     schemaType: "pulp.timeline.track",
     domain: "Document",
-    version: 9,
+    version: 10,
     fields: Object.freeze([
       Object.freeze({ name: "active_take_lane_id", kind: "U64String", jsType: "string", required: true }),
       Object.freeze({ name: "automation_lanes", kind: "Array", jsType: "array", required: true }),
@@ -991,13 +991,26 @@ export const timelineSchema = Object.freeze({
       Object.freeze({ name: "freeze", kind: "Object", jsType: "object", required: false }),
       Object.freeze({ name: "id", kind: "U64String", jsType: "string", required: true }),
       Object.freeze({ name: "macros", kind: "Array", jsType: "array", required: false }),
-      Object.freeze({ name: "mixer", kind: "Object", jsType: "object", required: false }),
+      Object.freeze({ name: "mixer", kind: "Object", jsType: "object", required: false, ref: "pulp.timeline.track_mixer" }),
       Object.freeze({ name: "modulation_routes", kind: "Array", jsType: "array", required: false }),
       Object.freeze({ name: "modulators", kind: "Array", jsType: "array", required: false }),
       Object.freeze({ name: "name", kind: "String", jsType: "string", required: true }),
       Object.freeze({ name: "record_armed", kind: "Boolean", jsType: "boolean", required: true }),
       Object.freeze({ name: "take_lanes", kind: "Array", jsType: "array", required: true }),
       Object.freeze({ name: "tuning", kind: "Object", jsType: "object", required: false, ref: "pulp.timeline.tuning" }),
+    ]),
+  }),
+  "pulp.timeline.track_mixer": Object.freeze({
+    schemaType: "pulp.timeline.track_mixer",
+    domain: "Document",
+    version: 1,
+    fields: Object.freeze([
+      Object.freeze({ name: "gain_linear_bits", kind: "U64String", jsType: "string", required: true }),
+      Object.freeze({ name: "muted", kind: "Boolean", jsType: "boolean", required: false }),
+      Object.freeze({ name: "pan_bits", kind: "U64String", jsType: "string", required: true }),
+      Object.freeze({ name: "phase_inverted", kind: "Boolean", jsType: "boolean", required: false }),
+      Object.freeze({ name: "solo_safe", kind: "Boolean", jsType: "boolean", required: false }),
+      Object.freeze({ name: "soloed", kind: "Boolean", jsType: "boolean", required: false }),
     ]),
   }),
   "pulp.timeline.tuning": Object.freeze({
@@ -1105,5 +1118,6 @@ export const timelineSchemaTypeNames = Object.freeze([
   "pulp.timeline.take",
   "pulp.timeline.take_lane",
   "pulp.timeline.track",
+  "pulp.timeline.track_mixer",
   "pulp.timeline.tuning",
 ]);

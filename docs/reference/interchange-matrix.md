@@ -80,6 +80,10 @@ is not a reason to add a model feature.
 | `modulation.macro` | yes | A track-owned named performer control that drives parameters through modulation routes. |
 | `modulation.route-device-param` | yes | A modulation route contributing a depth-scaled offset to a device parameter, on top of whatever base value is in force. |
 | `modulation.route-track-mixer` | yes | A modulation route contributing a depth-scaled offset to a track's own gain or pan. |
+| `mixer.track-mute` | yes | Explicit per-track mute. |
+| `mixer.track-solo` | yes | Authored per-track solo selection. |
+| `mixer.track-solo-safe` | yes | Per-track exemption from solo-in-place suppression. |
+| `mixer.track-phase-invert` | yes | Authored per-track polarity inversion. |
 
 ## DAWproject
 
@@ -150,6 +154,10 @@ Format id `dawproject`. Writer registered: yes.
 | `modulation.macro` | none | not declared |
 | `modulation.route-device-param` | none | not declared |
 | `modulation.route-track-mixer` | none | not declared |
+| `mixer.track-mute` | none | not declared |
+| `mixer.track-solo` | none | not declared |
+| `mixer.track-solo-safe` | none | not declared |
+| `mixer.track-phase-invert` | none | not declared |
 
 ### Export
 
@@ -216,6 +224,10 @@ Format id `dawproject`. Writer registered: yes.
 | `modulation.macro` | drop | | dropped | not declared |
 | `modulation.route-device-param` | drop | | dropped | not declared |
 | `modulation.route-track-mixer` | drop | | dropped | not declared |
+| `mixer.track-mute` | drop |  | dropped | the writer omits explicit track mute, so muted material may sound after export |
+| `mixer.track-solo` | drop |  | dropped | the writer omits track solo selection, so material suppressed by solo may sound after export |
+| `mixer.track-solo-safe` | drop |  | dropped | the writer omits the track solo-safe exemption |
+| `mixer.track-phase-invert` | drop |  | dropped | the writer omits track polarity inversion |
 
 ## Standard MIDI File
 
@@ -286,6 +298,10 @@ Format id `smf`. Writer registered: yes.
 | `modulation.macro` | none | not declared |
 | `modulation.route-device-param` | none | not declared |
 | `modulation.route-track-mixer` | none | not declared |
+| `mixer.track-mute` | none | not declared |
+| `mixer.track-solo` | none | not declared |
+| `mixer.track-solo-safe` | none | not declared |
+| `mixer.track-phase-invert` | none | not declared |
 
 ### Export
 
@@ -352,6 +368,10 @@ Format id `smf`. Writer registered: yes.
 | `modulation.macro` | drop | | dropped | not declared |
 | `modulation.route-device-param` | drop | | dropped | not declared |
 | `modulation.route-track-mixer` | drop | | dropped | not declared |
+| `mixer.track-mute` | drop |  | dropped | the writer omits explicit track mute, so muted material may sound after export |
+| `mixer.track-solo` | drop |  | dropped | the writer omits track solo selection, so material suppressed by solo may sound after export |
+| `mixer.track-solo-safe` | drop |  | dropped | the writer omits the track solo-safe exemption |
+| `mixer.track-phase-invert` | drop |  | dropped | the writer omits track polarity inversion |
 
 ## Adding a format
 

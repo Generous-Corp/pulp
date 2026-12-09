@@ -135,6 +135,10 @@ inline constexpr ImportRow kImportRows[kFormatCount][kConceptCount] = {
         {ImportLevel::None, "", ""}, // modulation.macro
         {ImportLevel::None, "", ""}, // modulation.route-device-param
         {ImportLevel::None, "", ""}, // modulation.route-track-mixer
+        {ImportLevel::None, "", ""}, // mixer.track-mute
+        {ImportLevel::None, "", ""}, // mixer.track-solo
+        {ImportLevel::None, "", ""}, // mixer.track-solo-safe
+        {ImportLevel::None, "", ""}, // mixer.track-phase-invert
     },
     // smf
     {
@@ -199,6 +203,10 @@ inline constexpr ImportRow kImportRows[kFormatCount][kConceptCount] = {
         {ImportLevel::None, "", ""}, // modulation.macro
         {ImportLevel::None, "", ""}, // modulation.route-device-param
         {ImportLevel::None, "", ""}, // modulation.route-track-mixer
+        {ImportLevel::None, "", ""}, // mixer.track-mute
+        {ImportLevel::None, "", ""}, // mixer.track-solo
+        {ImportLevel::None, "", ""}, // mixer.track-solo-safe
+        {ImportLevel::None, "", ""}, // mixer.track-phase-invert
     },
 };
 
@@ -266,6 +274,10 @@ inline constexpr ExportRow kExportRows[kFormatCount][kConceptCount] = {
         {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "DAWproject declares no support for modulation.macro"}, // modulation.macro
         {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "DAWproject declares no support for modulation.route-device-param"}, // modulation.route-device-param
         {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "DAWproject declares no support for modulation.route-track-mixer"}, // modulation.route-track-mixer
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits explicit track mute, so muted material may sound after export"}, // mixer.track-mute
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits track solo selection, so material suppressed by solo may sound after export"}, // mixer.track-solo
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits the track solo-safe exemption"}, // mixer.track-solo-safe
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits track polarity inversion"}, // mixer.track-phase-invert
     },
     // smf
     {
@@ -330,6 +342,10 @@ inline constexpr ExportRow kExportRows[kFormatCount][kConceptCount] = {
         {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "Standard MIDI File declares no support for modulation.macro"}, // modulation.macro
         {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "Standard MIDI File declares no support for modulation.route-device-param"}, // modulation.route-device-param
         {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "Standard MIDI File declares no support for modulation.route-track-mixer"}, // modulation.route-track-mixer
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits explicit track mute, so muted material may sound after export"}, // mixer.track-mute
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits track solo selection, so material suppressed by solo may sound after export"}, // mixer.track-solo
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits the track solo-safe exemption"}, // mixer.track-solo-safe
+        {ExportLevel::Drop, Concept::Unknown, LossClass::Dropped, "the writer omits track polarity inversion"}, // mixer.track-phase-invert
     },
 };
 } // namespace detail

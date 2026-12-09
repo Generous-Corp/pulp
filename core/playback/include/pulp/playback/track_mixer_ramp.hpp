@@ -1,6 +1,7 @@
 #pragma once
 
 #include <pulp/audio/buffer.hpp>
+#include <pulp/timebase/rational_time.hpp>
 
 #include <cstddef>
 
@@ -10,16 +11,21 @@ namespace pulp::playback {
 /// from the last emitted multiplier across callback and transport boundaries.
 class TrackMixerRamp {
   public:
-    static constexpr std::size_t frames = 64;
+    /// About 1.33 ms, rounded to the nearest frame at the program sample rate.
+    static constexpr std::size_t frames_at(timebase::RationalRate sample_rate) noexcept {
+        const auto frames = sample_rate.as_long_double() * (64.0L / 48'000.0L);
+        return frames < 1.0L ? 1 : static_cast<std::size_t>(frames + 0.5L);
+    }
 
-    void apply(float target, audio::BufferView<float> output) noexcept {
+    void apply(float target, audio::BufferView<float> output,
+               timebase::RationalRate sample_rate) noexcept {
         if (!initialized_) {
             current_ = target;
             initialized_ = true;
         }
         if (target != target_) {
             target_ = target;
-            remaining_ = current_ == target ? 0 : frames;
+            remaining_ = current_ == target ? 0 : frames_at(sample_rate);
         }
         if (remaining_ == 0 && current_ == 1.0f)
             return;
