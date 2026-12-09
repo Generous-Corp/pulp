@@ -271,6 +271,8 @@ class SharedCacheInspection(unittest.TestCase):
         arch = platform.machine()
         alias = Path("/System/Library/Frameworks/Foundation.framework/Foundation")
         canonical = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
+        if cs.shared_cache_contains(alias, arch) is None:
+            self.skipTest("shared cache inspection API is unavailable")
         self.assertTrue(cs.shared_cache_contains(alias, arch))
         self.assertTrue(cs.shared_cache_contains(canonical, arch))
         self.assertEqual(cs.shared_cache_identity(alias), cs.shared_cache_identity(canonical))
@@ -972,6 +974,27 @@ class MachOBindingCensus(unittest.TestCase):
         cs.run("xcrun", "lipo", "-create", str(fallback), str(candidate), "-output", str(universal))
         with self.assertRaisesRegex(ValueError, "cannot verify compatible.*arm64e"):
             cs.unique_disk_image(request, [universal, fallback], "arm64")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
+    def test_unclassifiable_slice_does_not_hide_later_provider(self):
+        def image(platform):
+            commands = b""
+            if platform is not None:
+                commands = struct.pack("<6I", 0x32, 24, platform, 0x000D0000, 0x000D0000, 0)
+            return (struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 6,
+                                1 if commands else 0, len(commands), 0x80, 0) + commands)
+
+        earlier = self.root / "earlier.dylib"
+        later = self.root / "later.dylib"
+        later.write_bytes(image(1))
+        request = "@rpath/provider.dylib"
+        # Control: a proven non-macOS earlier image is skipped.
+        earlier.write_bytes(image(7))
+        self.assertEqual(cs.unique_disk_image(request, [earlier, later], "arm64"), later)
+        # No platform command: the slice cannot be classified, so resolution stops.
+        earlier.write_bytes(image(None))
+        with self.assertRaisesRegex(ValueError, "cannot classify macOS slice"):
+            cs.unique_disk_image(request, [earlier, later], "arm64")
 
     @unittest.skipUnless(sys.platform == "darwin", "requires Apple Mach-O tools")
     def test_static_archive_does_not_hide_later_dylib(self):

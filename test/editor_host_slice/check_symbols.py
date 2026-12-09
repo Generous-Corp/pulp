@@ -350,7 +350,12 @@ def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
     if arch not in slices:
         return False
     commands = run("otool", "-arch", arch, "-hvl" if dylib else "-l", str(path))
-    return macos_slice(commands, dylib=dylib) is True
+    result = macos_slice(commands, dylib=dylib)
+    if result is None and dylib:
+        # An unclassifiable slice is unproven, not ineligible: skipping it could
+        # credit a later provider while this earlier candidate stays unverified.
+        raise ValueError(f"cannot classify macOS slice of dependency {path}")
+    return result is True
 
 
 def system_library(path: str) -> bool:
