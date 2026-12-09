@@ -935,6 +935,11 @@ def _zip64_local_sizes(extra: bytes, size: int, compressed: int) -> tuple[int, i
             values = data
     sizes = [size, compressed]
     offset = 0
+    # The ZIP64 field must carry exactly the values the sentinels promise, or a
+    # reader that takes the (size, compressed) pair positionally disagrees.
+    wanted = 8 * (size == 0xFFFFFFFF) + 8 * (compressed == 0xFFFFFFFF)
+    if (len(values) if values is not None else 0) != wanted:
+        raise ContentError("contradictory ZIP64 local metadata: field length does not match the header sentinels")
     for index, value in enumerate(sizes):
         if value == 0xFFFFFFFF:
             if values is None or offset + 8 > len(values):
@@ -1213,6 +1218,7 @@ def _tar_pax_fields(data: bytes) -> dict[str, str]:
         if any(key == prefix or key.startswith(prefix + ".") for prefix in (
             "SCHILY.acl", "SUN.acl", "LIBARCHIVE.acl",
             "SCHILY.xattr", "LIBARCHIVE.xattr",
+            "SCHILY.fflags", "LIBARCHIVE.fflags",
         )):
             raise ContentError(f"unsupported archive entry: permission-affecting TAR PAX metadata {key!r}")
         if (key.startswith("GNU.sparse") or key == "SCHILY.realsize"

@@ -3506,6 +3506,7 @@ class ArchiveFramingRegression(unittest.TestCase):
             "LIBARCHIVE.xattr.system.posix_acl_access",
             "LIBARCHIVE.xattr.system.posix_acl_default", "LIBARCHIVE.xattr.security.capability",
             "LIBARCHIVE.xattr.security%2Ecapability",
+            "SCHILY.fflags", "LIBARCHIVE.fflags",
         )
         for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
@@ -3884,6 +3885,22 @@ class ArchiveFramingRegression(unittest.TestCase):
                     path.write_bytes(grow(extra_bytes))
                     with self.assertRaisesRegex(rac.ContentError, message):
                         self._validate(path, "zip")
+
+    def test_local_zip64_field_length_matches_the_header_sentinels(self):
+        def field(*values):
+            body = b"".join(value.to_bytes(8, "little") for value in values)
+            return b"\x01\x00" + len(body).to_bytes(2, "little") + body
+        sentinel = 0xFFFFFFFF
+        self.assertEqual(rac._zip64_local_sizes(field(7, 7), sentinel, sentinel), (7, 7))
+        self.assertEqual(rac._zip64_local_sizes(field(7), 5, sentinel), (5, 7))
+        self.assertEqual(rac._zip64_local_sizes(b"", 5, 5), (5, 5))
+        for label, extra, size, compressed in (
+            ("surplus value", field(7, 9), 5, sentinel),
+            ("field without sentinel", field(7), 5, 5),
+            ("short field", field(7), sentinel, sentinel),
+        ):
+            with self.subTest(label), self.assertRaises(rac.ContentError):
+                rac._zip64_local_sizes(extra, size, compressed)
 
     def test_valid_streaming_zip64_and_extended_tar_archives(self):
         for force_zip64 in (False, True):
