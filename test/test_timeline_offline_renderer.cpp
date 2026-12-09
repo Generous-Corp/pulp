@@ -531,7 +531,33 @@ TEST_CASE("bounce stems retain compensation across pre-roll and tail") {
     REQUIRE(topology);
     auto& delayed = topology.routes.front();
     REQUIRE(delayed.track_id.value == 10);
-    const auto delay = graph.add_plugin_node(std::make_unique<HistoryDelaySlot>(), 1, 1);
+    // The offline stem path hosts only graph-owned nodes, so the latency comes
+    // from a custom node rather than an external plugin slot.
+    struct DelayLine {
+        std::vector<float> history = std::vector<float>(HistoryDelaySlot::kDelayFrames, 0.0f);
+        std::size_t cursor = 0;
+    };
+    auto line = std::make_shared<DelayLine>();
+    CustomNodeType delay_type;
+    delay_type.type_id = "test.stem-compensation-delay";
+    delay_type.num_input_ports = 1;
+    delay_type.num_output_ports = 1;
+    delay_type.latency_samples = [](double) {
+        return static_cast<int>(HistoryDelaySlot::kDelayFrames);
+    };
+    delay_type.process = [line](audio::BufferView<float>& output,
+                                const audio::BufferView<const float>& input, int frames) {
+        for (int frame = 0; frame < frames; ++frame) {
+            const float in = input.num_channels() > 0 ? input.channel_ptr(0)[frame] : 0.0f;
+            const float out = line->history[line->cursor];
+            line->history[line->cursor] = in;
+            line->cursor = (line->cursor + 1) % line->history.size();
+            for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
+                output.channel_ptr(channel)[frame] = out;
+        }
+    };
+    REQUIRE(graph.register_custom_node_type(std::move(delay_type)));
+    const auto delay = graph.add_custom_node("test.stem-compensation-delay");
     REQUIRE(delay != 0);
     delayed.audio_destination = delay;
     delayed.post_device_audio_source = delay;
@@ -545,6 +571,10 @@ TEST_CASE("bounce stems retain compensation across pre-roll and tail") {
                                                .tail_frames = tail};
     const auto result = render_timeline_offline(graph, binding, *program, std::move(topology),
                                                 config, options, true);
+    INFO("code " << static_cast<int>(result.code) << " admission "
+                 << static_cast<int>(result.admission.code) << " actual " << result.admission.actual << " item "
+                 << result.admission.item.value << " process "
+                 << static_cast<int>(result.process.code));
     REQUIRE(result);
     REQUIRE(result.stems.size() == 2);
     REQUIRE(result.stems[0].track_id.value == 10);
