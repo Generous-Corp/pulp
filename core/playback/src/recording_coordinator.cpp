@@ -42,15 +42,17 @@ bool same_completion(const CaptureEvent& left, const CaptureEvent& right) noexce
            left.loop_recording == right.loop_recording;
 }
 
-timeline::Transaction make_transaction(timeline::WriterToken& writer,
-                                       timeline::DocumentRevision revision,
-                                       std::vector<timeline::Command> commands) {
+timeline::Transaction make_preflight_transaction(timeline::DocumentRevision revision,
+                                                 std::vector<timeline::Command> commands) {
+    // The reducer checks envelope identities even for a batch that has no writer yet.
+    constexpr timeline::WriterId preflight_writer{1};
     timeline::Transaction transaction;
-    transaction.id = writer.allocate_transaction_id();
+    transaction.id = {preflight_writer, 1};
     transaction.expected_revision = revision;
     transaction.commands.reserve(commands.size());
+    std::uint64_t sequence = 1;
     for (auto& command : commands)
-        transaction.commands.push_back({writer.allocate_command_id(), std::move(command)});
+        transaction.commands.push_back({{preflight_writer, sequence++}, std::move(command)});
     return transaction;
 }
 
@@ -282,20 +284,30 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed, RecordingTakeCo
                                       std::move(request));
     if (!sealed)
         return failure(RecordingCoordinatorError::SealFailed);
-    const auto capabilities = session.writer_capabilities(writer.provenance());
+    const auto provenance = writer.provenance();
+    const auto capabilities = session.writer_capabilities(provenance);
     if (!capabilities || !std::all_of(sealed->commands.begin(), sealed->commands.end(),
                                       [&](const timeline::Command& command) {
                                           return timeline::allows(
                                               *capabilities, timeline::command_authority(command));
                                       }))
         return failure(RecordingCoordinatorError::DocumentCommitFailed);
-    auto transaction = make_transaction(writer, expected_revision, std::move(sealed->commands));
+    auto transaction = make_preflight_transaction(expected_revision, std::move(sealed->commands));
     if (timeline::retained_size(transaction) > capabilities->max_transaction_retained_bytes ||
         !timeline::reduce_transaction(*current.snapshot, transaction))
         return failure(RecordingCoordinatorError::DocumentCommitFailed);
     if (!stager.stage_media(sealed->asset.content_hash, sealed->wav_bytes))
         return failure(RecordingCoordinatorError::MediaStageFailed);
 
+    if (writer.provenance() != provenance)
+        return failure(RecordingCoordinatorError::DocumentCommitFailed);
+    if (session.revision() != expected_revision)
+        return failure(RecordingCoordinatorError::StaleRevision);
+
+    // Staging may submit through this writer. Reserve IDs only for the immediate submission.
+    transaction.id = writer.allocate_transaction_id();
+    for (auto& envelope : transaction.commands)
+        envelope.id = writer.allocate_command_id();
     auto committed = session.submit(writer, std::move(transaction));
     if (!committed && committed.error().code == timeline::ConflictCode::StaleRevision)
         return failure(RecordingCoordinatorError::StaleRevision);

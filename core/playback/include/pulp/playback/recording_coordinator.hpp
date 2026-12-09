@@ -109,8 +109,8 @@ class RecordingCoordinator {
 
     /// Publishes only against the caller's observed document revision. A stale
     /// revision refuses before copying or staging media. If the document changes
-    /// during staging, submit refuses the same pinned revision; staged bytes may
-    /// remain unreferenced, but the take stays available for a refreshed retry.
+    /// during staging, returns StaleRevision and preserves the take for a
+    /// refreshed retry. Staged bytes may remain unreferenced.
     /// The host still owns instance/request identity and coherent runtime
     /// publication. This operation commits the document only.
     runtime::Result<CommittedRecordingTake, RecordingCoordinatorError>

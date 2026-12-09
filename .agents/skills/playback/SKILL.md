@@ -453,10 +453,11 @@ the format-layer projection from playback snapshots to `ProcessContext`.
 - Drain completions on the control thread. Give `commit_take()` a fresh lane,
   take and asset ID with `create_take_lane` set. Each pass is one undo step.
 - Pass the document revision observed when choosing those IDs to the
-  `commit_take()` overload with `expected_revision`. A stale revision refuses
-  before media staging; a change during staging refuses at document submission.
-  The capture remains available for a refreshed retry. Staged bytes can remain
-  unreferenced and must follow the package's reachability policy.
+  `commit_take()` overload with `expected_revision`. Check that revision before
+  and after media staging. A staging callback can edit through the recording
+  writer, so allocate submission IDs only after the callback returns.
+  A stale refusal keeps the capture available for a refreshed retry. Staged
+  bytes can remain unreferenced and must follow the package's reachability policy.
 - `commit_take()` publishes only the caller's document. A live control owner
   must also coordinate prepared runtime publication and bind instance and
   operation identities. The generic document-session executor is an attachment

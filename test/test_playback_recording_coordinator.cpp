@@ -5,6 +5,7 @@
 #include <pulp/project_package/project_package.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -185,8 +186,7 @@ CaptureEvent capture_for_publication(RecordingCoordinator& coordinator) {
     return *completed;
 }
 
-/// Stages real media, then deterministically runs another writer in the window
-/// before the recording submission. No scheduling luck is needed to hit the race.
+/// Stages real media, then submits a document edit before recording publication.
 class InterleavingPackageStager final : public RecordingMediaStager {
   public:
     InterleavingPackageStager(PackageWriter& package, DocumentSession& session, WriterToken& writer)
@@ -262,6 +262,8 @@ TEST_CASE("recording coordinator refuses stale revisions before staging and perm
 
 TEST_CASE("recording coordinator keeps a take after a document edit during media staging",
           "[recording-revision-race]") {
+    const bool same_writer = GENERATE(false, true);
+    CAPTURE(same_writer);
     const auto config = coordinator_config();
     RecordingCoordinator coordinator;
     REQUIRE(coordinator.prepare(config));
@@ -274,7 +276,8 @@ TEST_CASE("recording coordinator keeps a take after a document edit during media
     REQUIRE(registry);
     auto package_writer = PackageWriter::create(package.path, std::move(registry).value());
     REQUIRE(package_writer);
-    InterleavingPackageStager racing_stager(*package_writer, *session, other_writer);
+    auto& editing_writer = same_writer ? writer : other_writer;
+    InterleavingPackageStager racing_stager(*package_writer, *session, editing_writer);
     const auto observed = session->revision();
     const auto refused =
         coordinator.commit_take(completed, commit_request(), config.current_audio_timing,
@@ -288,6 +291,12 @@ TEST_CASE("recording coordinator keeps a take after a document edit during media
     CHECK(session->revision().value == observed.value + 1);
     CHECK(session->snapshot()->assets().empty());
     CHECK(session->snapshot()->find_sequence({3})->find_track({10})->take_lanes().empty());
+    const auto staged_journal = session->journal();
+    REQUIRE(staged_journal.entries().size() == 1);
+    const auto& edit = staged_journal.entries().front().transaction;
+    CHECK(edit.id == TransactionId{editing_writer.id(), 1});
+    REQUIRE(edit.commands.size() == 1);
+    CHECK(edit.commands.front().id == CommandId{editing_writer.id(), 1});
     auto staged_media = read_blob(package.path, {BlobStore::Media, racing_stager.hash}, 4096);
     REQUIRE(staged_media);
 
@@ -305,6 +314,17 @@ TEST_CASE("recording coordinator keeps a take after a document edit during media
                                 *session, writer, session->revision());
     REQUIRE(committed);
     CHECK(session->revision().value == observed.value + 2);
+    CHECK(committed->take.id() == ItemId{102});
+    CHECK(committed->take.placement_start() == completed.placement_start);
+    const auto committed_journal = session->journal();
+    REQUIRE(committed_journal.entries().size() == 2);
+    const auto& publication = committed_journal.entries().back().transaction;
+    CHECK(publication.id.writer == writer.id());
+    CHECK(publication.id.sequence > (same_writer ? edit.id.sequence : 0));
+    REQUIRE_FALSE(publication.commands.empty());
+    CHECK(publication.commands.front().id.writer == writer.id());
+    CHECK(publication.commands.front().id.sequence >
+          (same_writer ? edit.commands.front().id.sequence : 0));
     auto media = read_blob(package.path, {BlobStore::Media, committed->asset.content_hash}, 4096);
     REQUIRE(media);
     CHECK(*media == *staged_media);
