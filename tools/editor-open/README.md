@@ -95,8 +95,11 @@ What the comparison controls for, so a difference is the plug-in's and not the h
   those records and missing stimulus or output observations make the MIDI gate inconclusive.
   Capture accepts up to 4096 events per block, 65536 bytes per SysEx event, and a 4 MiB per-run
   budget that accounts for each record and its stored payload.
-  The MIDI gate reports the common sample interval. It is inconclusive if that interval cuts
-  off any reference event, or if a candidate ends more than one block before every reference.
+  The MIDI gate reports the common sample interval. Short references contribute to the intervals
+  they observed, and longer references can establish repeatable events later under shared stimulus.
+  An incomplete or ambiguous timing window can make the verdict inconclusive. A definite failure
+  in an earlier interval still fails the gate. A candidate whose counts fit only by combining
+  intervals from different references is inconclusive when spanning receipts disagree with its totals.
   Repeatable events must match by port and full payload within one block of reference timing.
   Consistent event order is checked across runs. Count ranges apply near unmatched reference
   events and stay local to each payload. MIDI-only AU (aumi) is not measured yet.

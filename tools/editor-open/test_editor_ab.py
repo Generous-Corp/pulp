@@ -2091,6 +2091,72 @@ class MidiOutput(unittest.TestCase):
             for b in ([short, duplicate], [duplicate, short]):
                 self.assertEqual(gate(a, b, "midi-output"), "FAIL")
 
+    def test_short_reference_does_not_discard_a_longer_shared_observation(self):
+        early, late = [[frame, 0xb0, controller, 90] for frame, controller in ((100, 1), (4000, 7))]
+        short = midi_run([early], frames=3264, rate=48000)
+        long = midi_run([early, late], frames=6464, rate=48000)
+        matching = midi_run([early, late], frames=6336, rate=48000)
+        dropped = midi_run([early], frames=6336, rate=48000)
+        moved = midi_run([early, [5000, *late[1:]]], frames=6336, rate=48000)
+        for r in (short, long, matching, dropped, moved):
+            for s in r["steps"]:
+                s["blocks_over_budget_waiting"] = 0
+        for a in ([long], [short, long], [long, short]):
+            for b, expected in ((matching, "pass"), (dropped, "FAIL"), (moved, "FAIL")):
+                with self.subTest(refs=[r["midi_frames"] for r in a], candidate=b["midi_out"]):
+                    self.assertEqual(gate(a, [b], "midi-output"), expected)
+                    self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a * 3, [b] * 3),
+                                                         editor_ab.gates(a * 3, [b] * 3)), int(expected == "FAIL"))
+            for b in ([matching, dropped], [dropped, matching]):
+                self.assertEqual(gate(a, b, "midi-output"), "FAIL")
+
+    def test_short_reference_constrains_only_its_observed_prefix(self):
+        x, y = [[100, 0xb0, controller, 90] for controller in (1, 2)]
+        late = [4000, 0xb0, 1, 90]
+        short = midi_run([y, x], frames=3264)
+        long = midi_run([x, y, late], frames=6464)
+        for a in ([short, long], [long, short]):
+            matching = midi_run([y, x, late], frames=6336)
+            unrelated_drop = midi_run([y, x], frames=6336)
+            misplaced_copy = midi_run([y, x, x], frames=6336)
+            for b, expected in ((matching, "pass"), (unrelated_drop, "FAIL"), (misplaced_copy, "FAIL")):
+                with self.subTest(first=a[0]["midi_frames"], candidate=b["midi_out"]):
+                    self.assertEqual(gate(a, [b], "midi-output"), expected)
+
+        shorter_extra = midi_run([x, x, y], frames=3264)
+        both_extras = midi_run([x, x, y, late], frames=6336)
+        for a in ([shorter_extra, long], [long, shorter_extra]):
+            self.assertEqual(gate(a, [long], "midi-output"), "pass")
+            self.assertEqual(gate(a, [both_extras], "midi-output"), "INCONCLUSIVE")
+
+    def test_short_reference_cannot_hide_a_drop_in_a_dense_later_observation(self):
+        repeated = [[frame, 0xb0, 1, 90] for frame in range(3200, 4000, 64)]
+        late = [4000, 0xb0, 7, 90]
+        short = midi_run(repeated[:1], frames=3264)
+        long = midi_run([*repeated, late], frames=6464)
+        matching = midi_run([*repeated, late], frames=6336)
+        dropped = midi_run(repeated, frames=6336)
+        self.assertEqual(gate([long], [matching], "midi-output"), "pass")
+        for a in ([short, long], [long, short]):
+            self.assertEqual(gate(a, [matching], "midi-output"), "INCONCLUSIVE")
+            self.assertEqual(gate(a, [dropped], "midi-output"), "FAIL")
+
+    def test_cutoff_event_cannot_hide_an_earlier_order_failure(self):
+        near, shifted = [[frame, 0xb0, 7, 90] for frame in (3199, 3201)]
+        for frame in (100, 3120):
+            x, y = [[frame, 0xb0, controller, 90] for controller in (1, 2)]
+            for long_edge, expected in ((near, "pass"), (shifted, "INCONCLUSIVE")):
+                short = (3200, near)
+                long = (3264, long_edge)
+                for (a_frames, a_edge), (b_frames, b_edge) in ((short, long), (long, short)):
+                    with self.subTest(a_frames=a_frames, long_edge=long_edge, frame=frame):
+                        a = [midi_run([x, y, a_edge], frames=a_frames)]
+                        matching = midi_run([x, y, b_edge], frames=b_frames)
+                        self.assertEqual(gate(a, [matching], "midi-output"), expected)
+                        row = gate_row(a, [midi_run([y, x, b_edge], frames=b_frames)], "midi-output")
+                        self.assertEqual(row["verdict"], "FAIL")
+                        self.assertIn("changes repeatable event order", row["evidence"])
+
     def test_event_shift_across_unshared_stimulus_is_inconclusive(self):
         prefix = [[100, 0xb0, 1, 90]]
         short = midi_run(prefix + [[3199, 0xb0, 7, 90]], frames=3200)

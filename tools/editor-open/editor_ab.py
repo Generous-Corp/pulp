@@ -1655,22 +1655,100 @@ def midi_compare_events(repeatable, references, got, intervals, ranges, toleranc
     return "", "has no conclusive joint event order" if order is None else ""
 
 
-def midi_compare_group(a_lists, candidates, reference_end, cutoff, tolerance):
-    """Compare candidates whose receipts share the same reference stimulus horizon."""
-    last_reference_event = max((events[-1][0] for events in a_lists if events), default=-1)
-
+def midi_reference_model(a_lists, tolerance):
     repeatable, matched = midi_repeatable_events(a_lists, tolerance)
     residuals = [[e for i, e in enumerate(events) if i not in used]
                  for events, used in zip(a_lists, map(set, matched))]
     intervals = midi_variable_intervals(residuals, tolerance)
     ranges = midi_count_ranges([Counter(k for e in events for k in midi_interval_keys(e, intervals))
                                 for events in residuals])
-    payload_ranges = midi_count_ranges([Counter(e[1:] for e in events) for events in a_lists])
-    total_range = min(map(len, a_lists)), max(map(len, a_lists))
     references = [(events, midi_match_bounds(repeatable, events, tolerance), indices)
                   for events, indices in zip(a_lists, matched)]
+    return repeatable, references, intervals, ranges
+
+
+def midi_run_count_bounds(a_lists):
+    total_range = min(map(len, a_lists)), max(map(len, a_lists))
+    payload_ranges = midi_count_ranges([Counter(e[1:] for e in events) for events in a_lists])
+    return total_range, payload_ranges
+
+
+def midi_timing_components(streams, tolerance):
+    """Find gaps that no event match, variable interval or order pair can cross."""
+    start, last = None, None
+    for frame in sorted({event[0] for events in streams for event in events}):
+        if start is None:
+            start = frame
+        elif frame - last > 2 * tolerance:
+            yield start, last
+            start = frame
+        last = frame
+    if start is not None:
+        yield start, last
+
+
+def midi_slice(events, start, stop):
+    if not start and stop is None:
+        return events
+    lo = bisect_left(events, (start,))
+    hi = bisect_left(events, (stop,)) if stop is not None else len(events)
+    return events[lo:hi]
+
+
+def midi_prefix_problem(a_lists, got, end, tolerance):
+    # Keep timing neighborhoods intact when an observation ends inside one of them.
+    stop = next((first for first, last in midi_timing_components([*a_lists, got], tolerance)
+                 if last + tolerance >= end), None)
+    a_prefix = [midi_slice(events, 0, stop) for events in a_lists]
+    b_prefix = midi_slice(got, 0, stop)
+    if b_prefix in a_prefix:
+        return ""
+    problem = midi_run_count_problem(b_prefix, *midi_run_count_bounds(a_prefix), True)
+    if problem:
+        return problem
+    repeatable, references, intervals, ranges = midi_reference_model(a_prefix, tolerance)
+    return midi_compare_events(repeatable, references, b_prefix, intervals, ranges, tolerance)[0]
+
+
+def midi_fixed_order_changes(required, a_lists, got, tolerance):
+    # An unobserved tail can remove matching constraints. Keep the occurrences whose
+    # positions are forced even when every remaining event can be left unmatched.
+    streams = [*a_lists, got]
+    bounds = [midi_match_bounds(required, events, tolerance) for events in streams]
+    fixed = [j for j in range(len(required)) if all(lo[j] == hi[j] for lo, hi in bounds)]
+    if len(fixed) < 2:
+        return False
+    observations = []
+    for events, (lo, _) in zip(streams, bounds):
+        indices = [lo[j] for j in fixed]
+        observations.append((events, (indices, indices), indices))
+    return midi_order_matches([required[j] for j in fixed], observations[:-1], observations[-1],
+                              {}, {}, tolerance) is False
+
+
+def midi_missing_later_event(a_lists, extents, got, end, tolerance):
+    # A dense timing neighborhood can cross a short receipt's end. Check for drops
+    # whose whole timing window lies in an interval recorded by the remaining receipts.
+    for i, (previous, current) in enumerate(zip(extents, extents[1:]), 1):
+        start, stop = previous + tolerance, min(current, end) - tolerance
+        if start >= stop:
+            continue
+        observed = [midi_slice(ref, start, stop) for ref in a_lists[i:]]
+        repeatable, _ = midi_repeatable_events(observed, tolerance)
+        candidate = midi_slice(got, start - tolerance, stop + tolerance)
+        if midi_match_bounds(repeatable, candidate, tolerance) is None:
+            return True
+    return False
+
+
+def midi_compare_group(a_lists, candidates, extents, cutoff, tolerance):
+    """Compare candidates over the same interval and set of reference observations."""
+    reference_end = extents[0]
+    last_reference_event = max((events[-1][0] for events in a_lists if events), default=-1)
+    repeatable, references, intervals, ranges = midi_reference_model(a_lists, tolerance)
+    total_range, payload_ranges = midi_run_count_bounds(a_lists)
     variable_intervals = len(intervals.get(None, ((), ()))[0])
-    evidence = (f"Order for {len(repeatable)} repeatable events, run-wide counts, and count ranges "
+    evidence = (f"Order for {len(repeatable)} repeatable events, event totals, and count ranges "
                 f"in {variable_intervals} variable intervals.")
     problems, incomplete = [], []
     for i, end, got in candidates:
@@ -1682,7 +1760,7 @@ def midi_compare_group(a_lists, candidates, reference_end, cutoff, tolerance):
             problem = midi_run_count_problem(got, total_range, payload_ranges, True)
             if not problem and got not in a_lists:
                 problem, partial = midi_compare_events(repeatable, references, got, intervals, ranges, tolerance)
-        if not complete or (problem and boundary_material):
+        if not complete or (boundary_material and (problem or partial)):
             # A cropped timing window cannot establish a drop. A late match in any reference
             # may place the end of that window beyond the candidate's shared observation.
             required = [event for j, event in enumerate(repeatable)
@@ -1691,10 +1769,19 @@ def midi_compare_group(a_lists, candidates, reference_end, cutoff, tolerance):
             problem = midi_run_count_problem(definite, total_range, payload_ranges, False)
             if not problem and midi_match_bounds(required, got, tolerance) is None:
                 problem = f"misses a repeatable event within {tolerance} frames"
+            if (not problem and last_reference_event >= reference_end
+                    and midi_missing_later_event(a_lists, extents, got, end, tolerance)):
+                problem = f"misses a repeatable event within {tolerance} frames"
             if not problem:
                 extra = midi_prefix_extra(definite, a_lists, tolerance)
                 if extra is not None:
                     problem = f"emitted unmatched material at sample {extra[0]}"
+            if not problem:
+                shared_end = min(reference_end, end)
+                problem = midi_prefix_problem(a_lists, got, shared_end, tolerance)
+                observed = [event for event in required if event[0] + tolerance < shared_end]
+                if not problem and len(observed) >= 2 and midi_fixed_order_changes(observed, a_lists, got, tolerance):
+                    problem = "changes repeatable event order"
             if complete:
                 partial = f"has an event timing window crossing unshared MIDI stimulus at sample {cutoff}"
             elif last_reference_event >= reference_end:
@@ -1706,6 +1793,22 @@ def midi_compare_group(a_lists, candidates, reference_end, cutoff, tolerance):
         elif partial:
             incomplete.append(f"B run {i} {partial}")
     return problems, incomplete, evidence
+
+
+def midi_reference_spans(a_lists, got, expiries, first_longest, cutoff, tolerance):
+    """Use all references that can still inform each separated timing neighborhood."""
+    if not first_longest:
+        yield 0, cutoff, 0
+        return
+    start, first_reference = 0, None
+    for first, _ in midi_timing_components([*a_lists, got], tolerance):
+        active = min(bisect_right(expiries, first), first_longest)
+        if first_reference is None:
+            first_reference = active
+        elif active != first_reference:
+            yield start, first, first_reference
+            start, first_reference = first, active
+    yield start, cutoff, first_reference or 0
 
 
 def midi_output_verdict(a_runs, b_runs):
@@ -1732,42 +1835,49 @@ def midi_output_verdict(a_runs, b_runs):
     def stimulus_horizon(end):
         return ((end + stimulus_period - 1) // stimulus_period) * stimulus_period
 
-    reference_extents = [r["midi_frames"] for r in a_runs]
-    reference_horizons = [stimulus_horizon(end) for end in reference_extents]
-    longest_horizon = max(reference_horizons)
+    reference_extents, a_lists = zip(*sorted((r["midi_frames"], events) for r, events in zip(a_runs, a_lists)))
+    longest_horizon = stimulus_horizon(reference_extents[-1])
+    first_longest = bisect_left(reference_extents, reference_extents[-1])
+    has_note_input = bool(a_runs[0]["midi_input_dialects"])
+    # An event after the next stimulus cannot match evidence from a reference that never sent it.
+    expiries = [min(end + tolerance, stimulus_horizon(end)) if has_note_input else end + tolerance
+                for end in reference_extents]
     groups = defaultdict(list)
-    for i, (run, events) in enumerate(zip(b_runs, b_lists)):
-        end = run["midi_frames"]
-        indices = tuple(range(len(a_lists)))
-        cutoff = None
-        if run["midi_input_dialects"]:
-            horizon = stimulus_horizon(end)
-            shared = min(horizon, longest_horizon)
-            # Prefer equal stimulus coverage, then use the longest shared prefix available.
-            exact = tuple(j for j, h in enumerate(reference_horizons) if h == shared)
-            indices = exact or tuple(j for j, h in enumerate(reference_horizons) if h > shared)
-            if horizon != shared or not exact:
-                cutoff = shared
-                end = min(end, cutoff)
-                events = [e for e in events if e[0] < cutoff]
-        groups[indices, cutoff].append((i, end, events))
-
     evidence = [f"Common sample coverage was [0, {common_end}). Comparison includes startup and transition "
                 f"events and timing within {tolerance} frames."]
     problems, incomplete = [], []
-    for (indices, cutoff), candidates in groups.items():
-        reference = [a_lists[j] for j in indices]
-        reference_end = min(reference_extents[j] for j in indices)
+    for i, (run, events) in enumerate(zip(b_runs, b_lists)):
+        end = run["midi_frames"]
+        horizon = stimulus_horizon(end)
+        cutoff = min(horizon, longest_horizon) if has_note_input and horizon != longest_horizon else None
+        shared_refs = a_lists
         if cutoff is not None:
-            reference = [[e for e in events if e[0] < cutoff] for events in reference]
-            reference_end = min(reference_end, cutoff)
-            evidence.append(f"Stopped before the first unshared MIDI stimulus at sample {cutoff} for "
-                            f"B runs {', '.join(str(i) for i, _, _ in candidates)}.")
-        bad, partial, detail = midi_compare_group(sorted(reference), candidates, reference_end, cutoff, tolerance)
+            end = min(end, cutoff)
+            events = midi_slice(events, 0, cutoff)
+            shared_refs = [midi_slice(ref, 0, cutoff) for ref in a_lists]
+            evidence.append(f"Stopped before the first unshared MIDI stimulus at sample {cutoff} for B run {i}.")
+        spans = list(midi_reference_spans(shared_refs, events, expiries, first_longest, cutoff, tolerance))
+        for start, stop, first_reference in spans:
+            observed_end = end if stop is None else min(end, stop)
+            groups[start, stop, first_reference, cutoff].append((i, observed_end, midi_slice(events, start, stop)))
+        if len(spans) > 1:
+            # Local count ranges can fit even when no receipt spanning those ranges supports the total.
+            totals = midi_run_count_bounds(shared_refs[spans[-1][2]:])
+            if midi_run_count_problem(events, *totals, True):
+                incomplete.append(f"B run {i} has counts unsupported by the references spanning its comparison")
+
+    for (start, stop, first_reference, cutoff), candidates in groups.items():
+        reference = [midi_slice(events, start, stop) for events in a_lists[first_reference:]]
+        extents = reference_extents[first_reference:]
+        if stop is not None:
+            extents = [min(end, stop) for end in extents]
+        bad, partial, detail = midi_compare_group(reference, candidates, extents, cutoff, tolerance)
         problems.extend(bad)
         incomplete.extend(partial)
-        if detail:
-            evidence.append(detail)
+        if start or stop != cutoff:
+            where = f"samples [{start}, {stop})" if stop is not None else f"sample {start} onward"
+            detail = f"Compared {where} using {len(reference)} reference runs. {detail}"
+        evidence.append(detail)
     evidence.extend(f"{message}." for message in (problems + incomplete)[:6])
     return ("FAIL" if problems else "INCONCLUSIVE" if incomplete else "pass"), " ".join(evidence)
 
