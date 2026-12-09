@@ -482,13 +482,19 @@ def valid_overrun_counts(total, waiting):
     return type(total) is int and type(waiting) is int and 0 <= waiting <= total
 
 
+def overrun_count_fits(receipt, total, fields=("block_count",)):
+    counts = [receipt[field] for field in fields if field in receipt]
+    return all(type(count) is int and total <= count for count in counts) and len(set(counts)) <= 1
+
+
 def overrun_counts(run):
     run_wide = any(field in run for field in OVERRUN_FIELDS)
     step_total = step_waiting = 0
     for step in run["steps"]:
         total = step.get(OVERRUN_FIELDS[0])
         waiting = step.get(OVERRUN_FIELDS[1], None if run_wide else 0)
-        if not valid_overrun_counts(total, waiting):
+        if (not valid_overrun_counts(total, waiting)
+                or not overrun_count_fits(step, total, ("block_count", "audio_blocks"))):
             return None, None
         step_total += total
         step_waiting += waiting
@@ -498,7 +504,9 @@ def overrun_counts(run):
     total, waiting = (run.get(field) for field in OVERRUN_FIELDS)
     # Unnamed intervals must also have valid counts. This covers both the waiting and
     # computing step sums even when the run-wide total alone would look large enough.
-    if valid_overrun_counts(total, waiting) and valid_overrun_counts(total - step_total, waiting - step_waiting):
+    if (valid_overrun_counts(total, waiting)
+            and overrun_count_fits(run, total)
+            and valid_overrun_counts(total - step_total, waiting - step_waiting)):
         return total, waiting
     return None, None
 

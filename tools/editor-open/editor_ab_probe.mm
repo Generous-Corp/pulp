@@ -957,7 +957,7 @@ int main(int argc, char** argv) {
                 errors += !b.ok;
                 overruns.count(b);
             }
-            j.integer("render_errors", errors);
+            j.integer("render_errors", errors).integer("block_count", (long long)g_blocks.size());
             j.integer("blocks_over_budget", overruns.total)
                 .integer("blocks_over_budget_waiting", overruns.waiting);
             j.integer("view_tree_walks", g_view_tree_walks);

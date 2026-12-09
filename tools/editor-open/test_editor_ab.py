@@ -1917,6 +1917,26 @@ class MidiOutput(unittest.TestCase):
                 self.assertIsNone(editor_ab.computing_overruns(candidate))
                 self.assertEqual(gate([reference], [candidate], "midi-processing-timing"), "INCONCLUSIVE")
 
+    def test_overrun_counts_cannot_exceed_measured_blocks(self):
+        legacy = midi_run(rate=48000)
+        for step in legacy["steps"]:
+            step["blocks_over_budget_waiting"] = 0
+        legacy = with_step(legacy, "knob", block_count=32, audio_blocks=32)
+        valid = with_step(legacy, "knob", blocks_over_budget=32)
+        excessive = with_step(legacy, "knob", blocks_over_budget=33)
+        for fields in ({}, {"blocks_over_budget": 33, "blocks_over_budget_waiting": 0}):
+            with self.subTest(fields=fields):
+                bad = dict(excessive, **fields)
+                self.assertEqual(gate([bad], [bad], "midi-processing-timing"), "INCONCLUSIVE")
+        disagree = with_step(valid, "knob", block_count=33, audio_blocks=32)
+        bad_type = with_step(valid, "knob", block_count="32")
+        full = dict(valid, blocks_over_budget=33, blocks_over_budget_waiting=0, block_count=33)
+        invalid_full = dict(full, block_count=32)
+        for candidate in (disagree, bad_type, invalid_full):
+            self.assertIsNone(editor_ab.computing_overruns(candidate))
+        self.assertEqual(editor_ab.computing_overruns(valid), 32)
+        self.assertEqual(editor_ab.computing_overruns(full), 33)
+
     def test_malformed_legacy_step_counts_are_inconclusive(self):
         reference = with_step(midi_run(rate=48000), "audio_editor_closed", blocks_over_budget=3)
         self.assertEqual(gate([reference], [reference], "midi-processing-timing"), "pass")
