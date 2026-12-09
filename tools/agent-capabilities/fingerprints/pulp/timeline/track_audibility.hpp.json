@@ -1,5 +1,5 @@
 {
   "schema": "pulp.agent-capability-fingerprint.v1",
   "include": "pulp/timeline/track_audibility.hpp",
-  "fingerprint": "sha256:d3fcd56bd7f589eab549343a68e5936cbc45b36061e163260bac90ffdca0e56d"
+  "fingerprint": "sha256:c4fd5eb453ce9144ba1825477fcf8d3b3d2cee2bedd734bffea7147d3f077dc8"
 }

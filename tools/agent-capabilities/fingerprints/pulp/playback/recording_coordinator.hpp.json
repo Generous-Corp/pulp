@@ -1,0 +1,5 @@
+{
+  "schema": "pulp.agent-capability-fingerprint.v1",
+  "include": "pulp/playback/recording_coordinator.hpp",
+  "fingerprint": "sha256:52b912c4c71e3635fd9e2d37aced5873589879e45b49f04c3d5ecb8513adf259"
+}
