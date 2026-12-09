@@ -1174,6 +1174,14 @@ def _tar_pax_fields(data: bytes) -> dict[str, str]:
         if not separator or not key or not record.endswith(b"\n"):
             raise ContentError("invalid TAR PAX record")
         key = key.decode("utf-8", "surrogateescape")
+        # ACLs and xattrs can grant permissions/capabilities that mode bits
+        # cannot describe. Reject the namespaces, including encoded names,
+        # before duplicate keys or empty values can hide a stored record.
+        if any(key == prefix or key.startswith(prefix + ".") for prefix in (
+            "SCHILY.acl", "SUN.acl", "LIBARCHIVE.acl",
+            "SCHILY.xattr", "LIBARCHIVE.xattr",
+        )):
+            raise ContentError(f"unsupported archive entry: permission-affecting TAR PAX metadata {key!r}")
         if (key.startswith("GNU.sparse") or key == "SCHILY.realsize"
                 or (key == "SCHILY.filetype" and value == b"sparse")):
             raise ContentError("unsupported archive entry: sparse or special TAR PAX metadata")
@@ -1337,10 +1345,8 @@ def require_archive_format(path: Path, platform: str, *, sdk: bool) -> str:
         )
     if is_gzip:
         _require_single_gzip_member(path)
-        # A file can carry both a gzip stream and a ZIP central directory; a
-        # ZIP reader would then see other content than the tar reader checked.
-        if zipfile.is_zipfile(path):
-            raise ContentError(f"{path.name}: gzip tar data that is also readable as a zip")
+        # ZIP's EOCD probe can match incidental gzip bytes. Leading magic
+        # selects the reader; complete stream validation rejects appended data.
     # The one decision the archive reader then uses: it never re-detects.
     return "zip" if is_zip else "tar"
 

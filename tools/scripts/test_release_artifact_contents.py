@@ -2548,6 +2548,27 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                     rac.ContentError, "not a valid gzip stream|also readable as a zip|data follows"):
                 self.verify(root)
 
+    def test_valid_gzip_release_with_incidental_zip_eocd_verifies(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_platform(root, self.PLATFORM)
+            for asset in (rac.cli_asset_name(self.PLATFORM), rac.sdk_asset_name(self.PLATFORM)):
+                path = root / asset
+                original = path.read_bytes()
+                payload = b"PK\x05\x06" + b"\xff" * 18
+                # A valid gzip extra subfield can contain arbitrary bytes.
+                # Keep the release payload unchanged while fooling ZIP's probe.
+                extra = b"ZI" + len(payload).to_bytes(2, "little") + payload
+                raw = gzip.compress(gzip.decompress(original))
+                path.write_bytes(raw[:3] + bytes([raw[3] | 4]) + raw[4:10]
+                                 + len(extra).to_bytes(2, "little") + extra + raw[10:])
+                self.assertEqual(gzip.decompress(path.read_bytes()), gzip.decompress(original))
+                self.assertTrue(zipfile.is_zipfile(path))
+                with self.assertRaises(zipfile.BadZipFile):
+                    with zipfile.ZipFile(path):
+                        pass
+            self.verify(root)
+
     def test_a_sticky_standalone_manifest_is_refused(self) -> None:
         # The reader keeps the full mode, so the special bit is seen.
         with tempfile.TemporaryDirectory() as td:
@@ -3312,6 +3333,31 @@ class ArchiveFramingRegression(unittest.TestCase):
         info.type = kind
         info.size = len(payload)
         return info.tobuf() + payload + bytes(-len(payload) % 512)
+
+    def test_tar_pax_permission_metadata_is_refused(self):
+        keys = (
+            "SCHILY.acl.access", "SCHILY.acl.default", "SCHILY.acl.ace",
+            "SUN.acl", "LIBARCHIVE.acl.access",
+            "SCHILY.xattr", "SCHILY.xattr.system.posix_acl_access",
+            "SCHILY.xattr.system.posix_acl_default", "SCHILY.xattr.security.capability",
+            "LIBARCHIVE.xattr.system.posix_acl_access",
+            "LIBARCHIVE.xattr.system.posix_acl_default", "LIBARCHIVE.xattr.security.capability",
+            "LIBARCHIVE.xattr.security%2Ecapability",
+        )
+        for kind in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "pax.tar.gz"
+                control = self._pax_record(kind, [("comment", "release"), ("mtime", "123")])
+                path.write_bytes(gzip.compress(control + self._tar_bytes()))
+                self._validate(path, "tar")
+                for key in keys:
+                    for values in (("user::rwx,group::rwx,other::rwx",), ("",),
+                                   ("user::rwx,group::rwx,other::rwx", "")):
+                        with self.subTest(key=key, values=values):
+                            extension = self._pax_record(kind, [(key, value) for value in values])
+                            path.write_bytes(gzip.compress(extension + self._tar_bytes()))
+                            with self.assertRaisesRegex(rac.ContentError, "permission-affecting TAR PAX"):
+                                self._validate(path, "tar")
 
     def test_tar_pax_globals_cannot_change_while_local_header_is_pending(self):
         for local_kind in (tarfile.XHDTYPE, tarfile.SOLARIS_XHDTYPE):
