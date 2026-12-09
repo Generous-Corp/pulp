@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 using namespace pulp;
@@ -98,12 +100,21 @@ TransportSnapshot host_capture_block(const CompiledTempoMap& map, std::uint32_t 
 
 class RoundedHostClock final : public TempoSyncSource {
   public:
+    TempoSyncError error = TempoSyncError::None;
+    std::optional<TempoSyncBlockState> state_override;
+
     TempoSyncHostTime time(std::int64_t micros) const noexcept {
         return make_host_time(micros);
     }
 
     TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
                                        TempoSyncBlockState& state) noexcept override {
+        if (error != TempoSyncError::None)
+            return error;
+        if (state_override) {
+            state = *state_override;
+            return TempoSyncError::None;
+        }
         std::int64_t end_micros = 0;
         if (!tempo_sync_block_end_host_time_micros(request, end_micros))
             return TempoSyncError::InvalidRequest;
@@ -788,6 +799,112 @@ TEST_CASE("capture resolves callback gaps before applying Stop", "[capture-stop-
         CHECK(notes[0].take_frame == 7);
         CHECK(notes[0].event.data()[1] == 60);
         CHECK(notes[1].take_frame == frames + 7);
+        CHECK(notes[1].event.data()[1] == 61);
+        CHECK(engine.stats().completed_takes == 1);
+    }
+}
+
+TEST_CASE("capture resolves tempo source refusals before applying queued Stop",
+          "[capture-tempo-refusal]") {
+    using Catch::Generators::table;
+    const auto [scenario, source_error,
+                expected_error] = GENERATE(table<const char*, TempoSyncError, TransportError>({
+        {"continuous", TempoSyncError::None, TransportError::None},
+        {"disabled", TempoSyncError::Disabled, TransportError::TempoSyncUnavailable},
+        {"request refused", TempoSyncError::InvalidRequest, TransportError::InvalidTempoSyncState},
+        {"state refused", TempoSyncError::InvalidState, TransportError::InvalidTempoSyncState},
+        {"backend failure", TempoSyncError::BackendFailure, TransportError::TempoSyncUnavailable},
+        {"invalid mapping", TempoSyncError::None, TransportError::InvalidTempoSyncState},
+        {"out-of-domain beat", TempoSyncError::None, TransportError::InvalidTempoSyncState},
+        {"timestamp overflow", TempoSyncError::None, TransportError::InvalidTempoSyncState},
+        {"invalid frame count", TempoSyncError::None, TransportError::InvalidFrameCount},
+    }));
+    CAPTURE(scenario);
+    constexpr std::uint64_t sequence = 7;
+    const auto map = constant_map();
+    RoundedHostClock host;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &host}) ==
+            TransportError::None);
+
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(capture_config(1)));
+    REQUIRE(engine.enqueue_command(CaptureCommand{.sequence = sequence}));
+    audio::Buffer<float> input(1, 1), monitor(1, 1);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    TransportSnapshot snapshot;
+    const auto process = [&](int frame) {
+        input.channel(0)[0] = static_cast<float>(frame + 1);
+        midi.clear();
+        midi.add(midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + frame), 100));
+        REQUIRE(engine.process(read_view(input), output, midi, snapshot) ==
+                CaptureProcessResult::Ok);
+    };
+
+    REQUIRE(transport.begin_block(1, host.time(0), snapshot) == TransportError::None);
+    REQUIRE(snapshot.block_index == 0);
+    process(0);
+    REQUIRE(engine.recording());
+    const auto first_playhead = transport.playhead();
+
+    host.error = source_error;
+    const std::string_view refusal{scenario};
+    if (refusal == "invalid mapping")
+        host.state_override = TempoSyncBlockState{.tempo_bpm = 120.0, .is_playing = true};
+    if (refusal == "out-of-domain beat")
+        host.state_override = TempoSyncBlockState{
+            .tempo_bpm = 120.0, .beat_start = 1.0e20, .beat_end = 1.1e20, .is_playing = true};
+    const auto host_time =
+        refusal == "timestamp overflow" ? std::numeric_limits<std::int64_t>::max() : 21;
+    const auto frames = refusal == "invalid frame count" ? 2u : 1u;
+    REQUIRE(transport.begin_block(frames, host.time(host_time), snapshot) == expected_error);
+    const bool interrupted = expected_error != TransportError::None;
+    if (interrupted)
+        CHECK(transport.playhead() == first_playhead);
+    else
+        process(1);
+
+    REQUIRE(engine.enqueue_command(
+        CaptureCommand{.type = CaptureCommandType::Stop, .sequence = sequence}));
+    host.error = TempoSyncError::None;
+    host.state_override.reset();
+    REQUIRE(transport.begin_block(1, host.time(42), snapshot) == TransportError::None);
+    CHECK(snapshot.block_index == 2);
+    CHECK(snapshot.is_playing);
+    CHECK(snapshot.playback_epoch == first_playhead.playback_epoch);
+    CHECK_FALSE(snapshot.reset_requested);
+    CHECK_FALSE(snapshot.ranges[0].discontinuity);
+    process(2);
+    CHECK_FALSE(engine.recording());
+
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 3);
+    CHECK(events[0].type == CaptureEventType::Started);
+    CHECK(events[2].type == CaptureEventType::Stopped);
+    for (const auto& event : events)
+        CHECK(event.sequence == sequence);
+    const auto& take = events[1];
+    if (interrupted) {
+        CHECK(take.type == CaptureEventType::TakeCancelled);
+        CHECK(take.frame_count == 1);
+        CHECK(engine.stats().completed_takes == 0);
+        audio::Buffer<float> cancelled(1, 1);
+        CHECK_FALSE(engine.copy_audio(take.take, cancelled.view()));
+    } else {
+        REQUIRE(take.type == CaptureEventType::TakeCompleted);
+        REQUIRE(take.frame_count == 2);
+        audio::Buffer<float> captured(1, 2);
+        REQUIRE(engine.copy_audio(take.take, captured.view()));
+        CHECK(captured.channel(0)[0] == 1.0f);
+        CHECK(captured.channel(0)[1] == 2.0f);
+        std::array<CapturedMidiEvent, 2> notes;
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(take.take, notes, copied));
+        REQUIRE(copied == 2);
+        CHECK(notes[0].take_frame == 0);
+        CHECK(notes[0].event.data()[1] == 60);
+        CHECK(notes[1].take_frame == 1);
         CHECK(notes[1].event.data()[1] == 61);
         CHECK(engine.stats().completed_takes == 1);
     }

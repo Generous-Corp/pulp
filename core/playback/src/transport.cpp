@@ -554,7 +554,14 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
         return begin_internal_block(frame_count, snapshot);
     if (output_host_time.source_ != tempo_sync_source_)
         return TransportError::TempoSyncHostTimeRequired;
-    return begin_tempo_synced_block(frame_count, output_host_time.micros_, snapshot);
+
+    const auto next_block_index = block_index_;
+    const auto error = begin_tempo_synced_block(frame_count, output_host_time.micros_, snapshot);
+    // Capture must see a gap even when the next host beat is close enough to
+    // stay in the same epoch. Projection may already have consumed the index.
+    if (error != TransportError::None && block_index_ == next_block_index)
+        ++block_index_;
+    return error;
 }
 
 TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
@@ -838,13 +845,7 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
 
     TempoSyncBlockState state;
     const auto source_error = tempo_sync_source_->capture_audio_block(request, state);
-    if (source_error == TempoSyncError::BackendFailure) {
-        // Capture needs to see the omitted callback even if the next host beat
-        // is close enough to continue graph playback in the same epoch.
-        ++block_index_;
-        return TransportError::TempoSyncUnavailable;
-    }
-    if (source_error == TempoSyncError::Disabled)
+    if (source_error == TempoSyncError::BackendFailure || source_error == TempoSyncError::Disabled)
         return TransportError::TempoSyncUnavailable;
     if (source_error != TempoSyncError::None || !valid_tempo_sync_state(state))
         return TransportError::InvalidTempoSyncState;
