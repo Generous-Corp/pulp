@@ -42,6 +42,7 @@
     "docs/guides/timeline-sdk.md",
     "docs/status/sequencer-exposure/rows/track-mixer-audibility.json",
     "test/fuzz/timeline_document_oracle.cpp",
+    "test/support/timeline_graph_binding_test_support.hpp",
     "test/test_cli_timeline.cpp",
     "test/test_mcp_timeline_tools.cpp",
     "test/test_playback_program_wire.cpp",
@@ -52,6 +53,7 @@
     "test/test_timeline_graph_binding.cpp",
     "test/test_timeline_modulation.cpp",
     "test/test_timeline_nesting_playback.cpp",
+    "test/test_timeline_schema_codegen.cpp",
     "test/test_timeline_track_mixer.cpp",
     "tools/timeline/src/timeline_agent.cpp",
     "tools/timeline/src/timeline_agent_view.cpp"
