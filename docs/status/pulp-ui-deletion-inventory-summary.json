@@ -8,12 +8,12 @@
     "ios-simulator-arm64": 26,
     "linux-arm64": 83,
     "linux-x64": 83,
-    "unspecified": 3653,
+    "unspecified": 3661,
     "wasm32": 14,
     "windows-arm64": 111,
     "windows-x64": 111
   },
-  "full_inventory_sha256": "d02eafd9545017c1b52daccabcdd2608a6bf72bafc717852d4269f1d034f36b3",
+  "full_inventory_sha256": "d4c0fea0b96a44051fce9bdab7698c9cf48ff4b9386680b5677f1775e89dacb8",
   "generate_full_inventory": "python3 tools/scripts/pulp_ui_deletion_inventory.py",
   "legacy_host_deletion_paths_by_platform": {
     "android-arm64-v8a": 8,
@@ -31,42 +31,42 @@
   "subsystems": {
     "core/canvas": {
       "blocking_edges": 7,
-      "consumer_edges": 704,
+      "consumer_edges": 705,
       "deletion_paths": 129
     },
     "core/render": {
       "blocking_edges": 47,
-      "consumer_edges": 322,
+      "consumer_edges": 323,
       "deletion_paths": 23
     },
     "core/timeline_view": {
       "blocking_edges": 0,
-      "consumer_edges": 19,
+      "consumer_edges": 20,
       "deletion_paths": 5
     },
     "core/view": {
       "blocking_edges": 117,
-      "consumer_edges": 2370,
+      "consumer_edges": 2371,
       "deletion_paths": 600
     },
     "core/view/js": {
       "blocking_edges": 0,
-      "consumer_edges": 88,
+      "consumer_edges": 89,
       "deletion_paths": 32
     },
     "tools/design": {
       "blocking_edges": 0,
-      "consumer_edges": 12,
+      "consumer_edges": 13,
       "deletion_paths": 2
     },
     "tools/design-ab": {
       "blocking_edges": 0,
-      "consumer_edges": 7,
+      "consumer_edges": 8,
       "deletion_paths": 2
     },
     "tools/import-design": {
       "blocking_edges": 0,
-      "consumer_edges": 350,
+      "consumer_edges": 351,
       "deletion_paths": 232
     }
   }
