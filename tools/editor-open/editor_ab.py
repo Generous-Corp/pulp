@@ -203,12 +203,16 @@ SAMPLE_COUNT = {"frame_interval_ms_p50": ("frame_count", 2), "frame_interval_ms_
 
 def sampled(step, key):
     """step[key] when the step observed it over a large enough sample, else None."""
-    if key not in step or step[key] is None or step[key] < 0:
+    value = step.get(key)
+    if type(value) not in (int, float) or not value >= 0:
         return None
     need = SAMPLE_COUNT.get(key)
-    if need and need[0] in step and step[need[0]] < need[1]:
-        return None
-    return step[key]
+    if need is not None:
+        field, minimum = need
+        count = step.get(field, minimum)
+        if type(count) is not int or count < minimum:
+            return None
+    return value
 
 
 def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_starved=False):
@@ -489,7 +493,7 @@ def overrun_count_fits(receipt, total, fields=("block_count",)):
 
 def overrun_counts(run):
     run_wide = any(field in run for field in OVERRUN_FIELDS)
-    step_total = step_waiting = 0
+    step_total = step_waiting = step_blocks = 0
     for step in run["steps"]:
         total = step.get(OVERRUN_FIELDS[0])
         waiting = step.get(OVERRUN_FIELDS[1], None if run_wide else 0)
@@ -498,17 +502,20 @@ def overrun_counts(run):
             return None, None
         step_total += total
         step_waiting += waiting
+        step_blocks += step.get("block_count", step.get("audio_blocks", total))
 
     if not run_wide:
         return step_total, step_waiting
     total, waiting = (run.get(field) for field in OVERRUN_FIELDS)
-    # Unnamed intervals must also have valid counts. This covers both the waiting and
-    # computing step sums even when the run-wide total alone would look large enough.
-    if (valid_overrun_counts(total, waiting)
-            and overrun_count_fits(run, total)
-            and valid_overrun_counts(total - step_total, waiting - step_waiting)):
-        return total, waiting
-    return None, None
+    if not valid_overrun_counts(total, waiting) or not overrun_count_fits(run, total):
+        return None, None
+    unnamed_total = total - step_total
+    unnamed_waiting = waiting - step_waiting
+    if not valid_overrun_counts(unnamed_total, unnamed_waiting):
+        return None, None
+    if "block_count" in run and unnamed_total > run["block_count"] - step_blocks:
+        return None, None
+    return total, waiting
 
 
 def overrun_receipt_problem(runs):

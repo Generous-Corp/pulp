@@ -1937,6 +1937,27 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(editor_ab.computing_overruns(valid), 32)
         self.assertEqual(editor_ab.computing_overruns(full), 33)
 
+    def test_run_wide_overruns_fit_the_unnamed_blocks(self):
+        valid = midi_run(rate=48000, block_count=33,
+                         blocks_over_budget=1, blocks_over_budget_waiting=0)
+        for measured in valid["steps"]:
+            measured["blocks_over_budget_waiting"] = 0
+        valid = with_step(valid, "knob", block_count=32)
+        excess = dict(valid, blocks_over_budget=2)
+        named_exceeds_run = dict(valid, block_count=31, blocks_over_budget=0)
+        self.assertEqual(editor_ab.computing_overruns(valid), 1)
+        for candidate in (excess, named_exceeds_run):
+            self.assertIsNone(editor_ab.computing_overruns(candidate))
+            self.assertEqual(gate([candidate], [candidate], "midi-processing-timing"), "INCONCLUSIVE")
+
+    def test_report_handles_malformed_audio_sample_count(self):
+        reference = with_step(midi_run(rate=48000), "knob", block_count=32)
+        malformed = with_step(reference, "knob", block_count="32", block_cpu_ms_p99=2.0)
+        rows = {row["metric"]: row for row in editor_ab.summarize([reference], [malformed])}
+        cpu_row = rows["block_cpu_ms_p99_editor_in_use"]
+        self.assertEqual(cpu_row["a"], cpu_row["b"])
+        self.assertEqual(gate([reference], [malformed], "midi-processing-timing"), "INCONCLUSIVE")
+
     def test_malformed_legacy_step_counts_are_inconclusive(self):
         reference = with_step(midi_run(rate=48000), "audio_editor_closed", blocks_over_budget=3)
         self.assertEqual(gate([reference], [reference], "midi-processing-timing"), "pass")
