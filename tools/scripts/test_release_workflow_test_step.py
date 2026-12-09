@@ -2718,7 +2718,7 @@ class ReleaseClassLabelOptIn(unittest.TestCase):
             run_env.update(env)
             proc = subprocess.run(
                 ["bash", "-c", step["run"]], cwd=REPO_ROOT, env=run_env,
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, encoding="utf-8", check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             lines = [
@@ -3212,7 +3212,7 @@ class ReleaseMatrixOverlaysImportTrustedPolicy(unittest.TestCase):
             args = [str(selected), str(authoritative)] + ([str(output)] if index else [])
             result = subprocess.run(
                 [sys.executable, "-I", "-c", self._overlays()[index], *args],
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, encoding="utf-8", check=False,
             )
             produced = output if index else selected
             document = json.loads(produced.read_text(encoding="utf-8")) if result.returncode == 0 else {}
