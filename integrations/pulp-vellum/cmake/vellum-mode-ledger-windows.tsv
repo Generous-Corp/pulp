@@ -239,6 +239,8 @@ dsp-provenance-audit	runs-fine	test/cmake/quality_tests.cmake	-
 dsp-provenance-audit-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 dsp-vocabulary-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 dspx07-projection-installed-sdk-selftest	runs-fine	test/cmake/quality_tests.cmake	-
+editor-ab-win-judge	runs-fine	test/cmake/view_host_tests.cmake	-
+editor-ab-win-probe-fixture	runs-fine	test/cmake/view_host_tests.cmake	-
 editor-host-acceptance-selftest	runs-fine	test/cmake/editor_host_slice_tests.cmake	-
 editor-host-check-symbols-selftest	runs-fine	test/cmake/editor_host_slice_tests.cmake	-
 embed-wgsl-selftest	runs-fine	test/cmake/source_selftest_lane_tests.cmake	-
@@ -1939,6 +1941,7 @@ pulp-test-zone-layer-select	runs-fine	test/cmake/core_audio_platform_format_test
 pulp-ui-build-contracts	runs-fine	test/cmake/quality_tests.cmake	-
 pulp-ui-clean-output-lint	runs-fine	test/cmake/quality_tests.cmake	-
 pulp-ui-clean-output-lint-negative-contract	runs-fine	test/cmake/quality_tests.cmake	-
+pulp-ui-deletion-inventory-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 pulp-uninstaller-contract	runs-fine	test/cmake/project_package_tests.cmake	-
 pulp-view-audio-carve	runs-fine	test/cmake/view_host_tests.cmake	-
 pulp-view-audio-widgets-gate	already-retired	test/cmake/view_host_tests.cmake	pulp-ui
