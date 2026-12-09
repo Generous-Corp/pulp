@@ -1,0 +1,73 @@
+{
+  "consumer_edges_by_platform": {
+    "android-arm64-v8a": 34,
+    "android-x86_64": 34,
+    "darwin-arm64": 53,
+    "darwin-x64": 53,
+    "ios-device-arm64": 26,
+    "ios-simulator-arm64": 26,
+    "linux-arm64": 83,
+    "linux-x64": 83,
+    "unspecified": 3653,
+    "wasm32": 14,
+    "windows-arm64": 111,
+    "windows-x64": 111
+  },
+  "full_inventory_sha256": "d02eafd9545017c1b52daccabcdd2608a6bf72bafc717852d4269f1d034f36b3",
+  "generate_full_inventory": "python3 tools/scripts/pulp_ui_deletion_inventory.py",
+  "legacy_host_deletion_paths_by_platform": {
+    "android-arm64-v8a": 8,
+    "android-x86_64": 8,
+    "ios-device-arm64": 4,
+    "ios-simulator-arm64": 4,
+    "linux-arm64": 13,
+    "linux-x64": 13,
+    "wasm32": 3,
+    "windows-arm64": 22,
+    "windows-x64": 22
+  },
+  "refresh_summary": "python3 tools/scripts/pulp_ui_deletion_inventory.py --write",
+  "schema_version": 1,
+  "subsystems": {
+    "core/canvas": {
+      "blocking_edges": 7,
+      "consumer_edges": 704,
+      "deletion_paths": 129
+    },
+    "core/render": {
+      "blocking_edges": 47,
+      "consumer_edges": 322,
+      "deletion_paths": 23
+    },
+    "core/timeline_view": {
+      "blocking_edges": 0,
+      "consumer_edges": 19,
+      "deletion_paths": 5
+    },
+    "core/view": {
+      "blocking_edges": 117,
+      "consumer_edges": 2370,
+      "deletion_paths": 600
+    },
+    "core/view/js": {
+      "blocking_edges": 0,
+      "consumer_edges": 88,
+      "deletion_paths": 32
+    },
+    "tools/design": {
+      "blocking_edges": 0,
+      "consumer_edges": 12,
+      "deletion_paths": 2
+    },
+    "tools/design-ab": {
+      "blocking_edges": 0,
+      "consumer_edges": 7,
+      "deletion_paths": 2
+    },
+    "tools/import-design": {
+      "blocking_edges": 0,
+      "consumer_edges": 350,
+      "deletion_paths": 232
+    }
+  }
+}
