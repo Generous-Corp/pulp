@@ -1,0 +1,243 @@
+"""Collect and judge paired HWND probe observations in one Windows job."""
+import argparse
+import hashlib
+import json
+import math
+import platform
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from editor_ab import METRICS, SCHEMA_VERSION, median, robust_spread
+
+# Absolute thresholds (ms or MiB). Event time also has a 10% relative threshold.
+THRESHOLDS = {
+    "editor_open_to_content_ms": 8.0,
+    "reopen_to_content_ms": 8.0,
+    "close_ms": 5.0,
+    "main_ms_per_event": 0.2,
+    "max_rss_mb": 16.0,
+}
+READERS = {name: read for name, read, _, _ in METRICS if name in THRESHOLDS}
+UNMEASURED = [
+    "display present pacing and frame intervals",
+    "GPU memory",
+    "hardware GPU behavior on fallback adapters",
+    "cross-monitor DPI changes",
+    "audio and DAW behavior",
+    "asynchronous paint time per input event",
+]
+
+
+def numeric(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def receipt(observation):
+    if not isinstance(observation, dict):
+        raise ValueError("missing content observation")
+    path = observation.get("path_receipt")
+    if not isinstance(path, dict) or path.get("path_changed") is not False:
+        raise ValueError("render path missing or changed within an editor session")
+    keys = ("backend", "render_path", "adapter_name", "adapter_class")
+    values = tuple(path.get(k) for k in keys)
+    if not all(isinstance(v, str) and v.strip() for v in values):
+        raise ValueError("incomplete renderer or adapter receipt")
+    _, render_path, adapter, adapter_class = values
+    if render_path == "cpu-raster":
+        valid = adapter == adapter_class == "none"
+    else:
+        valid = (render_path == "gpu" and adapter != "none"
+                 and adapter_class in ("warp", "hardware", "software"))
+    if not valid:
+        raise ValueError("inconsistent renderer and adapter receipt")
+    geometry = tuple(observation.get(k) for k in ("width", "height", "dpi"))
+    if not all(type(v) is int and v > 0 for v in geometry):
+        raise ValueError("missing editor geometry or DPI")
+    return values + geometry
+
+
+def read_run(run):
+    if run.get("platform") != "win32" or run.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("incompatible Windows probe schema")
+    architecture = run.get("architecture")
+    if architecture not in ("x64", "arm64", "arm64ec"):
+        raise ValueError("missing or unsupported probe architecture")
+    if not numeric(run.get("editor_first_content_ms")):
+        raise ValueError("initial open did not report content")
+    reopens = run.get("reopens", [])
+    if (len(reopens) != 1 or reopens[0].get("ok") is not True
+            or not numeric(reopens[0].get("first_content_ms"))):
+        raise ValueError("reopen did not report content")
+    path = receipt(run)
+    if receipt(reopens[0]) != path:
+        raise ValueError("render path or geometry changed on reopen")
+
+    steps = run.get("steps", [])
+    events = [step for step in steps if step.get("name") == "mouse_move"]
+    closes = [step for step in steps if step.get("name") in ("editor_close", "final_close")]
+    if {step["name"] for step in closes} != {"editor_close", "final_close"} or len(closes) != 2:
+        raise ValueError("missing editor close")
+    if not all(numeric(step.get("close_ms")) for step in closes):
+        raise ValueError("invalid close timing")
+    if len(events) != 1 or events[0].get("events") != 32:
+        raise ValueError("incomplete HWND interaction")
+    samples = events[0].get("event_ms", [])
+    total = events[0].get("event_ms_total")
+    if (len(samples) != 32 or not all(numeric(x) for x in samples) or not numeric(total)
+            or not math.isclose(sum(samples), total, rel_tol=0, abs_tol=0.002)):
+        raise ValueError("invalid HWND event timings")
+    if not numeric(run.get("max_rss_bytes")) or not run["max_rss_bytes"]:
+        raise ValueError("missing peak working set")
+    return path + (architecture,), {name: read(run) for name, read in READERS.items()}
+
+
+def evaluate(saved):
+    """Refuse incomparable runs before applying per-metric sensitivity controls."""
+    blocks = saved["blocks"]
+    if len(blocks) < 5:
+        raise ValueError("need at least five interleaved blocks")
+    quiet = []
+    paths = set()
+    for block in blocks:
+        times = [block[key] for key in ("calibration_before_ms", "calibration_after_ms")]
+        if not all(numeric(t) and t > 0 for t in times):
+            raise ValueError("invalid calibration")
+        runs = {arm: read_run(block[arm]) for arm in ("a", "aa", "b")}
+        controls = block.get("controls", {})
+        runs.update((metric, read_run(run)) for metric, run in controls.items() if metric in READERS)
+        paths.update(path for path, _ in runs.values())
+        if max(times) <= 1.05 * min(times):
+            quiet.append({arm: values for arm, (_, values) in runs.items()})
+
+    if len(paths) != 1:
+        raise ValueError("arms used different render paths, adapters, geometry, or architectures")
+    path = paths.pop()
+    result = {
+        "path_receipt": dict(zip(("backend", "render_path", "adapter_name", "adapter_class",
+                                  "width", "height", "dpi", "architecture"), path)),
+        "scope": "fallback path measured" if path[3] in ("software", "warp") else "HWND smoke",
+        "quiet_blocks": len(quiet),
+        "total_blocks": len(blocks),
+        "unmeasured": UNMEASURED,
+        "metrics": {},
+    }
+    if len(quiet) < 5 or len(quiet) / len(blocks) < 0.7:
+        return result | {"verdict": "NOISY"}, 3
+
+    for metric, threshold in THRESHOLDS.items():
+        baseline = median([block["a"][metric] for block in quiet])
+        if metric == "main_ms_per_event":
+            threshold = max(threshold, baseline * 0.10)
+        floor = robust_spread([row["aa"][metric] - row["a"][metric] for row in quiet])
+        limit = max(threshold, 2 * floor)
+        # Pair against both reference samples so a single fast reference
+        # cannot create a positive defect detection.
+        control_deltas = [
+            row[metric][metric] - max(row["a"][metric], row["aa"][metric])
+            for row in quiet if metric in row
+        ]
+        hits = sum(delta >= limit for delta in control_deltas)
+        deltas = [row["b"][metric] - max(row["a"][metric], row["aa"][metric]) for row in quiet]
+        if (floor > threshold or floor > baseline
+                or len(control_deltas) < 10 or hits * 10 < len(control_deltas) * 9):
+            verdict = "INSENSITIVE"
+        else:
+            verdict = "FAIL" if all(delta >= limit for delta in deltas) else "pass"
+        result["metrics"][metric] = dict(
+            verdict=verdict, baseline=baseline, paired_deltas=deltas, aa_iqr=floor,
+            threshold=threshold, regression_limit=limit,
+            control_hits=hits, control_count=len(control_deltas),
+        )
+    verdicts = {r["verdict"] for r in result["metrics"].values()}
+    code = 1 if "FAIL" in verdicts else 3 if "INSENSITIVE" in verdicts else 0
+    return result | {"verdict": {0: "smoke pass", 1: "FAIL", 3: "INSENSITIVE"}[code]}, code
+
+
+def calibration_ms():
+    payload = bytes(1024 * 1024)
+    start = time.perf_counter()
+    for _ in range(128):
+        hashlib.sha256(payload).digest()
+    return (time.perf_counter() - start) * 1000
+
+
+def collect(probe, a, b, controls, count, calibrate=calibration_ms):
+    files = {path.resolve() for path in (probe, a, b, *controls.values())}
+
+    def digest(path):
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+
+    pinned = {path: digest(path) for path in files}
+    blocks = []
+    orders = (("a", "b", "aa"), ("aa", "a", "b"), ("b", "aa", "a"))
+    plugins = {"a": a, "aa": a, "b": b}
+    with tempfile.TemporaryDirectory(prefix="pulp-editor-ab-win-") as directory:
+        out = Path(directory) / "probe.json"
+
+        def run(plugin):
+            out.unlink(missing_ok=True)
+            result = subprocess.run(
+                [str(probe.resolve()), "--format", "clap", "--plugin", str(plugin.resolve()),
+                 "--out", str(out)],
+                capture_output=True, timeout=30, check=False,
+            )
+            if result.returncode != 0:
+                reason = result.stderr.decode(errors="replace").strip()
+                raise ValueError(f"probe exited {result.returncode}: {reason}")
+            return json.loads(out.read_text(encoding="utf-8"))
+
+        for index in range(count):
+            before = calibrate()
+            order = orders[index % len(orders)]
+            block = {arm: run(plugins[arm]) for arm in order}
+            # Calibrate around the A/A/B samples. Control cost is intentionally
+            # higher and runs outside that bracket.
+            block.update(calibration_before_ms=before, calibration_after_ms=calibrate())
+            ordered_controls = list(controls.items())
+            if index % 2:
+                ordered_controls.reverse()
+            block["controls"] = {name: run(plugin) for name, plugin in ordered_controls}
+            blocks.append(block)
+    if any(digest(path) != expected for path, expected in pinned.items()):
+        raise ValueError("probe or plug-in file changed during collection")
+    return {
+        "blocks": blocks,
+        "host": {"system": platform.system(), "version": platform.version(),
+                 "machine": platform.machine()},
+        "sha256": {str(path): value for path, value in pinned.items()},
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--probe", type=Path)
+    ap.add_argument("--a", type=Path)
+    ap.add_argument("--b", type=Path)
+    ap.add_argument("--runs", type=int, default=10)
+    ap.add_argument("--control", action="append", default=[], metavar="METRIC=CLAP")
+    ap.add_argument("--out", type=Path, default=Path("editor-ab-win-runs.json"))
+    ap.add_argument("--evaluate", type=Path)
+    args = ap.parse_args(argv)
+    try:
+        if args.evaluate:
+            saved = json.loads(args.evaluate.read_text(encoding="utf-8"))
+        else:
+            if not (args.probe and args.a and args.b) or args.runs < 5:
+                ap.error("collection requires --probe, --a, --b and at least five runs")
+            controls = {}
+            for spec in args.control:
+                name, sep, file = spec.partition("=")
+                if not sep or not file or name not in THRESHOLDS or name in controls:
+                    ap.error(f"invalid or duplicate control: {spec}")
+                controls[name] = Path(file)
+            saved = collect(args.probe, args.a, args.b, controls, args.runs)
+            args.out.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+        report, code = evaluate(saved)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired) as exc:
+        print(json.dumps({"verdict": "REFUSED", "reason": str(exc)}))
+        return 2
+    print(json.dumps(report, indent=2))
+    return code
