@@ -882,6 +882,85 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         self.assertIn('"SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"', fetch["run"])
         self.assertIn('-DSKIA_DIR:PATH="$SKIA_DIR"', configure["run"].split('"${args[@]}"', 1)[1])
 
+    def test_export_uses_the_platform_pin_for_fetch_and_metadata(self) -> None:
+        from fetch_skia_for_release import manifest_asset
+
+        check = next(step for step in self.steps if step.get("id") == "inputs")
+        fetch = next(step for step in self.steps if step.get("name") == "Fetch the locked Skia and Dawn")
+        export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
+        describe = next(step for step in self.steps if step.get("name") == "Describe the export")
+        self.assertEqual(fetch["env"]["SKIA_PLATFORM"], "${{ steps.inputs.outputs.skia_platform }}")
+        self.assertEqual(export["env"]["SKIA_ASSET_SHA256"], "${{ steps.inputs.outputs.renderer_sha256 }}")
+        self.assertEqual(describe["env"]["RENDERER_ASSET"], "${{ steps.inputs.outputs.renderer_asset }}")
+        triggers = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml")
+                                  .read_text(encoding="utf-8"))[True]
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            legacy = triggers[trigger]["inputs"]["renderer_asset"]
+            self.assertFalse(legacy.get("required", False))
+            self.assertFalse(legacy.get("default"))
+
+        platforms = {
+            "linux-x64": ("linux-x64", "linux-x64"),
+            "linux-arm64": ("linux-arm64", "linux-arm64"),
+            "windows-x64": ("windows-x64", "win-x64"),
+            "windows-arm64": ("windows-arm64", "win-arm64"),
+            "ios-device-arm64": ("ios-device-arm64", "ios-device-arm64"),
+            "ios-simulator-arm64": ("ios-simulator-arm64-x86_64", "ios-simulator-arm64-x86_64"),
+            "android-arm64-v8a": ("android-arm64-v8a", "android-arm64-v8a"),
+            "android-x86_64": ("android-x86_64", "android-x86_64"),
+            "wasm32": ("wasm", "wasm-wasm32"),
+        }
+
+        def check_inputs(platform: str, selector: str, legacy: str, output: Path) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["bash", "-c", check["run"]], cwd=REPO_ROOT, capture_output=True,
+                text=True, encoding="utf-8", timeout=30,
+                env={**os.environ, "PLATFORM": platform, "SKIA_PLATFORM": selector,
+                     "RENDERER_ASSET": legacy, "UNITS": "foundation",
+                     "GITHUB_OUTPUT": str(output)},
+            )
+
+        for platform, (selector, key) in platforms.items():
+            pin_key, asset = manifest_asset(selector, REPO_ROOT)
+            self.assertEqual(pin_key, key)
+            filename = asset["url"].rsplit("/", 1)[-1]
+            for selector_input, legacy in [("", ""), (selector, ""), (selector, filename)]:
+                with self.subTest(platform=platform, selector=selector_input, renderer_asset=legacy), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    output = Path(tmp) / "outputs"
+                    result = check_inputs(platform, selector_input, legacy, output)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    resolved = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+                    self.assertEqual(resolved, {
+                        "artifact": f"vellum-closure-{platform}",
+                        "skia_platform": selector,
+                        "renderer_asset": filename,
+                        "renderer_sha256": asset["sha256"],
+                    })
+                    closure = Path(tmp) / "closure"
+                    closure.mkdir()
+                    result = subprocess.run(
+                        ["bash", "-c", describe["run"]], cwd=REPO_ROOT, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30,
+                        env={**os.environ, "PLATFORM": platform, "RENDERER_ASSET": resolved["renderer_asset"],
+                             "IMAGE_NAME_INPUT": "fixture", "ImageVersion": "20261208.1",
+                             "GITHUB_SHA": "a" * 40, "RUNNER_TEMP": tmp},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    metadata = json.loads((closure / "export.json").read_text(encoding="utf-8"))
+                    self.assertEqual(metadata["renderer_asset_name"], filename)
+
+        for selector, legacy, error in [
+            ("ios-simulator-arm64-x86_64", "skia-build-linux-x64-gpu-release.zip", "renderer_asset"),
+            ("ios-device-arm64", "", "skia_platform"),
+        ]:
+            with self.subTest(selector=selector, renderer_asset=legacy), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "outputs"
+                result = check_inputs("ios-simulator-arm64", selector, legacy, output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(output.exists())
+
     def test_official_export_requires_release_targets_and_skia_links(self) -> None:
         from fetch_skia_for_release import keyed_cache_dest, manifest_asset
         from vellum_closure import fetchcontent_pins
@@ -897,19 +976,22 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         optional = "pulp-skia-chromium-raw-ptr-compat"
         canvas = ["pulp-canvas", "pulp-bundled-fonts"]
         platform = "ios-simulator-arm64-x86_64"
-        _, asset = manifest_asset(platform)
+        _, asset = manifest_asset(platform, REPO_ROOT)
+        _, other_asset = manifest_asset("ios-device-arm64", REPO_ROOT)
         asset_sha = asset["sha256"]
         cases = [
-            ("gpu-device", ["Release"], [required, optional], None, ""),
-            ("gpu-device", ["Release"], [required], None, ""),
-            ("gpu-device", ["Release"], [], None, f"missing required targets: {required}"),
-            ("gpu-device", ["Debug", "Release"], [required], None, "expected Release codemodel, got 'Debug'"),
-            ("canvas", ["Release"], canvas, True, ""),
-            ("canvas", ["Release"], canvas, False, "pulp-canvas compiles against Skia but records no Skia link input"),
+            ("gpu-device", ["Release"], [required, optional], False, None, ""),
+            ("gpu-device", ["Release"], [required], False, None, ""),
+            ("gpu-device", ["Release"], [], False, None, f"missing required targets: {required}"),
+            ("gpu-device", ["Debug", "Release"], [required], False, None, "expected Release codemodel, got 'Debug'"),
+            ("canvas", ["Release"], canvas, True, asset_sha, ""),
+            ("canvas", ["Release"], canvas, True, None, "pulp-canvas compiles against Skia but records no Skia link input"),
+            ("canvas", ["Release"], canvas, False, None, "canvas closure comes from a non-GPU or non-Skia configure"),
+            ("canvas", ["Release"], canvas, True, other_asset["sha256"], "Skia link input does not match the platform asset"),
         ]
-        for unit, configurations, names, keyed_skia, error in cases:
-            with self.subTest(unit=unit, configurations=configurations, targets=names, keyed_skia=keyed_skia), \
-                    tempfile.TemporaryDirectory() as tmp:
+        for unit, configurations, names, skia_enabled, link_sha, error in cases:
+            with self.subTest(unit=unit, configurations=configurations, targets=names, skia=skia_enabled,
+                              link_sha=link_sha), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
                 build = root / "build-closure"
@@ -917,7 +999,11 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 reply.mkdir(parents=True)
                 cache = "CMAKE_BUILD_TYPE:STRING=Release\n"
                 if unit == "canvas":
-                    cache += "PULP_ENABLE_GPU:BOOL=ON\nPULP_HAS_SKIA:INTERNAL=ON\n"
+                    cache += f"PULP_ENABLE_GPU:BOOL=ON\nPULP_HAS_SKIA:INTERNAL={int(skia_enabled)}\n"
+                system = build / "CMakeFiles/fixture/CMakeSystem.cmake"
+                system.parent.mkdir(parents=True)
+                system.write_text('set(CMAKE_SYSTEM_NAME "iOS")\nset(CMAKE_SYSTEM_PROCESSOR "arm64")\n',
+                                  encoding="utf-8")
                 (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
                 (build / "vellum-unit-headers.txt").touch()
                 (reply / "index-fixture.json").write_text(json.dumps({"reply": {
@@ -927,14 +1013,15 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 for name in names:
                     filename = f"{name}.json"
                     target = {"id": name, "name": name, "type": "STATIC_LIBRARY"}
-                    if name == "pulp-canvas":
-                        skia = keyed_cache_dest(str(root / "skia-cache"), platform, asset_sha) if keyed_skia \
-                            else root / "external/skia-build"
+                    if name == "pulp-canvas" and skia_enabled:
+                        skia = (keyed_cache_dest(str(root / "skia-cache"), platform, link_sha)
+                                if link_sha else root / "external/skia-build")
                         include = skia / "build/include"
                         include.mkdir(parents=True)
-                        (skia / ".skia-asset-sha256").write_text(asset_sha, encoding="utf-8")
-                        (skia / ".skia-generation-manifest.json").write_text(
-                            json.dumps({"asset_sha256": asset_sha, "files": []}), encoding="utf-8")
+                        if link_sha:
+                            (skia / ".skia-asset-sha256").write_text(link_sha, encoding="utf-8")
+                            (skia / ".skia-generation-manifest.json").write_text(
+                                json.dumps({"asset_sha256": link_sha, "files": []}), encoding="utf-8")
                         target["compileGroups"] = [{
                             "includes": [{"path": include.as_posix()}],
                             "defines": [{"define": "PULP_HAS_SKIA=1"}],
@@ -946,7 +1033,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 ]}), encoding="utf-8")
                 result = subprocess.run(["bash", "-c", export["run"]], cwd=root,
                                         capture_output=True, text=True, encoding="utf-8",
-                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": unit}, timeout=30)
+                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": unit,
+                                             "SKIA_ASSET_SHA256": asset_sha}, timeout=30)
                 if error:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(error, result.stderr)
@@ -954,7 +1042,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     manifest = json.loads((root / f"closure/{unit}.json").read_text(encoding="utf-8"))
                     self.assertEqual([target["name"] for target in manifest["targets"]], names)
-                    if keyed_skia:
+                    if link_sha:
                         pin = fetchcontent_pins(REPO_ROOT)["skia"]
                         self.assertEqual(manifest["targets"][0]["external_link_inputs"], [{
                             "dependency": "skia", "source": pin["source"], "pin": pin["pin"],

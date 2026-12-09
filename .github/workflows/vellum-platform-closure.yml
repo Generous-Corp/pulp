@@ -23,7 +23,7 @@
 #
 # Run it by hand (workflow_dispatch) or call it from another workflow
 # (workflow_call). The defaults describe linux-x64. Another platform passes its
-# own platform key, runner, toolchain command, Skia platform and asset name.
+# own platform key, runner and toolchain command.
 #
 # This workflow only reads the repository. It holds no credential beyond the
 # read-only default token and publishes nothing but the artifact.
@@ -48,15 +48,13 @@ on:
         type: string
         default: 'python3 tools/ci/install_linux_build_deps.py --profile native --extra-packages "libx11-dev libdbus-1-dev ccache" && ./setup.sh --ci --deps-only'
       skia_platform:
-        description: 'The argument tools/scripts/fetch_skia_for_release.py takes'
+        description: 'Optional Skia fetch selector. Must match the platform pin if supplied'
         required: false
         type: string
-        default: linux-x64
       renderer_asset:
-        description: 'File name of the locked Skia/Dawn asset, recorded in export.json'
+        description: 'Optional Skia/Dawn asset filename. Must match the platform pin if supplied'
         required: false
         type: string
-        default: skia-build-linux-x64-gpu-release.zip
       configure_args:
         description: 'Extra cmake arguments, one per line'
         required: false
@@ -88,7 +86,7 @@ on:
         required: true
       renderer_asset:
         type: string
-        required: true
+        required: false
       configure_args:
         type: string
         default: ''
@@ -134,7 +132,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I - <<'PY'
-          import json, os, re
+          import json, os, re, sys
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          sys.path.insert(0, str(Path("tools/scripts").resolve()))
+          from fetch_skia_for_release import manifest_asset
+
           platforms = {
               "linux-x64", "linux-arm64", "windows-x64", "windows-arm64",
               "ios-device-arm64", "ios-simulator-arm64",
@@ -143,10 +147,18 @@ jobs:
           platform = os.environ["PLATFORM"]
           if platform not in platforms:
               raise SystemExit(f"{platform!r} is not a platform a closure is exported for")
-          if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", os.environ["SKIA_PLATFORM"]) is None:
-              raise SystemExit("skia_platform must be a plain name")
-          if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.zip", os.environ["RENDERER_ASSET"]) is None:
-              raise SystemExit("renderer_asset must be a plain .zip file name")
+          selector = {"ios-simulator-arm64": "ios-simulator-arm64-x86_64", "wasm32": "wasm"}.get(platform, platform)
+          if os.environ["SKIA_PLATFORM"] not in {"", selector}:
+              raise SystemExit(f"skia_platform must be {selector!r} for {platform}")
+          _, pin = manifest_asset(selector)
+          if not pin:
+              raise SystemExit(f"no Skia asset is pinned for {selector}")
+          name = urlsplit(pin["url"]).path.rsplit("/", 1)[-1]
+          digest = pin["sha256"]
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.zip", name) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+              raise SystemExit(f"malformed Skia asset pin for {selector}")
+          if os.environ["RENDERER_ASSET"] not in {"", name}:
+              raise SystemExit(f"renderer_asset must be {name!r} for {platform}")
           units = os.environ["UNITS"].split()
           if not units or any(re.fullmatch(r"[a-z0-9][a-z0-9-]*", u) is None for u in units):
               raise SystemExit("units must be one or more lower-case unit names")
@@ -154,8 +166,12 @@ jobs:
           unknown = sorted(set(units) - known)
           if unknown:
               raise SystemExit(f"units not in tools/scripts/vellum_d3_units.json: {unknown}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"artifact=vellum-closure-{platform}", file=output)
+              print(f"skia_platform={selector}", file=output)
+              print(f"renderer_asset={name}", file=output)
+              print(f"renderer_sha256={digest}", file=output)
           PY
-          echo "artifact=vellum-closure-${PLATFORM}" >> "$GITHUB_OUTPUT"
 
       - name: Install the platform toolchain
         if: inputs.toolchain_command != ''
@@ -169,7 +185,7 @@ jobs:
       - name: Fetch the locked Skia and Dawn
         shell: bash
         env:
-          SKIA_PLATFORM: ${{ inputs.skia_platform }}
+          SKIA_PLATFORM: ${{ steps.inputs.outputs.skia_platform }}
         run: |
           set -euo pipefail
           cache_root="$RUNNER_TEMP/skia"
@@ -211,6 +227,7 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ inputs.units }}
+          SKIA_ASSET_SHA256: ${{ steps.inputs.outputs.renderer_sha256 }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/closure"
@@ -220,11 +237,11 @@ jobs:
               --unit-manifest tools/scripts/vellum_d3_units.json --unit "$unit" \
               --output "$RUNNER_TEMP/closure/$unit.json"
             python3 -I - "$RUNNER_TEMP/closure/$unit.json" <<'PY'
-          import json, sys
+          import json, os, sys
           from pathlib import Path
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from vellum_closure import external_link_violations
+          from vellum_closure import configure_violations, external_link_violations, gpu_skia_configure
 
           path = Path(sys.argv[1])
           manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -232,7 +249,12 @@ jobs:
               raise SystemExit(f"{path.name}: expected Release codemodel, got {manifest['configuration']!r}")
           if missing := manifest["missing_targets"]:
               raise SystemExit(f"{path.name}: missing required targets: {', '.join(missing)}")
-          if violations := external_link_violations(manifest):
+          violations = external_link_violations(manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"])
+          if any(target["name"] == "pulp-canvas" for target in manifest["targets"]):
+              violations.extend(configure_violations(manifest))
+              if not gpu_skia_configure(manifest):
+                  violations.append("canvas closure comes from a non-GPU or non-Skia configure")
+          if violations:
               raise SystemExit(f"{path.name}: " + "; ".join(violations))
           PY
           done
@@ -241,7 +263,7 @@ jobs:
         shell: bash
         env:
           PLATFORM: ${{ inputs.platform }}
-          RENDERER_ASSET: ${{ inputs.renderer_asset }}
+          RENDERER_ASSET: ${{ steps.inputs.outputs.renderer_asset }}
           IMAGE_NAME_INPUT: ${{ inputs.runner_image_name }}
         run: |
           set -euo pipefail

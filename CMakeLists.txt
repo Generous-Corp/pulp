@@ -831,7 +831,7 @@ if(PROJECT_IS_TOP_LEVEL OR (PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS))
 endif()
 
 # ── Testing ─────────────────────────────────────────────────────────────────
-# Tests are not built on iOS or Android — they assume a desktop POSIX shell,
+# The test suite requires a desktop POSIX shell,
 # linkable hosting libraries (pulp::host scans VST3/CLAP plugins on disk),
 # and a CTest harness that doesn't run inside a sandboxed iOS .app. Mobile
 # CI runs the test suite on macOS / Linux runners and the iPhoneSimulator

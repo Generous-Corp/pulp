@@ -161,7 +161,8 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(wls.decide(["tools/ci/flake_exoneration.py"], self.globs))
 
     def test_vellum_closure_receipt_inputs_are_in_scope(self) -> None:
-        for path in ("tools/scripts/vellum_closure.py", "tools/scripts/vellum_d3_units.json"):
+        for path in ("tools/deps/manifest.json", "tools/scripts/vellum_closure.py",
+                     "tools/scripts/vellum_d3_units.json"):
             with self.subTest(path=path):
                 self.assertTrue(wls.decide([path], self.globs))
 

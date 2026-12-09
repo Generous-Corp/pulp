@@ -1479,6 +1479,11 @@ def configure_record(build: Path) -> dict:
     return {"options": options, "options_sha256": configure_options_sha256(options), "identity": identity}
 
 
+def gpu_skia_configure(data: dict) -> bool:
+    identity = (data.get("configure") or {}).get("identity") or {}
+    return identity.get("gpu") is True and identity.get("skia") is True
+
+
 def configure_violations(data: dict) -> list[str]:
     """A recorded configure must agree with its own options and its targets."""
     configure = data.get("configure")
@@ -1519,7 +1524,7 @@ def configure_violations(data: dict) -> list[str]:
     return violations
 
 
-def external_link_violations(data: dict) -> list[str]:
+def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None) -> list[str]:
     """A target that compiles against Skia records Skia as a link input, and only then."""
     pins = fetchcontent_pins(Path(__file__).resolve().parents[2])
     skia = pins.get("skia") or {}
@@ -1544,6 +1549,8 @@ def external_link_violations(data: dict) -> list[str]:
             if link.get("pin") != skia.get("pin") or link.get("source") != skia.get("source") \
                     or link.get("asset_sha256") not in skia.get("assets", []):
                 violations.append(f"{target.get('name')} Skia link input does not match the manifest pin and assets")
+            elif skia_asset_sha256 is not None and link["asset_sha256"] != skia_asset_sha256:
+                violations.append(f"{target.get('name')} Skia link input does not match the platform asset")
     return violations
 
 
@@ -2204,7 +2211,7 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 # record claim a reproducibility it does not have, so an image that is not
 # fully named is refused.
 UNNAMED_IMAGE = {"", "unknown", "none", "null", "n/a"}
-EXPORT_PLATFORM_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+EXPORT_PLATFORM_RE = re.compile(r"[a-z0-9][a-z0-9-]*|android-x86_64")
 
 
 def os_release_image_name(text: str) -> str:
@@ -3077,13 +3084,11 @@ def exportable_closure(manifest: dict, unit_name: str, cpu_only_units: Iterable[
     configure = manifest.get("configure")
     if not isinstance(configure, dict) or not isinstance(configure.get("identity"), dict):
         violations.append("closure does not record its configure")
-    elif any(t.get("name") == "pulp-canvas" for t in manifest.get("targets", [])):
-        identity = configure["identity"]
-        if not (identity.get("gpu") and identity.get("skia")):
-            if unit_name in set(cpu_only_units):
-                normalized["configure"] = {**configure, "label": "cpu-only"}
-            else:
-                violations.append("canvas closure comes from a non-GPU or non-Skia configure; label the unit cpu-only to export it")
+    elif any(t.get("name") == "pulp-canvas" for t in manifest.get("targets", [])) and not gpu_skia_configure(manifest):
+        if unit_name in set(cpu_only_units):
+            normalized["configure"] = {**configure, "label": "cpu-only"}
+        else:
+            violations.append("canvas closure comes from a non-GPU or non-Skia configure; label the unit cpu-only to export it")
     if violations:
         raise SystemExit(f"closure {unit_name} fails provenance: " + "; ".join(violations))
     return normalized
