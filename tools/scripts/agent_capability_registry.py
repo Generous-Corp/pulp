@@ -206,7 +206,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         'include': 'pulp/playback/metronome.hpp',
-        'fingerprint': 'sha256:006fff13f076f9fc0a17278f0ec876cb38381d8950f757a16af9176ddf03fda0',
+        'fingerprint': 'sha256:2531540f18375e3cf4c4f4ea3ff1862d472bf55c943543258cd7235e48a10f82',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Transport scheduling and monitor rendering for a caller-owned output route.',
@@ -1368,7 +1368,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/capture_engine.hpp",
-        "fingerprint": "sha256:1c1ff1c8cff70f88800f23b2dc9f97f6ad3a2c4cd115158159023a21f105d9a6",
+        "fingerprint": "sha256:c6844aac51298113881588ee12d4b65ae625aa27d0da38f12416a7de2df3234b",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1690,7 +1690,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:fd25dfd0e69c3355cce4802bc9bb40771218d35cb4d7c2fd529749b25fceb993",
+        "fingerprint": "sha256:2372835c682e43cbacfb79bd5f372336b21155a4a69013cfab89ca155871b7d9",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
