@@ -411,6 +411,16 @@ audio::AudioFileData read_bounce_wav(const std::filesystem::path& path) {
     return std::move(*wav);
 }
 
+#ifdef PULP_CLI_BINARY
+void write_bounce_project(const std::filesystem::path& project, const std::filesystem::path& source,
+                          DeviceKind instrument_kind = DeviceKind::BuiltIn) {
+    std::ofstream stream(project);
+    stream << bounce_project_json(source, instrument_kind);
+    stream.close();
+    REQUIRE(stream);
+}
+#endif
+
 } // namespace
 
 TEST_CASE("bounce stems align to the independently rendered master and preserve the exact tail",
@@ -517,10 +527,11 @@ TEST_CASE("bounce stems publish all forty stereo tracks", "[timeline][render][st
 #ifdef PULP_TIMELINE_TEST_MCP
 TEST_CASE("the typed JavaScript bounce matches the C++ service and built CLI",
           "[timeline][render][stems]") {
+    using tools::timeline::filesystem_path_to_utf8;
     TempDirectory temp;
     const auto source = write_source_wav(temp.path());
     const auto project = temp.path() / "project.json";
-    std::ofstream(project) << bounce_project_json(source, DeviceKind::BuiltIn);
+    write_bounce_project(project, source);
     const auto cpp_directory = temp.path() / "cpp-stems";
     const auto cli_directory = temp.path() / "cli-stems";
     const auto js_directory = temp.path() / "js-stems";
@@ -531,34 +542,21 @@ TEST_CASE("the typed JavaScript bounce matches the C++ service and built CLI",
     INFO(direct.json);
     REQUIRE(direct);
 
-    const auto cli = pulp_test_cli::run_pulp(
-        {"seq", "render", project.string(), "--stems", cli_directory.string(), "--start-tick",
-         "2940", "--end-tick", "17640", "--tail", "73"});
+    const auto cli =
+        pulp_test_cli::run_pulp({"seq", "render", filesystem_path_to_utf8(project), "--stems",
+                                 filesystem_path_to_utf8(cli_directory), "--start-tick", "2940",
+                                 "--end-tick", "17640", "--tail", "73"});
     INFO(cli.stderr_output);
     REQUIRE_FALSE(cli.timed_out);
     REQUIRE(cli.exit_code == 0);
-    auto cli_receipt = parse_json(cli.stdout_output);
-    auto direct_receipt = parse_json(direct.json);
-    REQUIRE(cli_receipt);
-    REQUIRE(direct_receipt);
-    for (const auto* key : {"channels", "frames", "sample_rate", "tail_frames"}) {
-        const auto* actual = cli_receipt.value()->root().find(key);
-        const auto* expected = direct_receipt.value()->root().find(key);
-        REQUIRE(actual);
-        REQUIRE(expected);
-        CHECK(actual->kind == expected->kind);
-        CHECK(actual->scalar == expected->scalar);
-    }
-    for (const auto* file : {"master.wav", "track-3.wav", "track-6.wav", "track-10.wav"})
-        REQUIRE(read_bounce_wav(cli_directory / file).channels ==
-                read_bounce_wav(cpp_directory / file).channels);
+    REQUIRE(cli.stderr_output.empty());
 
     const auto js = pulp::platform::exec(
         PULP_TIMELINE_TEST_PYTHON,
         {PULP_SOURCE_DIR "/core/timeline/tools/test_schema_js_emit.py", "--render-parity",
-         PULP_TIMELINE_TEST_NODE,
-         PULP_TIMELINE_TEST_MCP, project.string(), cli_directory.string(), js_directory.string(),
-         direct.json},
+         PULP_TIMELINE_TEST_NODE, PULP_TIMELINE_TEST_MCP, filesystem_path_to_utf8(project),
+         filesystem_path_to_utf8(cpp_directory), filesystem_path_to_utf8(cli_directory),
+         filesystem_path_to_utf8(js_directory), direct.json, cli.stdout_output},
         120'000);
     INFO(js.stdout_output);
     INFO(js.stderr_output);
@@ -575,7 +573,7 @@ TEST_CASE("pulp seq render publishes a stem set and rejects external devices on 
     const auto source = write_source_wav(temp.path());
     const auto project = temp.path() / "project.json";
     const auto directory = temp.path() / "stems";
-    std::ofstream(project) << bounce_project_json(source, DeviceKind::BuiltIn);
+    write_bounce_project(project, source);
 
     const auto result = run_pulp({"seq", "render", project.string(), "--stems", directory.string(),
                                   "--start-tick", "2940", "--end-tick", "17640", "--tail", "73"});
@@ -586,7 +584,7 @@ TEST_CASE("pulp seq render publishes a stem set and rejects external devices on 
     REQUIRE(read_bounce_wav(directory / "master.wav").num_frames() == 573);
     REQUIRE(read_bounce_wav(directory / "track-6.wav").num_frames() == 573);
 
-    std::ofstream(project) << bounce_project_json(source, DeviceKind::External);
+    write_bounce_project(project, source, DeviceKind::External);
     const auto refused_dir = temp.path() / "external";
     const auto refused =
         run_pulp({"seq", "render", project.string(), "--stems", refused_dir.string()});
@@ -596,5 +594,32 @@ TEST_CASE("pulp seq render publishes a stem set and rejects external devices on 
     REQUIRE(refused.stderr_output.find("unsupported_offline_device") != std::string::npos);
     REQUIRE(refused.stderr_output.find("unsupported device at item 9") != std::string::npos);
     REQUIRE_FALSE(std::filesystem::exists(refused_dir));
+}
+
+TEST_CASE("pulp seq render refuses a late bounce without creating the stems directory",
+          "[cli][render][stems]") {
+    using tools::timeline::filesystem_path_to_utf8;
+    TempDirectory temp;
+    const auto project = temp.path() / "project.json";
+    const auto directory = temp.path() / "late";
+    write_bounce_project(project, write_source_wav(temp.path()));
+
+    const auto result =
+        pulp_test_cli::run_pulp({"seq", "render", filesystem_path_to_utf8(project), "--stems",
+                                 filesystem_path_to_utf8(directory), "--start-tick", "4000000000",
+                                 "--end-tick", "4000002940", "--tail", "73"});
+    INFO(result.stderr_output);
+    REQUIRE_FALSE(result.timed_out);
+    REQUIRE(result.exit_code == 1);
+    CHECK(result.stdout_output.empty());
+    const auto receipt = parse_json(result.stderr_output);
+    REQUIRE(receipt);
+    const auto* error = receipt.value()->root().find("error");
+    REQUIRE(error);
+    const auto* stage = error->find("stage");
+    REQUIRE(stage);
+    CHECK(stage->kind == JsonValue::Kind::String);
+    CHECK(stage->scalar == "render_work_too_long");
+    CHECK_FALSE(std::filesystem::exists(directory));
 }
 #endif

@@ -20,7 +20,6 @@ and is deeply frozen; otherwise that leg is skipped (not failed).
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import shlex
 import shutil
@@ -29,24 +28,15 @@ import sys
 import tempfile
 from pathlib import Path
 
+import schema_js_emit as gen
+
 _THIS = Path(__file__).resolve()
 _TOOLS_DIR = _THIS.parent
 _REPO_ROOT = _THIS.parents[3]
 _GENERATOR = _TOOLS_DIR / "schema_js_emit.py"
-_MANIFEST = _REPO_ROOT / "core" / "timeline" / "schema" / "timeline_schema.json"
-_ARTIFACT = _REPO_ROOT / "core" / "timeline" / "schema" / "timeline_facade.js"
-_DRIFT_CHECK = _REPO_ROOT / "tools" / "scripts" / "schema_drift_check.py"
-
-
-def _load_generator():
-    spec = importlib.util.spec_from_file_location("schema_js_emit", _GENERATOR)
-    module = importlib.util.module_from_spec(spec)
-    assert spec and spec.loader
-    spec.loader.exec_module(module)
-    return module
-
-
-gen = _load_generator()
+_MANIFEST = _REPO_ROOT / "core/timeline/schema/timeline_schema.json"
+_ARTIFACT = _REPO_ROOT / "core/timeline/schema/timeline_facade.js"
+_DRIFT_CHECK = _REPO_ROOT / "tools/scripts/schema_drift_check.py"
 
 
 def _run_gate(artifact: Path) -> int:
@@ -87,24 +77,29 @@ _RENDER_PARITY = """
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
 import {existsSync, readFileSync, readdirSync} from "node:fs";
-import {join} from "node:path";
+import {dirname, join} from "node:path";
 
-const [facade, mcp, project, cliOutput, jsOutput, directReceipt] = process.argv.slice(1);
+const [facade, mcp, project, cppOutput, cliOutput, jsOutput, cppReceipt, cliReceipt] =
+    process.argv.slice(1);
 const {createTimelineFacade, timelineRenderInputSchema} = await import(facade);
 const timeline = createTimelineFacade((name, args) => {
     const requests = [
         {id: 1, method: "tools/list"},
         {id: 2, method: "tools/call", params: {name, arguments: args}},
     ].map(request => JSON.stringify({jsonrpc: "2.0", ...request})).join("\\n") + "\\n";
-    const result = spawnSync(mcp, {input: requests, encoding: "utf8", timeout: 30000});
-    assert.equal(result.status, 0, String(result.error || result.stderr));
+    const result = spawnSync(mcp, [], {
+        input: requests, encoding: "utf8", timeout: 30000, maxBuffer: 4 * 1024 * 1024,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
     const replies = result.stdout.trim().split("\\n").map(line => JSON.parse(line));
-    const tool = replies.find(reply => reply.id === 1).result.tools
-        .find(tool => tool.name === name);
+    const list = replies.find(reply => reply.id === 1);
+    assert.ok(list?.result, `missing tools/list result: ${JSON.stringify(list)}`);
+    const tool = list.result.tools.find(tool => tool.name === name);
     assert.ok(tool, `MCP did not register ${name}`);
     assert.deepEqual(tool.inputSchema, timelineRenderInputSchema);
     const reply = replies.find(reply => reply.id === 2);
-    assert.equal(reply.error, undefined, JSON.stringify(reply));
+    assert.ok(reply?.result, `missing tools/call result: ${JSON.stringify(reply)}`);
     return reply.result;
 });
 
@@ -112,21 +107,28 @@ const receipt = await timeline.project.render({
     project, output: jsOutput, stems: true, start_tick: 2940, end_tick: 17640, tail_frames: 73,
 });
 assert.equal(receipt.isError, undefined, JSON.stringify(receipt));
-const expected = JSON.parse(directReceipt);
+const expected = JSON.parse(cppReceipt);
 assert.equal(expected.ok, true);
+assert.equal(expected.output, cppOutput);
+assert.deepEqual(JSON.parse(cliReceipt), {...expected, output: cliOutput});
 assert.deepEqual(receipt.structuredContent, {...expected, output: jsOutput});
 const files = ["master.wav", "track-10.wav", "track-3.wav", "track-6.wav"];
-assert.deepEqual(readdirSync(cliOutput).sort(), files);
-assert.deepEqual(readdirSync(jsOutput).sort(), files);
+for (const output of [cppOutput, cliOutput, jsOutput]) {
+    assert.deepEqual(readdirSync(output).sort(), files, output);
+}
 for (const file of files) {
-    assert.deepEqual(readFileSync(join(jsOutput, file)), readFileSync(join(cliOutput, file)));
+    const bytes = readFileSync(join(cppOutput, file));
+    assert.deepEqual(readFileSync(join(cliOutput, file)), bytes, `CLI ${file}`);
+    assert.deepEqual(readFileSync(join(jsOutput, file)), bytes, `JavaScript over MCP ${file}`);
 }
 
-const refusedOutput = join(jsOutput, "too-late");
+const refusedOutput = join(dirname(jsOutput), "js-late");
 const refused = await timeline.project.render({
-    project, output: refusedOutput, stems: true, start_tick: 4000000000, end_tick: 4000002940,
+    project, output: refusedOutput, stems: true,
+    start_tick: 4000000000, end_tick: 4000002940, tail_frames: 73,
 });
 assert.equal(refused.isError, true);
+assert.equal(refused.structuredContent.ok, false);
 assert.equal(refused.structuredContent.error.stage, "render_work_too_long");
 assert.equal(existsSync(refusedOutput), false);
 """
@@ -147,8 +149,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--artifact", type=Path, default=_ARTIFACT)
     parser.add_argument("--render-call", metavar="NODE")
-    parser.add_argument("--render-parity", nargs=6, metavar="ARG",
-                        help="node, pulp-mcp, project, CLI output, JS output, direct receipt")
+    parser.add_argument(
+        "--render-parity", nargs=8, metavar="ARG",
+        help="node, pulp-mcp, project, C++ output, CLI output, JS output, C++ receipt, CLI receipt",
+    )
     args = parser.parse_args()
     if args.render_call:
         _run_node(args.render_call, _CALL_TEST)

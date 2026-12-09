@@ -330,7 +330,7 @@ if(PULP_ENABLE_PROJECT_PACKAGE)
         pulp_bind_cli_shellout_target(pulp-test-timeline-cli-offline-render)
         target_link_libraries(pulp-test-timeline-cli-offline-render PRIVATE pulp::platform)
         if(Python3_Interpreter_FOUND)
-            find_program(PULP_TIMELINE_TEST_NODE NAMES node)
+            find_program(PULP_TIMELINE_TEST_NODE NAMES node nodejs)
         endif()
         if(Python3_Interpreter_FOUND AND PULP_TIMELINE_TEST_NODE)
             target_compile_definitions(pulp-test-timeline-cli-offline-render PRIVATE
