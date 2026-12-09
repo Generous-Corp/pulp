@@ -36,5 +36,8 @@ endif()
 run_step(configure "${CMAKE_COMMAND}" ${_args})
 run_step(build bash "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
     "${CMAKE_COMMAND}" --build "${_root}/build" --config "${PULP_PARENT_BUILD_TYPE}")
-run_step(test "${CMAKE_CTEST_COMMAND}" --test-dir "${_root}/build"
-    --output-on-failure --no-tests=error)
+set(_consumer "${_root}/build/monitor-click-consumer")
+if(CMAKE_HOST_WIN32)
+    string(APPEND _consumer ".exe")
+endif()
+run_step(test "${_consumer}")
