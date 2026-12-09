@@ -5,6 +5,8 @@
   "delivery_state": "pending",
   "claim_id": "mixer-topology-conformance",
   "owned_paths": [
+    "docs/guides/latency-proof.md",
+    "docs/guides/multi-bus-audio.md",
     "test/support/mixer_topology.hpp",
     "test/test_graph_mixer_topology.cpp",
     "docs/status/sequencer-exposure/rows/mixer-topology-conformance.json"
