@@ -9,6 +9,8 @@
 namespace pulp::playback {
 namespace {
 
+constexpr std::int64_t kHostTimeRoundingToleranceMicros = 1;
+
 bool valid_meter(MeterSignature meter) noexcept {
     if (meter.numerator <= 0 || meter.denominator <= 0)
         return false;
@@ -566,9 +568,7 @@ void MasterTransport::publish_desired() noexcept {
 
 TransportError MasterTransport::begin_block(std::uint32_t frame_count,
                                             TransportSnapshot& snapshot) noexcept {
-    if (tempo_sync_source_ != nullptr)
-        return TransportError::TempoSyncHostTimeRequired;
-    return begin_internal_block(frame_count, snapshot);
+    return begin_block(frame_count, TempoSyncHostTime{}, snapshot);
 }
 
 TransportError MasterTransport::begin_block(std::uint32_t frame_count,
@@ -576,15 +576,37 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
                                             TransportSnapshot& snapshot) noexcept {
     if (tempo_sync_source_ == nullptr)
         return begin_internal_block(frame_count, snapshot);
-    if (output_host_time.source_ != tempo_sync_source_)
+    if (output_host_time.source_ != tempo_sync_source_) {
+        if (frame_count != 0 && frame_count <= max_buffer_size_) {
+            auto ready = HostCallbackState::Ready;
+            host_callback_state_.compare_exchange_strong(ready, HostCallbackState::TokenRefused,
+                                                         std::memory_order_relaxed);
+        }
         return TransportError::TempoSyncHostTimeRequired;
+    }
+
+    const auto callback_state =
+        host_callback_state_.exchange(HostCallbackState::InFlight, std::memory_order_relaxed);
+    if (callback_state == HostCallbackState::InFlight)
+        return TransportError::InvalidTempoSyncState;
+
+    // Missing tokens carry no time, and foreign clocks have unrelated origins.
+    // Only the configured clock can confirm that the last block's end was missed.
+    const auto previous_end = tempo_sync_frame_anchor_.source_end_host_time_micros;
+    const bool skipped_callback =
+        callback_state == HostCallbackState::TokenRefused && has_expected_tempo_sync_beat_ &&
+        output_host_time.micros_ > previous_end &&
+        output_host_time.micros_ - kHostTimeRoundingToleranceMicros > previous_end;
 
     const auto next_block_index = block_index_;
     const auto error = begin_tempo_synced_block(frame_count, output_host_time.micros_, snapshot);
     // Capture must see a gap even when the next host beat is close enough to
-    // stay in the same epoch. Projection may already have consumed the index.
-    if (error != TransportError::None && block_index_ == next_block_index)
+    // stay in the same epoch. Multiple untrusted refusals coalesce into one gap.
+    if (error == TransportError::None && skipped_callback)
+        snapshot.block_index = block_index_++;
+    else if (error != TransportError::None && block_index_ == next_block_index)
         ++block_index_;
+    host_callback_state_.store(HostCallbackState::Ready, std::memory_order_relaxed);
     return error;
 }
 
@@ -821,7 +843,7 @@ void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest&
     // A tempo change belongs to the same sample boundary as the previous end;
     // it changes the slope, not the host timestamp's quantization phase.
     const bool follows_rounded_clock =
-        std::abs(elapsed_micros - exact_start) <= 1.0L &&
+        std::abs(elapsed_micros - exact_start) <= kHostTimeRoundingToleranceMicros &&
         beats_nearly_equal(state.beat_start, rounded_beat_start, 0.0) &&
         beats_nearly_equal(state.beat_end, rounded_beat_end, 0.0);
     if (follows_rounded_clock && state.tempo_bpm != tempo_bpm) {
@@ -1093,6 +1115,7 @@ void MasterTransport::reset() noexcept {
     pending_discontinuity_ = false;
     has_expected_tempo_sync_beat_ = false;
     expected_tempo_sync_beat_ = 0.0;
+    host_callback_state_.store(HostCallbackState::Ready, std::memory_order_relaxed);
     tempo_sync_frame_anchor_ = {};
     // Retire the previous lifecycle's reading instead of leaving it readable
     // until the first block of the next one, which is exactly the moment a

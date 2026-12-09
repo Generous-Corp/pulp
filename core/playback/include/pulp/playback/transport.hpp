@@ -8,6 +8,7 @@
 #include <pulp/timebase/loop_region.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <type_traits>
 
@@ -246,6 +247,8 @@ class MasterTransport {
     /// output_host_time names the first sample's output-boundary time and must
     /// have been produced by the configured TempoSyncSource. Required only when
     /// a source is configured; the ordinary document-clock path is unchanged.
+    /// After a token refusal, the next accepted host time distinguishes a retry
+    /// from a gap in the callback sequence.
     TransportError begin_block(std::uint32_t frame_count, TempoSyncHostTime output_host_time,
                                TransportSnapshot& snapshot) noexcept;
 
@@ -350,6 +353,11 @@ class MasterTransport {
     bool pending_discontinuity_ = false;
     bool has_expected_tempo_sync_beat_ = false;
     double expected_tempo_sync_beat_ = 0.0;
+    enum class HostCallbackState : std::uint8_t { Ready, TokenRefused, InFlight };
+    static_assert(std::atomic<HostCallbackState>::is_always_lock_free);
+    // Relaxed ordering suffices: this tracks refusals and callback occupancy.
+    // The audio consumer owns the timing and projection state.
+    std::atomic<HostCallbackState> host_callback_state_{HostCallbackState::Ready};
     struct TempoSyncFrameAnchor {
         std::int64_t host_time_micros = 0;
         std::int64_t frames = 0;
