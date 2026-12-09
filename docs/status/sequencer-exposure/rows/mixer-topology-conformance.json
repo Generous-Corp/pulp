@@ -20,6 +20,13 @@
         "impulse(kArrival + 1, return_gains[track])",
         "reordered != reference"
       ]
+    },
+    {
+      "path": "test/support/mixer_topology.hpp",
+      "needles": [
+        "REQUIRE(executions.custom_delay.take() == options.parallel)",
+        "REQUIRE(executions.keyed_insert.take() == options.parallel)"
+      ]
     }
   ],
   "surfaces": {

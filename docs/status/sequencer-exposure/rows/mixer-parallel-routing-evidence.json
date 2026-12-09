@@ -6,6 +6,7 @@
   "claim_id": "5ebc3717-9c7a-41bb-9c1d-fbdfcd8a99ee",
   "owned_paths": [
     "test/test_signal_graph_mixer_parallel.cpp",
+    "test/support/mixer_worker_execution.hpp",
     "test/cmake/sampler_runtime_tests.cmake",
     "docs/guides/parallel-mixer-routing.md",
     ".agents/skills/hosting/SKILL.md",
@@ -26,7 +27,17 @@
         "Mixer routing measures level dispatch costs and executor speedup",
         "Mixer routing through SignalGraph preserves compensated sends and sidechains",
         "Mixer graph preserves pre-fader and post-fader routing when saved and loaded",
-        "control.resolved()"
+        "control.resolved()",
+        "const bool expect_worker = parallel && participants > 1 && !force_inline",
+        "REQUIRE(delay_execution.take() == expect_worker)",
+        "REQUIRE(sidechain_execution.take() == expect_worker)"
+      ]
+    },
+    {
+      "path": "test/support/mixer_worker_execution.hpp",
+      "needles": [
+        "std::this_thread::get_id() != caller_",
+        "observed_.exchange(false, std::memory_order_relaxed)"
       ]
     },
     {
