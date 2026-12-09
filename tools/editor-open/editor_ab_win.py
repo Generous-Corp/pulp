@@ -3,10 +3,12 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import platform
 import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -14,6 +16,7 @@ from pathlib import Path
 from editor_ab import SCHEMA_VERSION, median, robust_spread
 
 FIRST_CONTENT_VIA = "org.pulp.editor-ab-content/1"
+CLOSE_STEPS = ("editor_close", "final_close")
 
 # Absolute thresholds (ms or MiB). Event time also has a 10% relative threshold.
 THRESHOLDS = {
@@ -71,6 +74,8 @@ def receipt(observation):
 def read_run(run):
     if run.get("platform") != "win32" or run.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("incompatible Windows probe schema")
+    if run.get("format") != "clap":
+        raise ValueError("Windows probe format must be clap")
     architecture = run.get("architecture")
     if architecture not in ("x64", "arm64", "arm64ec"):
         raise ValueError("missing or unsupported probe architecture")
@@ -93,8 +98,8 @@ def read_run(run):
 
     steps = run.get("steps", [])
     events = [step for step in steps if step.get("name") == "mouse_move"]
-    closes = [step for step in steps if step.get("name") in ("editor_close", "final_close")]
-    if {step["name"] for step in closes} != {"editor_close", "final_close"} or len(closes) != 2:
+    closes = [step for step in steps if step.get("name") in CLOSE_STEPS]
+    if {step["name"] for step in closes} != set(CLOSE_STEPS) or len(closes) != len(CLOSE_STEPS):
         raise ValueError("missing editor close")
     if not all(numeric(step.get("close_ms")) for step in closes):
         raise ValueError("invalid close timing")
@@ -112,7 +117,7 @@ def read_run(run):
     return path + (architecture, clap_id), {
         "editor_open_to_content_ms": exact(run["editor_first_content_ms"]),
         "reopen_to_content_ms": exact(reopens[0]["first_content_ms"]),
-        "close_ms": median([exact(step["close_ms"]) for step in closes]),
+        **{step["name"]: exact(step["close_ms"]) for step in closes},
         "main_ms_per_event": total / len(samples),
         "max_rss_mb": exact(run["max_rss_bytes"]) / 1048576,
     }
@@ -123,6 +128,39 @@ def diagnostic(value):
         return float(value)
     except OverflowError:
         return None
+
+
+def combined_verdict(rows):
+    verdicts = {row["verdict"] for row in rows}
+    return "FAIL" if "FAIL" in verdicts else "INSENSITIVE" if "INSENSITIVE" in verdicts else "pass"
+
+
+def score(quiet, sample, metric, threshold):
+    baseline = median([block["a"][sample] for block in quiet])
+    if metric == "main_ms_per_event":
+        threshold = max(threshold, baseline / 10)
+    aa_deltas = [row["aa"][sample] - row["a"][sample] for row in quiet]
+    aa_offset = median(aa_deltas)
+    floor = robust_spread(aa_deltas)
+    limit = max(threshold, 2 * floor)
+    # Pair against both reference samples so a single fast reference
+    # cannot create a positive defect detection.
+    references = [max(row["a"][sample], row["aa"][sample]) for row in quiet]
+    hits = sum(row[metric][sample] - reference >= limit
+               for row, reference in zip(quiet, references) if metric in row)
+    deltas = [row["b"][sample] - reference for row, reference in zip(quiet, references)]
+    control_count = len(quiet)
+    if (abs(aa_offset) > threshold or floor > threshold or floor > baseline
+            or control_count < 10 or hits * 10 < control_count * 9):
+        verdict = "INSENSITIVE"
+    else:
+        verdict = "pass" if all(delta < limit for delta in deltas) else "FAIL"
+    return dict(
+        verdict=verdict, baseline=diagnostic(baseline), paired_deltas=list(map(diagnostic, deltas)),
+        aa_offset=diagnostic(aa_offset), aa_iqr=diagnostic(floor),
+        threshold=diagnostic(threshold), regression_limit=diagnostic(limit),
+        control_hits=hits, control_count=control_count,
+    )
 
 
 def evaluate(saved):
@@ -165,40 +203,15 @@ def evaluate(saved):
     if len(quiet) < 5 or len(quiet) / len(blocks) < 0.7:
         return result | {"verdict": "NOISY"}, 3
 
-    control_count = len(quiet)
     for metric, absolute_threshold in THRESHOLDS.items():
         threshold = exact(absolute_threshold)
-        baseline = median([block["a"][metric] for block in quiet])
-        if metric == "main_ms_per_event":
-            threshold = max(threshold, baseline / 10)
-        aa_deltas = [row["aa"][metric] - row["a"][metric] for row in quiet]
-        floor = robust_spread(aa_deltas)
-        # A consistent offset between repetitions of the same binary has zero
-        # spread but still means the baseline disagrees with itself.
-        offset = median(aa_deltas)
-        limit = max(threshold, 2 * floor)
-        # Pair against both reference samples so a single fast reference
-        # cannot create a positive defect detection.
-        control_deltas = [
-            row[metric][metric] - max(row["a"][metric], row["aa"][metric])
-            for row in quiet if metric in row
-        ]
-        hits = sum(delta >= limit for delta in control_deltas)
-        # A block whose control record is absent counts as a miss.
-        deltas = [row["b"][metric] - max(row["a"][metric], row["aa"][metric]) for row in quiet]
-        if (abs(offset) > threshold or floor > threshold or floor > baseline
-                or control_count < 10 or hits * 10 < control_count * 9):
-            verdict = "INSENSITIVE"
+        if metric == "close_ms":
+            phases = {step: score(quiet, step, metric, threshold) for step in CLOSE_STEPS}
+            result["metrics"][metric] = dict(verdict=combined_verdict(phases.values()), phases=phases)
         else:
-            verdict = "pass" if all(delta < limit for delta in deltas) else "FAIL"
-        result["metrics"][metric] = dict(
-            verdict=verdict, baseline=diagnostic(baseline), paired_deltas=list(map(diagnostic, deltas)),
-            aa_offset=diagnostic(offset), aa_iqr=diagnostic(floor),
-            threshold=diagnostic(threshold), regression_limit=diagnostic(limit),
-            control_hits=hits, control_count=control_count,
-        )
-    verdicts = {r["verdict"] for r in result["metrics"].values()}
-    code = 1 if "FAIL" in verdicts else 3 if "INSENSITIVE" in verdicts else 0
+            result["metrics"][metric] = score(quiet, metric, metric, threshold)
+    verdict = combined_verdict(result["metrics"].values())
+    code = {"pass": 0, "FAIL": 1, "INSENSITIVE": 3}[verdict]
     return result | {"verdict": {0: "smoke pass", 1: "FAIL", 3: "INSENSITIVE"}[code]}, code
 
 
@@ -264,14 +277,12 @@ def collect(probe, a, b, controls, count, calibrate=calibration_ms):
 
 
 def check_output(output, inputs):
-    for path in inputs:
-        if output == path:
-            raise ValueError(f"output aliases an input: {path}")
-        try:
-            aliases_input = output.samefile(path)
-        except FileNotFoundError:
-            continue
-        if aliases_input:
+    try:
+        destination = output.stat()
+    except FileNotFoundError:
+        destination = None
+    for path, identity in inputs.items():
+        if output == path or (destination is not None and os.path.samestat(destination, identity)):
             raise ValueError(f"output aliases an input: {path}")
 
 
@@ -295,7 +306,7 @@ def saved_json(value, depth=0):
     return opening + "\n" + child_indent + (",\n" + child_indent).join(entries) + "\n" + indent + closing
 
 
-def publish(output, saved):
+def publish(output, saved, inputs):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -303,7 +314,16 @@ def publish(output, saved):
         ) as handle:
             temporary = Path(handle.name)
             handle.write(saved_json(saved) + "\n")
-        temporary.replace(output)
+        with ExitStack() as handles:
+            if os.name == "nt":
+                # The Windows CRT opens these files without FILE_SHARE_DELETE.
+                # Keep the measured files open across the path-based replacement.
+                for path, identity in inputs.items():
+                    handle = handles.enter_context(path.open("rb"))
+                    if not os.path.samestat(os.fstat(handle.fileno()), identity):
+                        raise ValueError(f"input file changed before publication: {path}")
+            check_output(output, inputs)
+            temporary.replace(output)
         temporary = None
     finally:
         if temporary is not None:
@@ -334,11 +354,11 @@ def main(argv=None):
                 controls[name] = Path(file).resolve(strict=True)
             probe, a, b = (path.resolve(strict=True) for path in (args.probe, args.a, args.b))
             output = args.out.resolve()
-            inputs = (probe, a, b, *controls.values())
+            inputs = {path: path.stat() for path in (probe, a, b, *controls.values())}
             check_output(output, inputs)
             saved = collect(probe, a, b, controls, args.runs)
             check_output(output, inputs)
-            publish(output, saved)
+            publish(output, saved, inputs)
         report, code = evaluate(saved)
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"verdict": "REFUSED", "reason": str(exc)}))

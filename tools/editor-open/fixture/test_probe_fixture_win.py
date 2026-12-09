@@ -30,7 +30,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         out = Path(directory) / "probe.json"
 
-        def invoke(plugin, mode="", code=0, lifecycle=()):
+        def invoke(plugin, mode="", code=0, lifecycle=(), reason=None):
             out.unlink(missing_ok=True)
             result = subprocess.run(
                 [str(args.probe), "--format", "clap", "--plugin", str(plugin), "--out", str(out)],
@@ -38,6 +38,8 @@ def main():
                 stderr=subprocess.PIPE,
             )
             require(result.returncode == code, (mode, code, result.returncode, result.stderr))
+            if reason is not None:
+                require(reason in result.stderr.splitlines(), (mode, result.stderr))
             fixture_messages = tuple(
                 line for line in result.stderr.splitlines() if line.startswith(b"fixture: ")
             )
@@ -58,6 +60,22 @@ def main():
             b"fixture: plugin destroyed",
             b"fixture: entry deinitialized",
         ))
+        changed = invoke(args.fixture, "descriptor-change", lifecycle=(b"fixture: descriptor changed",))
+        changed_path, _ = win.read_run(changed)
+        require(changed_path == base_path, (changed_path, base_path))
+
+        gui_destroyed = b"fixture: GUI destroyed before parent HWND"
+        hide_failure = (
+            b"fixture: hide failed",
+            gui_destroyed,
+            b"fixture: parent HWND destroyed before plug-in",
+            b"fixture: plugin destroyed",
+            b"fixture: entry deinitialized",
+        )
+        invoke(args.fixture, "initial-hide-fail", code=4, lifecycle=hide_failure,
+               reason=b"editor-ab-probe: initial CLAP editor hide failed")
+        invoke(args.fixture, "final-hide-fail", code=4, lifecycle=(gui_destroyed, *hide_failure),
+               reason=b"editor-ab-probe: final CLAP editor hide failed")
         timer_path, _ = win.read_run(invoke(args.fixture, "timer"))
         require(timer_path == base_path, timer_path)
         invoke(args.fixture, "timer-init-fail", code=3, lifecycle=(
@@ -71,8 +89,10 @@ def main():
         ):
             path, values = win.read_run(invoke(args.fixture, mode))
             require(path == base_path, (mode, path, base_path))
-            delta = values[metric] - base[metric]
-            require(delta >= win.THRESHOLDS[metric], (mode, delta, values, base))
+            samples = win.CLOSE_STEPS if metric == "close_ms" else (metric,)
+            for sample in samples:
+                delta = values[sample] - base[sample]
+                require(delta >= win.THRESHOLDS[metric], (mode, sample, delta, values, base))
 
         missing = invoke(args.fixture, "missing")
         require(missing["editor_first_content_ms"] < 0, missing)

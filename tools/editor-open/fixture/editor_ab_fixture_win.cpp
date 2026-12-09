@@ -19,13 +19,17 @@ constexpr size_t kAllocation = 48 * 1024 * 1024;
 HINSTANCE module = nullptr;
 std::string_view mode;
 
+bool tests_failed_hide() {
+    return mode == "initial-hide-fail" || mode == "final-hide-fail";
+}
+
 struct Fixture {
     clap_plugin_t plugin{};
     const clap_host_t* host = nullptr;
     const editor_ab_content_host_t* probe = nullptr;
     const clap_host_timer_support_t* timers = nullptr;
     clap_id timer_id = CLAP_INVALID_ID;
-    HWND view = nullptr;
+    HWND view = nullptr, parent = nullptr;
     void* allocation = nullptr;
     unsigned opens = 0;
     bool handling_event = false;
@@ -116,6 +120,8 @@ void CLAP_ABI destroy(const clap_plugin_t* plugin) {
     if (fixture.view)
         DestroyWindow(fixture.view);
     fixture.view = nullptr;
+    if (tests_failed_hide() && IsWindow(fixture.parent))
+        std::fputs("fixture: GUI destroyed before parent HWND\n", stderr);
 }
 
 bool CLAP_ABI size(const clap_plugin_t*, uint32_t* width, uint32_t* height) {
@@ -128,8 +134,9 @@ bool CLAP_ABI parent(const clap_plugin_t* plugin, const clap_window_t* window) {
     if (!supported(plugin, window->api, false))
         return false;
     auto& fixture = self(plugin);
+    fixture.parent = static_cast<HWND>(window->win32);
     fixture.view = CreateWindowExW(0, kClass, L"", WS_CHILD, 0, 0, kWidth, kHeight,
-                                   static_cast<HWND>(window->win32), nullptr, module, &fixture);
+                                   fixture.parent, nullptr, module, &fixture);
     return fixture.view != nullptr;
 }
 
@@ -143,7 +150,13 @@ bool CLAP_ABI show(const clap_plugin_t* plugin) {
 }
 
 bool CLAP_ABI hide(const clap_plugin_t* plugin) {
-    ShowWindow(self(plugin).view, SW_HIDE);
+    const auto& fixture = self(plugin);
+    if ((mode == "initial-hide-fail" && fixture.opens == 1) ||
+        (mode == "final-hide-fail" && fixture.opens == 2)) {
+        std::fputs("fixture: hide failed\n", stderr);
+        return false;
+    }
+    ShowWindow(fixture.view, SW_HIDE);
     return true;
 }
 
@@ -173,12 +186,22 @@ const clap_plugin_descriptor_t unadvertised_descriptor = [] {
     return alternate;
 }();
 
+void CLAP_ABI on_main_thread(const clap_plugin_t* plugin) {
+    if (mode != "descriptor-change")
+        return;
+    auto& fixture = self(plugin);
+    fixture.plugin.desc = &unadvertised_descriptor;
+    std::fputs("fixture: descriptor changed\n", stderr);
+}
+
 bool CLAP_ABI plugin_init(const clap_plugin_t* plugin) {
     auto& fixture = self(plugin);
     fixture.probe = static_cast<const editor_ab_content_host_t*>(
         fixture.host->get_extension(fixture.host, EDITOR_AB_CONTENT_EXT));
     if (mode == "descriptor-mismatch")
         std::fputs("fixture: plugin initialized\n", stderr);
+    if (mode == "descriptor-change")
+        fixture.host->request_callback(fixture.host);
     if (mode != "timer" && mode != "timer-init-fail")
         return true;
     fixture.timers = static_cast<const clap_host_timer_support_t*>(
@@ -205,8 +228,10 @@ void CLAP_ABI plugin_destroy(const clap_plugin_t* plugin) {
     }
     if (fixture.allocation)
         VirtualFree(fixture.allocation, 0, MEM_RELEASE);
+    if (tests_failed_hide() && !fixture.view && !IsWindow(fixture.parent))
+        std::fputs("fixture: parent HWND destroyed before plug-in\n", stderr);
     delete &fixture;
-    if (mode == "descriptor-mismatch")
+    if (mode == "descriptor-mismatch" || tests_failed_hide())
         std::fputs("fixture: plugin destroyed\n", stderr);
 }
 
@@ -260,7 +285,7 @@ const clap_plugin_t* CLAP_ABI make(const clap_plugin_factory_t*, const clap_host
             return CLAP_PROCESS_ERROR;
         },
         .get_extension = extension,
-        .on_main_thread = [](const clap_plugin_t*) {},
+        .on_main_thread = on_main_thread,
     };
     return &fixture->plugin;
 }
@@ -279,7 +304,7 @@ bool CLAP_ABI init(const char*) {
 
 void CLAP_ABI deinit() {
     UnregisterClassW(kClass, module);
-    if (mode == "timer-init-fail" || mode == "descriptor-mismatch")
+    if (mode == "timer-init-fail" || mode == "descriptor-mismatch" || tests_failed_hide())
         std::fputs("fixture: entry deinitialized\n", stderr);
 }
 

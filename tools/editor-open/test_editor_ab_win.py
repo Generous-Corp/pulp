@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -24,7 +25,7 @@ def observation(**defects):
     close = 1 + defects.get("close_ms", 0)
     event = 1 + defects.get("main_ms_per_event", 0)
     return {
-        "schema_version": 2, "platform": "win32", "architecture": "x64",
+        "schema_version": 2, "platform": "win32", "architecture": "x64", "format": "clap",
         "clap_id": "org.pulp.editor-ab-fixture-win",
         "editor_first_content_ms": 10 + defects.get("editor_open_to_content_ms", 0),
         "first_content_via": "org.pulp.editor-ab-content/1",
@@ -59,7 +60,9 @@ class WindowsJudgeTest(unittest.TestCase):
         report, code = win.evaluate(saved_runs())
         self.assertEqual(code, 0)
         self.assertEqual(set(report["metrics"]), set(win.THRESHOLDS))
-        self.assertTrue(all(row["control_hits"] == 10 for row in report["metrics"].values()))
+        for row in report["metrics"].values():
+            for sample in row.get("phases", {"metric": row}).values():
+                self.assertEqual((sample["control_hits"], sample["aa_offset"]), (10, 0))
         self.assertIn("GPU memory", report["unmeasured"])
 
     def test_constant_baseline_bias_is_insensitive(self):
@@ -281,7 +284,62 @@ class WindowsJudgeTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(report["metrics"]["close_ms"]["verdict"], "FAIL")
 
-    def test_missing_or_undetectable_control_is_insensitive(self):
+    def test_close_regression_is_scored_per_close(self):
+        for index, step in enumerate(("editor_close", "final_close"), start=1):
+            for delta, verdict, code in ((Decimal("4.999999999999999999"), "pass", 0),
+                                         (5, "FAIL", 1), (8, "FAIL", 1)):
+                with self.subTest(step=step, delta=delta):
+                    saved = saved_runs()
+                    for block in saved["blocks"]:
+                        block["b"]["steps"][index]["close_ms"] += delta
+                    report, actual = win.evaluate(saved)
+                    close = report["metrics"]["close_ms"]
+                    self.assertEqual((close["verdict"], actual), (verdict, code))
+                    self.assertEqual(close["phases"][step]["verdict"], verdict)
+                    self.assertEqual(close["phases"][step]["regression_limit"], 5)
+                    other = saved["blocks"][0]["b"]["steps"][3 - index]["name"]
+                    self.assertEqual(close["phases"][other]["paired_deltas"], [0] * 10)
+
+    def test_one_slow_close_fails_a_retained_block(self):
+        for index in (1, 2):
+            with self.subTest(index=index):
+                saved = saved_runs()
+                saved["blocks"][0]["b"]["steps"][index]["close_ms"] += 8
+                report, code = win.evaluate(saved)
+                self.assertEqual((report["metrics"]["close_ms"]["verdict"], code), ("FAIL", 1))
+
+    def test_each_close_needs_a_sensitive_control(self):
+        for index, step in enumerate(("editor_close", "final_close"), start=1):
+            for other_delta, verdict, code in ((0, "INSENSITIVE", 3), (8, "FAIL", 1)):
+                with self.subTest(step=step, other_delta=other_delta):
+                    saved = saved_runs()
+                    for block in saved["blocks"]:
+                        block["controls"]["close_ms"]["steps"][index]["close_ms"] = 1
+                        block["b"]["steps"][3 - index]["close_ms"] += other_delta
+                    report, actual = win.evaluate(saved)
+                    close = report["metrics"]["close_ms"]
+                    self.assertEqual((close["verdict"], actual), (verdict, code))
+                    self.assertEqual(close["phases"][step]["control_hits"], 0)
+                    self.assertEqual(close["phases"][step]["verdict"], "INSENSITIVE")
+
+    def test_close_reference_budgets_are_exact_and_independent(self):
+        tick = Decimal("0.000000000000000001")
+        for sample, bound in (("bias", Decimal(5)), ("iqr", Decimal(5))):
+            for extra in (0, tick):
+                with self.subTest(sample=sample, extra=extra):
+                    saved = saved_runs()
+                    for index, block in enumerate(saved["blocks"]):
+                        offset = bound + extra if sample == "bias" or index >= 5 else 0
+                        for arm, value in (("a", 10), ("aa", 10 + offset), ("b", 10)):
+                            block[arm]["steps"][1]["close_ms"] = value
+                        block["controls"]["close_ms"]["steps"][1]["close_ms"] = 40
+                    report, code = win.evaluate(saved)
+                    close = report["metrics"]["close_ms"]
+                    self.assertEqual((close["verdict"], code),
+                                     ("INSENSITIVE", 3) if extra else ("pass", 0))
+                    self.assertEqual(close["phases"]["final_close"]["verdict"], "pass")
+
+    def test_undetectable_control_is_insensitive(self):
         for metric in win.THRESHOLDS:
             with self.subTest(metric=metric):
                 saved = saved_runs()
@@ -292,26 +350,20 @@ class WindowsJudgeTest(unittest.TestCase):
                 self.assertEqual(code, 3)
                 self.assertEqual(report["metrics"][metric]["verdict"], "INSENSITIVE")
 
-    def test_consistent_a_a_offset_is_insensitive(self):
-        for metric, threshold in win.THRESHOLDS.items():
-            with self.subTest(metric=metric):
-                saved = saved_runs({metric: threshold * 1.1})
-                for block in saved["blocks"]:
-                    block["aa"] = observation(**{metric: threshold * 1.1})
-                    block["controls"][metric] = observation(**{metric: threshold * 3})
-                report, code = win.evaluate(saved)
-                self.assertEqual(code, 3)
-                self.assertEqual(report["metrics"][metric]["verdict"], "INSENSITIVE")
-
-    def test_absent_control_records_count_as_misses(self):
-        saved = saved_runs()
-        for block in saved["blocks"][:2]:
-            del block["controls"]["close_ms"]
-        report, code = win.evaluate(saved)
-        row = report["metrics"]["close_ms"]
-        self.assertEqual((row["control_hits"], row["control_count"]), (8, 10))
-        self.assertEqual(row["verdict"], "INSENSITIVE")
-        self.assertEqual(code, 3)
+    def test_missing_controls_count_as_misses_in_retained_blocks(self):
+        for metric in ("editor_open_to_content_ms", "close_ms"):
+            saved = saved_runs()
+            saved["blocks"].extend(copy.deepcopy(saved["blocks"][:2]))
+            for missing, verdict, code in ((1, "smoke pass", 0), (2, "INSENSITIVE", 3)):
+                with self.subTest(metric=metric, missing=missing):
+                    saved["blocks"][-missing]["controls"].pop(metric)
+                    report, actual_code = win.evaluate(saved)
+                    row = report["metrics"][metric]
+                    self.assertEqual((report["verdict"], actual_code), (verdict, code))
+                    samples = row["phases"].values() if metric == "close_ms" else (row,)
+                    for sample in samples:
+                        self.assertEqual((sample["control_hits"], sample["control_count"]),
+                                         (12 - missing, 12))
 
     def test_path_mismatch_and_missing_content_refuse(self):
         for key, value in [("backend", "other"), ("path_changed", True)]:
@@ -348,6 +400,24 @@ class WindowsJudgeTest(unittest.TestCase):
                     report, code = self.evaluate_saved(saved)
                     self.assertEqual((report["verdict"], code), ("REFUSED", 2))
                     self.assertIn("CLAP descriptor ID", report["reason"])
+
+    def test_every_retained_run_requires_clap_format(self):
+        for arm in ("a", "aa", "b", "control"):
+            for format_name in (None, "", "vst3"):
+                with self.subTest(arm=arm, format_name=format_name):
+                    saved = saved_runs()
+                    block = saved["blocks"][0]
+                    run = block["controls"]["close_ms"] if arm == "control" else block[arm]
+                    if format_name is None:
+                        del run["format"]
+                    else:
+                        run["format"] = format_name
+                    report, code = self.evaluate_saved(saved)
+                    self.assertEqual((report["verdict"], code), ("REFUSED", 2))
+                    self.assertIn("format must be clap", report["reason"])
+                    block["calibration_after_ms"] = 110
+                    saved["blocks"].append(saved_runs()["blocks"][0])
+                    self.assertEqual(self.evaluate_saved(saved)[1], 0)
 
     def test_warp_evidence_is_scoped_to_fallback(self):
         saved = saved_runs()
@@ -516,22 +586,106 @@ class WindowsJudgeTest(unittest.TestCase):
                     nonlocal checks
                     check(destination, inputs)
                     checks += 1
-                    if checks == 2:
+                    if checks == 3:
                         getattr(destination, method)(b)
 
                 saved = saved_runs()
                 with patch.object(win, "collect", return_value=saved), redirect_stdout(io.StringIO()):
                     with patch.object(win, "check_output", side_effect=swap_after_check):
-                        self.assertEqual(editor_ab.main(args), 0)
-                    self.assertEqual(checks, 2)
+                        code = editor_ab.main(args)
+                    self.assertEqual(checks, 3)
                     for path, contents in originals.items():
                         self.assertEqual(path.read_bytes(), contents)
-                    self.assertFalse(output.samefile(b))
-                    self.assertEqual(json.loads(output.read_text(encoding="utf-8")), saved)
+                    if code == 2 and os.name == "nt" and method == "hardlink_to":
+                        self.assertTrue(output.samefile(b))
+                        output.unlink()
+                    else:
+                        self.assertEqual(code, 0)
+                        self.assertFalse(output.samefile(b))
+                        self.assertEqual(json.loads(output.read_text(encoding="utf-8")), saved)
                     saved["host"] = {"system": "second collection"}
                     self.assertEqual(editor_ab.main(args), 0)
                 self.assertEqual(json.loads(output.read_text(encoding="utf-8")), saved)
                 self.assertEqual(set(root.iterdir()), {*originals, output})
+
+    def test_publish_refuses_directory_redirect_at_temporary_creation(self):
+        for redirect in ("symlink", "move"):
+            with (self.subTest(redirect=redirect), tempfile.TemporaryDirectory() as directory,
+                  redirect_stdout(io.StringIO()) as report):
+                root = Path(directory).resolve()
+                measured = root / "measured"
+                measured.mkdir()
+                destination = root / "output"
+                destination.mkdir()
+                probe, a, control = (root / name for name in ("probe.exe", "a.clap", "slow.clap"))
+                b = measured / "b.clap"
+                originals = {path: path.name.encode() for path in (probe, a, b, control)}
+                for path, contents in originals.items():
+                    path.write_bytes(contents)
+                output = destination / b.name
+                temporary_file = tempfile.NamedTemporaryFile
+
+                def redirect_then_create(**kwargs):
+                    destination.rmdir()
+                    if redirect == "move":
+                        measured.rename(destination)
+                    else:
+                        destination.symlink_to(measured, target_is_directory=True)
+                    return temporary_file(**kwargs)
+
+                if redirect == "symlink":
+                    trial = root / "trial"
+                    try:
+                        trial.symlink_to(measured, target_is_directory=True)
+                    except (NotImplementedError, OSError) as exc:
+                        self.skipTest(f"directory symlink unavailable: {exc}")
+                    trial.unlink()
+                args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b),
+                        "--control", f"close_ms={control}", "--out", str(output)]
+                with (patch.object(win, "collect", return_value=saved_runs()),
+                      patch.object(win.tempfile, "NamedTemporaryFile", side_effect=redirect_then_create)
+                      as create):
+                    self.assertEqual(editor_ab.main(args), 2)
+                create.assert_called_once()
+                reason = json.loads(report.getvalue())["reason"]
+                if redirect == "move" and os.name == "nt":
+                    self.assertIn(str(b), reason)
+                else:
+                    self.assertIn("output aliases an input", reason)
+                self.assertEqual(output.read_bytes(), originals[b])
+                self.assertEqual(set(destination.iterdir()), {output})
+                for path in (probe, a, control):
+                    self.assertEqual(path.read_bytes(), originals[path])
+                if redirect == "move":
+                    self.assertFalse(b.exists())
+                else:
+                    self.assertEqual(b.read_bytes(), originals[b])
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
+    def test_publish_keeps_measured_inputs_open_during_replacement(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory).resolve()
+            probe, a, b, control, output = (
+                root / name for name in ("probe.exe", "a.clap", "b.clap", "slow.clap", "runs.json")
+            )
+            binaries = (probe, a, b, control)
+            args = ["win32", "--probe", str(probe), "--a", str(a), "--b", str(b),
+                    "--control", f"close_ms={control}", "--out", str(output)]
+            replace = Path.replace
+            for target in binaries:
+                with self.subTest(target=target):
+                    for path in binaries:
+                        path.write_bytes(path.name.encode())
+                    with (patch.object(win, "collect", return_value=saved_runs()),
+                          patch.object(Path, "replace", autospec=True,
+                                       side_effect=lambda source, _: replace(source, target)) as move):
+                        self.assertEqual(editor_ab.main(args), 2)
+                    move.assert_called_once()
+                    self.assertEqual(set(root.iterdir()), set(binaries))
+                    self.assertEqual(target.read_bytes(), target.name.encode())
+                    output.write_bytes(b"replacement")
+                    replace(output, target)
+                    self.assertEqual(target.read_bytes(), b"replacement")
 
     def test_publish_failure_keeps_existing_output_and_removes_temporary_file(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as report:

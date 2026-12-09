@@ -140,7 +140,8 @@ real child HWND. Its planted faults deliberately exceed the smoke thresholds.
 Use `editor_ab.py win32`. The probe opens the first CLAP descriptor in an off-screen HWND,
 sends 32 mouse moves once first content is reported, closes, reopens, then closes again. It reports
 elapsed time through synchronous event dispatch, time to first content on both opens,
-synchronous hide and destroy time, and peak process working set in bytes.
+synchronous hide and destroy time, and peak process working set in bytes. If either hide
+fails, the probe tears down the editor and exits without a receipt.
 
 ```powershell
 python tools/editor-open/editor_ab.py win32 --probe pulp-editor-ab-probe.exe --a A.clap --b B.clap --runs 12 --out windows-runs.json --control editor_open_to_content_ms=slow-open.clap --control reopen_to_content_ms=slow-reopen.clap --control close_ms=slow-close.clap --control main_ms_per_event=slow-input.clap --control max_rss_mb=extra-rss.clap
@@ -153,7 +154,7 @@ binaries before and after collection. Use fixed dependencies alongside each bina
 the same binary as A and B to exercise the A/A collection path. Choose an output file separate
 from the probe and all plug-ins. Replay reads the saved file without writing it.
 
-The metric budget is 8 ms for each open, 5 ms for close, 16 MiB for RSS, and the larger of
+The metric budget is 8 ms for each open, 5 ms for each close, 16 MiB for RSS, and the larger of
 0.2 ms and 10% of median A for event
 time. Each metric reports the signed median of paired A' minus A as `aa_offset` and the
 interquartile range as `aa_iqr`. An absolute offset above the budget makes the metric
@@ -167,7 +168,9 @@ The regression limit is the larger of twice the paired IQR and the metric budget
 metric passes only when B minus the slower of A and A' is below that limit in every retained
 block. The control must reach or exceed that limit against the slower reference in at least 90%
 of at least ten retained blocks. A missing control observation counts as a miss. Failing the
-control requirement makes the metric `INSENSITIVE`. Calibration runs around each A/A/B group.
+control requirement makes the metric `INSENSITIVE`. The `close_ms` control records both
+closes. The report shows their scores under `close_ms.phases`. Either close can fail the
+metric, and both must be sensitive for it to pass. Calibration runs around each A/A/B group.
 Groups with over 5% drift are discarded before their receipts are checked.
 UTM runs also need an independently verified quiet host and guest.
 
@@ -176,8 +179,10 @@ Editors supply first-content and renderer evidence through the optional host ext
 GPU paths report the backend and adapter of the device that submitted the frame, including
 whether it used WARP, other software, or hardware. A missing receipt, render-path switch,
 or different path or editor geometry across runs refuses comparison. The probe records the
-loaded CLAP descriptor ID as `clap_id` after checking that it matches the ID requested from the
-factory. Every retained A, A', B, and control observation must report the same nonempty ID. A software adapter verdict covers the fallback path.
+validated CLAP descriptor ID as `clap_id`. It captures the ID after initialization, when it
+checks the match against the factory request. Every retained A, A', B, and control observation
+must declare `format: clap` and report the same nonempty ID. A software adapter verdict covers
+the fallback path.
 Observations outside this smoke include display present
 pacing, frame intervals, GPU memory, DPI transitions, audio, and time spent painting outside
 the input handler.
