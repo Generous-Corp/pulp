@@ -66,6 +66,10 @@ host. Discontinuities, stop, bypass and an unattached monitor clear the voice.
 
 ## Public control routes
 
+The SDK provides these routes for applications that install the monitor
+executor on their own timeline session. The broker fixture uses that
+composition. Pulp Standalone uses its processor store.
+
 Use `dev.pulp.state/read@1` to discover IDs and state generation, and
 `dev.pulp.state/parameter-gesture@1` to update a normalized parameter. Both
 operations target the enrolled session's registration. Gestures require the

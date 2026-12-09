@@ -3755,9 +3755,9 @@ capture metronome is configured through `CaptureSession` and is mixed
 into recording monitor output by `CaptureEngine`.
 
 The live click belongs in the device monitor path after program rendering.
-The offline renderer reads program audio upstream of that overlay. Runtime
-bounce exclusion still needs a fixture that exercises a real session's
-monitor route and bounce together. Use the
+The offline renderer reads program audio upstream of that overlay. The
+monitor-session test compares the program tap and offline bounce. Live
+product controls require a timeline session that installs the monitor executor. Use the
 [monitor click guide](../../../docs/guides/playback-monitor-click.md) to
 plan count-in and route the live overlay.
 

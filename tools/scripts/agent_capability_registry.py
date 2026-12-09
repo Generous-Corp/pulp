@@ -192,21 +192,21 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
         'include': 'pulp/host/timeline_monitor_session.hpp',
-        'fingerprint': 'sha256:75bb4944cc34423e0d75743797b51ef6f1f02c11be7b520dd709879f2ab4931c',
+        'fingerprint': 'sha256:64783cdf251481f4e6c6e58c0acd448b4feb646ecd4b5fac2c150cfe364f7f0f',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'TimelineMonitorSession owns canonical state controls and adds click only to its separate live monitor output.',
     },
     {
         'include': 'pulp/host/monitor_click_controls.hpp',
-        'fingerprint': 'sha256:54c878e570489479e71190b26107179b56240f7e2124ee9c796770417d611b15',
+        'fingerprint': 'sha256:03e1614b4c6cb8a1e9a1586cbda15e808c55004689efc606754a7b5879386274',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'StateStore registration and callback reads for a caller-owned playback monitor.',
     },
     {
         'include': 'pulp/playback/metronome.hpp',
-        'fingerprint': 'sha256:f6362731e2d972428e7488123636c87eb3edcb8f604a37646ec10c8fd459d35b',
+        'fingerprint': 'sha256:006fff13f076f9fc0a17278f0ec876cb38381d8950f757a16af9176ddf03fda0',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Transport scheduling and monitor rendering for a caller-owned output route.',
@@ -1368,7 +1368,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/capture_engine.hpp",
-        "fingerprint": "sha256:fc372658cd7dee6f9ebe2079243c057ba718f7ef66a3169799da2afdd810dbf7",
+        "fingerprint": "sha256:1c1ff1c8cff70f88800f23b2dc9f97f6ad3a2c4cd115158159023a21f105d9a6",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

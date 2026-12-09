@@ -1,7 +1,7 @@
 {
   "domain": "host",
   "source": "core/host/include/pulp/host/monitor_click_controls.hpp",
-  "fingerprint": "sha256:54c878e570489479e71190b26107179b56240f7e2124ee9c796770417d611b15",
+  "fingerprint": "sha256:03e1614b4c6cb8a1e9a1586cbda15e808c55004689efc606754a7b5879386274",
   "include": "pulp/host/monitor_click_controls.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],

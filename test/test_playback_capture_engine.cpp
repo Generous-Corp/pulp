@@ -169,7 +169,7 @@ TEST_CASE("capture coalesces prolonged click pressure without draining completio
     constexpr std::uint32_t block_frames = 64;
     constexpr std::uint32_t blocks = 4 * CaptureEngine::kEventQueueCapacity;
     constexpr std::uint32_t total_frames = blocks * block_frames;
-    for (const auto rate : {44'100, 48'000, 96'000}) {
+    for (const auto rate : {44'100u, 48'000u, 96'000u}) {
         for (const bool punch_out : {false, true}) {
             CAPTURE(rate, punch_out);
             const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
@@ -255,7 +255,7 @@ TEST_CASE("capture coalesces prolonged click pressure without draining completio
 
 TEST_CASE("capture host punch aligns click cutoff audio and MIDI with document boundaries",
           "[capture-host-punch]") {
-    const auto rate = GENERATE(44'100, 48'000, 96'000);
+    const auto rate = GENERATE(44'100u, 48'000u, 96'000u);
     const auto map =
         require_compiled_tempo_map(std::array{TempoPoint{{0}, 60.0}}, RationalRate{rate, 1});
     constexpr std::uint32_t end_frame = 15'000;

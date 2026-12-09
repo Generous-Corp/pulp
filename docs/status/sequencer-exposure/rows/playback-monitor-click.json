@@ -162,8 +162,8 @@
       "rationale": "The MCP timeline renderer reads program audio. The monitor click is a live output concern."
     },
     "live_product_control": {
-      "disposition": "exposed",
-      "rationale": "The installed monitor executor binds the session store to canonical state operations with existing broker authority. CLI, MCP and typed JavaScript parity and dispatcher-removal fixtures are registered; execution is pending on the build host.",
+      "disposition": "gap",
+      "rationale": "Applications can install the monitor executor to reach the session store through canonical CLI, MCP and JavaScript controls. A broker fixture exercises those routes and the dispatcher refusal. Production live reachability requires a product-owned timeline session and control binding.",
       "evidence": [
         {
           "kind": "executor_binding",
@@ -220,12 +220,10 @@
           ]
         }
       ],
-      "authority": {
-        "admission": "in_process",
-        "writer_profile": null,
-        "bounds": null,
-        "refusal_codes": []
-      }
+      "owner": "Pulp session engine",
+      "dependencies": [
+        "session-pull-engine"
+      ]
     },
     "design_time_agent_manifest": {
       "disposition": "not_applicable",
