@@ -69,7 +69,7 @@ function(_pulp_register_monitor_click_control_e2e)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_bin}/tools/cli"
         COMMAND "${CMAKE_COMMAND}" -E copy "${_test}" "${_bin}/tools/cli/pulp-cpp"
         VERBATIM)
-    pulp_scaled_test_timeout(_monitor_click_timeout 180)
+    pulp_scaled_test_timeout(_monitor_click_timeout 120)
     catch_discover_tests(pulp-test-control-monitor-click-e2e
         LABELS "inspect;control;monitor-click;e2e"
         PROPERTIES TIMEOUT "${_monitor_click_timeout}")
