@@ -767,7 +767,7 @@ class MachOBindingCensus(unittest.TestCase):
         self.cached = None
         self.assert_census_fails("cannot inspect dyld shared cache candidate")
 
-    def test_text_stub_reaches_cache_before_later_disk_candidate(self):
+    def test_non_image_stubs_reach_cache_before_later_disk_candidate(self):
         candidate = self.root / "system" / self.provider.name
         candidate.parent.mkdir()
         self.plant(self.provider)
@@ -787,19 +787,23 @@ class MachOBindingCensus(unittest.TestCase):
             candidates = [candidate, self.provider]
             self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), self.provider)
             cache.assert_called_once_with(candidate, self.arch)
-            candidate.write_text("ordinary text stub\n", encoding="utf-8")
-            cache.reset_mock()
-            self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), self.provider)
-            cache.assert_called_once_with(candidate, self.arch)
+            for contents in (b"ordinary text stub\n", b""):
+                with self.subTest(contents=contents):
+                    candidate.write_bytes(contents)
+                    cache.reset_mock()
+                    cache.return_value = False
+                    self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), self.provider)
+                    cache.assert_called_once_with(candidate, self.arch)
 
-            run.reset_mock()
-            cache.return_value = True
-            self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), candidate)
-            identity.assert_called_once_with(candidate)
-            cache.return_value = None
-            with self.assertRaisesRegex(ValueError, "cannot inspect dyld shared cache candidate"):
-                cs.unique_disk_image(request, candidates, self.arch)
-            run.assert_not_called()
+                    run.reset_mock()
+                    identity.reset_mock()
+                    cache.return_value = True
+                    self.assertEqual(cs.unique_disk_image(request, candidates, self.arch), candidate)
+                    identity.assert_called_once_with(candidate)
+                    cache.return_value = None
+                    with self.assertRaisesRegex(ValueError, "cannot inspect dyld shared cache candidate"):
+                        cs.unique_disk_image(request, candidates, self.arch)
+                    run.assert_not_called()
 
     def test_disk_inspection_errors_stop_dependency_resolution(self):
         candidate = self.root / self.provider.name

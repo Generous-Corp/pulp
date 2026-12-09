@@ -322,6 +322,8 @@ def image_supports_macos(path: Path, arch: str, *, dylib: bool = False) -> bool:
     """Check the exact slice and refuse uncertain compatible dylib selection."""
     if dylib:
         magic = image_magic(path)
+        if not magic:
+            return False
         # Leave thin, universal, and archive inspection to the native tools,
         # including headers truncated within the magic bytes.
         signatures = (
