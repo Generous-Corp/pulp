@@ -1,3 +1,4 @@
+#include <pulp/playback/capture_engine.hpp>
 #include <pulp/playback/tempo_sync.hpp>
 #include <pulp/playback/transport.hpp>
 
@@ -5,11 +6,13 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 using namespace pulp;
 using namespace pulp::playback;
@@ -72,6 +75,33 @@ class FakeTempoSyncSource final : public TempoSyncSource {
 
   private:
     bool enabled_ = true;
+};
+
+class RoundedClock final : public TempoSyncSource {
+  public:
+    TempoSyncHostTime time(std::int64_t micros) const noexcept {
+        return make_host_time(1'000'000 + micros);
+    }
+
+    TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                       TempoSyncBlockState& state) noexcept override {
+        std::int64_t end = 0;
+        if (!tempo_sync_block_end_host_time_micros(request, end))
+            return TempoSyncError::InvalidRequest;
+        if (request.command.request_beat) {
+            anchor = request.output_host_time_micros;
+            beat = request.command.beat;
+        }
+        state.beat_start = beat + (request.output_host_time_micros - anchor) / 500'000.0;
+        state.beat_end = beat + (end - anchor) / 500'000.0;
+        state.tempo_bpm = 120.0;
+        state.is_playing = true;
+        return TempoSyncError::None;
+    }
+
+  private:
+    std::int64_t anchor = 1'000'000;
+    double beat = 0.0;
 };
 
 MasterTransportConfig config(FakeTempoSyncSource& source, std::uint32_t maximum = 4'800) {
@@ -469,32 +499,6 @@ TEST_CASE("tempo sync continuity tolerates timestamp quantization but detects ju
 
 TEST_CASE("tempo sync advances the loop pass across a rounded callback boundary",
           "[playback][tempo-sync]") {
-    class RoundedClock final : public TempoSyncSource {
-      public:
-        TempoSyncHostTime time(std::int64_t micros) const noexcept {
-            return make_host_time(1'000'000 + micros);
-        }
-
-        TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
-                                           TempoSyncBlockState& state) noexcept override {
-            std::int64_t end = 0;
-            if (!tempo_sync_block_end_host_time_micros(request, end))
-                return TempoSyncError::InvalidRequest;
-            if (request.command.request_beat) {
-                anchor = request.output_host_time_micros;
-                beat = request.command.beat;
-            }
-            state.beat_start = beat + (request.output_host_time_micros - anchor) / 500'000.0;
-            state.beat_end = beat + (end - anchor) / 500'000.0;
-            state.tempo_bpm = 120.0;
-            state.is_playing = true;
-            return TempoSyncError::None;
-        }
-
-      private:
-        std::int64_t anchor = 1'000'000;
-        double beat = 0.0;
-    };
     constexpr std::int64_t loop_ticks = 9'408;
     const auto map = constant_map();
     RoundedClock source;
@@ -504,7 +508,7 @@ TEST_CASE("tempo sync advances the loop pass across a rounded callback boundary"
                                     .tempo_sync_source = &source}) == TransportError::None);
 
     TransportSnapshot snapshot;
-    for (const auto start : {0, 1'333, 2'667, 4'000, 5'333}) {
+    for (const auto start : {0, 1'333, 2'667, 4'000, 5'332}) {
         REQUIRE(transport.begin_block(64, source.time(start), snapshot) == TransportError::None);
         REQUIRE(snapshot.range_count == 1);
         CHECK(snapshot.ranges[0].loop_pass_index == 0);
@@ -547,4 +551,147 @@ TEST_CASE("tempo sync advances the loop pass across a rounded callback boundary"
         CHECK(snapshot.playback_epoch == epoch + 1);
         CHECK(snapshot.reset_requested);
     }
+}
+
+TEST_CASE("tempo sync uses the same phase and pass at successive host loop boundaries",
+          "[playback][tempo-sync][host-loop-cycle]") {
+    constexpr std::int64_t loop_ticks = 9'408;
+    const auto map = constant_map();
+    RoundedClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 64,
+                                    .loop = {true, {0}, {loop_ticks}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+
+    TransportSnapshot snapshot;
+    SECTION("the first callback starts on the third absolute boundary") {
+        REQUIRE(transport.begin_block(64, source.time(20'000), snapshot) == TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        CHECK(snapshot.ranges[0].host_tick_start == 0.0);
+        CHECK(snapshot.ranges[0].loop_pass_index == 0);
+    }
+    SECTION("continuous callbacks retain their relative pass") {
+        for (std::int64_t block = 0; block <= 16; ++block) {
+            const auto micros = std::llround(block * 64 * 1'000'000.0 / 48'000);
+            CAPTURE(block, micros);
+            REQUIRE(transport.begin_block(64, source.time(micros), snapshot) ==
+                    TransportError::None);
+            REQUIRE(snapshot.range_count == 1);
+            const auto& range = snapshot.ranges[0];
+            CHECK(range.host_tick_start == Catch::Approx((block % 5) * loop_ticks / 5.0));
+            CHECK(range.host_tick_end == Catch::Approx((block % 5 + 1) * loop_ticks / 5.0));
+            CHECK(range.loop_pass_index == static_cast<std::uint64_t>(block / 5));
+            CHECK(range.discontinuity == (block > 0 && block % 5 == 0));
+            CHECK_FALSE(snapshot.reset_requested);
+        }
+    }
+}
+
+TEST_CASE("tempo sync counts a near-edge host wrap once",
+          "[playback][tempo-sync][host-loop-overlap]") {
+    constexpr std::int64_t loop_ticks = 9'408;
+    const auto map = constant_map();
+    RoundedClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 64,
+                                    .loop = {true, {0}, {loop_ticks}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+
+    CaptureEngine capture_engine;
+    REQUIRE(capture_engine.prepare({.sample_rate = {48'000, 1},
+                                    .maximum_block_size = 64,
+                                    .maximum_take_frames = 384,
+                                    .take_slots_per_track = 2,
+                                    .midi_events_per_take = 8,
+                                    .tracks = {{{10}, {20}, 0, 0, 1, true, false, true}}}));
+    REQUIRE(capture_engine.enqueue_command({.session = {.loop_enabled = true, .loop_end = {320}}}));
+    audio::Buffer<float> input(1, 64), monitor(1, 64);
+    midi::MidiBuffer midi;
+    TransportSnapshot snapshot;
+    const std::array frames{64u, 64u, 64u, 64u, 32u, 32u, 64u};
+    // A larger error on the penultimate timestamp forces the raw-clock path.
+    const bool reanchor = GENERATE(false, true);
+    const std::array times{0, 1'333, 2'666, 4'000, 5'333, reanchor ? 6'002 : 6'000, 6'666};
+    std::uint32_t first = 0;
+    for (std::size_t block = 0; block < times.size(); ++block) {
+        CAPTURE(block, reanchor);
+        REQUIRE(transport.begin_block(frames[block], source.time(times[block]), snapshot) ==
+                TransportError::None);
+        REQUIRE(snapshot.range_count == 1);
+        const bool after_wrap = block == times.size() - 1;
+        CHECK(snapshot.ranges[0].frame_count == frames[block]);
+        CHECK(snapshot.ranges[0].loop_pass_index == (after_wrap ? 1 : 0));
+        CHECK(snapshot.ranges[0].discontinuity == after_wrap);
+        if (after_wrap)
+            CHECK(snapshot.ranges[0].host_tick_start == 0.0);
+        for (std::uint32_t frame = 0; frame < frames[block]; ++frame)
+            input.channel(0)[frame] = static_cast<float>(first + frame);
+        midi.clear();
+        midi.add(midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + block), 100));
+        auto output = monitor.view().slice(0, frames[block]);
+        REQUIRE(capture_engine.process(std::as_const(input).view().slice(0, frames[block]), output,
+                                       midi, snapshot) == CaptureProcessResult::Ok);
+        first += frames[block];
+    }
+    REQUIRE(capture_engine.enqueue_command({.type = CaptureCommandType::Stop}));
+    REQUIRE(transport.begin_block(64, source.time(8'000), snapshot) == TransportError::None);
+    auto output = monitor.view();
+    REQUIRE(capture_engine.process(std::as_const(input).view(), output, {}, snapshot) ==
+            CaptureProcessResult::Ok);
+
+    CaptureEvent event;
+    REQUIRE(capture_engine.pop_event(event));
+    REQUIRE(event.type == CaptureEventType::Started);
+    constexpr std::array takes{std::pair{0u, 320u}, std::pair{320u, 64u}};
+    for (const auto& [start, size] : takes) {
+        REQUIRE(capture_engine.pop_event(event));
+        REQUIRE(event.type == CaptureEventType::TakeCompleted);
+        REQUIRE(event.frame_count == size);
+        audio::Buffer<float> recorded(1, size);
+        REQUIRE(capture_engine.copy_audio(event.take, recorded.view()));
+        for (std::uint32_t frame = 0; frame < size; ++frame)
+            CHECK(recorded.channel(0)[frame] == static_cast<float>(start + frame));
+        std::array<CapturedMidiEvent, 6> notes;
+        std::size_t copied = 0;
+        REQUIRE(capture_engine.copy_midi(event.take, notes, copied));
+        REQUIRE(copied == (start == 0 ? 6u : 1u));
+        constexpr std::array expected_offsets{0u, 64u, 128u, 192u, 256u, 288u};
+        for (std::size_t note = 0; note < copied; ++note) {
+            CHECK(notes[note].take_frame == expected_offsets[note]);
+            CHECK(notes[note].event.data()[1] == (start == 0 ? 60 + note : 66));
+        }
+    }
+    REQUIRE(capture_engine.pop_event(event));
+    CHECK(event.type == CaptureEventType::Stopped);
+    CHECK_FALSE(capture_engine.pop_event(event));
+}
+
+TEST_CASE("tempo sync preserves a first wrap from a distinct near-edge start",
+          "[playback][tempo-sync][host-loop-first-wrap]") {
+    constexpr std::int64_t loop_ticks = 9'408;
+    const auto map = constant_map();
+    FakeTempoSyncSource source;
+    const bool seek = GENERATE(false, true);
+    const double lead_ticks = seek ? 1.0 : 0.5;
+    const auto prior_end = (loop_ticks - (seek ? 0.0 : 2.0)) / kTicksPerQuarter;
+    source.next_beat = prior_end - 64.0 / 24'000.0;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, config(source, 64)) == TransportError::None);
+    REQUIRE(transport.set_loop({true, {0}, {loop_ticks}}) == TransportError::None);
+    TransportSnapshot snapshot;
+    REQUIRE(transport.begin_block(64, source.time(5'333), snapshot) == TransportError::None);
+    REQUIRE(snapshot.range_count == 1);
+    if (seek)
+        REQUIRE(transport.seek({loop_ticks - 1}) == TransportError::None);
+    source.next_beat = (loop_ticks - lead_ticks) / kTicksPerQuarter;
+
+    REQUIRE(transport.begin_block(64, source.time(6'666), snapshot) == TransportError::None);
+    REQUIRE(snapshot.range_count == 2);
+    CHECK(snapshot.ranges[0].host_tick_start == Catch::Approx(loop_ticks - lead_ticks));
+    CHECK(snapshot.ranges[0].host_tick_end == loop_ticks);
+    CHECK(snapshot.ranges[0].frame_count == 1);
+    CHECK(snapshot.ranges[0].loop_pass_index == 0);
+    CHECK(snapshot.ranges[1].frame_count == 63);
+    CHECK(snapshot.ranges[1].loop_pass_index == 1);
+    CHECK(snapshot.ranges[1].discontinuity);
 }

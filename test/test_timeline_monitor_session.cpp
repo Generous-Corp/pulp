@@ -3,12 +3,57 @@
 #include <pulp/host/timeline_monitor_session.hpp>
 #include <pulp/host/timeline_offline_graph.hpp>
 #include <pulp/host/timeline_offline_renderer.hpp>
+#include <pulp/playback/note_renderer.hpp>
 
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 
 namespace {
+
+class HostClock final : public TempoSyncSource {
+  public:
+    TempoSyncHostTime time(std::int64_t frame) noexcept {
+        first_frame = frame;
+        return make_host_time(1'000'000 + std::llround(frame * 1'000'000.0 / 48'000.0));
+    }
+    TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                       TempoSyncBlockState& state) noexcept override {
+        if (fail)
+            return TempoSyncError::BackendFailure;
+        if (request.command.request_beat) {
+            anchor_beat = request.command.beat;
+            anchor_frame = first_frame;
+            anchor_micros = request.output_host_time_micros;
+        }
+        if (request.command.request_playing)
+            playing = request.command.playing;
+        state.tempo_bpm = 120.0;
+        state.is_playing = playing;
+        if (rounded_clock) {
+            std::int64_t end_micros = 0;
+            if (!tempo_sync_block_end_host_time_micros(request, end_micros))
+                return TempoSyncError::InvalidRequest;
+            state.beat_start =
+                anchor_beat + (request.output_host_time_micros - anchor_micros) / 500'000.0;
+            state.beat_end = anchor_beat + (end_micros - anchor_micros) / 500'000.0;
+        } else {
+            const auto elapsed_frames = first_frame - anchor_frame;
+            state.beat_start = anchor_beat + elapsed_frames / 24'000.0;
+            state.beat_end = anchor_beat + (elapsed_frames + request.frame_count) / 24'000.0;
+        }
+        return TempoSyncError::None;
+    }
+    bool rounded_clock = false;
+    bool fail = false;
+
+  private:
+    std::int64_t first_frame = 0;
+    std::int64_t anchor_frame = 0;
+    std::int64_t anchor_micros = 0;
+    double anchor_beat = 0.0;
+    bool playing = false;
+};
 
 struct MonitorSessionFixture {
     std::shared_ptr<const CompiledTempoMap> tempo;
@@ -50,48 +95,94 @@ struct MonitorSessionFixture {
 
 } // namespace
 
+TEST_CASE("authored MIDI at a host endpoint keeps its frame across callback partitions",
+          "[host][timeline][monitor][host-midi-partition]") {
+    const auto clock = tempo_map();
+    auto before = note(*clock, 101, 94, 110);
+    before.pitch = 59;
+    auto boundary = note(*clock, 102, 95, 110);
+    boundary.pitch = 60;
+    auto after = note(*clock, 103, 97, 110);
+    after.pitch = 61;
+    REQUIRE(boundary.start.value == 2'793);
+    auto content = take(MidiContent::create({before, boundary, after}));
+    auto clip = take(Clip::create({100}, {0}, clock->samples_to_ticks({128}) - TickPosition{0},
+                                  std::move(content)));
+    auto track = take(Track::create({10}, "notes", {std::move(clip)}));
+    auto sequence = take(Sequence::create({2}, "root", std::nullopt, std::nullopt,
+                                          std::vector<Track>{std::move(track)}));
+    ProgramHarness programs;
+    programs.publish(std::make_shared<const Project>(take(Project::create(
+                         ProjectInput{{1}, "notes", 1'000, {2}, {}, {std::move(sequence)}}))),
+                     clock, {}, 1);
+
+    const auto render = [&](auto blocks) {
+        HostClock source;
+        source.rounded_clock = true;
+        MasterTransport transport;
+        REQUIRE(transport.prepare(*clock, {.max_buffer_size = 96, .tempo_sync_source = &source}) ==
+                TransportError::None);
+        REQUIRE(transport.set_playing(true) == TransportError::None);
+        ArrangementNoteRenderer renderer({10});
+        REQUIRE(renderer.prepare(16));
+        PlaybackProgramBlockLatch latch;
+        std::vector<std::pair<std::int64_t, int>> onsets;
+        std::int64_t first = 0;
+        for (const auto frames : blocks) {
+            TransportSnapshot snapshot;
+            REQUIRE(transport.begin_block(frames, source.time(first), snapshot) ==
+                    TransportError::None);
+            auto program = latch.begin_block(programs.store);
+            REQUIRE(renderer.process(program, snapshot).code == NoteRenderCode::Ok);
+            for (const auto& event : renderer.events()) {
+                REQUIRE((event.data()[0] & 0xf0) == 0x90);
+                onsets.emplace_back(first + event.sample_offset, event.data()[1]);
+            }
+            first += frames;
+        }
+        return onsets;
+    };
+    const std::vector<std::pair<std::int64_t, int>> expected{{94, 59}, {95, 60}};
+    const auto whole = render(std::array{96u});
+    REQUIRE(whole == expected);
+    CHECK(render(std::array{95u, 1u}) == whole);
+    CHECK(render(std::array{94u, 2u}) == whole);
+}
+
+TEST_CASE("timeline monitor renders the first valid callback after a tempo backend failure",
+          "[host][timeline][monitor][host-backend-failure]") {
+    HostClock source;
+    source.rounded_clock = true;
+    MonitorSessionFixture fixture{1, tempo_map(), 128, &source};
+    auto& session = *fixture.session;
+    REQUIRE(session.start({0}));
+    auto tap = fixture.program.view();
+    auto live = fixture.monitor.view();
+    const auto process = [&](std::int64_t frame) {
+        return session.process(tap, fixture.input.const_view(), &live, source.time(frame));
+    };
+    REQUIRE(process(0));
+    const auto first = fixture.program.storage;
+    REQUIRE(first[0][0] != 0.0f);
+    const auto before = session.transport().playhead();
+
+    source.fail = true;
+    CHECK(process(1).transport_error == TransportError::TempoSyncUnavailable);
+    CHECK(session.transport().playhead() == before);
+    CHECK(fixture.program.storage[0][0] == 0.0f);
+    CHECK(fixture.monitor.storage == fixture.program.storage);
+
+    source.fail = false;
+    const auto recovered = process(2);
+    REQUIRE(recovered);
+    CHECK(session.transport().playhead().playback_epoch == before.playback_epoch);
+    CHECK(session.transport().playhead().position == fixture.tempo->samples_to_ticks({2}));
+    CHECK(fixture.program.storage == first);
+    CHECK(fixture.monitor.storage == first);
+}
+
 TEST_CASE("timeline session count-in opens at the authored tick under host tempo",
           "[host][timeline][monitor][metronome]") {
-    class HostClock final : public TempoSyncSource {
-      public:
-        TempoSyncHostTime time(std::int64_t frame) noexcept {
-            first_frame = frame;
-            return make_host_time(1'000'000 + std::llround(frame * 1'000'000.0 / 48'000.0));
-        }
-        TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
-                                           TempoSyncBlockState& state) noexcept override {
-            if (request.command.request_beat) {
-                anchor_beat = request.command.beat;
-                anchor_frame = first_frame;
-                anchor_micros = request.output_host_time_micros;
-            }
-            if (request.command.request_playing)
-                playing = request.command.playing;
-            state.tempo_bpm = 120.0;
-            state.is_playing = playing;
-            if (rounded_clock) {
-                std::int64_t end_micros = 0;
-                if (!tempo_sync_block_end_host_time_micros(request, end_micros))
-                    return TempoSyncError::InvalidRequest;
-                state.beat_start =
-                    anchor_beat + (request.output_host_time_micros - anchor_micros) / 500'000.0;
-                state.beat_end = anchor_beat + (end_micros - anchor_micros) / 500'000.0;
-            } else {
-                const auto elapsed_frames = first_frame - anchor_frame;
-                state.beat_start = anchor_beat + elapsed_frames / 24'000.0;
-                state.beat_end = anchor_beat + (elapsed_frames + request.frame_count) / 24'000.0;
-            }
-            return TempoSyncError::None;
-        }
-        bool rounded_clock = false;
-
-      private:
-        std::int64_t first_frame = 0;
-        std::int64_t anchor_frame = 0;
-        std::int64_t anchor_micros = 0;
-        double anchor_beat = 0.0;
-        bool playing = false;
-    };
     const std::array points{TempoPoint{{0}, 127.0}};
     const auto tempo = std::make_shared<const CompiledTempoMap>(
         take(CompiledTempoMap::compile(points, {48'000, 1})));
