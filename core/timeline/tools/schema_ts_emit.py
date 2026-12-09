@@ -122,7 +122,7 @@ def _emit_interface(schema_name: str, type_def: dict) -> str:
     properties = type_def.get("properties", {})
     required = set(type_def.get("required", []))
 
-    lines = [f"/** `{schema_name}` — domain {domain}, schema version {version}. */"]
+    lines = [f"/** `{schema_name}`: domain {domain}, schema version {version}. */"]
     if not properties:
         # Empty schema type (e.g. an empty content payload): a marker interface.
         lines.append(f"export interface {iface} {{}}")
