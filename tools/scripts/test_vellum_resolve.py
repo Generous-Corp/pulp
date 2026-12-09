@@ -241,8 +241,11 @@ class ResolveCase(unittest.TestCase):
 
     def assertRefused(self, result: Result, *fragments: str) -> None:
         self.assertNotEqual(result.code, 0, result.output)
+        # CMake wraps error text at the terminal width, so how a sentence breaks
+        # depends on the length of the path in it.
+        output = " ".join(result.output.split())
         for fragment in fragments:
-            self.assertIn(fragment, result.output)
+            self.assertIn(fragment, output)
 
     def user_sdk(self, version: str) -> Path:
         prefix = self.base / f"user-sdk-{version}"
