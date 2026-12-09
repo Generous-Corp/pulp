@@ -766,7 +766,10 @@ jobs:
               selected_path.read_text(encoding="utf-8"),
               object_pairs_hook=reject_repeated_keys,
           )
-          authoritative = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+          authoritative = json.loads(
+              Path(sys.argv[2]).read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           selected["inspector_sdk_floor"] = authoritative["inspector_sdk_floor"]
           selected["capability_handoff_floor"] = authoritative[
               "capability_handoff_floor"
@@ -2432,7 +2435,8 @@ jobs:
               object_pairs_hook=reject_repeated_keys,
           )
           authoritative = json.loads(
-              authoritative_path.read_text(encoding="utf-8")
+              authoritative_path.read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
           )
           selected["sdk_provenance_floor"] = authoritative["sdk_provenance_floor"]
           selected["inspector_sdk_floor"] = authoritative["inspector_sdk_floor"]

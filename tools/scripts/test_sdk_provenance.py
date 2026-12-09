@@ -985,6 +985,17 @@ class VellumModeProvenanceTests(unittest.TestCase):
         }), encoding="utf-8")
         self.assertTrue(self.stamp()["ui_from_vellum"])
 
+    def test_ambiguous_v2_lock_pin_cannot_be_stamped(self) -> None:
+        lock = (self.source / "pulp.lock").read_text(encoding="utf-8")
+        self.assertIn('"manifest_digest"', lock)
+        repeated = lock.replace(
+            '"manifest_digest"', '"manifest_digest": "' + "0" * 64 + '", "manifest_digest"'
+        )
+        self.assertNotEqual(repeated, lock)
+        (self.source / "pulp.lock").write_text(repeated, encoding="utf-8")
+        with self.assertRaisesRegex(provenance.ProvenanceError, "repeated JSON key"):
+            self.marker()
+
     def test_vellum_provenance_requires_the_requested_platform(self) -> None:
         with self.assertRaisesRegex(provenance.ProvenanceError, "linux-x64"):
             provenance._verify_vellum_against_lock(self.prefix, self.source, "linux-x64")

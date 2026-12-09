@@ -209,10 +209,23 @@ def verify_integrity(
         )
 
 
+def _reject_repeated_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """json.loads keeps the last repeated key, so an ambiguous lock must be refused."""
+    seen: set[str] = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"repeated JSON key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
 def _verify_vellum_against_lock(prefix: Path, source_dir: Path, platform: str) -> None:
     """The bundled Vellum must be the release this source's pulp.lock pins."""
     try:
-        lock = json.loads(_read_text(source_dir / "pulp.lock"))
+        lock = json.loads(
+            _read_text(source_dir / "pulp.lock"),
+            object_pairs_hook=_reject_repeated_keys,
+        )
         vellum = lock["vellum"]
         tag = vellum["tag"]
         if lock["schema"] == "pulp.lock.v2":

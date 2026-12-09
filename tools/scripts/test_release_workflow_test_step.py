@@ -3201,14 +3201,21 @@ class ReleaseMatrixOverlaysImportTrustedPolicy(unittest.TestCase):
         self.assertEqual(len(found), 2)
         return found
 
-    def _run(self, index: int, selected_text: str) -> tuple[subprocess.CompletedProcess, dict]:
+    def _run(
+        self, index: int, selected_text: str, authoritative_text: str | None = None
+    ) -> tuple[subprocess.CompletedProcess, dict]:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             selected = root / "selected.json"
             authoritative = root / "authoritative.json"
             output = root / "output.json"
             selected.write_text(selected_text, encoding="utf-8")
-            authoritative.write_text(self.MATRIX.read_text(encoding="utf-8"), encoding="utf-8")
+            authoritative.write_text(
+                authoritative_text
+                if authoritative_text is not None
+                else self.MATRIX.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
             args = [str(selected), str(authoritative)] + ([str(output)] if index else [])
             result = subprocess.run(
                 [sys.executable, "-I", "-c", self._overlays()[index], *args],
@@ -3237,6 +3244,22 @@ class ReleaseMatrixOverlaysImportTrustedPolicy(unittest.TestCase):
         for index in (0, 1):
             with self.subTest(overlay=index):
                 result, _ = self._run(index, repeated)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("repeated JSON key", result.stderr)
+
+    def test_repeated_keys_in_the_authoritative_matrix_are_refused(self) -> None:
+        text = self.MATRIX.read_text(encoding="utf-8")
+        floor = json.loads(text)["cli_ui_mode_floor"]
+        repeated = text.replace(
+            '"cli_ui_mode_floor":',
+            '"cli_ui_mode_floor": "999999.0.0", "cli_ui_mode_floor":',
+            1,
+        )
+        self.assertNotEqual(repeated, text)
+        self.assertIsInstance(floor, str)
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, _ = self._run(index, text, repeated)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("repeated JSON key", result.stderr)
 
