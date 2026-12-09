@@ -34,6 +34,16 @@ class PulpLockTests(unittest.TestCase):
     def setUp(self) -> None:
         self.lock = pulp_lock.load(LOCK_FILE)
 
+    def test_repeated_keys_fail_closed(self) -> None:
+        text = LOCK_FILE.read_text(encoding="utf-8")
+        repeated = text.replace('"digest":', '"digest": "0", "digest":', 1)
+        self.assertNotEqual(repeated, text)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "pulp.lock"
+            path.write_text(repeated, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "repeated JSON key"):
+                pulp_lock.load(path)
+
     def test_missing_field_fails_closed(self) -> None:
         lock = copy.deepcopy(self.lock)
         del lock["vellum"]["sdk"]["darwin-arm64"]["digest"]

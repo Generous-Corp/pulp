@@ -1341,7 +1341,18 @@ jobs:
           import sys
           from pathlib import Path
 
-          lock = json.loads(Path("pulp.lock").read_text(encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in pulp.lock")
+                  seen.add(key)
+              return dict(pairs)
+
+          lock = json.loads(
+              Path("pulp.lock").read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           vellum = lock["vellum"]
           platform = sys.argv[1]
           if lock["schema"] == "pulp.lock.v1" and platform == "darwin-arm64":

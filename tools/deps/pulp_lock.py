@@ -20,10 +20,21 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
 
 
+def _reject_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    seen: set[str] = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"repeated JSON key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
 def load(path: Path = LOCK) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        value = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=_reject_repeated_keys
+        )
+    except (OSError, ValueError) as exc:
         raise ValueError(f"cannot read {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ValueError("lock root must be an object")

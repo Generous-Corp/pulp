@@ -3264,5 +3264,33 @@ class ReleaseMatrixOverlaysImportTrustedPolicy(unittest.TestCase):
                 self.assertIn("repeated JSON key", result.stderr)
 
 
+class ReleaseDownloadStepRejectsAmbiguousLock(unittest.TestCase):
+    """The SDK archive is chosen from pulp.lock before any validator runs."""
+
+    WORKFLOW = REPO_ROOT / ".github/workflows/release-cli.yml"
+
+    def test_repeated_lock_keys_are_refused_before_archive_selection(self) -> None:
+        bodies = re.findall(
+            r"<<'PY'\n(.*?)\n          PY", self.WORKFLOW.read_text(encoding="utf-8"), re.DOTALL
+        )
+        found = [textwrap.dedent(b) for b in bodies if "pulp-vellum-sdk-url" in b]
+        self.assertEqual(len(found), 1)
+        lock = (
+            '{"schema": "pulp.lock.v2", "vellum": {"sdk": {"darwin-arm64": '
+            '{"url": "https://e/x", "digest": "a", "digest": "b"}}}}'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "pulp.lock").write_text(lock, encoding="utf-8")
+            env = dict(os.environ, RUNNER_TEMP=td)
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", found[0], "darwin-arm64"],
+                capture_output=True, text=True, encoding="utf-8", check=False,
+                cwd=td, env=env,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("repeated JSON key", result.stderr)
+            self.assertFalse((Path(td) / "pulp-vellum-sdk-digest").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
