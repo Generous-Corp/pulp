@@ -3050,16 +3050,16 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "32ec08246f9c5bc46e2ea67a0d037cef95cbb54f",
-          "object_id": "c53a0a5fa7ba5651a29c527a9314394cae580b9d",
+          "revision": "187edec8cf5a14ab68e649bac449be6df379d3ac",
+          "object_id": "7a70667b26ecd3b60690ce1f1ce6daa526359d82",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_product_matrix.json",
           "state": "pulp-owned-retained",
-          "revision": "515a35a6eb64bf28ba29c20425ecd1957712ace1",
-          "object_id": "09572e01f2e80772b8c376df520c41334ae1db0b",
+          "revision": "e0378f1c114e512b6ac27173367fc26d037d113d",
+          "object_id": "305456704c7a918ffd202aca5eec240bfba10d36",
           "object_type": "blob"
         },
         {
@@ -3074,8 +3074,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/test_release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "32ec08246f9c5bc46e2ea67a0d037cef95cbb54f",
-          "object_id": "f856292976c6754d420eeb4fc057bef6d6ebe959",
+          "revision": "e0378f1c114e512b6ac27173367fc26d037d113d",
+          "object_id": "af511db7a1327b7b868f00b8bdfcc8a14ae8d325",
           "object_type": "blob"
         }
       ],
