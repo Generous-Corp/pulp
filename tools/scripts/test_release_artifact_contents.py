@@ -3899,6 +3899,8 @@ class ArchiveFramingRegression(unittest.TestCase):
             ("field without sentinel", field(7), 5, 5),
             ("short field", field(7), sentinel, sentinel),
             ("single size for one sentinel", field(7), 5, sentinel),
+            ("redundant size disagrees", field(6, 7), 5, sentinel),
+            ("redundant compressed disagrees", field(7, 6), sentinel, 5),
         ):
             with self.subTest(label), self.assertRaises(rac.ContentError):
                 rac._zip64_local_sizes(extra, size, compressed)

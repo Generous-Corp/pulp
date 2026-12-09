@@ -939,10 +939,12 @@ def _zip64_local_sizes(extra: bytes, size: int, compressed: int) -> tuple[int, i
     if (len(values) if values is not None else 0) != wanted:
         raise ContentError("contradictory ZIP64 local metadata: field must hold both sizes exactly when a header size is a sentinel")
     if values is not None:
-        if size == 0xFFFFFFFF:
-            size = int.from_bytes(values[:8], "little")
-        if compressed == 0xFFFFFFFF:
-            compressed = int.from_bytes(values[8:16], "little")
+        pair = (int.from_bytes(values[:8], "little"), int.from_bytes(values[8:16], "little"))
+        # The value paired with a non-sentinel header size is redundant and
+        # must agree with it, or readers using the full pair see other sizes.
+        if (size != 0xFFFFFFFF and size != pair[0]) or (compressed != 0xFFFFFFFF and compressed != pair[1]):
+            raise ContentError("contradictory ZIP64 local metadata: ZIP64 size disagrees with the header")
+        size, compressed = pair
     return size, compressed
 
 
