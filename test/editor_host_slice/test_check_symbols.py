@@ -192,8 +192,12 @@ class MachOBindingCensus(unittest.TestCase):
     TEMPLATE = "__ZN6vellum4view4makeIiEEvT_"
     OTHER_TEMPLATE = "__ZN5other4makeIiEEN6vellum4view4ViewET_"
     CALL_TEMPLATE = "__ZN6vellum4view6FilterclIiEEvT_"
+    LESS_TEMPLATE = "__ZN6vellum4view6FilterltIiEEvT_"
+    SHIFT_TEMPLATE = "__ZN6vellum4view6FilterlsIiEEvT_"
     NAMES = {
         CALL_TEMPLATE: "void vellum::view::Filter::operator()<int>(int)",
+        LESS_TEMPLATE: "void vellum::view::Filter::operator<<int>(int)",
+        SHIFT_TEMPLATE: "void vellum::view::Filter::operator<<<int>(int)",
         IMPORT: "vellum::view::View::View()",
         OTHER_CTOR: "vellum::view::View::View()",
         UNATTRIBUTED: "vtable for vellum::view::View",
@@ -218,6 +222,8 @@ class MachOBindingCensus(unittest.TestCase):
         self.lazy_library = None
         self.load_kinds = {}
         self.legacy_bind_row = ""
+        self.legacy_export_range = False
+        self.export_blob = None
         self.per_thread_exports = set()
         self.ui_libs = [str(self.provider)]
         self.ui_rpaths = []
@@ -251,6 +257,29 @@ class MachOBindingCensus(unittest.TestCase):
         return (struct.pack("<7I", 0, 28, imports_offset, imports_offset + len(entries),
                             len(targets), self.import_format, 0) + starts + entries + names)
 
+    def export_payload(self):
+        if self.export_blob is not None:
+            return self.export_blob
+
+        def uleb(value):
+            result = bytearray()
+            while value >= 0x80:
+                result.append((value & 0x7f) | 0x80)
+                value >>= 7
+            return result + bytes([value])
+
+        root_size = 0
+        while True:
+            root = bytearray([0, len(self.exports)])
+            leaves = bytearray()
+            for name in sorted(self.exports):
+                root += name.encode() + b"\0" + uleb(root_size + len(leaves))
+                flags = (1 if name in self.per_thread_exports else 0) | (4 if name in self.weak_exports else 0)
+                leaves += bytes([2, flags, 0x20, 0])
+            if len(root) == root_size:
+                return root + leaves
+            root_size = len(root)
+
     def tool_output(self, *args):
         command, *flags, target = args
         path = Path(target)
@@ -270,7 +299,8 @@ class MachOBindingCensus(unittest.TestCase):
             lines = []
             for name in sorted(self.exports):
                 flags = []
-                if name in self.weak_exports:
+                # dyld_info can omit the weak flag when it prints a TLS export.
+                if name in self.weak_exports and name not in self.per_thread_exports:
                     flags.append("weak_def" if self.legacy_bind_row else "weak-def")
                 if name in self.per_thread_exports:
                     flags.append("per-thread")
@@ -303,6 +333,13 @@ class MachOBindingCensus(unittest.TestCase):
                 if image in (self.ui, self.ui_argument) and self.has_chained_fixups:
                     rows.append("cmd LC_DYLD_CHAINED_FIXUPS\n cmdsize 16\n dataoff 32\n"
                                 f" datasize {len(self.chained_payload())}")
+                if image == self.provider:
+                    if self.legacy_export_range:
+                        rows.append(f"cmd LC_DYLD_INFO_ONLY\n cmdsize 48\n export_off 32\n"
+                                    f" export_size {len(self.export_payload())}")
+                    else:
+                        rows.append(f"cmd LC_DYLD_EXPORTS_TRIE\n cmdsize 16\n dataoff 32\n"
+                                    f" datasize {len(self.export_payload())}")
                 return f"{path}:\n" + "".join(f"Load command {i}\n {row}\n"
                                                for i, row in enumerate(rows))
         if command == "nm" and path.resolve() in (self.ui, self.ui_argument):
@@ -340,6 +377,7 @@ class MachOBindingCensus(unittest.TestCase):
         # Store the import table only. The chain walk is injected as tool metadata.
         self.ui.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(28) + self.chained_payload())
         self.plant(self.provider)
+        self.provider.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(28) + self.export_payload())
         argv = ["check_symbols.py", "--vellum", str(self.exe), "--vellum-ui", str(self.ui_argument or self.ui),
                 "--vellum-prefix", str(self.sdk), "--headless", str(self.root / "headless"),
                 "--rmlui", str(self.root / "rmlui"), "--map-dir", str(self.root)]
@@ -421,6 +459,13 @@ class MachOBindingCensus(unittest.TestCase):
         self.extra_images[foreign] = (install_name, [], [])
         self.assert_census_fails(f"ambiguous Mach-O load identity for {install_name}")
 
+    def test_earlier_system_runpath_cannot_prove_sdk_binding(self):
+        self.ui_libs = [f"@rpath/{self.provider.name}"]
+        self.ui_rpaths = [str(self.sdk), "/usr/lib/swift"]
+        self.assert_census_passes()
+        self.ui_rpaths.reverse()
+        self.assert_census_fails("earlier runpath candidate may be in the dyld shared cache")
+
     def test_mirrored_call_operator_template_requires_the_right_ordinal(self):
         outside = self.root / "outside.dylib"
         self.plant(outside)
@@ -430,6 +475,26 @@ class MachOBindingCensus(unittest.TestCase):
         self.assert_census_passes()
         self.fixup_targets = [(self.IMPORT, 1), (self.CALL_TEMPLATE, 2)]
         self.assert_census_fails(f"{self.NAMES[self.CALL_TEMPLATE]} [{self.CALL_TEMPLATE}]")
+
+    def test_mirrored_angle_operator_templates_require_sdk_binding(self):
+        outside = self.root / "outside.dylib"
+        self.plant(outside)
+        self.ui_libs = [str(self.provider), str(outside)]
+        for raw in (self.LESS_TEMPLATE, self.SHIFT_TEMPLATE):
+            with self.subTest(raw=raw):
+                self.imports = {self.IMPORT: 1, raw: 1}
+                self.exports = set(self.imports)
+                self.fixup_targets = None
+                self.assert_census_passes()
+                self.fixup_targets = [(self.IMPORT, 1), (raw, 2)]
+                self.assert_census_fails(f"{self.NAMES[raw]} [{raw}]")
+
+    def test_mirrored_angle_operator_template_exports_fail(self):
+        self.assert_census_passes()
+        for raw in (self.LESS_TEMPLATE, self.SHIFT_TEMPLATE):
+            with self.subTest(raw=raw):
+                self.ui_exports = BOUNDARY + [self.NAMES[raw]]
+                self.assert_census_fails("FAIL: vellum-ui: exports no mirrored UI symbol")
 
     def test_xcode_15_bind_indexes_are_hexadecimal(self):
         for row in (
@@ -447,11 +512,20 @@ class MachOBindingCensus(unittest.TestCase):
 
     def test_per_thread_export_is_strong_only_without_other_flags(self):
         self.per_thread_exports = {self.IMPORT}
+        for legacy_range in (False, True):
+            with self.subTest(legacy_range=legacy_range):
+                self.legacy_export_range = legacy_range
+                self.weak_exports = set()
+                self.assert_census_passes()
+                self.weak_exports = {self.IMPORT}
+                self.assert_census_fails(self.BINDING_FAILURE)
+
+    def test_malformed_export_trie_is_unverified(self):
         self.assert_census_passes()
-        for row in ("", "bind: (next: 000, ordinal: {index:06X}, addend: 0)"):
-            self.legacy_bind_row = row
-            self.weak_exports = {self.IMPORT}
-            self.assert_census_fails(self.BINDING_FAILURE)
+        for blob in (b"\x80", b"\x00\x01_x\x00\x00", b"\x00\x01_x\x00\x7f"):
+            with self.subTest(blob=blob):
+                self.export_blob = blob
+                self.assert_census_fails("cannot verify Mach-O bindings")
 
     def test_weak_lookup_fixup_refuses_nominal_sdk_ordinal(self):
         for form in (1, 2, 3):
@@ -499,6 +573,12 @@ class MachOBindingCensus(unittest.TestCase):
     def test_other_template_returning_mirror_type_passes(self):
         self.imports[self.OTHER_TEMPLATE] = 0
         self.ui_exports = BOUNDARY + [self.NAMES[self.OTHER_TEMPLATE]]
+        self.assert_census_passes()
+
+    def test_other_operator_template_returning_mirror_type_passes(self):
+        name = "vellum::view::View other::Filter::operator<<int>(int)"
+        self.assertEqual(cs.qualified_symbol(name), "other::Filter::operator<<int>")
+        self.ui_exports = BOUNDARY + [name]
         self.assert_census_passes()
 
     def test_a_valid_import_does_not_mask_an_unattributed_import(self):

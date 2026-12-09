@@ -26,6 +26,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -50,16 +51,23 @@ def mirror_ui(spelling: str) -> re.Pattern:
     return re.compile(_QUALIFIED + re.escape(spelling) + r"::(view|canvas|render)::")
 
 
+# An operator token can end just before the '<' that starts its template arguments.
+QUALIFIED_NAME_TOKEN = re.compile(r"(?<=::operator)(\(\)|<=>|<<=?|>>=?|[<>]=?)\s*(?=[<(])|.")
+
+
 def qualified_symbol(name: str) -> str:
     """Find the qualified name when a demangled function template includes its return type."""
     angle_depth = paren_depth = start = 0
-    for index, char in enumerate(name):
+    for token in QUALIFIED_NAME_TOKEN.finditer(name):
+        if token[1] is not None:
+            continue
+        char = token[0]
+        index = token.start()
         if char == "(" and angle_depth == paren_depth == 0:
             candidate = name[start:index]
             if start and candidate.endswith(">"):
                 return candidate
-            call_operator = candidate.endswith("::operator") and name[index:index + 2] == "()"
-            if candidate != "decltype" and not call_operator:
+            if candidate != "decltype":
                 break
         if char == "<" and not paren_depth:
             angle_depth += 1
@@ -241,10 +249,21 @@ def dependency_candidates(install_name: str, loader: Path, executable: Path,
 
 
 def unique_disk_image(install_name: str, candidates: list[Path]) -> Path | None:
-    images = {path.resolve() for path in candidates if path.is_file()}
-    if len(images) > 1:
-        raise ValueError(f"ambiguous Mach-O load identity for {install_name}")
-    return next(iter(images), None)
+    image = None
+    possible_cache_image = None
+    for candidate in candidates:
+        if candidate.is_file():
+            resolved = candidate.resolve()
+            if possible_cache_image is not None:
+                raise ValueError(f"{install_name}: earlier runpath candidate may be in the dyld shared cache"
+                                 f" ({possible_cache_image})")
+            if image is not None and image != resolved:
+                raise ValueError(f"ambiguous Mach-O load identity for {install_name}")
+            image = resolved
+        elif image is None and system_library(str(candidate)):
+            # A missing file under a system root can still win this lookup.
+            possible_cache_image = candidate
+    return image
 
 
 def system_library(path: str) -> bool:
@@ -406,13 +425,105 @@ def demangle(names: list[str]) -> dict[str, str]:
     return dict(zip(names, output, strict=True))
 
 
+def export_uleb(data: bytes, offset: int, limit: int) -> tuple[int, int]:
+    value = 0
+    for shift in range(0, 64, 7):
+        if offset >= limit or (shift == 63 and data[offset] > 1):
+            raise ValueError("invalid ULEB128 in Mach-O export trie")
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7f) << shift
+        if byte < 0x80:
+            return value, offset
+    raise ValueError("invalid ULEB128 in Mach-O export trie")
+
+
+def direct_trie_exports(data: bytes) -> set[str]:
+    """Read export flags from the trie, where weak and thread-local can coexist."""
+    strong = set()
+    names = set()
+    nodes = {}
+    pending = [(0, b"")]
+    while pending:
+        start, prefix = pending.pop()
+        if start in nodes:
+            raise ValueError("repeated node in Mach-O export trie")
+        size, cursor = export_uleb(data, start, len(data))
+        end = cursor + size
+        if end >= len(data):
+            raise ValueError("invalid terminal bounds in Mach-O export trie")
+        if size:
+            if not prefix or prefix in names:
+                raise ValueError("invalid or duplicate name in Mach-O export trie")
+            names.add(prefix)
+            flags, cursor = export_uleb(data, cursor, end)
+            # Only the kind bits may be set for a direct strong definition.
+            # Regular, thread-local and absolute exports each carry one value.
+            if flags in (0, 1, 2):
+                _, cursor = export_uleb(data, cursor, end)
+                if cursor != end:
+                    raise ValueError("invalid definition in Mach-O export trie")
+                strong.add(prefix.decode("utf-8"))
+
+        children = data[end]
+        cursor = end + 1
+        labels = []
+        for _ in range(children):
+            edge_end = data.find(b"\0", cursor)
+            if edge_end <= cursor:
+                raise ValueError("invalid edge in Mach-O export trie")
+            label = data[cursor:edge_end]
+            if any(label.startswith(other) or other.startswith(label) for other in labels):
+                raise ValueError("overlapping edges in Mach-O export trie")
+            labels.append(label)
+            child, cursor = export_uleb(data, edge_end + 1, len(data))
+            pending.append((child, prefix + label))
+        nodes[start] = cursor
+
+    previous_end = 0
+    for start, end in sorted(nodes.items()):
+        if start < previous_end:
+            raise ValueError("overlapping nodes in Mach-O export trie")
+        previous_end = end
+    return strong
+
+
 def strong_exports(binary: Path, arch: str) -> set[str]:
-    """Check dyld's exports for direct definitions with no weak or re-export flags."""
-    lines = run("xcrun", "dyld_info", "-arch", arch, "-exports", str(binary)).splitlines()
-    if len(lines) < 3 or lines[0] != f"{binary} [{arch}]:" or lines[1].strip() != "-exports:":
-        raise ValueError(f"unrecognized dyld_info exports for {binary}")
-    direct = re.compile(r"\s*0x[0-9a-fA-F]+\s+(\S+)(?: +\[per-thread\])?\s*")
-    return {match[1] for line in lines[3:] if (match := direct.fullmatch(line))}
+    with binary.open("rb") as image:
+        magic = image.read(4)
+    if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+        with tempfile.TemporaryDirectory() as directory:
+            thin = Path(directory) / binary.name
+            run("xcrun", "lipo", "-thin", arch, str(binary), "-output", str(thin))
+            return strong_exports(thin, arch)
+    if magic != b"\xcf\xfa\xed\xfe":
+        raise ValueError(f"expected little-endian 64-bit Mach-O export metadata in {binary}")
+
+    commands = run("otool", "-arch", arch, "-l", str(binary))
+    ranges = set()
+    for block in re.split(r"^Load command \d+$", commands, flags=re.MULTILINE)[1:]:
+        command = re.search(r"^\s*cmd (\S+)$", block, flags=re.MULTILINE)
+        kind = command[1] if command else ""
+        if kind == "LC_DYLD_EXPORTS_TRIE":
+            field = "data"
+        elif kind in ("LC_DYLD_INFO", "LC_DYLD_INFO_ONLY"):
+            field = "export_"
+        else:
+            continue
+        match = re.search(rf"^\s*{field}off (\d+)\n\s*{field}size (\d+)$", block, flags=re.MULTILINE)
+        if match is None:
+            raise ValueError(f"cannot read export trie range from {kind} in {binary}")
+        offset, size = map(int, match.groups())
+        if size:
+            ranges.add((offset, size))
+    if len(ranges) != 1:
+        raise ValueError(f"expected one Mach-O export trie range in {binary}")
+    offset, size = ranges.pop()
+    with binary.open("rb") as image:
+        if offset < 32 or size > image.seek(0, 2) - offset:
+            raise ValueError(f"invalid Mach-O export trie range in {binary}")
+        image.seek(offset)
+        return direct_trie_exports(image.read(size))
 
 
 def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix: Path) -> None:
