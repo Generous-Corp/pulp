@@ -17,6 +17,15 @@ PNG_JUDGE = ROOT / "test/fixtures/create_templates_in_tree/png_colors.py"
 PLATFORMS = ("windows-x64", "windows-arm64", "linux-x64", "linux-arm64")
 FRAMES = 24000
 STFT_RECIPE = "gpu-audio.stft.v1"
+# gpu-audio.stft.v1 semantic order from the GPU probe recipe registry.
+STFT_STAGES = ("prepare", "forward", "magnitude", "oracle")
+STFT_COMPLETED_CODES = (
+    "stft_forward_completed", "stft_magnitude_finite_nonzero", "cpu_fft_oracle_match",
+)
+STFT_DISABLED_CODES = (
+    "stft_window_mismatch", "stft_forward_failed",
+    "stft_magnitude_invalid", "cpu_fft_oracle_mismatch",
+)
 GPU_TESTS = (
     "GpuConvolver matches direct convolution",
     "GpuStft analyze magnitude matches CPU windowed FFT",
@@ -58,34 +67,54 @@ def check_gpu_probe(report: dict, returncode: int, *, disabled: bool = False) ->
         raise ValueError("unexpected GPU audio probe report")
     adapter = report["adapter"]
     passes = report["passes"]
-    if len(passes) != 4:
-        raise ValueError("incomplete GPU audio probe report")
-    name = adapter.get("name") or ""
-    software = adapter["class"] == "software" or any(
-        token in name.lower() for token in SOFTWARE_NAMES
-    )
-    hardware = (adapter["status"] == "authentic" and adapter["class"] == "hardware"
-                and not software)
+    if (not isinstance(passes, list) or len(passes) != len(STFT_STAGES) or
+            any(not isinstance(step, dict) or type(step.get("sequence")) is not int or
+                step["sequence"] != index or step.get("name") != name
+                for index, (step, name) in enumerate(zip(passes, STFT_STAGES)))):
+        raise ValueError("GPU audio STFT stages must appear once in recipe order")
+
+    name = adapter.get("name")
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ValueError("invalid GPU adapter name")
+    authentic = adapter["status"] == "authentic"
+    hardware = (authentic and adapter["class"] == "hardware" and
+                not any(token in (name or "").lower() for token in SOFTWARE_NAMES))
+    software = authentic and adapter["class"] == "software"
+    verdict = report["verdict"]
+
+    if verdict == "unavailable" and passes[0]["code"] == "gpu_stft_adapter_unavailable":
+        # The producer also emits this receipt after device or pipeline setup fails.
+        raise ValueError("GPU audio STFT initialization failed; adapter absence is unconfirmed")
+
+    sample_count = report["numeric_sample_count"]
+    oracle = passes[-1]
+    expected, observed, error = (oracle[key] for key in ("expected", "observed", "absolute_error"))
+    if (type(sample_count) is not int or sample_count != 1024 or
+            any(type(value) not in (int, float) for value in (expected, observed, error)) or
+            expected != 0 or not 0 <= observed <= sys.float_info.max or observed != error):
+        raise ValueError("GPU audio STFT has incomplete or inconsistent numeric evidence")
+
     if disabled:
-        if (not hardware or returncode != 1 or report["verdict"] != "fail" or
-                passes[0]["code"] != "stft_window_mismatch" or
-                any(step["work_completed"] is not False for step in passes)):
+        if (not hardware or returncode != 1 or verdict != "fail" or observed != 0 or
+                any(step["code"] != code or step["verdict"] != "fail" or
+                    step["work_completed"] is not False
+                    for step, code in zip(passes, STFT_DISABLED_CODES))):
             raise ValueError("provider-disabled probe did not refuse STFT work")
         return "Provider-disabled STFT rejected as expected (0/4 stages executed)"
-    if returncode == 2 and all(step["work_completed"] is False for step in passes):
-        if (software and report["verdict"] == "unverified" and
-                all(step["verdict"] == "unverified" and step["code"] == "stft_adapter_unverified"
-                    for step in passes)):
-            return f"SKIP (UNMEASURED): software GPU adapter ({name or 'unnamed'})"
-        if (adapter["status"] == "unavailable" and report["verdict"] == "unavailable" and
-                all(step["verdict"] == "unavailable" and step["code"] == "gpu_stft_adapter_unavailable"
-                    for step in passes)):
-            return "SKIP (UNMEASURED): Dawn could not acquire an adapter"
-    if (not hardware or returncode != 0 or report["verdict"] != "pass" or
-            any(step["verdict"] != "pass" or step["work_completed"] is not True
-                for step in passes)):
-        raise ValueError("GPU audio STFT failed or did not prove hardware work")
-    return f"Hardware STFT ({name or 'unnamed adapter'}): 4/4 stages executed, zero skips"
+
+    prepare, *completed = passes
+    failure = "GPU audio STFT failed or did not prove hardware work"
+    if (prepare["work_completed"] is not True or
+            any(step["verdict"] != "pass" or step["work_completed"] is not True or
+                step["code"] != code for step, code in zip(completed, STFT_COMPLETED_CODES))):
+        raise ValueError(failure)
+    if (hardware and returncode == 0 and verdict == "pass" and
+            prepare["verdict"] == "pass" and prepare["code"] == "stft_hardware_adapter_prepared"):
+        return f"Hardware STFT ({name or 'unnamed adapter'}): 4/4 stages executed, zero skips"
+    if (software and returncode == 2 and verdict == "unverified" and
+            prepare["verdict"] == "unverified" and prepare["code"] == "stft_adapter_unverified"):
+        return f"SKIP (UNMEASURED): software GPU adapter ({name or 'unnamed'}), STFT numerics passed"
+    raise ValueError(failure)
 
 
 def check_gpu_tests(junit: Path) -> None:
@@ -130,11 +159,13 @@ def check_product(build: Path, evidence: Path) -> None:
         check_audio(load_json(metrics), with_note=name == "note")
     summary("Audio PASS: finite stereo MIDI render and silent no-note control")
 
-    # The editor refuses CI mode. Override it only in the isolated test host.
+    # The editor launch guard treats CI as headless, even with an Xvfb display.
+    editor_env = dict(os.environ)
+    editor_env.pop("CI", None)
     png = evidence / "editor.png"
     display = ["xvfb-run", "-a"] if sys.platform.startswith("linux") else []
     subprocess.run([*display, editor, clap, "--editor", png], check=True,
-                   env={**os.environ, "CI": "0"})
+                   env=editor_env)
     subprocess.run([sys.executable, PNG_JUDGE, png], check=True)
     summary("Editor PASS: the CLAP editor captured a non-blank frame")
 

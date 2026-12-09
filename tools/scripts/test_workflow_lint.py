@@ -670,6 +670,8 @@ class VellumProductSmokeTests(unittest.TestCase):
         configure = steps["Configure Pulp with Vellum UI"]["run"]
         self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", configure)
         self.assertIn("-DPULP_EDITOR_AUTOMATION_EXTENSION=ON", configure)
+        self.assertIn("-DPULP_ENABLE_GPU=ON", configure)
+        self.assertIn("-DPULP_BUILD_VELLUM_PRODUCT_SMOKE=ON", configure)
         build = steps["Build PulpTone CLAP and its probes"]
         self.assertEqual(build["id"], "build")
         self.assertIn("--target PulpTone_CLAP pulp-tone-editor-probe pulp-tone-clap-render-probe pulp-cli", build["run"])
@@ -703,7 +705,18 @@ class VellumProductSmokeTests(unittest.TestCase):
             "recipe_id": product_smoke.STFT_RECIPE,
             "verdict": "pass",
             "adapter": {"class": "hardware", "status": "authentic", "name": "A test GPU"},
-            "passes": [dict(verdict="pass", work_completed=True) for _ in range(4)],
+            "numeric_sample_count": 1024,
+            "passes": [
+                dict(sequence=0, name="prepare", verdict="pass", work_completed=True,
+                     code="stft_hardware_adapter_prepared"),
+                dict(sequence=1, name="forward", verdict="pass", work_completed=True,
+                     code="stft_forward_completed"),
+                dict(sequence=2, name="magnitude", verdict="pass", work_completed=True,
+                     code="stft_magnitude_finite_nonzero"),
+                dict(sequence=3, name="oracle", verdict="pass", work_completed=True,
+                     code="cpu_fft_oracle_match", expected=0.0, observed=0.001,
+                     absolute_error=0.001),
+            ],
         }
 
     def test_audio_requires_finite_nonsilent_stereo_and_a_silent_control(self) -> None:
@@ -744,38 +757,102 @@ class VellumProductSmokeTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, int(blank), result.stderr.decode())
 
-    def test_gpu_requires_hardware_and_completed_work(self) -> None:
+    def test_editor_child_omits_ci_without_mutating_other_environments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            clap, editor, render, cli = (evidence / name for name in
+                                         ("PulpTone.clap", "editor", "render", "pulp-cli"))
+            for name in ("note", "no-note"):
+                (evidence / f"{name}.wav").write_bytes(b"audio")
+            child_env = {"PATH": "fixture-path", "DISPLAY": ":42"}
+            with (mock.patch.dict(product_smoke.os.environ, {**child_env, "CI": "true"},
+                                  clear=True),
+                  mock.patch.object(product_smoke, "target_paths",
+                                    return_value=(clap, editor, render, cli)),
+                  mock.patch.object(product_smoke, "load_json"),
+                  mock.patch.object(product_smoke, "check_audio"),
+                  mock.patch.object(product_smoke, "summary"),
+                  mock.patch.object(product_smoke.subprocess, "run") as run):
+                product_smoke.check_product(evidence, evidence)
+                audio_note, audio_no_note, capture, judge = run.call_args_list
+                self.assertIn(editor, capture.args[0])
+                self.assertEqual(capture.kwargs["env"], child_env)
+                self.assertEqual(product_smoke.os.environ["CI"], "true")
+                for child in (audio_note, audio_no_note, judge):
+                    self.assertNotIn("env", child.kwargs)
+
+    def test_smoke_targets_are_guarded_by_a_default_off_option(self) -> None:
+        cmake = (REPO_ROOT / "examples/pulp-tone/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertRegex(cmake, r'option\(PULP_BUILD_VELLUM_PRODUCT_SMOKE\s+"[^"]+"\s+OFF\)')
+        scope = cmake.split("if(PULP_BUILD_VELLUM_PRODUCT_SMOKE)\n", 1)[1]
+        scope, validations = scope.split("# ── Validation Tests", 1)
+        for text in ("TARGET PulpTone_CLAP", "TARGET pulp-cli", "pulp-tone-smoke-",
+                     "pulp-tone-clap-render-probe", "pulp-tone-editor-probe"):
+            self.assertIn(text, scope)
+            self.assertNotIn(text, validations)
+
+    def software_probe(self, name: str) -> dict:
+        probe = copy.deepcopy(self.probe)
+        probe.update(verdict="unverified", adapter=dict(status="authentic", name=name,
+                                                       **{"class": "software"}))
+        probe["passes"][0].update(verdict="unverified", code="stft_adapter_unverified")
+        return probe
+
+    def test_hardware_probe_passes_and_software_numerics_are_unmeasured(self) -> None:
         self.assertIn("4/4", product_smoke.check_gpu_probe(self.probe, 0))
-        self.probe["passes"][2]["work_completed"] = False
-        with self.assertRaisesRegex(ValueError, "hardware work"):
-            product_smoke.check_gpu_probe(self.probe, 0)
+        for name in ("Microsoft WARP", "llvmpipe (LLVM 18)"):
+            with self.subTest(name=name):
+                result = product_smoke.check_gpu_probe(self.software_probe(name), 2)
+                self.assertIn("SKIP (UNMEASURED)", result)
+
+    def test_gpu_rejects_malformed_or_contradictory_execution_receipts(self) -> None:
+        controls = (
+            ("duplicate", lambda r: r.update(passes=[r["passes"][0]] * 4)),
+            ("reordered", lambda r: r["passes"].reverse()),
+            ("wrong stage name", lambda r: r["passes"][2].update(name="oracle")),
+            ("wrong stage ID", lambda r: r["passes"][0].update(sequence=False)),
+            ("wrong code", lambda r: r["passes"][1].update(code="other")),
+            ("partial work", lambda r: r["passes"][2].update(work_completed=False)),
+            ("missing stage", lambda r: r["passes"].pop()),
+            ("malformed stage", lambda r: r["passes"].__setitem__(0, None)),
+            ("partial samples", lambda r: r.update(numeric_sample_count=512)),
+            ("nonfinite oracle", lambda r: r["passes"][3].update(observed=float("nan"))),
+            ("contradictory oracle", lambda r: r["passes"][3].update(absolute_error=0.1)),
+            ("unknown identity", lambda r: r["adapter"].update(status="unverified")),
+        )
+        for receipt, exit_code in ((self.probe, 0), (self.software_probe("llvmpipe"), 2)):
+            for label, plant in controls:
+                with self.subTest(exit_code=exit_code, defect=label):
+                    probe = copy.deepcopy(receipt)
+                    plant(probe)
+                    with self.assertRaises(ValueError):
+                        product_smoke.check_gpu_probe(probe, exit_code)
+            with self.subTest(exit_code=exit_code, defect="wrong exit"):
+                with self.assertRaises(ValueError):
+                    product_smoke.check_gpu_probe(receipt, 2 - exit_code)
+
+        for receipt, exit_code in ((self.probe, 0), (self.software_probe("llvmpipe"), 2)):
+            receipt["adapter"].update({"class": "hardware", "name": "llvmpipe"})
+            with self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe(receipt, exit_code)
 
     def test_gpu_failure_is_rejected_with_software_or_hardware(self) -> None:
-        self.probe["verdict"] = "fail"
-        self.probe["passes"][-1].update(verdict="fail", code="cpu_fft_oracle_mismatch")
-        for adapter_class, name in (("software", "Microsoft WARP"),
-                                    ("hardware", "A test GPU")):
-            self.probe["adapter"].update({"class": adapter_class, "name": name})
-            for returncode in (1, 2):
-                with self.subTest(adapter=name, returncode=returncode):
-                    with self.assertRaisesRegex(ValueError, "GPU audio STFT failed"):
-                        product_smoke.check_gpu_probe(self.probe, returncode)
+        for receipt in (self.probe, self.software_probe("Microsoft WARP")):
+            for stage, code in ((2, "stft_magnitude_invalid"), (3, "cpu_fft_oracle_mismatch")):
+                probe = copy.deepcopy(receipt)
+                probe["verdict"] = "fail"
+                probe["passes"][stage].update(verdict="fail", code=code)
+                for returncode in (1, 2):
+                    with self.subTest(stage=stage, returncode=returncode):
+                        with self.assertRaisesRegex(ValueError, "GPU audio STFT failed"):
+                            product_smoke.check_gpu_probe(probe, returncode)
 
-    def test_software_gpu_skips_only_with_adapter_not_run_evidence(self) -> None:
-        self.probe["adapter"]["name"] = "llvmpipe (LLVM 18)"
-        self.probe["verdict"] = "unverified"
-        for step in self.probe["passes"]:
+    def test_synthetic_software_receipt_without_work_fails(self) -> None:
+        probe = self.software_probe("llvmpipe")
+        for step in probe["passes"]:
             step.update(verdict="unverified", work_completed=False, code="stft_adapter_unverified")
-        self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(self.probe, 2))
         with self.assertRaises(ValueError):
-            product_smoke.check_gpu_probe(self.probe, 0)
-        self.probe["passes"][0]["code"] = "probe_runtime_failed"
-        with self.assertRaises(ValueError):
-            product_smoke.check_gpu_probe(self.probe, 2)
-        self.probe["passes"][0]["code"] = "stft_adapter_unverified"
-        self.probe["passes"][1]["work_completed"] = True
-        with self.assertRaises(ValueError):
-            product_smoke.check_gpu_probe(self.probe, 2)
+            product_smoke.check_gpu_probe(probe, 2)
 
     def test_gpu_command_fails_when_probe_emits_no_receipt(self) -> None:
         stderr = io.StringIO()
@@ -788,27 +865,34 @@ class VellumProductSmokeTests(unittest.TestCase):
                 self.assertEqual(product_smoke.main(), 1)
         self.assertIn("::error::Expecting value", stderr.getvalue())
 
-    def test_only_adapter_unavailability_can_skip_without_an_adapter(self) -> None:
-        self.probe["adapter"] = {"class": "unknown", "status": "unavailable"}
-        self.probe["verdict"] = "unavailable"
+    def test_ambiguous_initialization_failure_is_not_adapter_absence(self) -> None:
+        # The producer emits this same receipt for failed adapter selection,
+        # RequestDevice failure, and pipeline initialization failure.
+        self.probe.update(adapter={"class": "unknown", "status": "unavailable"},
+                          verdict="unavailable", numeric_sample_count=0)
         for step in self.probe["passes"]:
             step.update(verdict="unavailable", work_completed=False,
-                        code="gpu_stft_adapter_unavailable")
-        self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(self.probe, 2))
-        self.probe["passes"][0]["code"] = "native_probes_unavailable"
-        with self.assertRaises(ValueError):
+                        code="gpu_stft_adapter_unavailable",
+                        expected=None, observed=None, absolute_error=None)
+        with self.assertRaisesRegex(ValueError, "initialization.*absence"):
             product_smoke.check_gpu_probe(self.probe, 2)
 
     def test_gpu_provider_disabled_control_requires_typed_failure(self) -> None:
         with self.assertRaises(ValueError):
             product_smoke.check_gpu_probe(self.probe, 0, disabled=True)
         self.probe["verdict"] = "fail"
-        for step in self.probe["passes"]:
-            step["work_completed"] = False
-        self.probe["passes"][0]["code"] = "stft_window_mismatch"
+        for step, code in zip(self.probe["passes"], (
+            "stft_window_mismatch", "stft_forward_failed",
+            "stft_magnitude_invalid", "cpu_fft_oracle_mismatch",
+        )):
+            step.update(verdict="fail", work_completed=False, code=code)
+        self.probe["passes"][3].update(observed=0.0, absolute_error=0.0)
         self.assertIn("0/4", product_smoke.check_gpu_probe(self.probe, 1, disabled=True))
         with self.assertRaises(ValueError):
             product_smoke.check_gpu_probe(self.probe, 2, disabled=True)
+        self.probe["passes"][2]["verdict"] = "pass"
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 1, disabled=True)
 
     def test_ctest_receipt_rejects_a_skip_or_missing_test(self) -> None:
         cases = [f'<testcase name="{name}" status="run"/>' for name in product_smoke.GPU_TESTS]
