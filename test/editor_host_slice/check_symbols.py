@@ -75,29 +75,96 @@ def vellum_ui_checks(spelling: str, undefined: list[str], exported: list[str]) -
     checks.append((not leaked, "vellum-ui: exports no mirrored UI symbol in either spelling"
                    + (f" (first: {leaked[0]})" if leaked else "")))
     return checks
-def mirror_resolution_checks(
-    spelling: str, undefined: list[str], linked_exports: dict[str, set[str]]
-) -> list[tuple[bool, str]]:
-    """The Vellum-side library's mirrored references resolve from a Vellum SDK
-    library it links, whatever that library is called: the mirrored units once
-    shipped as a view-core library and now live in the per-plug-in provider.
+NM_IMPORT = re.compile(r"\(undefined\) (?:weak )?external (\S+) \(from ([^)]+)\)")
 
-    `linked_exports` maps each linked library to the names it exports.
+
+def mirrored_imports(binary: Path) -> list[tuple[str, str]]:
+    """(demangled name, library it binds to) for each import, from the Mach-O
+    two-level namespace: `nm -m` names the image each undefined symbol is
+    bound to, so the census checks the binding itself, not just the name."""
+    pairs = [(m.group(1), m.group(2)) for m in NM_IMPORT.finditer(run("nm", "-m", "-u", str(binary)))]
+    if not pairs:
+        return []
+    demangled = subprocess.run(["c++filt"], input="\n".join(name for name, _ in pairs),
+                               check=True, capture_output=True, text=True,
+                               encoding="utf-8").stdout.splitlines()
+    return list(zip(demangled, (lib for _, lib in pairs)))
+
+
+def rpaths(binary: Path) -> list[str]:
+    paths, in_rpath = [], False
+    for line in run("otool", "-l", str(binary)).splitlines():
+        line = line.strip()
+        if line.startswith("cmd "):
+            in_rpath = line == "cmd LC_RPATH"
+        elif in_rpath and line.startswith("path "):
+            paths.append(line.split()[1])
+    return paths
+
+
+def resolve_dependency(install_name: str, binary: Path, search: list[str]) -> Path | None:
+    """The file a load command names, as dyld would find it from `binary`."""
+    loader = str(binary.resolve().parent)
+    if install_name.startswith("@rpath/"):
+        leaf = install_name.removeprefix("@rpath/")
+        for entry in search:
+            candidate = Path(entry.replace("@loader_path", loader).replace("@executable_path", loader)) / leaf
+            if candidate.is_file():
+                return candidate.resolve()
+        return None
+    candidate = Path(install_name.replace("@loader_path", loader).replace("@executable_path", loader))
+    return candidate.resolve() if candidate.is_file() else None
+
+
+def image_stem(install_name: str) -> str:
+    """The name nm -m reports for an image: its leaf without extension."""
+    return Path(install_name).name.split(".")[0]
+
+
+def mirror_binding_checks(
+    spelling: str,
+    imports: list[tuple[str, str]],
+    resolved: dict[str, Path | None],
+    sdk_prefix: Path,
+    exports: dict[str, set[str]],
+) -> tuple[list[tuple[bool, str]], set[str]]:
+    """Every mirrored import of the Vellum-side library binds to an image that
+    resolves to a file inside the installed Vellum SDK and exports that name.
+
+    `imports` pairs each import with the image nm -m says it binds to;
+    `resolved` maps an image to the file its load command resolves to (None
+    when it does not resolve); `exports` maps an image to the names its
+    resolved file exports. Returns the checks and the images that provide
+    mirrored names, which the executable must not load directly.
     """
     pattern = mirror_ui(spelling)
-    references = {name for name in undefined if pattern.search(name)}
-    vellum = {lib: names for lib, names in linked_exports.items() if "vellum" in Path(lib).name}
-    unresolved = sorted(
-        name for name in references if not any(name in names for names in vellum.values())
-    )
+    references = [(name, image) for name, image in imports if pattern.search(name)]
+    root = sdk_prefix.resolve()
+    bad = []
+    for name, image in references:
+        path = resolved.get(image)
+        inside = path is not None and (path == root or root in path.parents)
+        if not inside or name not in exports.get(image, set()):
+            bad.append(f"{name} from {image}")
+    providers = {image for _, image in references}
     return [
-        (bool(vellum), "vellum-ui: control - it links a Vellum SDK library"),
+        (bool(references), f"vellum-ui: control - it imports mirrored {spelling}:: names"),
         (
-            bool(references) and not unresolved,
-            "vellum-ui: resolves its mirrored references from a linked Vellum SDK library"
-            + (f" (first unresolved: {unresolved[0]})" if unresolved else ""),
+            bool(references) and not bad,
+            "vellum-ui: every mirrored import binds to an installed Vellum SDK library that exports it"
+            + (f" (first: {bad[0]})" if bad else ""),
         ),
-    ]
+    ], providers
+
+
+def direct_provider_check(executable_libraries: list[str], providers: set[str]) -> tuple[bool, str]:
+    """The executable reaches mirrored UI only through the slice's UI library:
+    it loads neither a mirror library nor any image that provides mirrored
+    names to that library."""
+    direct = [lib for lib in executable_libraries
+              if "vellum-mirror" in lib or image_stem(lib) in providers]
+    return (not direct, "vellum: loads no mirror provider directly"
+            + (f" (first: {direct[0]})" if direct else ""))
 
 
 UI_STACK = re.compile(r"vellum|\bRml::|\bSk[A-Z]\w*|\bsk_|\bwgpu|\bdawn", re.IGNORECASE)
@@ -230,15 +297,22 @@ def main() -> int:
     if spelling:
         for ok, what in vellum_ui_checks(spelling, ui_undefined, ui_exported):
             check(ok, what)
-    linked_exports: dict[str, set[str]] = {}
+    search = rpaths(args.vellum_ui)
+    resolved: dict[str, Path | None] = {}
+    exports: dict[str, set[str]] = {}
     for lib in linked_libraries(args.vellum_ui):
-        name = Path(lib).name
-        candidate = args.vellum_prefix / "lib" / name
-        if "vellum" in name and candidate.is_file():
-            linked_exports[name] = set(symbols(candidate, defined=True, exported_only=True))
+        stem = image_stem(lib)
+        path = resolve_dependency(lib, args.vellum_ui, search)
+        resolved[stem] = path
+        if path is not None and "vellum" in stem:
+            exports[stem] = set(symbols(path, defined=True, exported_only=True))
+    providers: set[str] = set()
     if spelling:
-        for ok, what in mirror_resolution_checks(spelling, ui_undefined, linked_exports):
+        binding, providers = mirror_binding_checks(
+            spelling, mirrored_imports(args.vellum_ui), resolved, args.vellum_prefix, exports)
+        for ok, what in binding:
             check(ok, what)
+    check(*direct_provider_check(vellum_libs, providers))
     ui_objects = map_objects(args.map_dir / f"{args.vellum_ui.name}.map")
     check(any("knob_panel" in o for o in ui_objects), "vellum-ui: control - its link map lists knob_panel")
     pulp_objects = [o for o in ui_objects if re.search(r"/libpulp-[\w-]+\.a|/core/", o)]

@@ -96,34 +96,77 @@ class MirrorSpelling(unittest.TestCase):
 
 
 
-class ResolvesTheMirrorFromALinkedVellumLibrary(unittest.TestCase):
+class MirrorImportsBindToTheInstalledSdk(unittest.TestCase):
+    SDK = Path("/sdk")
+    PROVIDER = "libvellum-skia-dawn-provider-cec9b0edeb87"
     REFS = ["vellum::view::View::layout_children()", "typeinfo for vellum::view::View"]
+    CONTROL = "vellum-ui: control - it imports mirrored vellum:: names"
+    BINDS = "vellum-ui: every mirrored import binds to an installed Vellum SDK library that exports it"
 
-    def got(self, exports: dict[str, set[str]]) -> dict[str, bool]:
-        return {what.split(" (first")[0]: ok
-                for ok, what in cs.mirror_resolution_checks("vellum", self.REFS, exports)}
+    def got(self, imports, resolved, exports):
+        checks, providers = cs.mirror_binding_checks("vellum", imports, resolved, self.SDK, exports)
+        return {what.split(" (first")[0]: ok for ok, what in checks}, providers
 
-    def test_the_per_plugin_provider_exporting_them_passes(self):
-        got = self.got({"libvellum-skia-dawn-provider-cec9b0edeb87.dylib": set(self.REFS)})
+    def bound(self, image):
+        return [(name, image) for name in self.REFS]
+
+    def test_imports_bound_to_the_sdk_provider_pass(self):
+        got, providers = self.got(self.bound(self.PROVIDER),
+                                  {self.PROVIDER: self.SDK / "lib" / f"{self.PROVIDER}.dylib"},
+                                  {self.PROVIDER: set(self.REFS)})
         self.assertTrue(all(got.values()), got)
+        self.assertEqual(providers, {self.PROVIDER})
 
     def test_the_older_view_core_library_still_passes(self):
-        got = self.got({"libvellum-mirror-view-core.dylib": set(self.REFS)})
+        image = "libvellum-mirror-view-core"
+        got, _ = self.got(self.bound(image), {image: self.SDK / "mirror/lib" / f"{image}.dylib"},
+                          {image: set(self.REFS)})
         self.assertTrue(all(got.values()), got)
 
-    def test_a_reference_no_linked_vellum_library_exports_fails(self):
-        got = self.got({"libvellum-skia-dawn-provider-cec9b0edeb87.dylib": {self.REFS[0]}})
-        self.assertFalse(got["vellum-ui: resolves its mirrored references from a linked Vellum SDK library"])
+    def test_an_import_bound_to_another_image_fails(self):
+        # The SDK provider exports the name, but the import binds elsewhere.
+        imports = [(self.REFS[0], self.PROVIDER), (self.REFS[1], "libother")]
+        got, _ = self.got(imports,
+                          {self.PROVIDER: self.SDK / "lib" / "p.dylib", "libother": Path("/elsewhere/libother.dylib")},
+                          {self.PROVIDER: set(self.REFS)})
+        self.assertFalse(got[self.BINDS])
 
-    def test_exports_from_a_non_vellum_library_do_not_count(self):
-        got = self.got({"libsomething-else.dylib": set(self.REFS)})
-        self.assertFalse(got["vellum-ui: control - it links a Vellum SDK library"])
-        self.assertFalse(got["vellum-ui: resolves its mirrored references from a linked Vellum SDK library"])
+    def test_a_same_named_dependency_outside_the_sdk_fails(self):
+        got, _ = self.got(self.bound(self.PROVIDER),
+                          {self.PROVIDER: Path(f"/tmp/elsewhere/{self.PROVIDER}.dylib")},
+                          {self.PROVIDER: set(self.REFS)})
+        self.assertFalse(got[self.BINDS])
 
-    def test_no_mirrored_reference_at_all_fails(self):
-        got = {what.split(" (first")[0]: ok for ok, what in cs.mirror_resolution_checks(
-            "vellum", ["std::terminate()"], {"libvellum-x.dylib": set(self.REFS)})}
-        self.assertFalse(got["vellum-ui: resolves its mirrored references from a linked Vellum SDK library"])
+    def test_an_unresolved_dependency_fails(self):
+        got, _ = self.got(self.bound(self.PROVIDER), {self.PROVIDER: None}, {})
+        self.assertFalse(got[self.BINDS])
+
+    def test_a_name_the_bound_library_does_not_export_fails(self):
+        got, _ = self.got(self.bound(self.PROVIDER), {self.PROVIDER: self.SDK / "lib" / "p.dylib"},
+                          {self.PROVIDER: {self.REFS[0]}})
+        self.assertFalse(got[self.BINDS])
+
+    def test_no_mirrored_import_fails_its_control(self):
+        got, _ = self.got([("std::terminate()", "libc++")], {}, {})
+        self.assertFalse(got[self.CONTROL])
+        self.assertFalse(got[self.BINDS])
+
+
+class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
+    PROVIDER = "libvellum-skia-dawn-provider-cec9b0edeb87"
+
+    def test_loading_only_the_ui_library_passes(self):
+        ok, _ = cs.direct_provider_check(["@rpath/libpulp-slice-vellum-ui.dylib"], {self.PROVIDER})
+        self.assertTrue(ok)
+
+    def test_a_direct_dependency_on_the_combined_provider_fails(self):
+        ok, what = cs.direct_provider_check(
+            ["@rpath/libpulp-slice-vellum-ui.dylib", f"@rpath/{self.PROVIDER}.dylib"], {self.PROVIDER})
+        self.assertFalse(ok, what)
+
+    def test_a_direct_dependency_on_a_mirror_library_fails(self):
+        ok, _ = cs.direct_provider_check(["@rpath/libvellum-mirror-view-core.dylib"], set())
+        self.assertFalse(ok)
 
 
 if __name__ == "__main__":
