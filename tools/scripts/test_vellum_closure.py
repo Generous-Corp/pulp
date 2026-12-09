@@ -922,11 +922,15 @@ class ConfigureRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             build = Path(td)
             (build / "CMakeCache.txt").write_text(
-                "CMAKE_BUILD_TYPE:STRING=Release\nPULP_ENABLE_GPU:BOOL=ON\nPULP_TEXT_SHAPING:BOOL=ON\nPULP_HAS_SKIA:INTERNAL=TRUE\n", encoding="utf-8")
+                "CMAKE_BUILD_TYPE:STRING=Release\nPULP_ENABLE_GPU:BOOL=ON\nPULP_TEXT_SHAPING:BOOL=ON\n"
+                "PULP_HAS_SKIA:INTERNAL=TRUE\nCMAKE_OSX_SYSROOT:PATH=/opt/MacOSX.sdk\n"
+                "CMAKE_OSX_ARCHITECTURES:STRING=arm64;x86_64\n", encoding="utf-8")
             (build / "CMakeFiles/4.0").mkdir(parents=True)
             (build / "CMakeFiles/4.0/CMakeSystem.cmake").write_text(
                 'set(CMAKE_SYSTEM_NAME "Darwin")\nset(CMAKE_SYSTEM_PROCESSOR "arm64")\n', encoding="utf-8")
             record = configure_record(build)
+            self.assertNotIn("CMAKE_OSX_SYSROOT", record["options"])
+            self.assertNotIn("CMAKE_OSX_ARCHITECTURES", record["options"])
             manifest = {**canvas_manifest(record), "build_dir": str(build), "configuration": "Release"}
             self.assertEqual(configure_violations(manifest), [])
             claimed_linux = {**record, "identity": {**record["identity"], "system": "Linux"}}

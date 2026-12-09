@@ -975,8 +975,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         required = "pulp-gpu-device"
         optional = "pulp-skia-chromium-raw-ptr-compat"
         canvas = ["pulp-canvas", "pulp-bundled-fonts"]
-        platform = "ios-simulator-arm64-x86_64"
-        _, asset = manifest_asset(platform, REPO_ROOT)
+        simulator_selector = "ios-simulator-arm64-x86_64"
+        _, asset = manifest_asset(simulator_selector, REPO_ROOT)
         _, other_asset = manifest_asset("ios-device-arm64", REPO_ROOT)
         asset_sha = asset["sha256"]
         cases = [
@@ -989,15 +989,35 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             ("canvas", ["Release"], canvas, False, None, "canvas closure comes from a non-GPU or non-Skia configure"),
             ("canvas", ["Release"], canvas, True, other_asset["sha256"], "Skia link input does not match the platform asset"),
         ]
-        for unit, configurations, names, skia_enabled, link_sha, error in cases:
+        sdk_cases = [
+            ("ios-device-arm64", "STRING=iphoneos", "iphoneos", ""),
+            ("ios-device-arm64", "PATH=/Applications/Xcode.app/Contents/Developer/Platforms/"
+             "iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk", "iphoneos27.2", ""),
+            ("ios-simulator-arm64", "PATH=/Applications/Xcode.app/Contents/Developer/Platforms/"
+             "iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk", "iphonesimulator27.2", ""),
+            ("ios-device-arm64", "", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-device-arm64", "STRING=iphonesimulator", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "STRING=iphoneos", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "PATH=/private/tmp/Unknown.sdk", None, "CMAKE_OSX_SYSROOT"),
+        ]
+        export_cases = [
+            (*case, "ios-simulator-arm64", "STRING=iphonesimulator", "iphonesimulator") for case in cases
+        ] + [
+            ("gpu-device", ["Release"], [required], False, None, error, platform, sdk, expected)
+            for platform, sdk, expected, error in sdk_cases
+        ]
+        for unit, configurations, names, skia_enabled, link_sha, error, platform, sdk, expected in export_cases:
             with self.subTest(unit=unit, configurations=configurations, targets=names, skia=skia_enabled,
-                              link_sha=link_sha), tempfile.TemporaryDirectory() as tmp:
+                              link_sha=link_sha, platform=platform, sdk=sdk), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
                 build = root / "build-closure"
                 reply = build / ".cmake/api/v1/reply"
                 reply.mkdir(parents=True)
-                cache = "CMAKE_BUILD_TYPE:STRING=Release\n"
+                cache = "CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_OSX_ARCHITECTURES:STRING=arm64\n"
+                if sdk:
+                    cache += f"CMAKE_OSX_SYSROOT:{sdk}\n"
                 if unit == "canvas":
                     cache += f"PULP_ENABLE_GPU:BOOL=ON\nPULP_HAS_SKIA:INTERNAL={int(skia_enabled)}\n"
                 system = build / "CMakeFiles/fixture/CMakeSystem.cmake"
@@ -1014,7 +1034,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     filename = f"{name}.json"
                     target = {"id": name, "name": name, "type": "STATIC_LIBRARY"}
                     if name == "pulp-canvas" and skia_enabled:
-                        skia = (keyed_cache_dest(str(root / "skia-cache"), platform, link_sha)
+                        skia = (keyed_cache_dest(str(root / "skia-cache"), simulator_selector, link_sha)
                                 if link_sha else root / "external/skia-build")
                         include = skia / "build/include"
                         include.mkdir(parents=True)
@@ -1033,7 +1053,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 ]}), encoding="utf-8")
                 result = subprocess.run(["bash", "-c", export["run"]], cwd=root,
                                         capture_output=True, text=True, encoding="utf-8",
-                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": unit,
+                                        env={**os.environ, "RUNNER_TEMP": tmp, "UNITS": unit, "PLATFORM": platform,
                                              "SKIA_ASSET_SHA256": asset_sha}, timeout=30)
                 if error:
                     self.assertNotEqual(result.returncode, 0)
@@ -1042,6 +1062,9 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     manifest = json.loads((root / f"closure/{unit}.json").read_text(encoding="utf-8"))
                     self.assertEqual([target["name"] for target in manifest["targets"]], names)
+                    options = manifest["configure"]["options"]
+                    self.assertEqual(options["CMAKE_OSX_SYSROOT"], expected)
+                    self.assertEqual(options["CMAKE_OSX_ARCHITECTURES"], "arm64")
                     if link_sha:
                         pin = fetchcontent_pins(REPO_ROOT)["skia"]
                         self.assertEqual(manifest["targets"][0]["external_link_inputs"], [{

@@ -1430,14 +1430,28 @@ def web_define_options(build: Path) -> dict[str, str]:
     return dict(sorted(found.items()))
 
 
+IOS_SDK_NAME = re.compile(r"(iphoneos|iphonesimulator)(?:[0-9]+(?:\.[0-9]+)*)?")
+
+
+def ios_sdk_violations(platform: str, options: dict) -> list[str]:
+    expected = {"ios-device-arm64": "iphoneos", "ios-simulator-arm64": "iphonesimulator"}.get(platform)
+    if expected is None:
+        return []
+    sdk = options.get("CMAKE_OSX_SYSROOT", "")
+    match = IOS_SDK_NAME.fullmatch(sdk)
+    if match and match[1] == expected:
+        return []
+    return [f"CMAKE_OSX_SYSROOT {sdk!r} is not the {expected} SDK that {platform} needs"]
+
+
 def configure_record(build: Path) -> dict:
     """The configure a closure came from: its Pulp options and identity.
 
     Every ``PULP_*`` option (BOOL or STRING) is recorded, with the derived
     ``PULP_HAS_*`` results, the build type and the target system and
-    processor, so a closure can be regenerated
-    from the same options and checked against them. A value naming a host
-    location is recorded as ``@host-path``.
+    processor. iOS also records the SDK name and requested architectures.
+    An iOS SDK path becomes its SDK name. Other host locations become
+    ``@host-path``.
     """
     cache = _cmake_cache_typed(build)
     options: dict[str, str] = {}
@@ -1462,6 +1476,18 @@ def configure_record(build: Path) -> dict:
         # CMake reports an Emscripten target as x86; the closure records the
         # architecture the objects have.
         system["CMAKE_SYSTEM_PROCESSOR"] = "wasm32"
+    if system.get("CMAKE_SYSTEM_NAME") == "iOS":
+        if "CMAKE_OSX_SYSROOT" in cache:
+            value = cache["CMAKE_OSX_SYSROOT"][1]
+            basename = Path(value).name.lower()
+            sdk = basename.removesuffix(".sdk")
+            if IOS_SDK_NAME.fullmatch(sdk) and ("/" not in value or basename.endswith(".sdk")):
+                options["CMAKE_OSX_SYSROOT"] = sdk
+            else:
+                options["CMAKE_OSX_SYSROOT"] = "@host-path" if "/" in value or host_path(value) else value
+        if "CMAKE_OSX_ARCHITECTURES" in cache:
+            value = cache["CMAKE_OSX_ARCHITECTURES"][1]
+            options["CMAKE_OSX_ARCHITECTURES"] = "@host-path" if any(map(host_path, value.split(";"))) else value
     options.update(system)
     options.update(cxx_compiler_options(build))
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":

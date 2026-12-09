@@ -226,6 +226,7 @@ jobs:
       - name: Export one closure manifest per unit
         shell: bash
         env:
+          PLATFORM: ${{ inputs.platform }}
           UNITS: ${{ inputs.units }}
           SKIA_ASSET_SHA256: ${{ steps.inputs.outputs.renderer_sha256 }}
         run: |
@@ -241,7 +242,7 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from vellum_closure import configure_violations, external_link_violations, gpu_skia_configure
+          from vellum_closure import configure_violations, external_link_violations, gpu_skia_configure, ios_sdk_violations
 
           path = Path(sys.argv[1])
           manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -250,6 +251,7 @@ jobs:
           if missing := manifest["missing_targets"]:
               raise SystemExit(f"{path.name}: missing required targets: {', '.join(missing)}")
           violations = external_link_violations(manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"])
+          violations.extend(ios_sdk_violations(os.environ["PLATFORM"], manifest["configure"]["options"]))
           if any(target["name"] == "pulp-canvas" for target in manifest["targets"]):
               violations.extend(configure_violations(manifest))
               if not gpu_skia_configure(manifest):
