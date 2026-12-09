@@ -865,7 +865,9 @@ def _require_zip_directory(path: Path) -> None:
                 raise ContentError(f"{path.name}: invalid ZIP central record extent")
             raw_name = _read_exact(handle, name_size)
             _zip_name(raw_name, flags)
-            _validate_zip_extra(_read_exact(handle, extra_size), raw_name, flags)
+            central_extra = _read_exact(handle, extra_size)
+            _validate_zip_extra(central_extra, raw_name, flags)
+            _validate_central_zip64(central_extra, header)
             handle.seek(comment_size, 1)
         if handle.tell() != boundary or actual_count != count:
             raise ContentError(f"{path.name}: ZIP central entry count mismatch")
@@ -907,6 +909,21 @@ def _validate_zip_extra(extra: bytes, raw_name: bytes, flags: int) -> None:
         name = _zip_name(data[5:], 0x800)
         if name != _zip_name(raw_name, flags):
             raise ContentError("ZIP Unicode path disagrees with stored member name")
+
+
+def _validate_central_zip64(extra: bytes, header: bytes) -> None:
+    """A central ZIP64 field must be unique and hold exactly the values that
+    the 0xFFFFFFFF sentinels in the fixed header promise. ZipFile lets a later
+    duplicate overwrite an earlier one, so a repeated or oversized field would
+    let two readers disagree about a member's size or offset."""
+    fields = [data for tag, data in _zip_extra_fields(extra) if tag == 1]
+    if len(fields) > 1:
+        raise ContentError("duplicate ZIP64 extra field")
+    compressed, size, offset = (int.from_bytes(header[start:start + 4], "little") for start in (20, 24, 42))
+    wanted = 8 * sum(value == 0xFFFFFFFF for value in (size, compressed, offset))
+    present = len(fields[0]) if fields else 0
+    if present != wanted:
+        raise ContentError("contradictory ZIP64 central metadata: field length does not match the header sentinels")
 
 
 def _zip64_local_sizes(extra: bytes, size: int, compressed: int) -> tuple[int, int]:

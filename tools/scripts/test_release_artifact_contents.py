@@ -3846,6 +3846,45 @@ class ArchiveFramingRegression(unittest.TestCase):
                 with self.assertRaises(rac.ContentError):
                     self._validate(path, "zip")
 
+    def test_central_zip64_fields_are_unique_and_match_the_header(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "archive.zip"
+            with mock.patch.object(zipfile, "ZIP64_LIMIT", 1):
+                original = self._zip_bytes((("file", b"payload"),), force_zip64=True)
+            path.write_bytes(original)
+            self._validate(path, "zip")  # the valid ZIP64 control
+            central = original.index(b"PK\x01\x02")
+            extra_size = int.from_bytes(original[central + 30:central + 32], "little")
+            name_size = int.from_bytes(original[central + 28:central + 30], "little")
+            extra_at = central + 46 + name_size
+            self.assertGreaterEqual(extra_size, 12)
+            zip64 = original[extra_at:extra_at + extra_size]
+            self.assertEqual(zip64[:2], b"\x01\x00")
+            def grow(extra_bytes, replace_length=None):
+                data = bytearray(original)
+                data[extra_at:extra_at + extra_size] = extra_bytes
+                delta = len(extra_bytes) - extra_size
+                data[central + 30:central + 32] = len(extra_bytes).to_bytes(2, "little")
+                end64 = data.index(b"PK\x06\x06")
+                locator = data.index(b"PK\x06\x07")
+                data[end64 + 40:end64 + 48] = (int.from_bytes(data[end64 + 40:end64 + 48], "little") + delta).to_bytes(8, "little")
+                data[locator + 8:locator + 16] = (int.from_bytes(data[locator + 8:locator + 16], "little") + delta).to_bytes(8, "little")
+                eocd = data.rindex(b"PK\x05\x06")
+                if int.from_bytes(data[eocd + 12:eocd + 16], "little") != 0xFFFFFFFF:
+                    data[eocd + 12:eocd + 16] = (int.from_bytes(data[eocd + 12:eocd + 16], "little") + delta).to_bytes(4, "little")
+                return bytes(data)
+            body = zip64[4:]
+            duplicate = zip64 + b"\x01\x00" + len(body).to_bytes(2, "little") + body
+            wrong_length = b"\x01\x00" + (len(body) + 8).to_bytes(2, "little") + body + bytes(8)
+            for label, extra_bytes, message in (
+                ("duplicate", duplicate, "duplicate ZIP64"),
+                ("surplus value", wrong_length, "contradictory ZIP64"),
+            ):
+                with self.subTest(label):
+                    path.write_bytes(grow(extra_bytes))
+                    with self.assertRaisesRegex(rac.ContentError, message):
+                        self._validate(path, "zip")
+
     def test_valid_streaming_zip64_and_extended_tar_archives(self):
         for force_zip64 in (False, True):
             with self.subTest(zip64=force_zip64), tempfile.TemporaryDirectory() as td:
