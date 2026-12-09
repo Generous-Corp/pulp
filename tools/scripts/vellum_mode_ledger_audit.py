@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Inventory Windows test registrations without configuring or building Pulp.
+
+Replay the registration statements in a compiler-free CMake project so CMake
+expands names, loops, functions, platform branches and deferred registrations.
+The profile models the GPU-enabled Windows build.yml test leg with examples
+off. Catch discovery is counted by suite, and groups are counted by member.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+import csv
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from core_vellum_direction import cmake_commands, first_cmake_argument, strip_cmake_comments
+
+ROOT = Path(__file__).resolve().parents[2]
+LEDGER = Path("integrations/pulp-vellum/cmake")
+DATA = LEDGER / "vellum-mode-ledger-windows.tsv"
+PARSE_ONLY = set("""
+    if elseif else endif foreach endforeach while endwhile break continue
+    function endfunction macro endmacro return include_guard set unset list
+    string math option get_property get_target_property get_test_property
+    cmake_parse_arguments get_filename_component separate_arguments
+""".split())
+REGISTRATIONS = {
+    "pulp_add_test_suite", "catch_discover_tests", "add_test",
+    "pulp_add_quality_lab_pytest", "pulp_add_header_weight_test",
+    "pulp_register_tests_all_built",
+}
+TARGET_DECLARATIONS = {
+    "add_executable", "add_library", "add_custom_target", "pulp_add_test_group",
+}
+EDGES = {
+    "target_link_libraries", "target_compile_definitions", "add_dependencies",
+    "pulp_test_spawns",
+}
+RETIRE = {"pulp_test_retired_in_vellum_mode", "pulp_tests_retired_in_vellum_mode"}
+
+# Configure facts normally supplied by the top level, CI and package discovery.
+WINDOWS = """
+    WIN32 MSVC PULP_WINDOWS Python3_Interpreter_FOUND PULP_ENABLE_GPU
+    PULP_HAS_SKIA PULP_HAS_SDL3 PULP_HAS_VST3 PULP_HAS_CLAP PULP_ENABLE_INSPECTOR
+    PULP_ENABLE_DESIGN_IMPORT PULP_ENABLE_PROJECT_PACKAGE
+    PULP_ENABLE_AUTHORING_CAPSULE PULP_ENABLE_DEVICE_PACKAGE
+    PULP_ENABLE_JS PULP_DEV_BUILD PULP_BUILD_TESTS GIT_FOUND
+""".split()
+# These guards refer to optional dependencies or targets of other platforms.
+ABSENT = set("""
+    pulp::ableton-link pulp-aax-sdk-interface pulp-lv2-ttlgen lv2-headers
+    pulp-clap-conformance pulp-canvas-lite-objects pulp-rt-allocation-probe
+    pulp-scene3d-inspect-native VellumRmlUi::VellumRenderer pulp::vellum-audio
+    pulp-native-standalone pulp-inspect-ui-runtime
+""".split())
+# Windows host coverage also includes portable probes of Windows-only code.
+WINDOWS_UI = {
+    "pulp-test-plugin-view-host-factory",
+    "pulp-test-text-accessibility-windows", "pulp-test-uia-mapping",
+    "pulp-test-win-plugin-input-router", "pulp-test-win-pointer-input",
+}
+
+HARNESS = r"""
+cmake_minimum_required(VERSION 3.25)
+project(VellumLedgerAudit LANGUAGES NONE)
+enable_testing()
+macro(_audit_noop)
+endmacro()
+macro(_audit_target _audit_name)
+    if(NOT "${_audit_name}" STREQUAL "" AND NOT TARGET "${_audit_name}")
+        add_library("${_audit_name}" INTERFACE IMPORTED)
+    endif()
+endmacro()
+macro(_audit_test)
+    if("${ARGV0}" STREQUAL "NAME")
+        add_test(NAME "${ARGV1}" COMMAND "${CMAKE_COMMAND}" -E true)
+    else()
+        add_test(NAME "${ARGV0}" COMMAND "${CMAKE_COMMAND}" -E true)
+    endif()
+endmacro()
+function(_audit_is_retired name out)
+    set(retired FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE AND DEFINED "_audit_retired_${name}")
+        set(PULP_VELLUM_IN_TREE_RETIRED_TESTS "${_audit_retired_${name}}")
+        pulp_vellum_in_tree_test_retired("${name}" retired)
+    endif()
+    set(${out} ${retired} PARENT_SCOPE)
+endfunction()
+function(_audit_suite name)
+    _audit_is_retired("${name}" retired)
+    if(NOT retired)
+        if(NOT "GROUP" IN_LIST ARGN)
+            _audit_target("${name}")
+        endif()
+        _audit_registered()
+    endif()
+endfunction()
+function(_audit_discover name)
+    _audit_is_retired("${name}" retired)
+    if(NOT retired)
+        _audit_registered()
+    endif()
+endfunction()
+function(_audit_group name)
+    _audit_is_retired("${name}" retired)
+    if(NOT retired)
+        _audit_target("${name}")
+    endif()
+endfunction()
+function(_audit_retire name out)
+    _audit_is_retired("${name}" retired)
+    set(${out} ${retired} PARENT_SCOPE)
+endfunction()
+function(_audit_retire_block out)
+    set(retired TRUE)
+    foreach(name IN LISTS ARGN)
+        _audit_is_retired("${name}" one)
+        if(NOT one)
+            set(retired FALSE)
+        endif()
+    endforeach()
+    set(${out} ${retired} PARENT_SCOPE)
+endfunction()
+function(_audit_registered)
+endfunction()
+macro(_audit_find_program _audit_out)
+    set(${_audit_out} "${_audit_out}")
+endmacro()
+"""
+
+
+def read_commands(path):
+    return cmake_commands(strip_cmake_comments(path.read_text(encoding="utf-8")))
+
+
+def cmake_list(path, name):
+    for _, command, body in read_commands(path):
+        if command.lower() == "set" and first_cmake_argument(body) == name:
+            return re.findall(r'"([^"]+)"|([^\s"]+)', body)[1:]
+    raise ValueError(f"{path}: missing {name}")
+
+
+def ledger_entries(root):
+    return {
+        item.split("|")[0]: item.split("|")[1:]
+        for name in ("PULP_VELLUM_IN_TREE_RETIRED_TESTS",
+                     "PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS")
+        for item, _ in cmake_list(root / LEDGER / "PulpVellumUiInTreeTests.cmake", name)
+    }
+
+
+def target_names(root):
+    source = root / LEDGER / "PulpVellumUiInTree.cmake"
+    unbuilt = {
+        item.split("|")[0]
+        for item, _ in cmake_list(source, "PULP_VELLUM_IN_TREE_UNBUILT_TARGETS")
+    }
+    skipped = {
+        item or bare for item, bare in cmake_list(source, "PULP_VELLUM_IN_TREE_UI_TARGETS")
+    }
+    default_only = {
+        item or bare for item, bare in cmake_list(
+            root / LEDGER / "PulpVellumUiInTreeTests.cmake",
+            "PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS",
+        )
+    }
+    return unbuilt, skipped | default_only | {"pulp-render", "pulp-timeline-view"}
+
+
+def project_registration(command, body, local_functions):
+    """Keep control flow and record registration inputs without side effects."""
+    if command == "include":
+        arg = first_cmake_argument(body)
+        if re.search(r'(?:/cmake/|CURRENT_LIST_DIR\}/)[^/]+\.cmake$', arg):
+            return f'include("${{CMAKE_CURRENT_LIST_DIR}}/{Path(arg).name}" OPTIONAL)'
+        if arg == "${_pulp_test_fragment}":
+            return f'include("{arg}")'
+    elif command == "file":
+        if first_cmake_argument(body) == "GLOB" and "fragments/*.cmake" in body:
+            return 'file(GLOB _pulp_test_fragments "${CMAKE_CURRENT_LIST_DIR}/fragments/*.cmake")'
+        if body.strip() == 'READ "${_pulp_source_selftest_manifest}" _pulp_source_selftest_json':
+            return f"file({body})"
+    elif command == "cmake_language":
+        if match := re.match(r'\s*DEFER\s+DIRECTORY\s+"?\$\{\w+\}"?\s+CALL\s+(.*)', body, re.S):
+            return f"cmake_language(DEFER CALL {match[1]})"
+    elif command in {"get_property", "set_property"}:
+        if "GLOBAL PROPERTY" in " ".join(body.split()):
+            return f"{command}({body})"
+    elif command == "add_test":
+        return f"_audit_test({body})"
+    elif command == "pulp_add_test_group":
+        return f"_audit_group({body})"
+    elif command in TARGET_DECLARATIONS:
+        return f"_audit_target({body})"
+    elif command == "pulp_add_test_suite":
+        return f"_audit_suite({body})"
+    elif command == "catch_discover_tests":
+        return f"_audit_discover({body})"
+    elif command == "pulp_register_tests_all_built":
+        return "_audit_noop(tests-all-built check-tests-all-built-selftest)"
+    elif command in REGISTRATIONS or command in EDGES:
+        return f"_audit_noop({body})"
+    elif command in RETIRE:
+        stub = "_audit_retire" if command == "pulp_test_retired_in_vellum_mode" else "_audit_retire_block"
+        return f"{stub}({body})"
+    elif command == "find_program":
+        return f"_audit_find_program({body})"
+    elif command in PARSE_ONLY or command in local_functions:
+        return f"{command}({body})"
+    return ""
+
+
+def registration_trace(root, *, vellum):
+    raw_files = [root / "test/CMakeLists.txt", *sorted((root / "test/cmake").rglob("*.cmake"))]
+    manifests = {
+        file: read_commands(file) for file in raw_files
+        if not file.name.startswith(("test_", "check_"))
+    }
+    local_functions = {
+        first_cmake_argument(body).lower() for calls in manifests.values()
+        for _, command, body in calls if command.lower() in {"function", "macro"}
+    }
+    local_targets = {
+        first_cmake_argument(body) for calls in manifests.values() for _, command, body in calls
+        if command.lower() in TARGET_DECLARATIONS | {"pulp_add_test_suite"}
+    }
+    external_targets = {
+        target for calls in manifests.values() for _, command, body in calls
+        if command.lower() in {"if", "elseif"}
+        for target in re.findall(r'\bTARGET\s+"?([\w:.-]+)', body)
+    } - local_targets - ABSENT
+
+    unbuilt, skipped = target_names(root)
+    if vellum:
+        external_targets -= skipped
+        external_targets -= {"pulp-view-audio", "pulp::view-graph-editor"}
+    with tempfile.TemporaryDirectory(prefix="vellum-ledger-") as tmp:
+        work = Path(tmp)
+        facts = [
+            HARNESS,
+            "set(APPLE FALSE)\nset(UNIX FALSE)\nset(WIN32 TRUE)",
+            "set(CMAKE_SYSTEM_NAME Windows)\nset(CMAKE_CXX_COMPILER_ID MSVC)",
+            "set(CMAKE_BUILD_TYPE Release)\nset(Python3_VERSION 3.12)",
+            'set(Python3_EXECUTABLE python3)\nset(GIT_EXECUTABLE "C:/Git/bin/git.exe")',
+            'set(PULP_TEST_STANDALONE ' + ("pulp::standalone-contract)" if vellum else "pulp::standalone)"),
+            'set(SKIA_INCLUDE_DIRS "${CMAKE_BINARY_DIR}/skia")\n'
+            'file(MAKE_DIRECTORY "${SKIA_INCLUDE_DIRS}/dawn")',
+            f'include("{(root / LEDGER / "PulpVellumUiInTreeTests.cmake").as_posix()}")',
+            r'''foreach(entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
+                string(REGEX REPLACE "\\|.*$" "" name "${entry}")
+                set("_audit_retired_${name}" "${entry}")
+            endforeach()''',
+
+            f'set(PULP_ROOT_DIR "{root.as_posix()}")',
+            'set(CMAKE_SOURCE_DIR "${PULP_ROOT_DIR}")',
+            'set(CMAKE_CURRENT_SOURCE_DIR "${PULP_ROOT_DIR}/test")',
+            "_audit_target(pulp-gpu-device-api)\n_audit_target(pulp-platform)",
+            *(f"set({name} ON)" for name in WINDOWS),
+            *(f"_audit_target({target})" for target in sorted(external_targets)),
+            *(["set(PULP_UI_FROM_VELLUM_IN_TREE ON)", "set(PULP_HAS_GPU_RUNTIME ON)",
+               "set(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF OFF)"] if vellum else []),
+            'include("registrations.cmake")',
+
+        ]
+        (work / "CMakeLists.txt").write_text("\n".join(facts), encoding="utf-8")
+        sources = {}
+        for source, calls in manifests.items():
+            relative = source.relative_to(root)
+            projected = work / ("registrations.cmake" if source.name == "CMakeLists.txt"
+                                else relative.relative_to("test/cmake"))
+            projected.parent.mkdir(parents=True, exist_ok=True)
+            # One projected line per original command, including multiline calls.
+            lines = {}
+            output = []
+            next_line = 1
+            for _, command, body in calls:
+                command = command.lower()
+                statement = project_registration(command, body, local_functions)
+                if statement:
+                    lines[next_line] = command
+                    output.append(statement)
+                    next_line += statement.count("\n") + 1
+            projected.write_text("\n".join(output), encoding="utf-8")
+            sources[projected.as_posix()] = relative.as_posix(), lines
+        trace = work / "trace.jsonl"
+        run = subprocess.run(
+            ["cmake", "-S", str(work), "-B", str(work / "build"), "--trace-expand",
+             "--trace-format=json-v1", f"--trace-redirect={trace}",
+             f"--trace-source={work / 'CMakeLists.txt'}",
+             *(f"--trace-source={path}" for path in sources)],
+            capture_output=True, encoding="utf-8", errors="replace", check=False,
+        )
+        if run.returncode:
+            raise RuntimeError(run.stderr)
+        for line in trace.read_text(encoding="utf-8").splitlines():
+            # A suite/discovery wrapper emits this marker only when it registers.
+            # Its caller in the trace carries the fully expanded arguments.
+            event = json.loads(line)
+            if event.get("file") in sources:
+                source, lines = sources[event["file"]]
+                command = lines.get(event["line"])
+                if command in {"pulp_add_test_suite", "catch_discover_tests"}:
+                    suite = (source, command, event["args"])
+                elif command:
+                    yield source, command, event["args"]
+            elif event.get("cmd") == "_audit_registered":
+                yield suite
+
+
+def graph(root, *, vellum):
+    tests = {}
+    deps = defaultdict(set)
+    for source, command, args in registration_trace(root, vellum=vellum):
+        if not args:
+            continue
+        name, *args = args
+        if command in REGISTRATIONS:
+            if command == "add_test" and name == "NAME":
+                name, *args = args
+            if not name:
+                raise ValueError(f"{source}: empty {command} name in Windows profile")
+            tests[name] = source
+            if command == "pulp_register_tests_all_built":
+                tests[args[0]] = source
+            if "GROUP" in args:
+                deps[name].add(args[args.index("GROUP") + 1])
+            if command == "add_test":
+                executable = args[args.index("COMMAND") + 1] if "COMMAND" in args else args[0]
+                deps[name].add(executable)
+        if command == "pulp_test_spawns" and args and args[0] in {"NONE", "NOT_RUN"}:
+            continue
+        if command in {"target_link_libraries", "add_dependencies", "pulp_test_spawns"}:
+            deps[name].update(arg for value in args for arg in value.split(";"))
+        if command in {"pulp_add_test_suite", "pulp_add_test_group"} and "LIBRARIES" in args:
+            libraries = args[args.index("LIBRARIES") + 1:]
+            for item in libraries:
+                if re.fullmatch(r"[A-Z][A-Z_]+", item):
+                    break
+                deps[name].add(item)
+        if command == "add_test" or command in REGISTRATIONS - {"catch_discover_tests"} or command in EDGES:
+            deps[name].update(re.findall(r'\$<TARGET_FILE:([^>]+)>', " ".join(args)))
+    return tests, deps
+
+
+def target_closure(name, deps):
+    closure = set()
+    pending = list(deps[name])
+    while pending:
+        target = pending.pop()
+        if target not in closure:
+            closure.add(target)
+            pending.extend(deps.get(target, ()))
+    return closure
+
+
+def audit(root):
+    retired = ledger_entries(root)
+    unbuilt, skipped = target_names(root)
+    default_tests, _ = graph(root, vellum=False)
+    mode_tests, mode_deps = graph(root, vellum=True)
+    rows = []
+    for name, source in sorted(default_tests.items()):
+        blockers = target_closure(name, mode_deps) & (unbuilt | skipped)
+        if name in mode_tests and blockers:
+            status, evidence = "needs-ledger", ",".join(sorted(blockers))
+        elif name in WINDOWS_UI:
+            status, evidence = "needs-porting", retired.get(name, ["windows-host"])[0]
+        elif name in retired and name not in mode_tests:
+            status, evidence = "already-retired", retired[name][0]
+        else:
+            status, evidence = "runs-fine", "-"
+        rows.append((name, status, source, evidence))
+    # A Vellum-only registration can also accidentally run an unbuilt tool.
+    for name in sorted(mode_tests.keys() - default_tests.keys()):
+        blockers = target_closure(name, mode_deps) & (unbuilt | skipped)
+        if blockers:
+            rows.append((name, "needs-ledger", mode_tests[name], ",".join(sorted(blockers))))
+    return sorted(rows)
+
+
+def render(rows):
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter="\t", lineterminator="\n")
+    writer.writerow(("test", "classification", "manifest", "reason_or_targets"))
+    writer.writerows(rows)
+    return output.getvalue()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--platform", required=True, choices=["windows"])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    rows = audit(ROOT)
+    output = render(rows)
+    if args.write:
+        (ROOT / DATA).write_text(output, encoding="utf-8")
+    elif args.check:
+        if (ROOT / DATA).read_text(encoding="utf-8") != output:
+            parser.exit(1, f"{DATA} is stale; regenerate with --platform windows --write\n")
+        missing = [name for name, status, _, _ in rows if status == "needs-ledger"]
+        if missing:
+            parser.exit(1, "Missing retirement entries: " + ", ".join(missing) + "\n")
+    else:
+        print(output, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -9088,6 +9088,46 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-47b3595857f0"
+paths = ["tools/scripts/test_vellum_mode_ledger_audit.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-mode-ledger-windows-audit",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-6c63fb1d5e24"
 paths = ["tools/scripts/test_vellum_resolve.py"]
 tests = [
@@ -11014,6 +11054,7 @@ paths = [
   "tools/scripts/test_vellum_expansion_watch_check.py",
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
+  "tools/scripts/test_vellum_mode_ledger_audit.py",
   "tools/scripts/test_vellum_receipt_drift.py",
   "tools/scripts/test_vellum_resolve.py",
   "tools/scripts/test_vellum_suite_lane.py",
@@ -11679,6 +11720,7 @@ paths = [
   "tools/scripts/test_vellum_expansion_watch_check.py",
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
+  "tools/scripts/test_vellum_mode_ledger_audit.py",
   "tools/scripts/test_vellum_receipt_drift.py",
   "tools/scripts/test_vellum_resolve.py",
   "tools/scripts/test_vellum_suite_lane.py",
