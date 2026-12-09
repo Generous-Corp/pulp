@@ -575,8 +575,10 @@ of a run of same-typed fields.
   only named the soloed track. Stable track renderers carry a 64-frame signed
   multiplier ramp across callbacks. Apply it after the hosted device chain or
   after arrangement and stretch audio have been summed in a standalone track
-  renderer. The stateless mixdown uses the settled multiplier and skips
-  silent tracks. Flattened children require a stable submix for these controls
+  renderer. At graph admission, a device track suppressed by solo requires a
+  post-device mixer route so its output is silenced. The stateless mixdown uses
+  the settled multiplier and skips silent tracks. Flattened children require
+  a stable submix for these controls
   and report `NestedMixerAudibilityUnsupported` at compile time.
 - **Mixer lanes never reach device delivery.** `TrackAutomationRenderer` skips
   any lane whose `device_target()` is null, and so does the admission scan in

@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "../tools/mcp/mcp_server.hpp"
 #include "../tools/mcp/mcp_tools.hpp"
 #include "../tools/mcp/timeline_session_store.hpp"
 #include "../tools/timeline/src/timeline_agent_internal.hpp"
@@ -1290,6 +1291,21 @@ TEST_CASE("DAWproject ZIP export and import enforce one exact aggregate working 
 }
 
 TEST_CASE("Timeline MCP persists and clears the track mixer flags", "[mcp][tools][timeline]") {
+    const auto catalog =
+        require_timeline_result(pulp::timeline::parse_json(server::tools_list_json()));
+    const auto* tools = catalog->root().find("tools");
+    REQUIRE(tools != nullptr);
+    const auto command_apply = std::ranges::find_if(tools->array, [](const auto& tool) {
+        const auto* name = tool.find("name");
+        return name != nullptr && name->scalar == "pulp_timeline_command_apply";
+    });
+    REQUIRE(command_apply != tools->array.end());
+    const auto* command_types = command_apply->find("x-pulp-command-types");
+    REQUIRE(command_types != nullptr);
+    REQUIRE(std::ranges::any_of(command_types->array, [](const auto& type) {
+        return type.scalar == "pulp.timeline.command.set_track_mixer";
+    }));
+
     TempDir temp;
     pulp::audio::AudioFileData source;
     source.sample_rate = 48'000;
@@ -1299,25 +1315,42 @@ TEST_CASE("Timeline MCP persists and clears the track mixer flags", "[mcp][tools
                                         pulp::audio::WavBitDepth::Float32));
     const auto original = make_timeline_project_json(source_path);
     const std::string defaults = R"({"gain_linear_bits":"1065353216","pan_bits":"0"})";
+    const std::string levels = R"({"gain_linear_bits":"1056964608","pan_bits":"1048576000"})";
     const std::string flags =
         R"({"gain_linear_bits":"1065353216","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true})";
     const auto apply = [&](const std::string& project, const std::string& expected,
-                           const std::string& replacement) {
+                           const std::string& replacement, int version) {
         const auto commands =
             R"([{"data":{"expected":)" + expected + R"(,"replacement":)" + replacement +
-            R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":1}])";
-        const auto response = handle_timeline_command_apply(
+            R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":)" +
+            std::to_string(version) + "}])";
+        const auto response = handle_timeline_tool(
+            "pulp_timeline_command_apply",
             "{\"project\":" + pulp::timeline::quote_json_string(project) +
             ",\"commands\":" + commands + "}");
+        REQUIRE(response.has_value());
+        return *response;
+    };
+    const auto applied_project = [&](const std::string& project, const std::string& expected,
+                                     const std::string& replacement, int version) {
+        const auto response = apply(project, expected, replacement, version);
         require_contains(response, R"("revision":"1")");
         return timeline_project_from_response(response);
     };
-    const auto changed = apply(original, defaults, flags);
+    const auto legacy = applied_project(original, defaults, levels, 1);
+    REQUIRE(legacy.find("\"mixer\":" + levels) != std::string::npos);
+    const auto refused = apply(original, defaults, flags, 1);
+    require_contains(refused, R"("isError":true)");
+    require_contains(refused, R"("/0/data")");
+    const auto changed = applied_project(original, defaults, flags, 2);
     REQUIRE(changed.find("\"mixer\":" + flags) != std::string::npos);
+    const auto conflict = apply(changed, defaults, levels, 1);
+    require_contains(conflict, R"("isError":true)");
+    require_contains(conflict, R"("conflict_code":"expected_value_mismatch")");
     const auto reopened = handle_timeline_project_open(
         "{\"project\":" + pulp::timeline::quote_json_string(changed) + "}");
     REQUIRE(timeline_project_from_response(reopened) == changed);
-    REQUIRE(apply(changed, flags, defaults) == original);
+    REQUIRE(applied_project(changed, flags, defaults, 2) == original);
 }
 
 TEST_CASE("Timeline MCP accepts the mute automation target", "[mcp][tools][timeline][mixer]") {

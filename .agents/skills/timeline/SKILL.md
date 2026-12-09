@@ -2670,8 +2670,11 @@ A `Track` owns a `TrackMixer` with linear `gain_linear`, attenuation-only stereo
 balance `pan`, and the optional `muted`, `soloed`, `solo_safe`, and
 `phase_inverted` flags. `TrackMixerTarget` addresses gain and balance.
 Use the existing `SetTrackMixer` command through CLI apply or MCP command apply.
-Its expected and replacement objects carry gain and balance bits and any true
-flags. An omitted flag means false on either side of the optimistic gate.
+Use a version 2 command envelope for audibility flags. Its expected and
+replacement objects carry gain and balance bits, and omitted flags mean false.
+Version 1 accepts gain and balance only and rejects any flag field on either
+side of the optimistic gate. The gate still compares against the whole mixer,
+so a version 1 command cannot clear authored flags.
 
 `resolve_audibility` evaluates the whole sequence. Explicit mute wins. Any
 soloed track engages solo mode, including a muted solo, and non-soloed tracks

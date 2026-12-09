@@ -63,6 +63,81 @@ std::string envelope(std::string_view type, std::string data, int version = 1) {
 
 } // namespace
 
+TEST_CASE("Track mixer command v2 preserves flags and refuses older readers") {
+    const auto registry = builtins();
+    const auto* schema =
+        registry.find(SchemaDomain::Command, "pulp.timeline.command.set_track_mixer");
+    REQUIRE(schema != nullptr);
+    REQUIRE(schema->current_version == 2);
+    const auto current = envelope(
+        "pulp.timeline.command.set_track_mixer",
+        R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
+        R"("replacement":{"gain_linear_bits":"1056964608","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
+        R"("sequence_id":"5","track_id":"6"})", 2);
+    const auto decoded = take(deserialize_commands("[" + current + "]", registry));
+    REQUIRE(decoded.size() == 1);
+    const auto& mixer = std::get<SetTrackMixer>(decoded[0]);
+    REQUIRE(mixer.expected == TrackMixer{});
+    REQUIRE(mixer.replacement == TrackMixer{0.5f, 0.0f, true, true, true, true});
+
+    SchemaRegistryBuilder legacy_builder;
+    for (const auto& entry : registry.types()) {
+        auto legacy = entry;
+        if (legacy.domain == SchemaDomain::Command && legacy.type_name == schema->type_name)
+            legacy.current_version = 1;
+        REQUIRE(legacy_builder.register_type(std::move(legacy)));
+    }
+    const auto legacy_registry = take(std::move(legacy_builder).build());
+    const auto legacy = envelope(
+        schema->type_name,
+        R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
+        R"("replacement":{"gain_linear_bits":"1056964608","pan_bits":"0"},)"
+        R"("sequence_id":"5","track_id":"6"})");
+    REQUIRE(deserialize_commands("[" + legacy + "]", legacy_registry));
+    const auto old_reader = deserialize_commands("[" + current + "]", legacy_registry);
+    REQUIRE_FALSE(old_reader);
+    REQUIRE(old_reader.error().code == PersistenceErrorCode::UnsupportedSchemaVersion);
+    REQUIRE(old_reader.error().path == "/0");
+
+    const auto downgrade =
+        registry.migrate(SchemaDomain::Command, schema->type_name, 2, 1, current);
+    REQUIRE_FALSE(downgrade);
+    REQUIRE(downgrade.error().code == PersistenceErrorCode::MigrationPathMissing);
+}
+
+TEST_CASE("Track mixer legacy v1 keeps gain pan semantics and rejects flags") {
+    const auto registry = builtins();
+    const std::string expected = R"({"gain_linear_bits":"1065353216","pan_bits":"0"})";
+    const std::string replacement =
+        R"({"gain_linear_bits":"1056964608","pan_bits":"1048576000"})";
+    const auto command = [&](const std::string& before, const std::string& after) {
+        return "[" + envelope("pulp.timeline.command.set_track_mixer",
+                               "{\"expected\":" + before + ",\"replacement\":" + after +
+                                   R"(,"sequence_id":"5","track_id":"6"})") + "]";
+    };
+    const auto decoded = take(deserialize_commands(command(expected, replacement), registry));
+    REQUIRE(decoded.size() == 1);
+    REQUIRE(std::get<SetTrackMixer>(decoded[0]).expected == TrackMixer{});
+    REQUIRE(std::get<SetTrackMixer>(decoded[0]).replacement == TrackMixer{0.5f, 0.25f});
+
+    for (const auto flag : {"muted", "soloed", "solo_safe", "phase_inverted"}) {
+        for (const auto value : {"false", "true"}) {
+            const auto flagged = expected.substr(0, expected.size() - 1) + ",\"" + flag +
+                                 "\":" + value + "}";
+            for (const bool flag_expected : {false, true}) {
+                INFO(flag);
+                INFO(value);
+                INFO(flag_expected);
+                const auto rejected = deserialize_commands(
+                    command(flag_expected ? flagged : expected,
+                            flag_expected ? replacement : flagged), registry);
+                REQUIRE_FALSE(rejected);
+                REQUIRE(rejected.error().code == PersistenceErrorCode::InvalidSchema);
+            }
+        }
+    }
+}
+
 TEST_CASE("Typed command JSON decodes every registered mutation variant") {
     const auto registry = builtins();
     const auto snapshot = take(serialize_project(command_payload_project(), registry)).json;
@@ -190,7 +265,7 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
             "pulp.timeline.command.set_track_mixer",
             R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
             R"("replacement":{"gain_linear_bits":"1056964608","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
-            R"("sequence_id":"5","track_id":"6"})"),
+            R"("sequence_id":"5","track_id":"6"})", 2),
         envelope("pulp.timeline.command.insert_track",
                  R"({"before_track_id":"34","sequence_id":"5","track":)" +
                      std::string(parsed->raw(track)) + "}"),

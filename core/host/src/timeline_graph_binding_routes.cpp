@@ -55,7 +55,7 @@ TimelineGraphAdmission validate_timeline_graph_routes(
                     });
             }
         }
-        if (mixer_requires_post_device_route(program, *program_track) && !has_post_source &&
+        if (mixer_requires_post_device_route(*program_track) && !has_post_source &&
             !resolver_owned_candidate)
             return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1, route.track_id);
         if (has_post_source) {

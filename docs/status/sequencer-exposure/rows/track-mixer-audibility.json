@@ -6,6 +6,7 @@
   "claim_id": "d8c89c0b-e645-4f2e-99ea-290532d5f10f",
   "owned_paths": [
     ".agents/skills/agent-capabilities/SKILL.md",
+    ".agents/skills/hosting/SKILL.md",
     ".agents/skills/playback/SKILL.md",
     ".agents/skills/timeline/SKILL.md",
     "core/host/include/pulp/host/timeline_graph_binding.hpp",
@@ -37,6 +38,7 @@
     "core/timeline/schema/timeline_types.d.ts",
     "core/timeline/src/schema_json_preflight.cpp",
     "core/timeline/src/schema_registry.cpp",
+    "core/timeline/src/serialize_command_decode.cpp",
     "core/timeline/src/serialize_decode_support.cpp",
     "core/timeline/src/serialize_decode_support.hpp",
     "core/timeline/src/serialize_encode.cpp",
@@ -96,12 +98,26 @@
       "needles": [
         "Mute automation replaces authored mute at the toggle midpoint"
       ]
+    },
+    {
+      "path": "test/test_timeline_graph_binding.cpp",
+      "needles": [
+        "timeline graph binding refuses an unowned device track suppressed by solo",
+        "timeline graph binding routes soloed devices and preserves solo-safe output"
+      ]
+    },
+    {
+      "path": "test/test_timeline_command_persistence.cpp",
+      "needles": [
+        "Track mixer command v2 preserves flags and refuses older readers",
+        "Track mixer legacy v1 keeps gain pan semantics and rejects flags"
+      ]
     }
   ],
   "surfaces": {
     "installed_sdk": {
       "disposition": "exposed",
-      "rationale": "The timeline headers expose authored controls and sequence audibility resolution. The stable playback mixer applies resolved changes after the track device chain.",
+      "rationale": "The timeline headers expose authored controls and sequence audibility resolution. Forge is exempt for this routing guard. Timeline/Playback owns hosted sequence playback through TimelineGraphPlaybackBinding::prepare and adopt_program, which apply mixer changes after the device chain and refuse an unrouted device track suppressed by solo.",
       "evidence": [
         {
           "kind": "sdk_header",
@@ -136,7 +152,7 @@
     },
     "offline_timeline_cli": {
       "disposition": "exposed",
-      "rationale": "The apply operation accepts mixer flags and insert_automation_lane envelopes with the canonical mute target. JavaScript timelineSchema exposes the same fields; the host owns its dispatcher.",
+      "rationale": "The apply operation accepts v2 mixer flags, flagless v1 gain and pan, and insert_automation_lane envelopes with the canonical mute target. JavaScript timelineSchema publishes mixer command descriptors. Executing those commands from JavaScript requires a host dispatcher.",
       "evidence": [
         {
           "kind": "cli_definition",
@@ -184,7 +200,7 @@
     },
     "offline_timeline_mcp": {
       "disposition": "exposed",
-      "rationale": "The command apply tool accepts mixer commands and mute automation lanes through the shared typed decoder.",
+      "rationale": "The command apply tool dispatches v2 mixer flags, flagless v1 gain and pan, and mute automation lanes through the shared typed decoder.",
       "evidence": [
         {
           "kind": "mcp_definition",

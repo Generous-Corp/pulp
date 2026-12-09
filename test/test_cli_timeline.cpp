@@ -1032,22 +1032,35 @@ TEST_CASE("Timeline CLI applies and clears the track mixer flags") {
     const auto commands = temp.path() / "commands.json";
     const auto changed = temp.path() / "changed.json";
     const auto restored = temp.path() / "restored.json";
+    const auto legacy = temp.path() / "legacy.json";
+    const auto receipt = temp.path() / "receipt.json";
     const auto original = project_json(source_path);
     write_text(project, original);
     const std::string defaults = R"({"gain_linear_bits":"1065353216","pan_bits":"0"})";
+    const std::string levels = R"({"gain_linear_bits":"1056964608","pan_bits":"1048576000"})";
     const std::string flags =
         R"({"gain_linear_bits":"1065353216","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true})";
     const auto apply = [&](const auto& input, const auto& output, const std::string& expected,
-                           const std::string& replacement) {
+                           const std::string& replacement, int version) {
         write_text(
             commands,
             R"([{"data":{"expected":)" + expected + R"(,"replacement":)" + replacement +
-                R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":1}])");
-        REQUIRE(run_cli(quote(PULP_CLI_BIN) + " seq apply " + quote(input) + " " + quote(commands) +
-                        " --out " + quote(output)) == 0);
+                R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":)" +
+                std::to_string(version) + "}])");
+        return run_cli(quote(PULP_CLI_BIN) + " seq apply " + quote(input) + " " + quote(commands) +
+                       " --out " + quote(output) + " > " + quote(receipt) + " 2>&1");
     };
-    apply(project, changed, defaults, flags);
+    REQUIRE(apply(project, legacy, defaults, levels, 1) == 0);
+    REQUIRE(read_text(legacy).find("\"mixer\":" + levels) != std::string::npos);
+    REQUIRE(apply(project, changed, defaults, flags, 1) == 2);
+    REQUIRE(read_text(receipt).find(R"("/0/data")") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(changed));
+    REQUIRE(apply(project, changed, defaults, flags, 2) == 0);
     REQUIRE(read_text(changed).find("\"mixer\":" + flags) != std::string::npos);
+    REQUIRE(apply(changed, restored, defaults, levels, 1) == 1);
+    REQUIRE(read_text(receipt).find(R"("conflict_code":"expected_value_mismatch")") !=
+            std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(restored));
     const auto outline_path = temp.path() / "outline.json";
     REQUIRE(run_cli(quote(PULP_CLI_BIN) + " seq view outline " + quote(changed) + " > " +
                     quote(outline_path)) == 0);
@@ -1056,7 +1069,7 @@ TEST_CASE("Timeline CLI applies and clears the track mixer flags") {
                              R"("phase_inverted":true)"}) {
         REQUIRE(outline.find(token) != std::string::npos);
     }
-    apply(changed, restored, flags, defaults);
+    REQUIRE(apply(changed, restored, flags, defaults, 2) == 0);
     REQUIRE(read_text(restored) == original);
 }
 
