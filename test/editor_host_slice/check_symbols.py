@@ -58,7 +58,8 @@ def qualified_symbol(name: str) -> str:
             candidate = name[start:index]
             if start and candidate.endswith(">"):
                 return candidate
-            if candidate != "decltype":
+            call_operator = candidate.endswith("::operator") and name[index:index + 2] == "()"
+            if candidate != "decltype" and not call_operator:
                 break
         if char == "<" and not paren_depth:
             angle_depth += 1
@@ -102,24 +103,33 @@ def vellum_ui_checks(spelling: str, undefined: list[str], exported: list[str]) -
     return checks
 
 
+# dyld Header::forEachLinkedDylib skips LC_LAZY_LOAD_DYLIB when assigning ordinals.
 DYLIB_LOAD_COMMANDS = {"LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB",
-                       "LC_LOAD_UPWARD_DYLIB", "LC_LAZY_LOAD_DYLIB"}
+                       "LC_LOAD_UPWARD_DYLIB"}
 
 
-def load_command_paths(output: str) -> tuple[list[str], list[str]]:
-    """Dylib load commands in library ordinal order, followed by LC_RPATH entries."""
+def load_command_paths(output: str) -> tuple[list[str], list[str], str | None]:
+    """Read the ordinal-ordered dependencies, runpaths and install name."""
     dylibs, rpaths = [], []
+    install_name = None
     for block in re.split(r"^Load command \d+$", output, flags=re.MULTILINE)[1:]:
         command = re.search(r"^\s*cmd (\S+)$", block, flags=re.MULTILINE)
         kind = command[1] if command else ""
-        if kind not in DYLIB_LOAD_COMMANDS and kind != "LC_RPATH":
+        if kind == "LC_DYLD_ENVIRONMENT":
+            raise ValueError("cannot verify load paths with LC_DYLD_ENVIRONMENT")
+        if kind not in DYLIB_LOAD_COMMANDS and kind not in ("LC_RPATH", "LC_ID_DYLIB"):
             continue
         field = "path" if kind == "LC_RPATH" else "name"
         path = re.search(rf"^\s*{field} (.+) \(offset \d+\)$", block, flags=re.MULTILINE)
         if path is None:
             raise ValueError(f"cannot read {field} from {kind}")
-        (rpaths if kind == "LC_RPATH" else dylibs).append(path[1])
-    return dylibs, rpaths
+        if kind == "LC_ID_DYLIB":
+            if install_name is not None:
+                raise ValueError("multiple LC_ID_DYLIB commands")
+            install_name = path[1]
+        else:
+            (rpaths if kind == "LC_RPATH" else dylibs).append(path[1])
+    return dylibs, rpaths, install_name
 
 
 def chained_imports(data: bytes) -> list[tuple[str, int]]:
@@ -185,8 +195,10 @@ def chained_bindings(binary: Path, arch: str, load_commands: str) -> dict[str, s
         if match is None:
             raise ValueError(f"unrecognized dyld_info fixup row: {line.strip()}")
         if match[1] in ("bind", "auth-bind"):
-            target = re.search(r"(?:^|, )bindOrdinal: (0x[0-9a-fA-F]+)(?:,|$)", match[2])
-            if target is None or (index := int(target[1], 16)) >= len(targets):
+            # Xcode 15 prints ordinal in hex without a 0x prefix.
+            indexes = re.findall(r"(?:^|[,\s])(?:bindOrdinal: (0x[0-9a-fA-F]+)|"
+                                 r"ordinal:\s*([0-9a-fA-F]+))(?=[,\s]|$)", match[2])
+            if len(indexes) != 1 or (index := int("".join(indexes[0]), 16)) >= len(targets):
                 raise ValueError("invalid dyld_info bind target index")
             name, ordinal = targets[index]
             bindings[name].add(ordinal)
@@ -220,14 +232,70 @@ def expand_load_path(entry: str, loader: Path, executable: Path, *, rpath: bool 
     return path
 
 
-def resolve_dependency(install_name: str, loader: Path, executable: Path,
-                       runpaths: list[Path]) -> Path | None:
+def dependency_candidates(install_name: str, loader: Path, executable: Path,
+                          runpaths: list[Path]) -> list[Path]:
     if install_name.startswith("@rpath/"):
         leaf = load_path_suffix(install_name, "@rpath")
-        candidates = [entry / leaf for entry in runpaths]
-    else:
-        candidates = [expand_load_path(install_name, loader, executable)]
-    return next((path.resolve() for path in candidates if path.is_file()), None)
+        return [entry / leaf for entry in runpaths]
+    return [expand_load_path(install_name, loader, executable)]
+
+
+def unique_disk_image(install_name: str, candidates: list[Path]) -> Path | None:
+    images = {path.resolve() for path in candidates if path.is_file()}
+    if len(images) > 1:
+        raise ValueError(f"ambiguous Mach-O load identity for {install_name}")
+    return next(iter(images), None)
+
+
+def system_library(path: str) -> bool:
+    if not Path(path).is_absolute():
+        return False
+    resolved = Path(path).resolve()
+    return any(resolved.is_relative_to(root) for root in ("/usr/lib", "/System/Library"))
+
+
+def verify_load_identities(executable: Path, arch: str) -> None:
+    """Reject competing image identities at startup, assuming the stock system cache."""
+    claims: dict[str, set[Path]] = defaultdict(set)
+    lookups: list[tuple[str, set[str], Path]] = []
+    visited: set[tuple[Path, tuple[Path, ...]]] = set()
+    images_by_file: dict[tuple[int, int], Path] = {}
+
+    def visit(loader: Path, inherited: tuple[Path, ...], ancestors: frozenset[Path]) -> None:
+        if loader in ancestors or (loader, inherited) in visited:
+            return
+        visited.add((loader, inherited))
+        if images_by_file.setdefault(file_identity(loader), loader) != loader:
+            raise ValueError(f"cannot verify loader paths through hard links to {loader}")
+        libs, rpaths, install_name = load_command_paths(
+            run("otool", "-arch", arch, "-l", str(loader)))
+        if loader != executable:
+            if install_name is None:
+                raise ValueError(f"cannot read LC_ID_DYLIB from {loader}")
+            claims[install_name].add(loader)
+            claims[str(loader)].add(loader)
+        local = [expand_load_path(entry, loader, executable, rpath=True) for entry in rpaths]
+        search = list(dict.fromkeys([*local, *inherited]))
+        for lib in libs:
+            candidates = dependency_candidates(lib, loader, executable, search)
+            image = unique_disk_image(lib, candidates)
+            keys = {str(path) for path in candidates} | {str(path.resolve()) for path in candidates}
+            if system_library(lib) and (image is None or system_library(str(image))):
+                lookups.append((lib, keys, Path(lib).resolve()))
+                continue
+            if image is None:
+                raise ValueError(f"cannot verify dependency {lib} of {loader}")
+            if lib.startswith("@rpath/"):
+                # dyld can reuse an already loaded install name before searching LC_RPATH.
+                keys.add(lib)
+                claims[lib].add(image)
+            lookups.append((lib, keys, image))
+            visit(image, tuple(search), ancestors | {loader})
+
+    visit(executable, (), frozenset())
+    for lib, keys, image in lookups:
+        if any(claims[key] - {image} for key in keys):
+            raise ValueError(f"ambiguous Mach-O load identity for {lib}")
 
 
 def sdk_image(path: Path | None, sdk_root: Path) -> bool:
@@ -289,7 +357,7 @@ def direct_provider_check(executable_libraries: dict[str, Path | None],
     # System libraries can exist only in the dyld shared cache. An unresolved
     # non-system path leaves an alias to an SDK image unverified.
     unresolved = [lib for lib, path in executable_libraries.items()
-                  if path is None and not lib.startswith(("/usr/lib/", "/System/Library/"))]
+                  if path is None and not system_library(lib)]
     if unresolved:
         return False, f"vellum: cannot verify direct dependency {unresolved[0]}"
     return True, "vellum: loads no mirror provider directly"
@@ -343,11 +411,12 @@ def strong_exports(binary: Path, arch: str) -> set[str]:
     lines = run("xcrun", "dyld_info", "-arch", arch, "-exports", str(binary)).splitlines()
     if len(lines) < 3 or lines[0] != f"{binary} [{arch}]:" or lines[1].strip() != "-exports:":
         raise ValueError(f"unrecognized dyld_info exports for {binary}")
-    return {match[1] for line in lines[3:]
-            if (match := re.fullmatch(r"\s*0x[0-9a-fA-F]+\s+(\S+)\s*", line))}
+    direct = re.compile(r"\s*0x[0-9a-fA-F]+\s+(\S+)(?: +\[per-thread\])?\s*")
+    return {match[1] for line in lines[3:] if (match := direct.fullmatch(line))}
 
 
 def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix: Path) -> None:
+    executable = executable.resolve()
     archs = run("xcrun", "lipo", "-archs", str(executable)).split()
     if len(archs) != 1 or run("xcrun", "lipo", "-archs", str(ui)).split() != archs:
         raise ValueError("expected the executable and UI library to share one architecture")
@@ -357,15 +426,19 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     if "TWOLEVEL" not in ui_header or any("FORCE_FLAT" in h for h in (ui_header, exe_header)):
         raise ValueError("expected two-level namespace bindings for the UI library")
 
-    exe_libs, exe_rpaths = load_command_paths(run("otool", "-l", str(executable)))
+    exe_libs, exe_rpaths, _ = load_command_paths(run("otool", "-l", str(executable)))
     exe_search = [expand_load_path(entry, executable, executable, rpath=True) for entry in exe_rpaths]
-    direct = {lib: resolve_dependency(lib, executable, executable, exe_search) for lib in exe_libs}
+    direct = {lib: unique_disk_image(lib, dependency_candidates(lib, executable, executable, exe_search))
+              for lib in exe_libs}
     ui_identity = file_identity(ui)
-    if not any(path is not None and file_identity(path) == ui_identity for path in direct.values()):
-        raise ValueError(f"{ui} is not a resolved direct dependency of {executable}")
+    ui_paths = {path for path in direct.values()
+                if path is not None and file_identity(path) == ui_identity}
+    if len(ui_paths) != 1:
+        raise ValueError(f"expected a unique resolved direct dependency for {ui} in {executable}")
+    ui = ui_paths.pop()
 
     ui_commands = run("otool", "-l", str(ui))
-    ui_libs, ui_rpaths = load_command_paths(ui_commands)
+    ui_libs, ui_rpaths, _ = load_command_paths(ui_commands)
     # Each LC_RPATH expands relative to the image that contributed it.
     search = [expand_load_path(entry, ui, executable, rpath=True) for entry in ui_rpaths] + exe_search
     fixups = chained_bindings(ui, arch, ui_commands)
@@ -376,16 +449,19 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     undefined = demangle(list(raw_names))
     bound_images = {bindings.get(raw) for raw, name in undefined.items()
                     if MIRROR_UI_ANY.search(qualified_symbol(name))}
-    resolved = {lib: resolve_dependency(lib, ui, executable, search)
+    resolved = {lib: unique_disk_image(lib, dependency_candidates(lib, ui, executable, search))
                 for lib in bound_images if lib is not None}
     sdk_root = sdk_prefix.resolve()
     exports = {path: strong_exports(path, arch)
                for path in set(resolved.values()) if sdk_image(path, sdk_root)}
 
     binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
+    direct_check = direct_provider_check(direct, providers)
+    if all(ok for ok, _ in binding) and direct_check[0]:
+        verify_load_identities(executable, arch)
     for ok, what in binding:
         check(ok, what)
-    check(*direct_provider_check(direct, providers))
+    check(*direct_check)
 
 
 def linked_libraries(binary: Path) -> list[str]:

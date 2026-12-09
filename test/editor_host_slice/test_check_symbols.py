@@ -191,7 +191,9 @@ class MachOBindingCensus(unittest.TestCase):
     UNATTRIBUTED = "__ZTVN6vellum4view4ViewE"
     TEMPLATE = "__ZN6vellum4view4makeIiEEvT_"
     OTHER_TEMPLATE = "__ZN5other4makeIiEEN6vellum4view4ViewET_"
+    CALL_TEMPLATE = "__ZN6vellum4view6FilterclIiEEvT_"
     NAMES = {
+        CALL_TEMPLATE: "void vellum::view::Filter::operator()<int>(int)",
         IMPORT: "vellum::view::View::View()",
         OTHER_CTOR: "vellum::view::View::View()",
         UNATTRIBUTED: "vtable for vellum::view::View",
@@ -211,6 +213,12 @@ class MachOBindingCensus(unittest.TestCase):
         self.provider = self.sdk / "libvellum-provider.dylib"
         self.exe_libs = [str(self.ui)]
         self.exe_rpaths = []
+        self.extra_images = {}
+        self.ui_argument = None
+        self.lazy_library = None
+        self.load_kinds = {}
+        self.legacy_bind_row = ""
+        self.per_thread_exports = set()
         self.ui_libs = [str(self.provider)]
         self.ui_rpaths = []
         self.imports = {self.IMPORT: 1}
@@ -249,41 +257,55 @@ class MachOBindingCensus(unittest.TestCase):
         if command == "xcrun" and flags == ["lipo", "-archs"]:
             return "arm64\n"
         if command == "xcrun" and flags == ["dyld_info", "-arch", "arm64", "-fixup_chain_details"]:
-            self.assertEqual(path, self.ui)
+            self.assertEqual(cs.file_identity(path), cs.file_identity(self.ui))
             targets = self.fixup_targets if self.fixup_targets is not None else list(self.imports.items())
             indexes = self.fixup_indexes if self.fixup_indexes is not None else range(len(targets))
+            row = self.legacy_bind_row or "bind: (next: 000, bindOrdinal: 0x{index:06x})"
             return (f"{path} [arm64]:\n    -fixup_chain_details:\n"
                     + "".join(f"  0x{address:08x}:  raw: 0x8000000000000000         "
-                              f"bind: (next: 000, bindOrdinal: 0x{index:06x})\n"
+                              + row.format(index=index) + "\n"
                               for address, index in enumerate(indexes, start=0x1000)))
         if command == "xcrun" and flags == ["dyld_info", "-arch", "arm64", "-exports"]:
             self.assertEqual(path, self.provider)
-            lines = [f"        0x00001000  {name}" + (" [weak-def]" if name in self.weak_exports else "")
-                     for name in sorted(self.exports)]
+            lines = []
+            for name in sorted(self.exports):
+                flags = []
+                if name in self.weak_exports:
+                    flags.append("weak_def" if self.legacy_bind_row else "weak-def")
+                if name in self.per_thread_exports:
+                    flags.append("per-thread")
+                suffix = f" [{', '.join(flags)}]" if flags else ""
+                lines.append(f"        0x00001000  {name}{suffix}")
             return "\n".join([f"{path} [arm64]:", "    -exports:", "        offset      symbol", *lines])
         if command == "otool":
             if flags == ["-hv"]:
                 return "MH_MAGIC_64 ARM64 ALL 0x00 DYLIB 20 1712 DYLDLINK TWOLEVEL\n"
-            libs, rpaths = {
-                self.exe: (self.exe_libs, self.exe_rpaths),
-                self.ui: (self.ui_libs, self.ui_rpaths),
-                self.root / "headless": (["/usr/lib/libc++.1.dylib"], []),
-                self.root / "rmlui": (["/sdk/libvellum-rmlui-core.dylib"], []),
-            }[path]
+            image = path.resolve()
+            install_name, libs, rpaths = {
+                self.exe: (None, self.exe_libs, self.exe_rpaths),
+                self.ui: (f"@rpath/{self.ui.name}", self.ui_libs, self.ui_rpaths),
+                self.provider: (f"@rpath/{self.provider.name}", [], []),
+                self.root / "headless": (None, ["/usr/lib/libc++.1.dylib"], []),
+                self.root / "rmlui": (None, ["/sdk/libvellum-rmlui-core.dylib"], []),
+                **self.extra_images,
+            }.get(image, (str(image), [], []))
             if flags == ["-L"]:
-                images = [str(self.ui)] + libs if path == self.ui else libs
+                images = ([install_name] if install_name else []) + libs
                 return f"{path}:\n" + "".join(f"\t{image} (compatibility version 1.0.0)\n"
                                                for image in images)
-            if flags == ["-l"]:
-                rows = ["cmd LC_ID_DYLIB\n name @rpath/libpulp-slice-vellum-ui.dylib (offset 24)"]
+            if flags in (["-l"], ["-arch", "arm64", "-l"]):
+                rows = [f"cmd LC_ID_DYLIB\n name {install_name} (offset 24)"] if install_name else []
                 rows += [f"cmd LC_RPATH\n path {entry} (offset 12)" for entry in rpaths]
-                rows += [f"cmd LC_LOAD_DYLIB\n name {lib} (offset 24)" for lib in libs]
-                if path == self.ui and self.has_chained_fixups:
+                if image == self.ui and self.lazy_library:
+                    rows.append(f"cmd LC_LAZY_LOAD_DYLIB\n name {self.lazy_library} (offset 24)")
+                rows += [f"cmd {self.load_kinds.get(lib, 'LC_LOAD_DYLIB')}\n name {lib} (offset 24)"
+                         for lib in libs]
+                if image in (self.ui, self.ui_argument) and self.has_chained_fixups:
                     rows.append("cmd LC_DYLD_CHAINED_FIXUPS\n cmdsize 16\n dataoff 32\n"
                                 f" datasize {len(self.chained_payload())}")
                 return f"{path}:\n" + "".join(f"Load command {i}\n {row}\n"
                                                for i, row in enumerate(rows))
-        if command == "nm" and path == self.ui:
+        if command == "nm" and path.resolve() in (self.ui, self.ui_argument):
             if flags == ["-u"]:
                 return "\n".join(self.imports)
             if flags == ["-x"]:
@@ -301,7 +323,7 @@ class MachOBindingCensus(unittest.TestCase):
         self.fail(f"unexpected tool invocation {args}")
 
     def symbol_names(self, path, *, defined, exported_only=False):
-        if path == self.ui:
+        if path.resolve() in (self.ui, self.ui_argument):
             return self.ui_exports if defined else [self.NAMES[raw] for raw in self.imports]
         if path == self.provider:
             return [self.NAMES[raw] for raw in sorted(self.exports)]
@@ -318,7 +340,7 @@ class MachOBindingCensus(unittest.TestCase):
         # Store the import table only. The chain walk is injected as tool metadata.
         self.ui.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(28) + self.chained_payload())
         self.plant(self.provider)
-        argv = ["check_symbols.py", "--vellum", str(self.exe), "--vellum-ui", str(self.ui),
+        argv = ["check_symbols.py", "--vellum", str(self.exe), "--vellum-ui", str(self.ui_argument or self.ui),
                 "--vellum-prefix", str(self.sdk), "--headless", str(self.root / "headless"),
                 "--rmlui", str(self.root / "rmlui"), "--map-dir", str(self.root)]
         output = io.StringIO()
@@ -331,7 +353,7 @@ class MachOBindingCensus(unittest.TestCase):
             patch.object(cs, "mirror_spelling", return_value="vellum"),
             patch.object(cs, "census_executable"),
             patch.object(cs, "map_objects", return_value=["knob_panel.o"]),
-            patch.object(cs, "objc_classes", side_effect=lambda path: {"Class"} if path == self.ui else set()),
+            patch.object(cs, "objc_classes", side_effect=lambda path: {"Class"} if path.resolve() in (self.ui, self.ui_argument) else set()),
             contextlib.redirect_stdout(output),
         ):
             status = cs.main()
@@ -356,6 +378,80 @@ class MachOBindingCensus(unittest.TestCase):
         self.assert_census_passes()
         self.fixup_targets = [(self.IMPORT, 1)]
         self.assert_census_fails(self.BINDING_FAILURE)
+
+    def test_lazy_load_command_does_not_shift_binding_ordinals(self):
+        self.lazy_library = str(self.root / "unused.dylib")
+        for kind in ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB"):
+            other = self.root / f"{kind}.dylib"
+            self.plant(other)
+            self.ui_libs.insert(-1, str(other))
+            self.load_kinds[str(other)] = kind
+        ordinal = len(self.ui_libs)
+        self.fixup_targets = [(self.IMPORT, ordinal)]
+        self.assert_census_passes()
+        self.fixup_targets = [(self.IMPORT, ordinal + 1)]
+        self.assert_census_fails("no unique positive dylib ordinal in dyld fixups")
+
+    def test_loader_path_comes_from_direct_image_even_with_an_argument_alias(self):
+        alias = self.root / "alias" / "nested" / self.ui.name
+        alias.parent.mkdir(parents=True)
+        self.plant(self.ui)
+        alias.hardlink_to(self.ui)
+        self.extra_images[alias] = (f"@rpath/{self.ui.name}", self.ui_libs, [])
+        self.ui_argument = alias
+        self.ui_libs[:] = [f"@loader_path/../sdk/{self.provider.name}"]
+        self.assert_census_passes()
+        self.ui_libs[:] = [f"@loader_path/{self.provider.name}"]
+        self.provider = alias.parent / self.provider.name
+        self.sdk = alias.parent
+        self.assert_census_fails(self.BINDING_FAILURE)
+
+    def test_transitive_install_name_collision_makes_runpath_binding_unverified(self):
+        sibling = self.root / "sibling.dylib"
+        foreign = self.root / "another-name.dylib"
+        self.plant(sibling)
+        self.plant(foreign)
+        self.exe_libs.insert(0, str(sibling))
+        self.extra_images[sibling] = (str(sibling), [str(foreign)], [])
+        install_name = f"@rpath/{self.provider.name}"
+        self.ui_libs = [install_name]
+        self.ui_rpaths = [str(self.sdk)]
+        self.extra_images[foreign] = ("@rpath/unrelated.dylib", [], [])
+        self.assert_census_passes()
+        self.extra_images[foreign] = (install_name, [], [])
+        self.assert_census_fails(f"ambiguous Mach-O load identity for {install_name}")
+
+    def test_mirrored_call_operator_template_requires_the_right_ordinal(self):
+        outside = self.root / "outside.dylib"
+        self.plant(outside)
+        self.ui_libs = [str(self.provider), str(outside)]
+        self.imports[self.CALL_TEMPLATE] = 1
+        self.exports.add(self.CALL_TEMPLATE)
+        self.assert_census_passes()
+        self.fixup_targets = [(self.IMPORT, 1), (self.CALL_TEMPLATE, 2)]
+        self.assert_census_fails(f"{self.NAMES[self.CALL_TEMPLATE]} [{self.CALL_TEMPLATE}]")
+
+    def test_xcode_15_bind_indexes_are_hexadecimal(self):
+        for row in (
+            "bind: (next: 000, ordinal: {index:06X}, addend: 0)",
+            "auth-bind: (next: 000, key: IA, addrDiv: 1, diversity: 0x0000, ordinal: {index:04X})",
+            "bind: (next:00 ordinal:{index:05X} addend:0)",
+        ):
+            with self.subTest(row=row):
+                self.legacy_bind_row = row
+                self.fixup_targets = [(self.IMPORT, -3)] * 16 + [(self.IMPORT, 1)]
+                self.fixup_indexes = [16]
+                self.assert_census_passes()
+                self.fixup_indexes = [15]
+                self.assert_census_fails("no unique positive dylib ordinal in dyld fixups")
+
+    def test_per_thread_export_is_strong_only_without_other_flags(self):
+        self.per_thread_exports = {self.IMPORT}
+        self.assert_census_passes()
+        for row in ("", "bind: (next: 000, ordinal: {index:06X}, addend: 0)"):
+            self.legacy_bind_row = row
+            self.weak_exports = {self.IMPORT}
+            self.assert_census_fails(self.BINDING_FAILURE)
 
     def test_weak_lookup_fixup_refuses_nominal_sdk_ordinal(self):
         for form in (1, 2, 3):
