@@ -77,7 +77,11 @@ What the comparison controls for, so a difference is the plug-in's and not the h
   `bus_layout` records the main audio channel counts, ordered `audio_inputs`/`audio_outputs`
   channel arrays, and note port counts. A and B must negotiate the same layout. The MIDI verdict
   also requires identical `midi_input_dialects` in port order. For MIDI-only layouts, all three
-  audio-output gates are n/a. Processing overruns still appear in the timing rows.
+  audio-output gates are n/a. MIDI event counts compare the portion of the stimulus shared
+  by both runs. Processing timing counts every completed probe call, including startup and
+  transitions between steps. The overrun verdict requires matching thread scheduling policies
+  and matching counter coverage. Saved receipts with only step counters compare against
+  other step-only receipts.
   `midi_param_changes` records each scripted `set_param` as `[frame, id, value]`. Subsequent runs
   at the same scale replay those changes on the first reference run's sample clock. The probe
   accepts one `--midi-param-frame <frame>` per change in script order. A missed frame makes MIDI

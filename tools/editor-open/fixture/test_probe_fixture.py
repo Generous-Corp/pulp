@@ -442,6 +442,36 @@ def midi_note_on_needs_a_channel_and_key_but_note_off_can_use_wildcards(ctx):
     return f
 
 
+@midi_case
+def startup_overrun_is_counted_outside_steps(ctx):
+    failures = []
+    for mode, expected in (("midi_only", 0), ("midi_startup_overrun", 1)):
+        rc, receipt, err, _ = ctx.run(mode, "--block", "128", "--rate", "48000")
+        receipt = observed(failures, mode, rc, receipt, err)
+        if not receipt:
+            continue
+        check_midi_timeline(failures, receipt)
+        if expected:
+            first_step = receipt["steps"][0]
+            check(failures, first_step["name"] == "audio_editor_closed" and
+                  first_step["midi_begin_frame"] >= receipt["block"],
+                  f"{mode}: first render did not start before the first step")
+        total = receipt.get("blocks_over_budget")
+        waiting = receipt.get("blocks_over_budget_waiting")
+        if type(total) is not int or type(waiting) is not int:
+            failures.append(f"{mode}: missing integer run-wide overrun counts")
+            continue
+        step_total = sum(s["blocks_over_budget"] for s in receipt["steps"])
+        step_waiting = sum(s["blocks_over_budget_waiting"] for s in receipt["steps"])
+        outside_total, outside_waiting = total - step_total, waiting - step_waiting
+        outside_computing = outside_total - outside_waiting
+        check(failures, 0 <= outside_waiting <= outside_total,
+              f"{mode}: inconsistent run-wide and per-step counts")
+        check(failures, outside_computing == expected,
+              f"{mode}: {outside_computing} computing overruns outside steps, expected {expected}")
+    return failures
+
+
 @case(windowed=True)
 def midi_parameter_response_replays_at_the_reference_sample(ctx):
     f = []

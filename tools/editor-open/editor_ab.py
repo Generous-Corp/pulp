@@ -474,8 +474,29 @@ def resize_frames(run):
     return [f for s in run["steps"] for f in s.get("resize_step_frames", [])]
 
 
+OVERRUN_FIELDS = ("blocks_over_budget", "blocks_over_budget_waiting")
+
+
+def overrun_counts(run):
+    if not any(field in run for field in OVERRUN_FIELDS):
+        return tuple(ssum(run, any_step, field) for field in OVERRUN_FIELDS)
+    total, waiting = (run.get(field) for field in OVERRUN_FIELDS)
+    if type(total) is int and type(waiting) is int and 0 <= waiting <= total:
+        return total, waiting
+    return None, None
+
+
+def overrun_receipt_problem(runs):
+    if any(overrun_counts(run)[0] is None for run in runs):
+        return "run-wide overrun evidence is incomplete or invalid"
+    if len({OVERRUN_FIELDS[0] in run for run in runs}) > 1:
+        return "run-wide and per-step overrun evidence cover different intervals"
+    return None
+
+
 def computing_overruns(run):
-    return ssum(run, any_step, "blocks_over_budget") - ssum(run, any_step, "blocks_over_budget_waiting")
+    total, waiting = overrun_counts(run)
+    return total - waiting if total is not None else None
 
 
 # (metric, reader, epsilon, gated). Gated metrics are lower-is-better and judged against A.
@@ -515,8 +536,8 @@ METRICS = [
     ("block_cpu_ms_p99_editor_in_use", lambda r: smax_present(r, interaction, "block_cpu_ms_p99"), 0.5, True),
     ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, False),
     ("blocks_over_budget_computing", computing_overruns, 0.0, True),
-    ("blocks_over_budget", lambda r: ssum(r, any_step, "blocks_over_budget"), 0.0, False),
-    ("blocks_over_budget_waiting", lambda r: ssum(r, any_step, "blocks_over_budget_waiting"), 0.0, False),
+    ("blocks_over_budget", lambda r: overrun_counts(r)[0], 0.0, False),
+    ("blocks_over_budget_waiting", lambda r: overrun_counts(r)[1], 0.0, False),
     # Informational: not comparable across UI stacks or not lower-is-better.
     ("interaction_inval_full", lambda r: ssum(r, interaction, "inval_full"), 0.0, False),
     ("editor_create_to_attached_ms", lambda r: r["editor_open_ms"], 0.0, False),
@@ -575,6 +596,7 @@ def summarize(a_runs, b_runs):
     starve, frame_dropped, frame_unjudged = None, [], []
     runs = a_runs + b_runs
     rt_bad = rt_policy_problem(runs, require_record=all(map(is_midi_only, runs)))
+    overrun_bad = rt_bad or overrun_receipt_problem(runs)
     for name, get, eps, gated in METRICS:
         if name == "load_ms_warm":
             va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
@@ -603,6 +625,8 @@ def summarize(a_runs, b_runs):
         floor = robust_spread(va) if name == "frame_interval_ms_p95" else spread(va)
         verdict = "info"
         timing_problem = rt_bad if name in PROCESSING_TIMING_ROWS else None
+        if name == "blocks_over_budget_computing":
+            timing_problem = overrun_bad
         if timing_problem:
             verdict = "INCONCLUSIVE"
         elif gated and name == "frame_interval_ms_p95" and starve:
@@ -751,24 +775,25 @@ def gates(a_runs, b_runs):
     # blocked); on a busy host a default-priority probe thread produces those in either build.
     # The gate counts computing overruns against A's; waiting ones are reported. Run with
     # --rt-audio (a DAW's thread policy) for a verdict that host load cannot move.
-    over = max(ssum(r, any_step, "blocks_over_budget") for r in b_runs)
-    comp_b = max(map(computing_overruns, b_runs))
-    comp_a = max(map(computing_overruns, a_runs))
-    rt_bad = rt_policy_problem(a_runs + b_runs, require_record=midi_only)
+    timing_problem = (rt_policy_problem(a_runs + b_runs, require_record=midi_only)
+                      or overrun_receipt_problem(a_runs + b_runs))
+    over = max((total for total, _ in map(overrun_counts, b_runs) if total is not None), default=0)
+    comp_b = max((n for n in map(computing_overruns, b_runs) if n is not None), default=0)
+    comp_a = max((n for n in map(computing_overruns, a_runs) if n is not None), default=0)
     overrun_verdict = "pass" if comp_b <= comp_a else "FAIL"
     overrun_evidence = (f"Worst-run computing overruns were {comp_b} for B and {comp_a} for A. "
                         f"B's worst run had {over} total overruns including waits.")
     if midi_only:
         g("audio-unchanged", "n/a", "MIDI-only plug-in: no audio output on either side (recorded bus layout)")
-        g("midi-processing-timing", "INCONCLUSIVE" if rt_bad else overrun_verdict,
-          f"{rt_bad}. {overrun_evidence}" if rt_bad else overrun_evidence)
+        g("midi-processing-timing", "INCONCLUSIVE" if timing_problem else overrun_verdict,
+          timing_problem or overrun_evidence)
     elif ra is None or rb is None:
         g("audio-unchanged", "INCONCLUSIVE", "no editor-closed RMS")
     elif render_errors(a_runs + b_runs):
         g("audio-unchanged", "INCONCLUSIVE", f"render calls failed (A {render_errors(a_runs)}, B "
                                              f"{render_errors(b_runs)} blocks); their output was not recorded")
-    elif rt_bad:
-        g("audio-unchanged", "INCONCLUSIVE", f"{rt_bad}, so overrun counts may be scheduling, not the plug-in")
+    elif timing_problem:
+        g("audio-unchanged", "INCONCLUSIVE", timing_problem)
     else:
         g("audio-unchanged", "pass" if abs(ra - rb) <= 0.05 and comp_b <= comp_a else "FAIL",
           f"Editor-closed RMS was {ra:.2f} dB for A and {rb:.2f} dB for B. {overrun_evidence}")

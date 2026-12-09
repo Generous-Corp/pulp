@@ -1849,6 +1849,29 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(editor_ab.verdict_of(editor_ab.summarize([granted], [dropped]),
                                              editor_ab.gates([granted], [dropped])), 1)
 
+    def test_midi_overrun_receipt_includes_startup_and_checks_coverage(self):
+        legacy = midi_run()
+        whole_run = dict(legacy, blocks_over_budget=0, blocks_over_budget_waiting=0)
+        waited = dict(whole_run, blocks_over_budget=1, blocks_over_budget_waiting=1)
+        computed = dict(whole_run, blocks_over_budget=1)
+        invalid = dict(whole_run, blocks_over_budget_waiting=2)
+        incomplete = dict(legacy, blocks_over_budget=1)
+        for reference, candidate, expected in (
+            (whole_run, waited, "pass"),
+            (whole_run, computed, "FAIL"),
+            (whole_run, invalid, "INCONCLUSIVE"),
+            (whole_run, incomplete, "INCONCLUSIVE"),
+            (whole_run, legacy, "INCONCLUSIVE"),
+            (legacy, whole_run, "INCONCLUSIVE"),
+            (legacy, legacy, "pass"),
+        ):
+            with self.subTest(reference=reference, candidate=candidate):
+                rows = editor_ab.summarize([reference], [candidate])
+                metric = next(row for row in rows if row["metric"] == "blocks_over_budget_computing")
+                self.assertEqual(metric["verdict"], expected)
+                self.assertEqual(gate([reference], [candidate], "midi-processing-timing"), expected)
+        self.assertEqual(editor_ab.computing_overruns(computed), 1)
+
     def test_midi_only_worst_run_computing_overrun_fails(self):
         good = midi_run()
         a = [good] * 3
