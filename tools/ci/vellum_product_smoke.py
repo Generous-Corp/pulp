@@ -237,11 +237,18 @@ def round_float32(value: float) -> float:
     return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
-def float32_upper_midpoint(value: float) -> float:
+def float32_rounding_interval(value: float) -> tuple[float, float]:
     bits = struct.unpack("<I", struct.pack("<f", abs(value)))[0]
+    predecessor = struct.unpack("<f", struct.pack("<I", max(0, bits - 1)))[0]
     successor = struct.unpack("<f", struct.pack("<I", bits + 1))[0]
+    lower = (predecessor + value) * 0.5
     # At the finite limit, use the next value in an unbounded exponent range.
-    return (value + min(successor, 2.0 ** 128)) * 0.5
+    upper = (value + min(successor, 2.0 ** 128)) * 0.5
+    # Midpoint ties round to the even neighbor. Keep only doubles inside the bin.
+    if bits & 1:
+        lower = math.nextafter(lower, value)
+        upper = math.nextafter(upper, value)
+    return lower, upper
 
 
 def check_stft_oracle(report: dict, payload: Path) -> None:
@@ -265,25 +272,26 @@ def check_stft_oracle(report: dict, payload: Path) -> None:
             raise ValueError(f"GPU audio STFT bin {index} has an invalid expected magnitude")
         if not math.isfinite(observed) or observed < 0:
             raise ValueError(f"GPU audio STFT bin {index} has an invalid observed magnitude")
-        # The midpoint bounds every double that could round to this expected bin.
+        expected_lower, expected_upper = float32_rounding_interval(expected)
         # Round the product outward to cover both fused and separate recipe arithmetic.
-        upper = float32_upper_midpoint(abs(expected))
-        relative = math.nextafter(STFT_TOLERANCE["relative"] * upper, math.inf)
+        relative = math.nextafter(STFT_TOLERANCE["relative"] * expected_upper, math.inf)
         allowed = STFT_TOLERANCE["absolute"] + relative
         # Rounding is monotonic, so an in-tolerance error cannot round any higher.
         if not 0 <= error <= round_float32(allowed):
             raise ValueError(f"GPU audio STFT bin {index} exceeds the recipe tolerance")
         # The producer computes in double and rounds each of the three artifacts separately.
-        rounding = math.fsum(float32_upper_midpoint(value) - value
-                             for value in (expected, observed, error))
-        discrepancy = math.fsum((max(expected, observed), -min(expected, observed), -error))
-        if abs(discrepancy) > rounding:
+        observed_lower, observed_upper = float32_rounding_interval(observed)
+        error_lower, error_upper = float32_rounding_interval(error)
+        difference_lower = max(0.0, observed_lower - expected_upper, expected_lower - observed_upper)
+        difference_upper = max(observed_upper - expected_lower, expected_upper - observed_lower)
+        if difference_upper < error_lower or error_upper < difference_lower:
             raise ValueError(f"GPU audio STFT bin {index} error disagrees with its magnitudes")
         if error == stored_max:
             max_allowed_at_stored_max = max(max_allowed_at_stored_max, allowed)
 
     # The receipt's magnitude pass requires at least one exact magnitude above 1e-6.
-    if float32_upper_midpoint(max(observed_magnitudes)) <= 1e-6:
+    _, observed_upper = float32_rounding_interval(max(observed_magnitudes))
+    if observed_upper <= 1e-6:
         raise ValueError("GPU audio STFT observed magnitudes contradict the finite, nonzero receipt")
 
     # The recipe takes the maximum of the same errors it serializes per bin.

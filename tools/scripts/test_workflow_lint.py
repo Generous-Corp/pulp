@@ -1124,6 +1124,45 @@ class VellumProductSmokeTests(unittest.TestCase):
                     else:
                         self.assertIn("4/4", product_smoke.run_gpu_probe(Path("pulp"), destination))
 
+    def test_stft_error_uses_asymmetric_float32_rounding_intervals(self) -> None:
+        midpoint = 1.0 + 2.0 ** -24
+        expected_exact = 1.0 - 2.0 ** -26
+        observed_exact = math.nextafter(1.0 + 2.0 ** -25, math.inf)
+        cases = (
+            ("independent rounding", expected_exact, observed_exact, observed_exact - expected_exact, None),
+            ("largest difference", 1.0 - 2.0 ** -25, midpoint, 3.0 * 2.0 ** -25, None),
+            ("impossible difference", 1.0, 1.0, 2.0 ** -23, "disagrees with its magnitudes"),
+            ("adjacent bins", 1.0, 1.0 + 2.0 ** -23, 0.0, "disagrees with its magnitudes"),
+        )
+        for receipt, returncode, verdict in (
+            (self.probe, 0, "4/4"),
+            (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
+        ):
+            for label, expected, observed, error, rejection in cases:
+                with self.subTest(verdict=verdict, case=label), tempfile.TemporaryDirectory() as tmp:
+                    receipt["tolerance"] = product_smoke.STFT_TOLERANCE
+                    receipt["passes"][-1].update(observed=error, absolute_error=error)
+
+                    def emit_probe(args, *, stdout, env):
+                        stdout.write(json.dumps(receipt).encode())
+                        payload = Path(args[args.index("--artifacts") + 1])
+                        payload.mkdir()
+                        for name, value in (
+                            ("expected-magnitude.f32", expected),
+                            ("observed-magnitude.f32", observed),
+                            ("absolute-error.f32", error),
+                        ):
+                            (payload / name).write_bytes(struct.pack("<f", value) * 1024)
+                        return subprocess.CompletedProcess(args, returncode)
+
+                    with mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe):
+                        destination = Path(tmp) / "probe"
+                        if rejection:
+                            with self.assertRaisesRegex(ValueError, rejection):
+                                product_smoke.run_gpu_probe(Path("pulp"), destination)
+                        else:
+                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
+
     def test_hardware_ctest_requires_gpu_convolver_delivery(self) -> None:
         with (mock.patch.object(product_smoke, "target_paths", return_value=(Path("pulp"),) * 4),
               mock.patch.object(product_smoke, "run_gpu_probe", return_value="Hardware STFT"),
