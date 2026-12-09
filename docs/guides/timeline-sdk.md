@@ -672,6 +672,48 @@ The application owns device I/O, media-file publication, and plugin/device
 instantiation. The timeline owns editing intent and durable identity; playback
 owns immutable compiled artifacts; capture owns bounded callback-time buffers.
 
+### Recording takes and monitoring
+
+Prepare `RecordingCoordinator` with the current route's `LatencySnapshot`.
+`InputOnly` is the default and uses the input presentation delay. Opt in to
+`RoundTrip` for device loopback calibration. It counts both device paths, including
+safety offsets and I/O buffers, and excludes graph processing latency. The
+recorder associates incoming audio and MIDI with earlier transport positions.
+It applies the half-open punch window and loop wraps to those positions before
+capturing. Keep callbacks running after requesting Stop until the coordinator
+reports `Stopped`. Cancel discards the active take and its pending tail.
+
+Commit each loop completion with `create_take_lane` and fresh lane, take, and
+asset IDs. Each successful commit is a separate undo step. Invalid document
+edits detected by transaction reduction are refused before staging. If the
+subsequent submit fails, the application must retain the blob until it can
+reconcile package reachability against the current project and durable journal.
+A blob hash may already be referenced by another asset or by recoverable history.
+
+`RecordingMonitorMode::Auto` chooses a physical direct/software route.
+`TrackMonitorMode::Auto` gates an explicit software monitor route. It passes an
+armed track's input while stopped or during a capture session. `Input` always
+passes software input and `Off` mutes it. Input and Auto require known
+software-monitor latency. Send `SetTrackArm` and `SetTrackMonitorMode` with the
+prepared track ID. Both take effect at callback boundaries. Disarm seals
+the active take, and soft monitor changes ramp over 32 frames.
+Hosts can register automatable arm and monitor parameters using
+`pulp/host/recording_track_parameters.hpp` and relay StateStore changes on
+the coordinator's command-producer thread. Automation is block-quantized.
+
+The coordinator mixes software monitoring into the buffer its caller supplies.
+A host with SignalGraph can provide a dedicated monitor bus for a track and
+feed it to that track's graph input ahead of the inserts. The host owns port
+layout, device routing, and graph-path latency compensation, and should include
+the graph's reported latency when preparing the software monitor timing
+snapshot. There is no built-in SignalGraph recording or monitoring node.
+
+`pulp seq` and the offline Timeline MCP tools edit or inspect project documents.
+Live loop recording needs an existing host session with device I/O, a
+coordinator, and a document writer. The product currently has no live CLI, MCP
+or JavaScript loop-record binding. Forge catalog exposure is exempt. The
+sequencer host owns recorder lifecycle and device permissions.
+
 ## Durable journals
 
 Include `<pulp/timeline/file_journal.hpp>` for native crash-consistent sessions.

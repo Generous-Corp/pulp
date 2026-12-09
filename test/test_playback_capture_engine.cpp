@@ -239,6 +239,63 @@ TEST_CASE("capture engine accumulates one immutable take per loop pass") {
                         [](float sample) { return sample == 2.0f; }));
 }
 
+TEST_CASE("capture engine drains delayed audio and MIDI after a short recording") {
+    const auto map = constant_map();
+    MasterTransport transport;
+    prepare_transport(transport, map, 8);
+    auto config = capture_config(8);
+    config.placement_delay_frames = 10;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Start}));
+    audio::Buffer<float> input(1, 8);
+    audio::Buffer<float> output(1, 8);
+    auto output_view = output.view();
+    midi::MidiBuffer midi;
+    const auto process = [&](std::uint32_t frames) {
+        const auto snapshot = next_block(transport, frames);
+        std::size_t allocations = 0;
+        {
+            test::ScopedRtProcessProbe probe;
+            REQUIRE(engine.process(read_view(input), output_view, midi, snapshot) ==
+                    CaptureProcessResult::Ok);
+            allocations = probe.allocation_count();
+        }
+        REQUIRE(allocations == 0);
+    };
+
+    fill_absolute(input, -10);
+    process(4);
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Stop}));
+    REQUIRE(transport.set_playing(false) == TransportError::None);
+    fill_absolute(input, -6);
+    process(4);
+    REQUIRE(engine.recording());
+    fill_absolute(input, -2);
+    auto note = midi::MidiEvent::note_on(0, 60, 100);
+    note.sample_offset = 3;
+    midi.add(note);
+    process(6);
+    REQUIRE_FALSE(engine.recording());
+
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 3);
+    REQUIRE(events[1].type == CaptureEventType::TakeCompleted);
+    REQUIRE(events[1].placement_start == SamplePosition{0});
+    REQUIRE(events[1].frame_count == 4);
+    REQUIRE(events[2].type == CaptureEventType::Stopped);
+    audio::Buffer<float> captured(1, 4);
+    REQUIRE(engine.copy_audio(events[1].take, captured.view()));
+    for (std::size_t frame = 0; frame < 4; ++frame)
+        REQUIRE(captured.channel(0)[frame] == static_cast<float>(frame));
+    std::array<CapturedMidiEvent, 1> captured_midi;
+    std::size_t copied = 0;
+    REQUIRE(engine.copy_midi(events[1].take, captured_midi, copied));
+    REQUIRE(copied == 1);
+    REQUIRE(captured_midi[0].event.is_note_on());
+    REQUIRE(captured_midi[0].take_frame == 1);
+}
+
 TEST_CASE("capture engine finalizes a fractional host-loop pass at its explicit wrap") {
     const auto map = constant_map();
     CaptureEngine engine;

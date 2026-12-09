@@ -14,11 +14,9 @@ failure(RecordingCoordinatorError error) {
 
 RecordingMonitorPath resolve_monitoring(const RecordingTrackConfig& track,
                                         const audio::LatencySnapshot& latency) noexcept {
-    if (track.monitor_mode) {
-        return monitor_track_input(*track.monitor_mode, track.armed, false, false)
-                   ? RecordingMonitorPath::Software
-                   : RecordingMonitorPath::Off;
-    }
+    if (track.monitor_mode)
+        return latency.monitoring_latency_frames ? RecordingMonitorPath::Software
+                                                 : RecordingMonitorPath::Off;
     switch (track.monitoring) {
     case RecordingMonitorMode::Off:
         return RecordingMonitorPath::Off;
@@ -87,6 +85,7 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
     capture.take_slots_per_track = config.take_slots_per_track;
     capture.midi_events_per_take = config.midi_events_per_take;
     capture.maximum_preallocated_bytes = config.maximum_preallocated_bytes;
+    capture.placement_delay_frames = *placement_offset;
 
     std::vector<RecordingMonitorPath> paths;
     paths.reserve(config.tracks.size());
@@ -97,8 +96,9 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
             track.source.channel_count == 0 ||
             (!track.monitor_mode && track.monitoring == RecordingMonitorMode::Direct &&
              !track.direct_monitoring_available) ||
-            (!track.monitor_mode && track.monitoring == RecordingMonitorMode::Software &&
-             !config.latency.monitoring_latency_frames))
+            (!config.latency.monitoring_latency_frames &&
+             (track.monitor_mode ? *track.monitor_mode != TrackMonitorMode::Off
+                                 : track.monitoring == RecordingMonitorMode::Software)))
             return false;
         const auto path = resolve_monitoring(track, config.latency);
         paths.push_back(path);
@@ -141,7 +141,6 @@ bool RecordingCoordinator::prepare(const RecordingCoordinatorConfig& config) {
     completed_events_ = std::move(completed_events);
     committed_generations_ = std::move(committed_generations);
     pending_release_generations_ = std::move(pending_release_generations);
-    placement_offset_frames_ = *placement_offset;
     prepared_ = true;
     return true;
 }
@@ -185,6 +184,8 @@ CaptureProcessResult RecordingCoordinator::process(
         return CaptureProcessResult::InvalidBuffers;
     for (std::size_t index = 0; index < config_.tracks.size(); ++index) {
         if (monitoring_paths_[index] != RecordingMonitorPath::Software)
+            continue;
+        if (output_channels == 0 && config_.tracks[index].monitor_mode)
             continue;
         const auto& source = config_.tracks[index].source;
         const auto output_channel = static_cast<std::size_t>(source.output_channel);
@@ -259,26 +260,30 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
     audio::Buffer<float> captured(completed.channel_count, completed.frame_count);
     if (!capture_.copy_audio(completed.take, captured.view()))
         return failure(RecordingCoordinatorError::CaptureCopyFailed);
-    const auto offset = placement_offset_frames_;
     if (completed.placement_start.value < 0)
         return failure(RecordingCoordinatorError::InvalidTake);
-    const auto placement = static_cast<std::uint64_t>(completed.placement_start.value);
-    const auto leading_trim = offset > placement ? offset - placement : 0;
-    if (leading_trim >= completed.frame_count)
-        return failure(RecordingCoordinatorError::InvalidTake);
-    request.placement_start = {static_cast<std::int64_t>(placement - std::min(offset, placement))};
+    request.placement_start = completed.placement_start;
     request.sample_rate = config_.sample_rate;
-    auto captured_view = static_cast<const audio::Buffer<float>&>(captured).view().slice(
-        static_cast<std::size_t>(leading_trim),
-        static_cast<std::size_t>(completed.frame_count - leading_trim));
-    auto sealed = seal_recording_take(captured_view, std::move(request));
+    auto sealed = seal_recording_take(static_cast<const audio::Buffer<float>&>(captured).view(),
+                                      std::move(request));
     if (!sealed)
         return failure(RecordingCoordinatorError::SealFailed);
+    const auto capabilities = session.writer_capabilities(writer.provenance());
+    if (!capabilities || !std::all_of(sealed->commands.begin(), sealed->commands.end(),
+                                     [&](const timeline::Command& command) {
+                                         return timeline::allows(*capabilities,
+                                                                 timeline::command_authority(command));
+                                     }))
+        return failure(RecordingCoordinatorError::DocumentCommitFailed);
+    const auto current = session.current();
+    auto transaction = make_transaction(writer, current.revision, std::move(sealed->commands));
+    if (timeline::retained_size(transaction) > capabilities->max_transaction_retained_bytes ||
+        !timeline::reduce_transaction(*current.snapshot, transaction))
+        return failure(RecordingCoordinatorError::DocumentCommitFailed);
     if (!stager.stage_media(sealed->asset.content_hash, sealed->wav_bytes))
         return failure(RecordingCoordinatorError::MediaStageFailed);
 
-    auto committed = session.submit(
-        writer, make_transaction(writer, session.revision(), std::move(sealed->commands)));
+    auto committed = session.submit(writer, std::move(transaction));
     if (!committed)
         return failure(RecordingCoordinatorError::DocumentCommitFailed);
 

@@ -76,7 +76,10 @@ bool CaptureEngine::valid_config(const CaptureEngineConfig& config) noexcept {
         config.midi_events_per_take > std::vector<CapturedMidiEvent>{}.max_size())
         return false;
     std::uint64_t storage_bytes = 0;
-    if (!add_allocation_bytes(config.tracks.size(), sizeof(CaptureTrackConfig),
+    if (config.placement_delay_frames > std::vector<CapturePosition>{}.max_size() ||
+        !add_allocation_bytes(config.placement_delay_frames, sizeof(CapturePosition),
+                              config.maximum_preallocated_bytes, storage_bytes) ||
+        !add_allocation_bytes(config.tracks.size(), sizeof(CaptureTrackConfig),
                               config.maximum_preallocated_bytes, storage_bytes) ||
         !add_allocation_bytes(config.tracks.size(), sizeof(TrackRuntime),
                               config.maximum_preallocated_bytes, storage_bytes) ||
@@ -141,6 +144,7 @@ bool CaptureEngine::prepare(const CaptureEngineConfig& config) {
     CaptureEngineConfig prepared_config;
     std::vector<TrackRuntime> track_runtime;
     std::vector<TakeSlot> slots;
+    std::vector<CapturePosition> placement_history;
     const auto slot_count =
         config.tracks.size() * static_cast<std::size_t>(config.take_slots_per_track);
     PULP_TRY {
@@ -148,8 +152,11 @@ bool CaptureEngine::prepare(const CaptureEngineConfig& config) {
         prepared_config.sample_rate = config.sample_rate.normalized();
         track_runtime.resize(config.tracks.size());
         slots.resize(slot_count);
+        placement_history.resize(static_cast<std::size_t>(config.placement_delay_frames));
         for (std::size_t track_index = 0; track_index < config.tracks.size(); ++track_index) {
             const auto& track = config.tracks[track_index];
+            track_runtime[track_index].armed = track.armed;
+            track_runtime[track_index].monitor_mode = track.monitor_mode;
             for (std::uint32_t local_slot = 0; local_slot < config.take_slots_per_track;
                  ++local_slot) {
                 auto& slot = slots[track_index * config.take_slots_per_track + local_slot];
@@ -160,7 +167,9 @@ bool CaptureEngine::prepare(const CaptureEngineConfig& config) {
             }
         }
         std::uint64_t retained_bytes = 0;
-        if (!add_allocation_bytes(prepared_config.tracks.capacity(), sizeof(CaptureTrackConfig),
+        if (!add_allocation_bytes(placement_history.capacity(), sizeof(CapturePosition),
+                                  config.maximum_preallocated_bytes, retained_bytes) ||
+            !add_allocation_bytes(prepared_config.tracks.capacity(), sizeof(CaptureTrackConfig),
                                   config.maximum_preallocated_bytes, retained_bytes) ||
             !add_allocation_bytes(track_runtime.capacity(), sizeof(TrackRuntime),
                                   config.maximum_preallocated_bytes, retained_bytes) ||
@@ -181,6 +190,7 @@ bool CaptureEngine::prepare(const CaptureEngineConfig& config) {
     config_ = std::move(prepared_config);
     track_runtime_ = std::move(track_runtime);
     slots_ = std::move(slots);
+    placement_history_ = std::move(placement_history);
     for (std::size_t track_index = 0; track_index < config_.tracks.size(); ++track_index)
         input_peaks_[track_index].store(0.0f, std::memory_order_relaxed);
     prepared_ = true;
@@ -199,6 +209,9 @@ void CaptureEngine::release() noexcept {
     config_ = {};
     track_runtime_.clear();
     slots_.clear();
+    placement_history_ = {};
+    reset_placement_delay();
+    stop_tail_remaining_ = 0;
     session_ = {};
     active_sequence_ = 0;
     expected_timeline_sample_ = {};
@@ -256,7 +269,39 @@ void CaptureEngine::apply_command(const CaptureCommand& command) noexcept {
     case CaptureCommandType::ReleaseTake:
         release_take(command.take);
         break;
+    case CaptureCommandType::SetTrackArm:
+    case CaptureCommandType::SetTrackMonitorMode:
+        apply_track_command(command);
+        break;
     }
+}
+
+void CaptureEngine::apply_track_command(const CaptureCommand& command) noexcept {
+    for (std::size_t index = 0; index < config_.tracks.size(); ++index) {
+        const auto& track = config_.tracks[index];
+        if (track.track_id != command.track_id)
+            continue;
+        auto& runtime = track_runtime_[index];
+        if (command.type == CaptureCommandType::SetTrackArm) {
+            if (!command.armed)
+                finalize_track_take(index);
+            runtime.armed = command.armed;
+            return;
+        }
+        if (command.monitor_mode == TrackMonitorMode::Off ||
+            (track.monitor && (command.monitor_mode == TrackMonitorMode::Input ||
+                               command.monitor_mode == TrackMonitorMode::Auto))) {
+            runtime.monitor_mode = command.monitor_mode;
+            return;
+        }
+        break;
+    }
+    push_session_event(CaptureEventType::CommandRejected, command.sequence);
+}
+
+void CaptureEngine::reset_placement_delay() noexcept {
+    history_cursor_ = 0;
+    history_fill_remaining_ = placement_history_.size();
 }
 
 void CaptureEngine::start_session(const CaptureCommand& command) noexcept {
@@ -268,6 +313,7 @@ void CaptureEngine::start_session(const CaptureCommand& command) noexcept {
         track.active_slot = -1;
         track.capture_disabled = false;
     }
+    reset_placement_delay();
     session_ = command.session;
     active_sequence_ = command.sequence;
     expected_timeline_sample_ = {};
@@ -278,10 +324,20 @@ void CaptureEngine::start_session(const CaptureCommand& command) noexcept {
 }
 
 void CaptureEngine::stop_session(const CaptureCommand& command, bool cancelled) noexcept {
-    if (!recording_ || (command.sequence != 0 && command.sequence != active_sequence_)) {
+    if (!recording_ || (!cancelled && stop_tail_remaining_ != 0) ||
+        (command.sequence != 0 && command.sequence != active_sequence_)) {
         push_session_event(CaptureEventType::CommandRejected, command.sequence);
         return;
     }
+    if (!cancelled && has_expected_timeline_sample_ && !placement_history_.empty()) {
+        stop_tail_remaining_ = placement_history_.size();
+        return;
+    }
+    finish_session(cancelled);
+}
+
+void CaptureEngine::finish_session(bool cancelled) noexcept {
+    stop_tail_remaining_ = 0;
     if (cancelled)
         cancel_active_takes();
     else
@@ -316,30 +372,43 @@ void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
     const auto frames = transport.frame_count;
     for (std::size_t track_index = 0; track_index < config_.tracks.size(); ++track_index) {
         const auto& track = config_.tracks[track_index];
+        auto& runtime = track_runtime_[track_index];
         const bool monitor = track.monitor &&
-                             (!track.monitor_mode ||
-                              monitor_track_input(*track.monitor_mode, track.armed,
-                                                  transport.is_playing, recording_));
+                             (!runtime.monitor_mode ||
+                              monitor_track_input(*runtime.monitor_mode, runtime.armed,
+                                                  transport.is_playing,
+                                                  recording_ && stop_tail_remaining_ == 0));
+        const float target = monitor ? 1.0f : 0.0f;
+        const float initial = runtime.monitor_gain < 0.0f ? target : runtime.monitor_gain;
+        // Keep the transition duration in frames even when the host changes block size.
+        constexpr float gain_step = 1.0f / 32.0f;
+        const float step = monitor ? gain_step : -gain_step;
         float peak = 0.0f;
         for (std::uint32_t channel = 0; channel < track.channel_count; ++channel) {
             const auto source =
                 input.channel(static_cast<std::size_t>(track.input_channel) + channel);
             for (std::uint32_t frame = 0; frame < frames; ++frame)
                 peak = std::max(peak, std::abs(source[frame]));
-            if (!monitor)
+            if (initial == 0.0f && target == 0.0f)
                 continue;
             auto destination =
                 output.channel(static_cast<std::size_t>(track.output_channel) + channel);
-            for (std::uint32_t frame = 0; frame < frames; ++frame)
-                destination[frame] += source[frame];
+            for (std::uint32_t frame = 0; frame < frames; ++frame) {
+                const auto gain = std::clamp(initial + step * static_cast<float>(frame + 1),
+                                             0.0f, 1.0f);
+                destination[frame] += source[frame] * gain;
+            }
         }
+        runtime.monitor_gain = std::clamp(initial + step * static_cast<float>(frames),
+                                          0.0f, 1.0f);
         input_peaks_[track_index].store(peak, std::memory_order_release);
     }
 }
 
 void CaptureEngine::render_metronome(audio::BufferView<float>& output,
                                      const TransportSnapshot& transport) noexcept {
-    if (!recording_ || !session_.metronome_enabled || !transport.is_playing ||
+    if (!recording_ || stop_tail_remaining_ != 0 || !session_.metronome_enabled ||
+        !transport.is_playing ||
         transport.tempo_map == nullptr ||
         session_.metronome_output_channel >= output.num_channels())
         return;
@@ -391,11 +460,10 @@ void CaptureEngine::render_metronome(audio::BufferView<float>& output,
     }
 }
 
-void CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept {
-    if (!has_expected_timeline_sample_)
-        return;
-    if (range.timeline_sample_start == expected_timeline_sample_)
-        return;
+bool CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept {
+    if (!has_expected_timeline_sample_ ||
+        (!range.discontinuity && range.timeline_sample_start == expected_timeline_sample_))
+        return false;
     const auto loop_end_plus_one =
         session_.loop_end.value == std::numeric_limits<std::int64_t>::max()
             ? session_.loop_end
@@ -403,11 +471,11 @@ void CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept 
     if (session_.loop_enabled && range.discontinuity &&
         expected_timeline_sample_ >= session_.loop_end &&
         expected_timeline_sample_ <= loop_end_plus_one &&
-        range.timeline_sample_start == session_.loop_start) {
-        finalize_active_takes();
-    } else {
-        cancel_active_takes();
-    }
+        range.timeline_sample_start == session_.loop_start)
+        return true;
+    cancel_active_takes();
+    reset_placement_delay();
+    return false;
 }
 
 CaptureEngine::TakeSlot*
@@ -501,23 +569,79 @@ void CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
 void CaptureEngine::process_range(const audio::BufferView<const float>& input,
                                   const midi::MidiBuffer& midi_input,
                                   const TransportRange& range) noexcept {
-    handle_range_boundary(range);
-    const auto range_end = add_frames(range.timeline_sample_start, range.frame_count);
-    auto capture_start = std::max(range.timeline_sample_start, session_.punch_in);
+    const auto loop_wrap = handle_range_boundary(range);
+    if (placement_history_.empty()) {
+        if (loop_wrap)
+            finalize_active_takes();
+        capture_range(input, midi_input, range.sample_offset, range.frame_count,
+                      range.timeline_sample_start);
+    } else {
+        process_delayed(input, midi_input, range.sample_offset, range.frame_count, &range,
+                        loop_wrap);
+    }
+    expected_timeline_sample_ = add_frames(range.timeline_sample_start, range.frame_count);
+    has_expected_timeline_sample_ = true;
+}
+
+void CaptureEngine::process_delayed(const audio::BufferView<const float>& input,
+                                    const midi::MidiBuffer& midi_input,
+                                    std::uint32_t source_offset, std::uint32_t frames,
+                                    const TransportRange* range, bool loop_wrap) noexcept {
+    std::uint32_t run_start = 0;
+    std::uint32_t run_frames = 0;
+    timebase::SamplePosition run_position;
+    for (std::uint32_t frame = 0; frame < frames; ++frame) {
+        auto& entry = placement_history_[history_cursor_];
+        const auto delayed = entry;
+        if (range)
+            entry = {add_frames(range->timeline_sample_start, frame), loop_wrap && frame == 0};
+        if (++history_cursor_ == placement_history_.size())
+            history_cursor_ = 0;
+        if (history_fill_remaining_ != 0) {
+            --history_fill_remaining_;
+            continue;
+        }
+
+        // Split on the delayed wrap, even when it falls in the middle of a callback.
+        if (delayed.loop_wrap ||
+            (run_frames != 0 && delayed.sample != add_frames(run_position, run_frames))) {
+            capture_range(input, midi_input, source_offset + run_start, run_frames, run_position);
+            run_frames = 0;
+        }
+        if (delayed.loop_wrap)
+            finalize_active_takes();
+        if (run_frames == 0) {
+            run_start = frame;
+            run_position = delayed.sample;
+        }
+        ++run_frames;
+    }
+    if (run_frames != 0)
+        capture_range(input, midi_input, source_offset + run_start, run_frames, run_position);
+}
+
+void CaptureEngine::capture_range(const audio::BufferView<const float>& input,
+                                  const midi::MidiBuffer& midi_input,
+                                  std::uint32_t source_offset, std::uint32_t range_frames,
+                                  timebase::SamplePosition timeline_start) noexcept {
+    if (range_frames == 0)
+        return;
+    const auto range_end = add_frames(timeline_start, range_frames);
+    auto capture_start = std::max(timeline_start, session_.punch_in);
     auto capture_end = range_end;
     if (session_.has_punch_out)
         capture_end = std::min(capture_end, session_.punch_out);
     if (capture_end > capture_start) {
         const auto delta = static_cast<std::uint64_t>(capture_start.value) -
-                           static_cast<std::uint64_t>(range.timeline_sample_start.value);
-        const auto source_offset = range.sample_offset + static_cast<std::uint32_t>(delta);
+                           static_cast<std::uint64_t>(timeline_start.value);
+        source_offset += static_cast<std::uint32_t>(delta);
         const auto frames =
             static_cast<std::uint32_t>(static_cast<std::uint64_t>(capture_end.value) -
                                        static_cast<std::uint64_t>(capture_start.value));
         for (std::size_t track_index = 0; track_index < config_.tracks.size(); ++track_index) {
             const auto& track = config_.tracks[track_index];
             auto& runtime = track_runtime_[track_index];
-            if (!track.armed || runtime.capture_disabled)
+            if (!runtime.armed || runtime.capture_disabled)
                 continue;
             TakeSlot* slot = nullptr;
             if (runtime.active_slot >= 0)
@@ -533,43 +657,44 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
                 append_midi(*slot, midi_input, source_offset, copied);
         }
     }
-    expected_timeline_sample_ = range_end;
-    has_expected_timeline_sample_ = true;
     if (session_.has_punch_out && range_end >= session_.punch_out)
         finalize_active_takes();
 }
 
 void CaptureEngine::finalize_active_takes() noexcept {
-    for (std::size_t track_index = 0; track_index < track_runtime_.size(); ++track_index) {
-        auto& runtime = track_runtime_[track_index];
-        if (runtime.active_slot < 0)
-            continue;
-        auto& slot = slots_[static_cast<std::size_t>(runtime.active_slot)];
-        runtime.active_slot = -1;
-        if (slot.frame_count == 0) {
-            slot.state = SlotState::Free;
-            continue;
-        }
-        slot.state = SlotState::Completed;
-        CaptureEvent event;
-        event.type = CaptureEventType::TakeCompleted;
-        event.sequence = active_sequence_;
-        event.track_id = config_.tracks[track_index].track_id;
-        event.take_lane_id = config_.tracks[track_index].take_lane_id;
-        event.take = {static_cast<std::uint32_t>(&slot - slots_.data()), slot.generation};
-        event.placement_start = slot.placement_start;
-        event.frame_count = slot.frame_count;
-        event.channel_count = config_.tracks[track_index].channel_count;
-        event.midi_event_count = slot.midi_event_count;
-        event.loop_recording = session_.loop_enabled;
-        if (events_.try_push(event)) {
-            completed_takes_.fetch_add(1, std::memory_order_relaxed);
-        } else {
-            dropped_events_.fetch_add(1, std::memory_order_relaxed);
-            slot.state = SlotState::Free;
-            slot.frame_count = 0;
-            slot.midi.clear();
-        }
+    for (std::size_t track_index = 0; track_index < track_runtime_.size(); ++track_index)
+        finalize_track_take(track_index);
+}
+
+void CaptureEngine::finalize_track_take(std::size_t track_index) noexcept {
+    auto& runtime = track_runtime_[track_index];
+    if (runtime.active_slot < 0)
+        return;
+    auto& slot = slots_[static_cast<std::size_t>(runtime.active_slot)];
+    runtime.active_slot = -1;
+    if (slot.frame_count == 0) {
+        slot.state = SlotState::Free;
+        return;
+    }
+    slot.state = SlotState::Completed;
+    CaptureEvent event;
+    event.type = CaptureEventType::TakeCompleted;
+    event.sequence = active_sequence_;
+    event.track_id = config_.tracks[track_index].track_id;
+    event.take_lane_id = config_.tracks[track_index].take_lane_id;
+    event.take = {static_cast<std::uint32_t>(&slot - slots_.data()), slot.generation};
+    event.placement_start = slot.placement_start;
+    event.frame_count = slot.frame_count;
+    event.channel_count = config_.tracks[track_index].channel_count;
+    event.midi_event_count = slot.midi_event_count;
+    event.loop_recording = session_.loop_enabled;
+    if (events_.try_push(event)) {
+        completed_takes_.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        dropped_events_.fetch_add(1, std::memory_order_relaxed);
+        slot.state = SlotState::Free;
+        slot.frame_count = 0;
+        slot.midi.clear();
     }
 }
 
@@ -622,6 +747,15 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
     apply_commands();
     monitor_inputs(input, monitor_output, transport);
     render_metronome(monitor_output, transport);
+    if (stop_tail_remaining_ != 0) {
+        const auto frames = static_cast<std::uint32_t>(
+            std::min<std::size_t>(stop_tail_remaining_, transport.frame_count));
+        process_delayed(input, midi_input, 0, frames, nullptr, false);
+        stop_tail_remaining_ -= frames;
+        if (stop_tail_remaining_ == 0)
+            finish_session(false);
+        return CaptureProcessResult::Ok;
+    }
     if (!recording_ || !transport.is_playing)
         return CaptureProcessResult::Ok;
     for (std::uint8_t range_index = 0; range_index < transport.range_count; ++range_index)

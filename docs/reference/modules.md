@@ -652,7 +652,9 @@ device->start([](const auto& input, auto& output, const auto& ctx) {
 buffer properties in device-rate sample frames, together with the exact sample rate, timestamp
 provenance, confidence, and a calibration generation. `LatencySnapshot` is a
 control-thread value that composes this with the graph's reported total latency
-for input placement, monitoring, and output scheduling. Each directional result
+for input placement, monitoring, and output scheduling. For recording device
+loopback, the coordinator also composes the round-trip placement offset from
+both device paths with graph latency set to zero. Each directional result
 is optional: an output-only route still supports output scheduling, while live
 monitoring requires complete input and output properties. Composition refuses a
 graph/device rate mismatch. CoreAudio publishes this contract today; other

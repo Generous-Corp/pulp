@@ -48,8 +48,8 @@ struct RecordingCoordinatorConfig {
     audio::LatencySnapshot latency;
     audio::AudioIoTiming current_audio_timing;
     std::vector<RecordingTrackConfig> tracks;
-    /// Use InputOnly for sources timestamped against input presentation alone.
-    RecordingPlacementReference placement_reference = RecordingPlacementReference::RoundTrip;
+    /// Opt in to RoundTrip for a source calibrated against device output.
+    RecordingPlacementReference placement_reference = RecordingPlacementReference::InputOnly;
 };
 
 /// Package-neutral durability boundary used before a Timeline transaction is
@@ -99,6 +99,7 @@ class RecordingCoordinator {
 
     /// Loop completions require create_take_lane and a fresh destination lane
     /// ID per pass. The event's lane ID still identifies the prepared track.
+    /// Each successful publication is an independent undo step.
     runtime::Result<CommittedRecordingTake, RecordingCoordinatorError>
     commit_take(const CaptureEvent& completed, RecordingTakeCommitRequest request,
                 const audio::AudioIoTiming& current_audio_timing,
@@ -113,7 +114,6 @@ class RecordingCoordinator {
     std::vector<CaptureEvent> completed_events_;
     std::vector<std::uint32_t> committed_generations_;
     std::vector<std::uint32_t> pending_release_generations_;
-    std::uint64_t placement_offset_frames_ = 0;
     bool prepared_ = false;
 
     void flush_pending_releases() noexcept;

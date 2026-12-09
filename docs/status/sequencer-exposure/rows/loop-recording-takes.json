@@ -6,12 +6,18 @@
   "claim_id": "loop-recording-takes",
   "owned_paths": [
     ".agents/skills/playback/SKILL.md",
+    ".agents/skills/timeline/SKILL.md",
+    "core/host/include/pulp/host/recording_track_parameters.hpp",
     "core/playback/include/pulp/playback/capture_engine.hpp",
     "core/playback/include/pulp/playback/recording_coordinator.hpp",
     "core/playback/src/capture_engine.cpp",
     "core/playback/src/recording_coordinator.cpp",
     "docs/guides/g11-recording-publication.md",
+    "docs/guides/timeline-sdk.md",
+    "docs/reference/modules.md",
     "docs/status/sequencer-exposure/rows/loop-recording-takes.json",
+    "test/cmake/timeline_tests.cmake",
+    "test/test_playback_capture_engine.cpp",
     "test/test_playback_recording_coordinator.cpp"
   ],
   "evidence": [
@@ -22,22 +28,44 @@
         "recording coordinator aligns a delayed impulse using device round trip",
         "track monitor modes gate software input by arm and transport state"
       ]
+    },
+    {
+      "path": "test/test_playback_capture_engine.cpp",
+      "needles": [
+        "capture engine drains delayed audio and MIDI after a short recording"
+      ]
     }
   ],
   "surfaces": {
     "installed_sdk": {
       "disposition": "exposed",
-      "rationale": "Playback consumers can commit each loop completion to a new take lane, configure software-input monitoring, and place audio against calibrated device timing.",
+      "rationale": "The playback SDK aligns capture before punch and loop splitting, publishes each pass to a take lane, and accepts live track controls. The host SDK registers arm and monitor controls in StateStore.",
       "evidence": [
         {
           "kind": "sdk_header",
           "path": "core/playback/include/pulp/playback/recording_coordinator.hpp",
-          "needles": ["commit_take", "RecordingPlacementReference"]
+          "needles": [
+            "commit_take",
+            "RecordingPlacementReference"
+          ]
         },
         {
           "kind": "sdk_header",
           "path": "core/playback/include/pulp/playback/capture_engine.hpp",
-          "needles": ["TrackMonitorMode", "monitor_track_input"]
+          "needles": [
+            "TrackMonitorMode",
+            "monitor_track_input",
+            "SetTrackArm",
+            "SetTrackMonitorMode"
+          ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/recording_track_parameters.hpp",
+          "needles": [
+            "RecordingTrackParameters",
+            "add_parameter"
+          ]
         }
       ],
       "authority": {
@@ -56,12 +84,21 @@
       "rationale": "Pass capture and software monitoring operate on a prepared live recording session."
     },
     "live_product_control": {
-      "disposition": "not_applicable",
-      "rationale": "This change exposes in-process playback APIs. A host owns the monitor routing and live control entry points."
+      "disposition": "gap",
+      "rationale": "Live CLI, MCP and JavaScript loop record require a host-owned capture session and typed document-writer authority.",
+      "dependencies": [
+        "product-a-timeline-document-session",
+        "product-a-recording-operations"
+      ],
+      "owner": "sequencer-control-closure"
     },
     "design_time_agent_manifest": {
-      "disposition": "not_applicable",
-      "rationale": "The change describes runtime behavior of an existing recording API."
+      "disposition": "gap",
+      "rationale": "The in-process recording infrastructure needs a reviewed composition contract before it can be advertised as a design-time agent capability.",
+      "dependencies": [
+        "design-time-recording-coordinator-capability"
+      ],
+      "owner": "sequencer-control-closure"
     }
   }
 }

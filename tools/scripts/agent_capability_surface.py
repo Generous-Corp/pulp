@@ -102,6 +102,7 @@ REVIEWED_HOST_HEADERS = (
     'pulp/host/sample_region_authoring.hpp',
     'pulp/host/sample_region_proof.hpp',
     'pulp/host/sample_region_parameters.hpp',
+    'pulp/host/recording_track_parameters.hpp',
     'pulp/host/catalog_descriptor.hpp',
     'pulp/host/signal_graph_subgraph.hpp',
     'pulp/host/voice_bank_binding.hpp',

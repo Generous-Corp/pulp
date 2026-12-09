@@ -50,6 +50,8 @@ struct CaptureEngineConfig {
     std::uint32_t midi_events_per_take = 0;
     std::uint64_t maximum_preallocated_bytes = kDefaultMaximumPreallocatedBytes;
     std::vector<CaptureTrackConfig> tracks;
+    /// Match arriving input to the transport position this many frames earlier.
+    std::uint64_t placement_delay_frames = 0;
 };
 
 struct CaptureSession {
@@ -79,9 +81,11 @@ struct CapturedMidiEvent {
 
 enum class CaptureCommandType : std::uint8_t {
     Start,
-    Stop,
+    Stop, ///< Drain the configured input delay before reporting Stopped.
     Cancel,
     ReleaseTake,
+    SetTrackArm,         ///< At the next callback. Disarming seals the active take.
+    SetTrackMonitorMode, ///< At the next callback. Input/Auto require a prepared software route.
 };
 
 struct CaptureCommand {
@@ -89,6 +93,9 @@ struct CaptureCommand {
     std::uint64_t sequence = 0;
     CaptureSession session;
     CaptureTakeHandle take;
+    timeline::ItemId track_id;
+    bool armed = false;
+    TrackMonitorMode monitor_mode = TrackMonitorMode::Off;
 };
 
 enum class CaptureEventType : std::uint8_t {
@@ -109,7 +116,7 @@ struct CaptureEvent {
     timeline::ItemId track_id;
     timeline::ItemId take_lane_id;
     CaptureTakeHandle take;
-    timebase::SamplePosition placement_start;
+    timebase::SamplePosition placement_start; ///< Transport position after input alignment.
     std::uint64_t frame_count = 0;
     std::uint32_t channel_count = 0;
     std::uint32_t midi_event_count = 0;
@@ -177,9 +184,17 @@ class CaptureEngine {
         std::vector<CapturedMidiEvent> midi;
     };
 
+    struct CapturePosition {
+        timebase::SamplePosition sample;
+        bool loop_wrap = false;
+    };
+
     struct TrackRuntime {
         std::int32_t active_slot = -1;
         bool capture_disabled = false;
+        bool armed = false;
+        std::optional<TrackMonitorMode> monitor_mode;
+        float monitor_gain = -1.0f;
     };
 
     static bool valid_config(const CaptureEngineConfig& config) noexcept;
@@ -189,8 +204,10 @@ class CaptureEngine {
 
     void apply_commands() noexcept;
     void apply_command(const CaptureCommand& command) noexcept;
+    void apply_track_command(const CaptureCommand& command) noexcept;
     void start_session(const CaptureCommand& command) noexcept;
     void stop_session(const CaptureCommand& command, bool cancelled) noexcept;
+    void finish_session(bool cancelled) noexcept;
     void release_take(CaptureTakeHandle take) noexcept;
     void push_event(const CaptureEvent& event) noexcept;
     void push_session_event(CaptureEventType type, std::uint64_t sequence) noexcept;
@@ -201,7 +218,16 @@ class CaptureEngine {
                           const TransportSnapshot& transport) noexcept;
     void process_range(const audio::BufferView<const float>& input,
                        const midi::MidiBuffer& midi_input, const TransportRange& range) noexcept;
-    void handle_range_boundary(const TransportRange& range) noexcept;
+    bool handle_range_boundary(const TransportRange& range) noexcept;
+    void process_delayed(const audio::BufferView<const float>& input,
+                         const midi::MidiBuffer& midi_input, std::uint32_t source_offset,
+                         std::uint32_t frames, const TransportRange* range,
+                         bool loop_wrap) noexcept;
+    void capture_range(const audio::BufferView<const float>& input,
+                       const midi::MidiBuffer& midi_input, std::uint32_t source_offset,
+                       std::uint32_t frames, timebase::SamplePosition timeline_start) noexcept;
+    void finalize_track_take(std::size_t track_index) noexcept;
+    void reset_placement_delay() noexcept;
     void finalize_active_takes() noexcept;
     void cancel_active_takes() noexcept;
     TakeSlot* begin_take(std::size_t track_index,
@@ -220,6 +246,10 @@ class CaptureEngine {
     runtime::SpscQueue<CaptureCommand, kCommandQueueCapacity> commands_;
     runtime::SpscQueue<CaptureEvent, kEventQueueCapacity> events_;
     CaptureSession session_;
+    std::vector<CapturePosition> placement_history_;
+    std::size_t history_cursor_ = 0;
+    std::size_t history_fill_remaining_ = 0;
+    std::size_t stop_tail_remaining_ = 0;
     std::uint64_t active_sequence_ = 0;
     timebase::SamplePosition expected_timeline_sample_;
     bool has_expected_timeline_sample_ = false;

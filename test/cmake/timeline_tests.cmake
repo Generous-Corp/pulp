@@ -143,7 +143,7 @@ pulp_add_test_suite(pulp-test-playback-capture-engine
 if(TARGET pulp::project-package)
     target_sources(pulp-test-playback-capture-engine PRIVATE
         test_playback_recording_coordinator.cpp)
-    target_link_libraries(pulp-test-playback-capture-engine PRIVATE pulp::project-package)
+    target_link_libraries(pulp-test-playback-capture-engine PRIVATE pulp::host pulp::project-package)
 endif()
 pulp_add_test_suite(pulp-test-standalone-recording
     SOURCES test_standalone_recording.cpp

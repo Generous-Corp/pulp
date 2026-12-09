@@ -108,6 +108,17 @@ with different commands, or with a different `expected_revision`, is refused
 as `transaction_id_collision`, because the alternative is answering a
 different request with an earlier result.
 
+## Loop recording from a host
+
+Prepare the recording coordinator against current device timing and the
+transport's loop. Send arm and monitor commands at runtime, or register their
+StateStore parameters with `RecordingTrackParameters`. Keep processing until
+`Stopped` so the recorder can drain the latency tail. Commit each pass to a
+fresh take lane. Each pass is a separate undo step. Use `pulp seq` and Timeline
+MCP for offline project work. Live CLI, MCP, and JavaScript recording require
+the product's live-session bindings. See the
+[Timeline SDK recording guide](../../../docs/guides/timeline-sdk.md#recording-takes-and-monitoring).
+
 ## Live sequencer control operations
 
 A running host's step grid is reachable through the same unified control

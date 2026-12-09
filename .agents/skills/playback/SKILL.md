@@ -447,16 +447,18 @@ the format-layer projection from playback snapshots to `ProcessContext`.
 
 ### Timeline recording
 
-- Keep loop splitting in `CaptureEngine`. Drain completions on the control
-  thread and give `RecordingCoordinator::commit_take()` a fresh destination
-  take lane, take and asset ID for each pass, with `create_take_lane` set.
-  The event's lane ID identifies the prepared capture route.
-- Use `TrackMonitorMode` for the software-input policy. Auto passes an armed
-  input while stopped or while the capture session is active. The host owns
-  device direct monitoring and playback routing.
-- Use the current route's calibrated input plus output device delay for
-  loopback placement, excluding graph latency. Select `InputOnly` for an
-  input-aligned timestamp source.
+- Keep loop splitting and punch gating in `CaptureEngine`. Apply the capture
+  delay to transport positions before assigning audio and MIDI to a take.
+  Stop drains the pending delay before reporting `Stopped`.
+- Drain completions on the control thread. Give `commit_take()` a fresh lane,
+  take and asset ID with `create_take_lane` set. Each pass is one undo step.
+- `InputOnly` is the placement default. Opt in to `RoundTrip` for a loopback
+  calibrated across both device paths. Exclude graph latency from placement.
+- Send `SetTrackArm` and `SetTrackMonitorMode` with the prepared track ID.
+  `RecordingMonitorMode::Auto` selects a route. `TrackMonitorMode::Auto` gates
+  an armed track's software monitor by transport and capture state. The host
+  owns direct monitoring and can feed the software monitor to a graph input
+  before the track inserts.
 
 ### A per-pass decision splits across compile and render — put each half where its inputs are
 

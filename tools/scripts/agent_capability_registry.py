@@ -211,6 +211,17 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/host/graph_file_reload.hpp', 'fingerprint': 'sha256:dac7aa8522f95415a4cfb67d5876c52decdc2e05164c3ee8757da86d7d6d34bc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Strict catalog-derived graph-file preparation and existing transactional publication; bounded profile with explicit refusals, no alternate executor.'},
     {'include': 'pulp/host/graph_patch.hpp', 'fingerprint': 'sha256:a4010e1e7a7505296458636379659563322a54c0c6f715b3708d5bb2584cd4cc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Control-thread catalog-derived graph notation and strict diagnostics transport over existing SignalGraph and restore contracts; bounded profile, not a DSP algorithm or full G2 completion.'},
     {
+        "include": "pulp/host/recording_track_parameters.hpp",
+        "fingerprint": "sha256:96343b1ce30029e3d24566679521f3a2ba465593d7bca2c09c56ea2530011f42",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Host-side StateStore parameter registration and command relay for recording "
+            "arm and monitor mode. The host assigns stable IDs and owns live session "
+            "authority."
+        ),
+    },
+    {
         'include': 'pulp/host/signal_graph_execution_snapshot.hpp',
         'fingerprint': 'sha256:fb2d9b56aadf50517075a3d915de0685cb9e08ec0be44b1af10d6288b774fbec',
         'disposition': 'infrastructure',
@@ -1345,14 +1356,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/capture_engine.hpp",
-        "fingerprint": "sha256:cddd98aca3fdc18fb931a42f71009752949f8e2dc10530ef4e158d8f071bc0ce",
+        "fingerprint": "sha256:d7aac8af8ec08fce3e9a934b53e081a8f6154bb3afc3805380213838b3cfcae1",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "CaptureTrackConfig and CaptureEngineConfig, including the default "
-            "preallocation cap that bounds how much a capture may reserve up front. It "
-            "is the bounded recording-buffer substrate the recording coordinator "
-            "composes, not an installed agent capability."
+            "Bounded realtime capture buffers, delayed transport positions, and callback-"
+            "side arm and software monitor commands. Hosts compose this recording "
+            "infrastructure behind their own live control authority."
         ),
     },
     {
@@ -1583,14 +1593,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/recording_coordinator.hpp",
-        "fingerprint": "sha256:96dfd4b5b13477a83bfe35aa40b8ec5fd7806496fe0c045c14a38b337a022572",
+        "fingerprint": "sha256:52b912c4c71e3635fd9e2d37aced5873589879e45b49f04c3d5ecb8513adf259",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Recording monitor modes and resolved paths (Off/Direct/Software/Auto), "
-            "recording sources, and the track and coordinator configuration around "
-            "them. It is the playback module's internal recording orchestration and "
-            "binds no installed agent capability of its own."
+            "In-process recording coordination for calibrated placement, monitoring "
+            "routes, media staging, and Timeline publication. Hosts supply live device and"
+            " document-writer authority."
         ),
     },
     {
