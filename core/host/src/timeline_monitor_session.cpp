@@ -103,10 +103,12 @@ TimelineMonitorProcessResult TimelineMonitorSession::process(
         return result;
     }
 
+    Command command;
+    const bool has_command = commands_.try_pop(command);
+    // The dequeue acquires the producer's route writes before its Start.
     const auto settings = controls_->read();
     const bool valid_route = settings.has_output_channel(channels);
-    Command command;
-    if (commands_.try_pop(command)) {
+    if (has_command) {
         // Route automation can invalidate a start after it was queued. Refuse
         // that command before it changes the transport or installs a mute.
         if (command.play && ((monitor && settings.enabled) || command.count_in) && !valid_route) {
