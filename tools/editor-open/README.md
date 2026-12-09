@@ -101,6 +101,9 @@ What the comparison controls for, so a difference is the plug-in's and not the h
   in an earlier interval still fails the gate. A candidate whose counts fit only by combining
   intervals from different references is inconclusive when spanning receipts disagree with its totals.
   Repeatable events must match by port and full payload within one block of reference timing.
+  Cropping an uncertain event keeps the original repeatable timing anchors. Each uncertain
+  reference occurrence supplies one match within its own sample window; overlapping windows
+  cannot share capacity. These matches must fit together in at least one reference stream.
   Consistent event order is checked across runs. Count ranges apply near unmatched reference
   events and stay local to each payload. MIDI-only AU (aumi) is not measured yet.
 - `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at

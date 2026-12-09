@@ -4,6 +4,7 @@ and fails the defect it exists to catch (its negative control)."""
 from __future__ import annotations
 
 import copy
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -2238,6 +2239,90 @@ class MidiOutput(unittest.TestCase):
                              "INCONCLUSIVE")
             self.assertEqual(gate(a, [midi_run([early, duplicate, duplicate, duplicate], frames=3264)],
                                   "midi-output"), "FAIL")
+
+    def test_cutoff_preserves_the_uncropped_repeatable_anchor(self):
+        def x(frame):
+            return [frame, 0xb0, 1, 90]
+
+        y = [3230, 0xb0, 2, 90]
+        short = midi_run([x(3056), x(3199)], frames=3200)
+        long = midi_run([x(3120), y], frames=3264)
+        for refs in ([short, long], [long, short]):
+            for jitter in (-64, -1, 0, 1, 64):
+                candidate = midi_run([x(3120 + jitter), y], frames=3264)
+                with self.subTest(jitter=jitter, first=refs[0]["midi_frames"]):
+                    self.assertEqual(gate([long], [candidate], "midi-output"), "pass")
+                    self.assertNotEqual(gate(refs, [candidate], "midi-output"), "FAIL")
+            for observation in (short, long):
+                self.assertNotEqual(gate(refs, [observation], "midi-output"), "FAIL")
+            self.assertEqual(gate(refs, [midi_run([x(3055), y], frames=3264)], "midi-output"), "FAIL")
+
+    def test_cutoff_uncertain_occurrences_have_separate_timing_capacity(self):
+        def x(frame):
+            return [frame, 0xb0, 1, 90]
+
+        refs = [midi_run([x(3136), x(3199)], frames=3200)]
+        for second, expected in ((3134, "FAIL"), (3135, "pass")):
+            candidate = midi_run([x(3134), x(second)], frames=3264)
+            with self.subTest(second=second):
+                self.assertEqual(gate(refs, [candidate], "midi-output"), expected)
+        # Neither repeating a receipt nor adding one with less capacity creates another copy.
+        fewer = midi_run([x(3136)], frames=3200)
+        for a in (refs * 2, refs + [fewer], [fewer] + refs):
+            self.assertEqual(gate(a, [midi_run([x(3134), x(3134)], frames=3264)], "midi-output"), "FAIL")
+            self.assertNotEqual(gate(a, [midi_run([x(3134), x(3135)], frames=3264)], "midi-output"), "FAIL")
+
+    def test_cropped_occurrence_windows_agree_with_exhaustive_matching(self):
+        def streams(frames):
+            return [[(f, 0, "midi", 0xb0, 1, 90) for f in sequence] for n in range(4)
+                    for sequence in itertools.combinations_with_replacement(frames, n)]
+
+        def feasible(reference, candidate):
+            if not candidate:
+                return True
+            return any(abs(candidate[0][0] - event[0]) <= 64
+                       and feasible(reference[:i] + reference[i + 1:], candidate[1:])
+                       for i, event in enumerate(reference))
+
+        for start, end, ref_frames, got_frames in (
+                (None, 3200, (3136, 3167, 3199), (3071, 3072, 3102, 3103, 3134, 3135)),
+                (3200, 4000, (3200, 3232, 3263), (3264, 3265, 3296, 3297, 3327, 3328))):
+            for reference in streams(ref_frames):
+                for candidate in streams(got_frames):
+                    with self.subTest(start=start, reference=reference, candidate=candidate):
+                        problem = editor_ab.midi_observed_problem([reference], candidate, start, end, 64)
+                        self.assertEqual(not problem, feasible(reference, candidate))
+
+    def test_cropping_preserves_each_complete_reference_observation(self):
+        streams = [[(f, 0, "midi", 0xb0, 1, 90) for f in sequence] for n in range(4)
+                   for sequence in itertools.combinations_with_replacement((3056, 3120, 3135, 3136, 3199), n)]
+        for references in itertools.combinations_with_replacement(streams, 2):
+            for candidate in references:
+                with self.subTest(references=references, candidate=candidate):
+                    self.assertEqual(editor_ab.midi_observed_problem(references, candidate, None, 3200, 64), "")
+
+    def test_uncertain_occurrence_backtracking_restores_each_reference(self):
+        def x(frame):
+            return (frame, 0, "midi", 0xb0, 1, 90)
+
+        def y(frame):
+            return (frame, 0, "midi", 0xb0, 2, 90)
+
+        references = [[x(3136), y(3199)], [y(3136), x(3199)]]
+        for refs in (references, references[::-1]):
+            windows = editor_ab.MidiUncertainOccurrences(refs, 64)
+            self.assertTrue(windows.take(x(3134)))
+            self.assertFalse(windows.take(y(3134)))
+            windows.release()
+            self.assertTrue(windows.take(y(3134)))
+            self.assertTrue(windows.take(None))
+            windows.release()
+            self.assertTrue(windows.take(x(3135)))
+            self.assertFalse(windows.take(x(3135)))
+            windows.release()
+            windows.release()
+            self.assertTrue(windows.take(x(3134)))
+            self.assertTrue(windows.take(y(3135)))
 
     def test_short_reference_cannot_hide_later_order_in_a_timing_chain(self):
         p = [3190, 0xb0, 7, 90]
