@@ -17,6 +17,8 @@ Run:
 from __future__ import annotations
 
 import copy
+import contextlib
+import io
 import re
 import struct
 import subprocess
@@ -25,6 +27,7 @@ import zlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -743,23 +746,54 @@ class VellumProductSmokeTests(unittest.TestCase):
 
     def test_gpu_requires_hardware_and_completed_work(self) -> None:
         self.assertIn("4/4", product_smoke.check_gpu_probe(self.probe, 0))
-        for name in ("Microsoft WARP", "llvmpipe (LLVM 18)"):
-            self.probe["adapter"]["name"] = name
-            self.probe["verdict"] = "unverified"
-            self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(self.probe, 2))
-            with self.assertRaises(ValueError):
-                product_smoke.check_gpu_probe(self.probe, 0)
-        self.probe["adapter"]["name"] = "A test GPU"
-        self.probe["verdict"] = "pass"
         self.probe["passes"][2]["work_completed"] = False
         with self.assertRaisesRegex(ValueError, "hardware work"):
             product_smoke.check_gpu_probe(self.probe, 0)
+
+    def test_gpu_failure_is_rejected_with_software_or_hardware(self) -> None:
+        self.probe["verdict"] = "fail"
+        self.probe["passes"][-1].update(verdict="fail", code="cpu_fft_oracle_mismatch")
+        for adapter_class, name in (("software", "Microsoft WARP"),
+                                    ("hardware", "A test GPU")):
+            self.probe["adapter"].update({"class": adapter_class, "name": name})
+            for returncode in (1, 2):
+                with self.subTest(adapter=name, returncode=returncode):
+                    with self.assertRaisesRegex(ValueError, "GPU audio STFT failed"):
+                        product_smoke.check_gpu_probe(self.probe, returncode)
+
+    def test_software_gpu_skips_only_with_adapter_not_run_evidence(self) -> None:
+        self.probe["adapter"]["name"] = "llvmpipe (LLVM 18)"
+        self.probe["verdict"] = "unverified"
+        for step in self.probe["passes"]:
+            step.update(verdict="unverified", work_completed=False, code="stft_adapter_unverified")
+        self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(self.probe, 2))
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 0)
+        self.probe["passes"][0]["code"] = "probe_runtime_failed"
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 2)
+        self.probe["passes"][0]["code"] = "stft_adapter_unverified"
+        self.probe["passes"][1]["work_completed"] = True
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 2)
+
+    def test_gpu_command_fails_when_probe_emits_no_receipt(self) -> None:
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(stderr):
+            cli = Path(tmp) / "pulp-cli"
+            with (mock.patch.object(sys, "argv", ["smoke", "gpu", tmp, tmp]),
+                  mock.patch.object(product_smoke, "target_paths", return_value=(cli,) * 4),
+                  mock.patch.object(product_smoke.subprocess, "run",
+                                    return_value=subprocess.CompletedProcess([cli], 2))):
+                self.assertEqual(product_smoke.main(), 1)
+        self.assertIn("::error::Expecting value", stderr.getvalue())
 
     def test_only_adapter_unavailability_can_skip_without_an_adapter(self) -> None:
         self.probe["adapter"] = {"class": "unknown", "status": "unavailable"}
         self.probe["verdict"] = "unavailable"
         for step in self.probe["passes"]:
-            step["code"] = "gpu_stft_adapter_unavailable"
+            step.update(verdict="unavailable", work_completed=False,
+                        code="gpu_stft_adapter_unavailable")
         self.assertIn("SKIP (UNMEASURED)", product_smoke.check_gpu_probe(self.probe, 2))
         self.probe["passes"][0]["code"] = "native_probes_unavailable"
         with self.assertRaises(ValueError):

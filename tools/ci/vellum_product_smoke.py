@@ -72,12 +72,15 @@ def check_gpu_probe(report: dict, returncode: int, *, disabled: bool = False) ->
                 any(step["work_completed"] is not False for step in passes)):
             raise ValueError("provider-disabled probe did not refuse STFT work")
         return "Provider-disabled STFT rejected as expected (0/4 stages executed)"
-    if software and returncode in (1, 2):
-        return f"SKIP (UNMEASURED): software GPU adapter ({name or 'unnamed'})"
-    if (returncode == 2 and report["verdict"] == "unavailable" and
-            adapter["status"] == "unavailable" and
-            all(step["code"] == "gpu_stft_adapter_unavailable" for step in passes)):
-        return "SKIP (UNMEASURED): Dawn could not acquire an adapter"
+    if returncode == 2 and all(step["work_completed"] is False for step in passes):
+        if (software and report["verdict"] == "unverified" and
+                all(step["verdict"] == "unverified" and step["code"] == "stft_adapter_unverified"
+                    for step in passes)):
+            return f"SKIP (UNMEASURED): software GPU adapter ({name or 'unnamed'})"
+        if (adapter["status"] == "unavailable" and report["verdict"] == "unavailable" and
+                all(step["verdict"] == "unavailable" and step["code"] == "gpu_stft_adapter_unavailable"
+                    for step in passes)):
+            return "SKIP (UNMEASURED): Dawn could not acquire an adapter"
     if (not hardware or returncode != 0 or report["verdict"] != "pass" or
             any(step["verdict"] != "pass" or step["work_completed"] is not True
                 for step in passes)):
