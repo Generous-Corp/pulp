@@ -6,6 +6,7 @@
 #include <pulp/audio/sample_rate_conversion.hpp>
 #include <pulp/playback/offline_stretch_artifact.hpp>
 #include <pulp/runtime/crypto.hpp>
+#include <pulp/runtime/exceptions.hpp>
 #include <pulp/runtime/temporary_file.hpp>
 
 #include <algorithm>
@@ -457,7 +458,7 @@ DecodedAudioAssetPool::decode_file(timeline::ItemId id, const std::string& path,
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
 
     constexpr std::uint64_t kMaxEncodedBytes = 512ull * 1024 * 1024;
-    try {
+    PULP_TRY {
         const auto file = std::filesystem::u8path(path);
         std::error_code error;
         if (!std::filesystem::is_regular_file(file, error))
@@ -473,9 +474,11 @@ DecodedAudioAssetPool::decode_file(timeline::ItemId id, const std::string& path,
             input.peek() != std::ifstream::traits_type::eof())
             return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
         return decode_media(id, bytes, file.extension().string(), decode_limits);
-    } catch (const std::exception&) {
+    }
+    PULP_CATCH_ALL {
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
     }
+    return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
 }
 
 runtime::Result<DecodedAudioAsset, AudioRendererError>
@@ -503,7 +506,7 @@ DecodedAudioAssetPool::decode_media(timeline::ItemId id, std::span<const std::ui
         bytes.size() > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max()))
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
 
-    try {
+    PULP_TRY {
         // The registry readers take paths. Stage the exact bytes we hash so
         // replacing the original path cannot change what they decode.
         const runtime::TemporaryFile snapshot(ext);
@@ -531,9 +534,11 @@ DecodedAudioAssetPool::decode_media(timeline::ItemId id, std::span<const std::ui
             return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
         return runtime::Ok(DecodedAudioAsset{
             id, std::make_shared<const audio::AudioFileData>(std::move(*decoded)), *content_hash, {}});
-    } catch (const std::exception&) {
+    }
+    PULP_CATCH_ALL {
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
     }
+    return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
 }
 
 const DecodedAudioAsset* DecodedAudioAssetPool::find(timeline::ItemId id) const noexcept {
