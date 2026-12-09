@@ -1621,6 +1621,7 @@ def midi_run(events=None, layout=MIDI_LAYOUT, frames=2048, **over):
     r["midi_complete"] = True
     r.setdefault("midi_input_dialects", ["clap"] * layout["note_in"])
     r.setdefault("midi_param_changes", [])
+    r.setdefault("rt_audio", {"requested": False, "applied": False, "kr": 0})
     for s in r["steps"]:
         s.update(midi_out=[], midi_begin_frame=0, midi_end_frame=0)
     knob = next(s for s in r["steps"] if s["name"] == "knob")
@@ -1735,6 +1736,12 @@ class MidiOutput(unittest.TestCase):
         a = [messages(40, 100), messages(110)]
         self.assertEqual(gate(a, [messages(41, 135)], "midi-output"), "pass")
         self.assertEqual(gate(a, [messages(135, 136)], "midi-output"), "FAIL")
+        a = [messages(40, 100), messages(104)]
+        for order in (a, a[::-1]):
+            for frames, expected in (((104,), "pass"), ((105,), "pass"), ((169,), "FAIL"),
+                                     ((105, 106), "FAIL")):
+                with self.subTest(first=order[0]["midi_out"], frames=frames):
+                    self.assertEqual(gate(order, [messages(*frames)], "midi-output"), expected)
 
     def test_order_witness_must_leave_the_duplicate_in_its_variable_interval(self):
         y = [100, 0xb0, 8, 90]
@@ -1775,6 +1782,17 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate([a], [a], "midi-output"), "pass")
         self.assertEqual(gate([a], [b], "midi-output"), "INCONCLUSIVE")
 
+    def test_parameter_change_must_belong_to_its_script_step(self):
+        for frame, expected in ((64, "INCONCLUSIVE"), (1024, "pass"), (1984, "pass"),
+                                (2048, "INCONCLUSIVE")):
+            with self.subTest(frame=frame):
+                sample = with_step(midi_run([], frames=3072, midi_param_changes=[[frame, 1, 0.25]]),
+                                   "knob", ops=["set_param"], midi_begin_frame=1024, midi_end_frame=2048)
+                row = gate_row([sample], [sample], "midi-output")
+                self.assertEqual(row["verdict"], expected)
+                if expected == "INCONCLUSIVE":
+                    self.assertIn("outside its set_param step", row["evidence"])
+
     def test_a_different_bus_layout_fails(self):
         b = [midi_run(layout={"audio_in": 0, "audio_out": 2, "note_in": 1, "note_out": 1}) for _ in range(5)]
         self.assertEqual(gate([midi_run() for _ in range(5)], b, "bus-layout"), "FAIL")
@@ -1798,6 +1816,38 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, a), editor_ab.gates(a, a)), 0)
         b = [granted, denied, granted]
         self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, b), editor_ab.gates(a, b)), 3)
+
+    def test_midi_timing_requires_comparable_scheduling(self):
+        granted = midi_run(rt_audio={"requested": True, "applied": True, "kr": 0})
+        denied = midi_run(rt_audio={"requested": True, "applied": False, "kr": 4})
+        default = midi_run()
+        missing = copy.deepcopy(default)
+        del missing["rt_audio"]
+        invalid = midi_run(rt_audio={"requested": False, "applied": True, "kr": 0})
+        for reference, candidate, mismatch in ((granted, default, "mixed"), (granted, denied, "denied"),
+                                               (denied, denied, "denied"), (missing, missing, "unverified"),
+                                               (default, missing, "unverified"), (default, invalid, "invalid"),
+                                               (default, default, None), (granted, granted, None)):
+            for overruns in (0, 2):
+                with self.subTest(policy=mismatch, reference=reference.get("rt_audio"), overruns=overruns):
+                    a = [reference] * 3
+                    b = [with_step(candidate, "knob", blocks_over_budget=overruns,
+                                   blocks_over_budget_waiting=0)] * 3
+                    rows, gates = editor_ab.summarize(a, b), editor_ab.gates(a, b)
+                    metric = next(row for row in rows if row["metric"] == "blocks_over_budget_computing")
+                    timing = next(row for row in gates if row["gate"] == "midi-processing-timing")
+                    self.assertEqual(gate(a, b, "midi-output"), "pass")
+                    expected = "INCONCLUSIVE" if mismatch else "FAIL" if overruns else "pass"
+                    self.assertEqual(metric["b"], overruns)
+                    self.assertEqual(timing["verdict"], expected)
+                    self.assertEqual(metric["verdict"], expected)
+                    self.assertEqual(editor_ab.verdict_of(rows, gates), 3 if mismatch else int(bool(overruns)))
+        slow = with_step(default, "knob", block_cpu_ms_p99=2.0)
+        rows = {row["metric"]: row for row in editor_ab.summarize([granted], [slow])}
+        self.assertEqual(rows["block_cpu_ms_p99_editor_in_use"]["verdict"], "INCONCLUSIVE")
+        dropped = midi_run([])
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize([granted], [dropped]),
+                                             editor_ab.gates([granted], [dropped])), 1)
 
     def test_midi_only_worst_run_computing_overrun_fails(self):
         good = midi_run()
@@ -1883,6 +1933,28 @@ class MidiOutput(unittest.TestCase):
         self.assertEqual(gate([a, b], [a], "midi-output"), "INCONCLUSIVE")
         self.assertEqual(gate([midi_run(early)], [b], "midi-output"), "pass")
         self.assertEqual(gate([midi_run(early)], [midi_run(early, frames=1024)], "midi-output"), "INCONCLUSIVE")
+        first, second = [[frame, 0xb0, 7, 90] for frame in (100, 500)]
+        a = midi_run([first, second, [2000, 0x80, 60, 0]])
+        self.assertEqual(gate([a], [midi_run([first, second], frames=1984)], "midi-output"), "INCONCLUSIVE")
+        self.assertEqual(gate([a, a], [midi_run([first, first], frames=1984)], "midi-output"), "FAIL")
+
+    def test_echoes_with_different_capture_lengths_share_the_same_stimulus(self):
+        on, off = [0, "note-on", -1, 0, 60, 100.0 / 127.0], [0, "note-off", -1, 0, 60, 0.0]
+        prefix = [[5, *on], [50 * 64 + 5, *off]]
+        short = midi_run(prefix, frames=100 * 64)
+        long = midi_run(prefix + [[100 * 64 + 5, *on]], frames=101 * 64)
+        extra = midi_run([prefix[0], [7, *on], prefix[1]], frames=100 * 64)
+        long_extra = midi_run(long["midi_out"] + [[100 * 64 + 7, *on]], frames=101 * 64)
+        for reference, candidate in ((short, short), (short, long), (long, short), (long, long)):
+            with self.subTest(reference=reference["midi_frames"], candidate=candidate["midi_frames"]):
+                self.assertEqual(gate([reference], [candidate], "midi-output"), "pass")
+        self.assertEqual(gate([short], [extra], "midi-output"), "FAIL")
+        self.assertEqual(gate([long], [short, long_extra], "midi-output"), "FAIL")
+        # A generator with no note input has no unshared host stimulus to explain the extra note.
+        for receipt in (short, long):
+            receipt["bus_layout"]["note_in"] = 0
+            receipt["midi_input_dialects"] = []
+        self.assertEqual(gate([short], [long], "midi-output"), "FAIL")
 
     def test_shorter_run_cannot_hide_an_extra_event_in_a_longer_candidate(self):
         early = [[10, 0x90, 60, 100]]

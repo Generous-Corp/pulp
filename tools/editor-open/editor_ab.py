@@ -21,7 +21,7 @@ behaviour gates are absolute; each names the failure it is built to catch:
   audio-unchanged       editor-closed output RMS within 0.05 dB of A, and no more computing
                         overruns than A (blocks over budget that were on the CPU; waiting ones,
                         preemption or a block, are reported); --rt-audio gives the DAW policy,
-                        and a run that asked for it without getting it makes the gate inconclusive
+                        and mismatched or denied scheduling makes the gate inconclusive
   midi-processing-timing  the same realtime policy and worst-run overrun checks for MIDI-only runs
   audio-with-editor     (coarse) with the editor in use, B nulls against A within 3 dB of A against A,
                         after lining the outputs up on the first input event (an editor that
@@ -163,13 +163,23 @@ def smax_present(run, pred, key):
     return max(v) if v else None
 
 
-def rt_policy_problem(runs):
-    """Why --rt-audio timings from these runs do not reflect a real-time audio thread, or None."""
-    bad = [r.get("rt_audio", {}) for r in runs if r.get("rt_audio", {}).get("requested")]
-    failed = [x for x in bad if not x.get("applied")]
+def rt_policy_problem(runs, require_record=False):
+    """Why the processing runs cannot be compared under one scheduling policy."""
+    # Saved audio runs predating this receipt retain their legacy comparison.
+    if not require_record and all("rt_audio" not in r for r in runs):
+        return None
+    policies = [r.get("rt_audio") for r in runs]
+    if any(not isinstance(p, dict) or type(p.get("requested")) is not bool
+           or type(p.get("applied")) is not bool or (p["applied"] and not p["requested"])
+           for p in policies):
+        return "audio thread scheduling evidence is missing or invalid"
+    requested = [p for p in policies if p["requested"]]
+    failed = [p for p in requested if not p["applied"]]
     if failed:
-        return (f"{len(failed)} of {len(bad)} runs asked for the real-time thread policy and did not get it "
-                f"(kern_return {sorted({x.get('kr') for x in failed})})")
+        return (f"{len(failed)} of {len(requested)} runs asked for the real-time thread policy and did not get it "
+                f"(kern_return {', '.join(sorted({str(p.get('kr')) for p in failed}))})")
+    if requested and len(requested) != len(runs):
+        return "runs used both real-time and default-priority audio thread scheduling"
     return None
 
 
@@ -464,6 +474,10 @@ def resize_frames(run):
     return [f for s in run["steps"] for f in s.get("resize_step_frames", [])]
 
 
+def computing_overruns(run):
+    return ssum(run, any_step, "blocks_over_budget") - ssum(run, any_step, "blocks_over_budget_waiting")
+
+
 # (metric, reader, epsilon, gated). Gated metrics are lower-is-better and judged against A.
 METRICS = [
     # Open = create to the first presented frame with content (or the first drawRect of a CPU
@@ -500,8 +514,7 @@ METRICS = [
     # overruns that waited are reported beside it.
     ("block_cpu_ms_p99_editor_in_use", lambda r: smax_present(r, interaction, "block_cpu_ms_p99"), 0.5, True),
     ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, False),
-    ("blocks_over_budget_computing", lambda r: ssum(r, any_step, "blocks_over_budget")
-     - ssum(r, any_step, "blocks_over_budget_waiting"), 0.0, True),
+    ("blocks_over_budget_computing", computing_overruns, 0.0, True),
     ("blocks_over_budget", lambda r: ssum(r, any_step, "blocks_over_budget"), 0.0, False),
     ("blocks_over_budget_waiting", lambda r: ssum(r, any_step, "blocks_over_budget_waiting"), 0.0, False),
     # Informational: not comparable across UI stacks or not lower-is-better.
@@ -551,10 +564,17 @@ OPTIONAL_ROWS = {"audio_cpu_ms_p50_editor_in_use", "audio_cpu_ms_p50_editor_clos
                  "layers_alive_after_final_close", "interaction_presents_per_s", "close_ms", "reopen_to_content_ms", "gfx_alloc_after_open_mb", "gfx_alloc_after_interaction_mb"}
 
 
+PROCESSING_TIMING_ROWS = frozenset({"blocks_over_budget_computing", "block_cpu_ms_p99_editor_in_use",
+                                   "audio_cpu_ms_p50_editor_in_use", "audio_cpu_ms_p50_editor_closed",
+                                   "audio_cpu_ms_p99_editor_closed"})
+
+
 def summarize(a_runs, b_runs):
     """Metric rows: medians, A/A floor, verdict for gated metrics."""
     rows = []
     starve, frame_dropped, frame_unjudged = None, [], []
+    runs = a_runs + b_runs
+    rt_bad = rt_policy_problem(runs, require_record=all(map(is_midi_only, runs)))
     for name, get, eps, gated in METRICS:
         if name == "load_ms_warm":
             va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
@@ -582,7 +602,10 @@ def summarize(a_runs, b_runs):
         ma, mb = median(va), median(vb)
         floor = robust_spread(va) if name == "frame_interval_ms_p95" else spread(va)
         verdict = "info"
-        if gated and name == "frame_interval_ms_p95" and starve:
+        timing_problem = rt_bad if name in PROCESSING_TIMING_ROWS else None
+        if timing_problem:
+            verdict = "INCONCLUSIVE"
+        elif gated and name == "frame_interval_ms_p95" and starve:
             # A definite failure (starvation, or a step judged on its own) stands even when another
             # step cannot be judged; every problem stays in the note.
             verdict = "FAIL"
@@ -603,6 +626,8 @@ def summarize(a_runs, b_runs):
                 if name == "frame_interval_ms_p95" and verdict == "pass" and ma and floor > ma:
                     verdict = "INSENSITIVE"
         row = {"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict}
+        if timing_problem:
+            row["note"] = timing_problem
         if name == "frame_interval_ms_p95" and (starve or frame_dropped or frame_unjudged or verdict == "INSENSITIVE"):
             row["note"] = "; ".join(x for x in (
                 starve,
@@ -726,11 +751,10 @@ def gates(a_runs, b_runs):
     # blocked); on a busy host a default-priority probe thread produces those in either build.
     # The gate counts computing overruns against A's; waiting ones are reported. Run with
     # --rt-audio (a DAW's thread policy) for a verdict that host load cannot move.
-    def computing(r):
-        return ssum(r, any_step, "blocks_over_budget") - ssum(r, any_step, "blocks_over_budget_waiting")
     over = max(ssum(r, any_step, "blocks_over_budget") for r in b_runs)
-    comp_b, comp_a = max(computing(r) for r in b_runs), max(computing(r) for r in a_runs)
-    rt_bad = rt_policy_problem(a_runs + b_runs)
+    comp_b = max(map(computing_overruns, b_runs))
+    comp_a = max(map(computing_overruns, a_runs))
+    rt_bad = rt_policy_problem(a_runs + b_runs, require_record=midi_only)
     overrun_verdict = "pass" if comp_b <= comp_a else "FAIL"
     overrun_evidence = (f"Worst-run computing overruns were {comp_b} for B and {comp_a} for A. "
                         f"B's worst run had {over} total overruns including waits.")
@@ -1184,8 +1208,8 @@ def midi_events(run):
             or any(d not in ("clap", "midi1", "mpe", "midi2") for d in dialects)):
         raise ValueError("missing or invalid MIDI input dialects")
     changes = run.get("midi_param_changes")
-    if (not isinstance(changes, list)
-            or len(changes) != sum(s.get("ops", []).count("set_param") for s in run["steps"])):
+    change_steps = [step for step in run["steps"] for op in step.get("ops", []) if op == "set_param"]
+    if not isinstance(changes, list) or len(changes) != len(change_steps):
         raise ValueError("missing or incomplete MIDI parameter schedule")
     previous = -1
     for change in changes:
@@ -1234,6 +1258,9 @@ def midi_events(run):
             raise ValueError("missing or invalid step MIDI observation")
         if step["midi_out"] != [e for e in events if lo <= e[0] < hi]:
             raise ValueError("step MIDI observation differs from the continuous stream")
+    for (frame, _, _), step in zip(changes, change_steps):
+        if not step["midi_begin_frame"] <= frame < step["midi_end_frame"]:
+            raise ValueError(f"MIDI parameter change at sample {frame} is outside its set_param step")
     return out
 
 
@@ -1255,6 +1282,48 @@ def next_midi_match(event, positions, after, tolerance):
     if pos < len(occurrences) and occurrences[pos][0] <= frame + tolerance:
         return occurrences[pos]
     return None
+
+
+def midi_closest_occurrences(frames, occurrences, tolerance):
+    """Choose the closest reference copies while reserving a match for each later frame."""
+    latest, end = [], len(occurrences)
+    for frame in reversed(frames):
+        end = bisect_left(occurrences, (frame + tolerance + 1, 0), hi=end) - 1
+        latest.append(end)
+    chosen, start = [], 0
+    for frame, end in zip(frames, reversed(latest)):
+        right = bisect_left(occurrences, (frame, 0), lo=start, hi=end + 1)
+        if right > start and (right > end or frame - occurrences[right - 1][0] <= occurrences[right][0] - frame):
+            right = bisect_left(occurrences, (occurrences[right - 1][0], 0), lo=start, hi=right)
+        chosen.append(occurrences[right][1])
+        start = right + 1
+    return chosen
+
+
+def midi_repeatable_events(a_lists, tolerance):
+    """Find repeatable occurrences per payload, anchored on its least populated reference."""
+    positions = [midi_positions(events) for events in a_lists]
+    slots = []
+    for payload in set.intersection(*(set(p) for p in positions)):
+        # The frame sequence breaks ties independently of the order of the saved runs.
+        anchor = min((p[payload] for p in positions), key=lambda seq: (len(seq), [f for f, _ in seq]))
+        last = [None] * len(a_lists)
+        frames = []
+        for frame, _ in anchor:
+            event = (frame, *payload)
+            matches = [next_midi_match(event, pos, after, tolerance) for pos, after in zip(positions, last)]
+            if all(match is not None for match in matches):
+                last = matches
+                frames.append(frame)
+        # An early optional copy can be within tolerance of a repeatable event. Leave it in its
+        # own timing window when a closer copy can be used without taking a later event's match.
+        indices = [midi_closest_occurrences(frames, pos[payload], tolerance) for pos in positions]
+        slots.extend(((frame, *payload), matches) for frame, matches in zip(frames, zip(*indices)))
+    slots.sort()
+    if not slots:
+        return [], [()] * len(a_lists)
+    events, indices = zip(*slots)
+    return list(events), list(zip(*indices))
 
 
 def midi_variable_intervals(residuals, tolerance):
@@ -1458,9 +1527,86 @@ def midi_run_count_problem(events, total_range, payload_ranges, complete):
     return None
 
 
+def midi_prefix_extra(events, a_lists, tolerance):
+    """Find an occurrence beyond the reference capacity of a payload's timing window."""
+    intervals = midi_variable_intervals(a_lists, tolerance)
+    positions = [midi_positions(ref) for ref in a_lists]
+    groups = defaultdict(list)
+    for event in events:
+        _, key = midi_interval_keys(event, intervals)
+        groups[key].append(event)
+    for group in groups.values():
+        longest = 0
+        for reference in positions:
+            previous = None
+            for i, event in enumerate(group):
+                previous = next_midi_match(event, reference, previous, tolerance)
+                if previous is None:
+                    longest = max(longest, i)
+                    break
+            else:
+                break
+        else:
+            return group[longest]
+    return None
+
+
+def midi_compare_group(a_lists, candidates, reference_end, tolerance):
+    """Compare candidates whose receipts share the same reference stimulus horizon."""
+    last_reference_event = max((events[-1][0] for events in a_lists if events), default=-1)
+    if last_reference_event >= reference_end:
+        return [], ["a shorter reference MIDI observation removes reference evidence"], ""
+
+    repeatable, matched = midi_repeatable_events(a_lists, tolerance)
+    residuals = [[e for i, e in enumerate(events) if i not in used]
+                 for events, used in zip(a_lists, map(set, matched))]
+    intervals = midi_variable_intervals(residuals, tolerance)
+    ranges = midi_count_ranges([Counter(k for e in events for k in midi_interval_keys(e, intervals))
+                                for events in residuals])
+    payload_ranges = midi_count_ranges([Counter(e[1:] for e in events) for events in a_lists])
+    total_range = min(map(len, a_lists)), max(map(len, a_lists))
+    references = [(events, midi_match_bounds(repeatable, events, tolerance), indices)
+                  for events, indices in zip(a_lists, matched)]
+    variable_intervals = len(intervals.get(None, ((), ()))[0])
+    evidence = (f"Order for {len(repeatable)} repeatable events, run-wide counts, and count ranges "
+                f"in {variable_intervals} variable intervals.")
+    problems, incomplete = [], []
+    for i, end, got in candidates:
+        complete = end > last_reference_event and end + tolerance >= reference_end
+        problem = midi_run_count_problem(got, total_range, payload_ranges, complete)
+        if problem:
+            problems.append(f"B run {i} {problem}")
+            continue
+        if not complete:
+            extra = midi_prefix_extra(got, a_lists, tolerance)
+            if extra is not None:
+                problems.append(f"B run {i} emitted unmatched material at sample {extra[0]}")
+            else:
+                incomplete.append(f"B run {i} ends at {end}, removing reference evidence")
+            continue
+        if any(got == events for events in a_lists):
+            continue  # This stream already witnesses the reference timing, order and counts.
+        bounds = midi_match_bounds(repeatable, got, tolerance)
+        if bounds is None:
+            problems.append(f"B run {i} misses a repeatable event within {tolerance} frames")
+            continue
+        assignment = midi_assignment(repeatable, got, bounds, intervals, ranges)
+        if assignment is False:
+            problems.append(f"B run {i} differs outside the allowed variable event counts or intervals")
+            continue
+        if assignment is None:
+            incomplete.append(f"B run {i} has too many ambiguous repeatable event assignments")
+            continue
+        order = midi_order_matches(repeatable, references, (got, bounds, assignment), intervals, ranges, tolerance)
+        if order is False:
+            problems.append(f"B run {i} changes repeatable event order")
+        elif order is None:
+            incomplete.append(f"B run {i} has no conclusive joint event order")
+    return problems, incomplete, evidence
+
+
 def midi_output_verdict(a_runs, b_runs):
     """Compare ordered, repeatable output and local reference variability on the sample clock."""
-
     try:
         a_lists = [midi_events(r) for r in a_runs]
         b_lists = [midi_events(r) for r in b_runs]
@@ -1473,82 +1619,41 @@ def midi_output_verdict(a_runs, b_runs):
                        ("midi_param_changes", "applied MIDI parameter schedules")):
         if any(r[key] != records[0][key] for r in records[1:]):
             return "INCONCLUSIVE", f"{label} differ between runs"
-    reference_end = min(r["midi_frames"] for r in a_runs)
-    last_reference_event = max((events[-1][0] for events in a_lists if events), default=-1)
-    if last_reference_event >= reference_end:
-        return "INCONCLUSIVE", "a shorter reference MIDI observation removes reference evidence"
-    tol = a_runs[0]["block"]
-    ref = a_lists[0]
-    positions = [midi_positions(events) for events in a_lists[1:]]
-    last_by_payload = [{} for _ in positions]
-    matched = [[] for _ in a_lists]
-    repeatable = []
-    for i, event in enumerate(ref):
-        payload = event[1:]
-        matches = [next_midi_match(event, pos, last.get(payload), tol)
-                   for pos, last in zip(positions, last_by_payload)]
-        if None in matches:
-            continue
-        for last, match in zip(last_by_payload, matches):
-            last[payload] = match
-        matched[0].append(i)
-        for used, match in zip(matched[1:], matches):
-            used.append(match[1])
-        repeatable.append(event)
 
-    residuals = [[e for i, e in enumerate(events) if i not in used]
-                 for events, used in zip(a_lists, map(set, matched))]
-    intervals = midi_variable_intervals(residuals, tol)
-    ranges = midi_count_ranges([Counter(k for e in events for k in midi_interval_keys(e, intervals))
-                                for events in residuals])
-    payload_ranges = midi_count_ranges([Counter(e[1:] for e in events) for events in a_lists])
-    total_range = min(map(len, a_lists)), max(map(len, a_lists))
-    references = [(events, midi_match_bounds(repeatable, events, tol), indices)
-                  for events, indices in zip(a_lists, matched)]
+    reference_extents = [r["midi_frames"] for r in a_runs]
+    reference_end, reference_max = min(reference_extents), max(reference_extents)
     common_end = min(r["midi_frames"] for r in records)
-    variable_intervals = len(intervals.get(None, ((), ()))[0])
-    evidence = (f"Common sample coverage was [0, {common_end}). Comparison includes startup and transition events, "
-                f"timing within {tol} frames and order for {len(repeatable)} repeatable events, "
-                f"run-wide counts, and count ranges in {variable_intervals} variable intervals.")
-    problems, incomplete = [], []
-    all_positions = None
-    for i, (run, got) in enumerate(zip(b_runs, b_lists)):
+    tolerance = a_runs[0]["block"]
+    # The probe sends Note On every 100 blocks and Note Off halfway between. Material from
+    # the first stimulus block exclusive to a longer run has no same-input comparator.
+    stimulus_period = 50 * tolerance
+    groups = defaultdict(list)
+    for i, (run, events) in enumerate(zip(b_runs, b_lists)):
         end = run["midi_frames"]
-        complete = end > last_reference_event and end + tol >= reference_end
-        problem = midi_run_count_problem(got, total_range, payload_ranges, complete)
-        if problem:
-            problems.append(f"B run {i} {problem}")
-            continue
-        if not complete:
-            if all_positions is None:
-                all_positions = midi_positions(sorted((e for events in a_lists for e in events), key=lambda e: e[0]))
-            extra = next((e for e in got if next_midi_match(e, all_positions, None, tol) is None), None)
-            if extra is not None:
-                problems.append(f"B run {i} emitted unmatched material at sample {extra[0]}")
-            else:
-                incomplete.append(f"B run {i} ends at {end}, removing reference evidence")
-            continue
-        if any(got == events for events in a_lists):
-            continue  # This stream already witnesses the reference timing, order and counts.
-        bounds = midi_match_bounds(repeatable, got, tol)
-        if bounds is None:
-            problems.append(f"B run {i} misses a repeatable event within {tol} frames")
-            continue
-        assignment = midi_assignment(repeatable, got, bounds, intervals, ranges)
-        if assignment is False:
-            problems.append(f"B run {i} differs outside the allowed variable event counts or intervals")
-            continue
-        if assignment is None:
-            incomplete.append(f"B run {i} has too many ambiguous repeatable event assignments")
-            continue
-        order = midi_order_matches(repeatable, references, (got, bounds, assignment), intervals, ranges, tol)
-        if order is False:
-            problems.append(f"B run {i} changes repeatable event order")
-        elif order is None:
-            incomplete.append(f"B run {i} has no conclusive joint event order")
-    if problems or incomplete:
-        return ("FAIL" if problems else "INCONCLUSIVE"), evidence + " " + ". ".join((problems + incomplete)[:6]) + "."
-    return "pass", evidence
+        shared_end = min(reference_end, end)
+        next_stimulus = ((shared_end + stimulus_period - 1) // stimulus_period) * stimulus_period
+        cutoff = None
+        if run["midi_input_dialects"] and next_stimulus < max(reference_max, end):
+            cutoff = next_stimulus
+            events = [e for e in events if e[0] < cutoff]
+        groups[cutoff].append((i, end, events))
+
+    evidence = [f"Common sample coverage was [0, {common_end}). Comparison includes startup and transition "
+                f"events and timing within {tolerance} frames."]
+    problems, incomplete = [], []
+    for cutoff, candidates in groups.items():
+        reference = a_lists
+        if cutoff is not None:
+            reference = [[e for e in events if e[0] < cutoff] for events in a_lists]
+            evidence.append(f"Stopped before the first unshared MIDI stimulus at sample {cutoff} for "
+                            f"B runs {', '.join(str(i) for i, _, _ in candidates)}.")
+        bad, partial, detail = midi_compare_group(sorted(reference), candidates, reference_end, tolerance)
+        problems.extend(bad)
+        incomplete.extend(partial)
+        if detail:
+            evidence.append(detail)
+    evidence.extend(f"{message}." for message in (problems + incomplete)[:6])
+    return ("FAIL" if problems else "INCONCLUSIVE" if incomplete else "pass"), " ".join(evidence)
 
 
 # A first input event further than this from A's, on the output timeline, means the probe stalled
