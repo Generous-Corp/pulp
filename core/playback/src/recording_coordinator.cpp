@@ -236,6 +236,16 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
                                   RecordingMediaStager& stager,
                                   timeline::DocumentSession& session,
                                   timeline::WriterToken& writer) {
+    return commit_take(completed, std::move(request), current_audio_timing, stager, session, writer,
+                       session.revision());
+}
+
+runtime::Result<CommittedRecordingTake, RecordingCoordinatorError>
+RecordingCoordinator::commit_take(const CaptureEvent& completed, RecordingTakeCommitRequest request,
+                                  const audio::AudioIoTiming& current_audio_timing,
+                                  RecordingMediaStager& stager, timeline::DocumentSession& session,
+                                  timeline::WriterToken& writer,
+                                  timeline::DocumentRevision expected_revision) {
     if (!prepared_)
         return failure(RecordingCoordinatorError::NotPrepared);
     flush_pending_releases();
@@ -257,6 +267,10 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
     if (!config_.latency.is_current_for(current_audio_timing))
         return failure(RecordingCoordinatorError::StaleLatency);
 
+    const auto current = session.current();
+    if (current.revision != expected_revision)
+        return failure(RecordingCoordinatorError::StaleRevision);
+
     audio::Buffer<float> captured(completed.channel_count, completed.frame_count);
     if (!capture_.copy_audio(completed.take, captured.view()))
         return failure(RecordingCoordinatorError::CaptureCopyFailed);
@@ -275,8 +289,7 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
                                               *capabilities, timeline::command_authority(command));
                                       }))
         return failure(RecordingCoordinatorError::DocumentCommitFailed);
-    const auto current = session.current();
-    auto transaction = make_transaction(writer, current.revision, std::move(sealed->commands));
+    auto transaction = make_transaction(writer, expected_revision, std::move(sealed->commands));
     if (timeline::retained_size(transaction) > capabilities->max_transaction_retained_bytes ||
         !timeline::reduce_transaction(*current.snapshot, transaction))
         return failure(RecordingCoordinatorError::DocumentCommitFailed);
@@ -284,6 +297,8 @@ RecordingCoordinator::commit_take(const CaptureEvent& completed,
         return failure(RecordingCoordinatorError::MediaStageFailed);
 
     auto committed = session.submit(writer, std::move(transaction));
+    if (!committed && committed.error().code == timeline::ConflictCode::StaleRevision)
+        return failure(RecordingCoordinatorError::StaleRevision);
     if (!committed)
         return failure(RecordingCoordinatorError::DocumentCommitFailed);
 

@@ -29,7 +29,9 @@
       "needles": [
         "recording coordinator publishes three loop passes into separate lanes",
         "recording coordinator aligns a delayed impulse using device round trip",
-        "track monitor modes gate software input by arm and transport state"
+        "track monitor modes gate software input by arm and transport state",
+        "recording coordinator refuses stale revisions before staging and permits refresh",
+        "recording coordinator keeps a take after a document edit during media staging"
       ]
     },
     {
@@ -42,14 +44,16 @@
   "surfaces": {
     "installed_sdk": {
       "disposition": "exposed",
-      "rationale": "The playback SDK aligns capture before punch and loop splitting, publishes each pass to a take lane, and accepts live track controls. The host SDK registers arm and monitor controls in StateStore.",
+      "rationale": "The playback SDK aligns capture before punch and loop splitting, publishes each pass to a take lane, and accepts live track controls. The host SDK registers arm and monitor controls in StateStore. The revision-pinned commit_take overload refuses stale publication before staging and preserves the same precondition through document submission. It is document-only and borrows the caller's session and writer.",
       "evidence": [
         {
           "kind": "sdk_header",
           "path": "core/playback/include/pulp/playback/recording_coordinator.hpp",
           "needles": [
             "commit_take",
-            "RecordingPlacementReference"
+            "RecordingPlacementReference",
+            "expected_revision",
+            "StaleRevision"
           ]
         },
         {
@@ -88,12 +92,29 @@
     },
     "live_product_control": {
       "disposition": "gap",
-      "rationale": "CLI, MCP and JavaScript each remain a live-control gap owned by sequencer-control-closure. Register a host-owned capture-session operation with exact instance and typed document-writer authority, dispatch start/stop/arm/monitor to its prepared coordinator, and return take-publication receipts. The per-surface ownership table is in the Timeline SDK guide.",
+      "rationale": "CLI, MCP and JavaScript remain a live-control gap owned by sequencer-control-closure. The generic document-session executor and standalone factory exist, but no product installs the factory or composes coordinator, media staging and coherent document/runtime publication. RecordingCoordinator::commit_take directly submits a document transaction; ProjectSessionShell refuses CreateAsset and has no runtime publisher. Bind one canonical host owner before registering start/stop/cancel/status actions. Reuse the existing transport-loop authority and document-session executor; do not create an adapter-owned session. The revision-pinned coordinator overload is the compatible publication seam, not live-service delivery.",
       "dependencies": [
         "product-a-timeline-document-session",
         "product-a-recording-operations"
       ],
-      "owner": "sequencer-control-closure"
+      "owner": "sequencer-control-closure",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "inspect/include/pulp/inspect/control_standalone_host.hpp",
+          "needles": [
+            "install_standalone_timeline_document_session_factory"
+          ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/playback/include/pulp/playback/recording_coordinator.hpp",
+          "needles": [
+            "This operation commits the document only.",
+            "expected_revision"
+          ]
+        }
+      ]
     },
     "design_time_agent_manifest": {
       "disposition": "gap",

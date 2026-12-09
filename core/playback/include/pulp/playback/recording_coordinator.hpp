@@ -70,6 +70,7 @@ enum class RecordingCoordinatorError : std::uint8_t {
     SealFailed,
     MediaStageFailed,
     DocumentCommitFailed,
+    StaleRevision,
 };
 
 struct CommittedRecordingTake {
@@ -105,6 +106,18 @@ class RecordingCoordinator {
                 const audio::AudioIoTiming& current_audio_timing,
                 RecordingMediaStager& stager, timeline::DocumentSession& session,
                 timeline::WriterToken& writer);
+
+    /// Publishes only against the caller's observed document revision. A stale
+    /// revision refuses before copying or staging media. If the document changes
+    /// during staging, submit refuses the same pinned revision; staged bytes may
+    /// remain unreferenced, but the take stays available for a refreshed retry.
+    /// The host still owns instance/request identity and coherent runtime
+    /// publication. This operation commits the document only.
+    runtime::Result<CommittedRecordingTake, RecordingCoordinatorError>
+    commit_take(const CaptureEvent& completed, RecordingTakeCommitRequest request,
+                const audio::AudioIoTiming& current_audio_timing, RecordingMediaStager& stager,
+                timeline::DocumentSession& session, timeline::WriterToken& writer,
+                timeline::DocumentRevision expected_revision);
 
   private:
     CaptureEngine capture_;

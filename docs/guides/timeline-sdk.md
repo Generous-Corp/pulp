@@ -718,6 +718,16 @@ subsequent submit fails, the application must retain the blob until it can
 reconcile package reachability against the current project and durable journal.
 A blob hash may already be referenced by another asset or by recoverable history.
 
+Use the `commit_take()` overload with an explicit `DocumentRevision` when the
+request was prepared against an observed document. `StaleRevision` refuses
+before copying or staging media when that revision is already obsolete. The
+same revision is passed to `DocumentSession::submit`, so a writer that advances
+the document during staging also causes a typed stale refusal. The completion
+remains available for retry after refreshing the document and choosing fresh
+IDs. The overload without a revision pins the current revision at entry.
+Both overloads publish the document only; neither compiles nor publishes a
+replacement playback program.
+
 `RecordingMonitorMode::Auto` chooses a physical direct/software route.
 `TrackMonitorMode::Auto` gates an explicit software monitor route. It passes an
 armed track's input while stopped or during a capture session. `Input` always
@@ -744,6 +754,12 @@ or JavaScript loop-record binding. Owner: `sequencer-control-closure`, with
 the integration dependencies. The owner must register a capture-session operation
 with exact instance and document-writer authority, bound start/stop/arm/monitor
 requests to its prepared coordinator, and return take-publication receipts.
+The generic `install_standalone_timeline_document_session_factory` attachment
+has no product installer in this tree. `ProjectSessionShell` is a document-only
+example that refuses new assets because it lacks media staging. A host must
+coordinate media, document acceptance and prepared runtime publication before
+recording can use that attachment. Creating a separate session in an adapter
+would bypass the host's canonical document and is not a compatible substitute.
 
 | Live loop-record surface | Disposition | Owner |
 | --- | --- | --- |

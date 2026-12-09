@@ -13,7 +13,9 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace pulp;
@@ -148,7 +150,170 @@ float wave_sample(std::span<const std::uint8_t> bytes, std::size_t frame) {
     return std::bit_cast<float>(bits);
 }
 
+CaptureEvent capture_for_publication(RecordingCoordinator& coordinator) {
+    const auto map = tempo_map();
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 8, .initially_playing = true}) ==
+            TransportError::None);
+    CaptureCommand start;
+    start.sequence = 23;
+    start.session.punch_in = {10};
+    start.session.has_punch_out = true;
+    start.session.punch_out = {26};
+    REQUIRE(coordinator.enqueue_command(start));
+    audio::Buffer<float> input(2, 8);
+    audio::Buffer<float> monitor(1, 8);
+    midi::MidiBuffer midi;
+    for (std::int64_t block_start = 0; block_start < 32; block_start += 8) {
+        for (std::size_t frame = 0; frame < 8; ++frame)
+            input.channel(1)[frame] = static_cast<float>(1000 + block_start + frame);
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(8, snapshot) == TransportError::None);
+        monitor.clear();
+        auto output = monitor.view();
+        REQUIRE(coordinator.process(static_cast<const audio::Buffer<float>&>(input).view(), output,
+                                    midi, snapshot) == CaptureProcessResult::Ok);
+    }
+    std::optional<CaptureEvent> completed;
+    CaptureEvent event;
+    while (coordinator.pop_event(event)) {
+        if (event.type == CaptureEventType::TakeCompleted)
+            completed = event;
+    }
+    REQUIRE(completed);
+    REQUIRE(completed->frame_count == 16);
+    return *completed;
+}
+
+/// Stages real media, then deterministically runs another writer in the window
+/// before the recording submission. No scheduling luck is needed to hit the race.
+class InterleavingPackageStager final : public RecordingMediaStager {
+  public:
+    InterleavingPackageStager(PackageWriter& package, DocumentSession& session, WriterToken& writer)
+        : package_(package), session_(session), writer_(writer) {}
+
+    bool stage_media(const ContentHash& hash,
+                     std::span<const std::uint8_t> bytes) noexcept override {
+        ++calls;
+        staged = static_cast<bool>(package_.stage_blob(BlobStore::Media, hash, bytes));
+        if (!staged)
+            return false;
+        this->hash = hash;
+        Transaction transaction;
+        transaction.id = writer_.allocate_transaction_id();
+        transaction.expected_revision = session_.revision();
+        transaction.commands.push_back(
+            {writer_.allocate_command_id(), SetTrackName{{3}, {10}, "record", "renamed"}});
+        interleaved = static_cast<bool>(session_.submit(writer_, std::move(transaction)));
+        after = session_.current();
+        return true;
+    }
+
+    std::size_t calls = 0;
+    bool staged = false;
+    bool interleaved = false;
+    ContentHash hash;
+    DocumentView after;
+
+  private:
+    PackageWriter& package_;
+    DocumentSession& session_;
+    WriterToken& writer_;
+};
+
 } // namespace
+
+TEST_CASE("recording coordinator refuses stale revisions before staging and permits refresh",
+          "[recording-revision]") {
+    const auto config = coordinator_config();
+    RecordingCoordinator coordinator;
+    REQUIRE(coordinator.prepare(config));
+    const auto completed = capture_for_publication(coordinator);
+    auto session = std::move(DocumentSession::create(recording_project())).value();
+    auto writer = std::move(session->register_writer()).value();
+    const auto before = session->current();
+    RejectingStager never_stage;
+    const auto refused =
+        coordinator.commit_take(completed, commit_request(), config.current_audio_timing,
+                                never_stage, *session, writer, {before.revision.value + 1});
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error() == RecordingCoordinatorError::StaleRevision);
+    CHECK_FALSE(never_stage.called);
+    CHECK(session->current().snapshot == before.snapshot);
+    CHECK(session->revision() == before.revision);
+    CHECK_FALSE(session->can_undo());
+
+    TemporaryPackage package;
+    auto registry = make_builtin_timeline_registry();
+    REQUIRE(registry);
+    auto package_writer = PackageWriter::create(package.path, std::move(registry).value());
+    REQUIRE(package_writer);
+    PackageMediaStager stager(*package_writer);
+    const auto committed =
+        coordinator.commit_take(completed, commit_request(), config.current_audio_timing, stager,
+                                *session, writer, before.revision);
+    REQUIRE(committed);
+    CHECK(committed->commit.revision.value == before.revision.value + 1);
+    auto media = read_blob(package.path, {BlobStore::Media, committed->asset.content_hash}, 4096);
+    REQUIRE(media);
+    for (std::size_t frame = 0; frame < 16; ++frame)
+        CHECK(wave_sample(*media, frame) == static_cast<float>(1016 + frame));
+}
+
+TEST_CASE("recording coordinator keeps a take after a document edit during media staging",
+          "[recording-revision-race]") {
+    const auto config = coordinator_config();
+    RecordingCoordinator coordinator;
+    REQUIRE(coordinator.prepare(config));
+    const auto completed = capture_for_publication(coordinator);
+    auto session = std::move(DocumentSession::create(recording_project())).value();
+    auto writer = std::move(session->register_writer()).value();
+    auto other_writer = std::move(session->register_writer()).value();
+    TemporaryPackage package;
+    auto registry = make_builtin_timeline_registry();
+    REQUIRE(registry);
+    auto package_writer = PackageWriter::create(package.path, std::move(registry).value());
+    REQUIRE(package_writer);
+    InterleavingPackageStager racing_stager(*package_writer, *session, other_writer);
+    const auto observed = session->revision();
+    const auto refused =
+        coordinator.commit_take(completed, commit_request(), config.current_audio_timing,
+                                racing_stager, *session, writer, observed);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error() == RecordingCoordinatorError::StaleRevision);
+    REQUIRE(racing_stager.staged);
+    REQUIRE(racing_stager.interleaved);
+    CHECK(racing_stager.calls == 1);
+    CHECK(session->current().snapshot == racing_stager.after.snapshot);
+    CHECK(session->revision().value == observed.value + 1);
+    CHECK(session->snapshot()->assets().empty());
+    CHECK(session->snapshot()->find_sequence({3})->find_track({10})->take_lanes().empty());
+    auto staged_media = read_blob(package.path, {BlobStore::Media, racing_stager.hash}, 4096);
+    REQUIRE(staged_media);
+
+    RejectingStager never_stage;
+    const auto stale_retry =
+        coordinator.commit_take(completed, commit_request(), config.current_audio_timing,
+                                never_stage, *session, writer, observed);
+    REQUIRE_FALSE(stale_retry);
+    CHECK(stale_retry.error() == RecordingCoordinatorError::StaleRevision);
+    CHECK_FALSE(never_stage.called);
+
+    PackageMediaStager stager(*package_writer);
+    const auto committed =
+        coordinator.commit_take(completed, commit_request(), config.current_audio_timing, stager,
+                                *session, writer, session->revision());
+    REQUIRE(committed);
+    CHECK(session->revision().value == observed.value + 2);
+    auto media = read_blob(package.path, {BlobStore::Media, committed->asset.content_hash}, 4096);
+    REQUIRE(media);
+    CHECK(*media == *staged_media);
+    for (std::size_t frame = 0; frame < 16; ++frame)
+        CHECK(wave_sample(*media, frame) == static_cast<float>(1016 + frame));
+    REQUIRE(session->undo(writer));
+    CHECK(session->snapshot()->assets().empty());
+    CHECK(session->snapshot()->find_sequence({3})->find_track({10})->name() == "renamed");
+}
 
 TEST_CASE("recording coordinator commits a punched loopback take at calibrated placement") {
     auto config = coordinator_config();
@@ -491,8 +656,9 @@ TEST_CASE("recording coordinator publishes three loop passes into separate lanes
             REQUIRE(session->snapshot()->find_asset(request.asset_id) == nullptr);
         }
         auto committed = coordinator.commit_take(event, request, config.current_audio_timing,
-                                                 stager, *session, writer);
+                                                 stager, *session, writer, session->revision());
         REQUIRE(committed);
+        REQUIRE(committed->commit.revision.value == pass + 1);
         auto media =
             read_blob(package.path, {BlobStore::Media, committed->asset.content_hash}, 4096);
         REQUIRE(media);
