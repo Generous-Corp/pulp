@@ -1218,8 +1218,8 @@ TEST_CASE("timeline graph binding routes soloed devices and preserves solo-safe 
             .device_chain = {{{21}}},
             .mixer = {.gain_linear = 0.25f, .soloed = second_solo},
         }));
-        auto sequence = take(Sequence::create(
-            {2}, "root", std::nullopt, std::nullopt, {std::move(first), std::move(second)}));
+        auto sequence = take(Sequence::create({2}, "root", std::nullopt, std::nullopt,
+                                              {std::move(first), std::move(second)}));
         auto project = std::make_shared<const Project>(take(Project::create(
             ProjectInput{{1}, "routed solo", 1'000, {2}, {}, {std::move(sequence)}})));
         ProgramHarness programs;

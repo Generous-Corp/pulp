@@ -461,8 +461,7 @@ decode_command(const std::shared_ptr<const ParsedJson>& document, const JsonValu
                              value.begin);
     // The v1 mixer envelope only represents gain and pan. Cap compatibility
     // at the reader's registry version so a v1 reader refuses v2 flags.
-    const bool is_track_mixer_command =
-        type.value() == "pulp.timeline.command.set_track_mixer";
+    const bool is_track_mixer_command = type.value() == "pulp.timeline.command.set_track_mixer";
     const auto wire_version = decoded_version.value();
     if (is_track_mixer_command) {
         if (wire_version == 0 || wire_version > 2 || wire_version > schema->current_version)
@@ -1427,8 +1426,8 @@ decode_command(const std::shared_ptr<const ParsedJson>& document, const JsonValu
         const bool supports_flags = wire_version == 2;
         auto expected =
             detail::decode_track_mixer(expected_value, data_path + "/expected", supports_flags);
-        auto replacement = detail::decode_track_mixer(
-            replacement_value, data_path + "/replacement", supports_flags);
+        auto replacement = detail::decode_track_mixer(replacement_value, data_path + "/replacement",
+                                                      supports_flags);
         if (!expected || !replacement)
             return fail<Command>(PersistenceErrorCode::InvalidSchema, data_path);
         return runtime::Ok(Command(

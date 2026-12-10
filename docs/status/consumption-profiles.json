@@ -612,6 +612,7 @@
       "pulp/host/timeline_monitor_session.hpp",
       "pulp/host/timeline_offline_graph.hpp",
       "pulp/host/timeline_offline_renderer.hpp",
+      "pulp/host/track_mixer_parameters.hpp",
       "pulp/host/trigger_graph.hpp",
       "pulp/host/voice_bank_binding.hpp",
       "pulp/host/voice_identity.hpp",

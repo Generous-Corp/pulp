@@ -316,8 +316,7 @@ TEST_CASE("a non-block-aligned region equals the same slice of a full bounce") {
     full.start_tick = {0};
     full.end_tick = full_slice->map->samples_to_ticks({8192});
     auto bounce = render_timeline_offline(full_slice->graph, *full_slice->binding,
-                                          full_slice->program(), full_slice->routes,
-                                          config, full);
+                                          full_slice->program(), full_slice->routes, config, full);
     REQUIRE(bounce);
 
     constexpr std::int64_t kStart = 1'000;
@@ -326,9 +325,9 @@ TEST_CASE("a non-block-aligned region equals the same slice of a full bounce") {
     TimelineOfflineRenderOptions region;
     region.start_tick = region_slice->map->samples_to_ticks({kStart});
     region.end_tick = region_slice->map->samples_to_ticks({kEnd});
-    auto rendered = render_timeline_offline(region_slice->graph, *region_slice->binding,
-                                            region_slice->program(), region_slice->routes,
-                                            config, region);
+    auto rendered =
+        render_timeline_offline(region_slice->graph, *region_slice->binding,
+                                region_slice->program(), region_slice->routes, config, region);
     REQUIRE(rendered);
 
     // This is the pre-roll oracle. Without pre-rolling from origin the region

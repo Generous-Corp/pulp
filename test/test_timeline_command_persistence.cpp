@@ -73,7 +73,8 @@ TEST_CASE("Track mixer command v2 preserves flags and refuses older readers") {
         "pulp.timeline.command.set_track_mixer",
         R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
         R"("replacement":{"gain_linear_bits":"1056964608","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
-        R"("sequence_id":"5","track_id":"6"})", 2);
+        R"("sequence_id":"5","track_id":"6"})",
+        2);
     const auto decoded = take(deserialize_commands("[" + current + "]", registry));
     REQUIRE(decoded.size() == 1);
     const auto& mixer = std::get<SetTrackMixer>(decoded[0]);
@@ -89,10 +90,9 @@ TEST_CASE("Track mixer command v2 preserves flags and refuses older readers") {
     }
     const auto legacy_registry = take(std::move(legacy_builder).build());
     const auto legacy = envelope(
-        schema->type_name,
-        R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
-        R"("replacement":{"gain_linear_bits":"1056964608","pan_bits":"0"},)"
-        R"("sequence_id":"5","track_id":"6"})");
+        schema->type_name, R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
+                           R"("replacement":{"gain_linear_bits":"1056964608","pan_bits":"0"},)"
+                           R"("sequence_id":"5","track_id":"6"})");
     REQUIRE(deserialize_commands("[" + legacy + "]", legacy_registry));
     const auto old_reader = deserialize_commands("[" + current + "]", legacy_registry);
     REQUIRE_FALSE(old_reader);
@@ -108,12 +108,13 @@ TEST_CASE("Track mixer command v2 preserves flags and refuses older readers") {
 TEST_CASE("Track mixer legacy v1 keeps gain pan semantics and rejects flags") {
     const auto registry = builtins();
     const std::string expected = R"({"gain_linear_bits":"1065353216","pan_bits":"0"})";
-    const std::string replacement =
-        R"({"gain_linear_bits":"1056964608","pan_bits":"1048576000"})";
+    const std::string replacement = R"({"gain_linear_bits":"1056964608","pan_bits":"1048576000"})";
     const auto command = [&](const std::string& before, const std::string& after) {
-        return "[" + envelope("pulp.timeline.command.set_track_mixer",
-                               "{\"expected\":" + before + ",\"replacement\":" + after +
-                                   R"(,"sequence_id":"5","track_id":"6"})") + "]";
+        return "[" +
+               envelope("pulp.timeline.command.set_track_mixer",
+                        "{\"expected\":" + before + ",\"replacement\":" + after +
+                            R"(,"sequence_id":"5","track_id":"6"})") +
+               "]";
     };
     const auto decoded = take(deserialize_commands(command(expected, replacement), registry));
     REQUIRE(decoded.size() == 1);
@@ -122,15 +123,16 @@ TEST_CASE("Track mixer legacy v1 keeps gain pan semantics and rejects flags") {
 
     for (const auto flag : {"muted", "soloed", "solo_safe", "phase_inverted"}) {
         for (const auto value : {"false", "true"}) {
-            const auto flagged = expected.substr(0, expected.size() - 1) + ",\"" + flag +
-                                 "\":" + value + "}";
+            const auto flagged =
+                expected.substr(0, expected.size() - 1) + ",\"" + flag + "\":" + value + "}";
             for (const bool flag_expected : {false, true}) {
                 INFO(flag);
                 INFO(value);
                 INFO(flag_expected);
-                const auto rejected = deserialize_commands(
-                    command(flag_expected ? flagged : expected,
-                            flag_expected ? replacement : flagged), registry);
+                const auto rejected =
+                    deserialize_commands(command(flag_expected ? flagged : expected,
+                                                 flag_expected ? replacement : flagged),
+                                         registry);
                 REQUIRE_FALSE(rejected);
                 REQUIRE(rejected.error().code == PersistenceErrorCode::InvalidSchema);
             }
@@ -265,7 +267,8 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
             "pulp.timeline.command.set_track_mixer",
             R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
             R"("replacement":{"gain_linear_bits":"1056964608","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
-            R"("sequence_id":"5","track_id":"6"})", 2),
+            R"("sequence_id":"5","track_id":"6"})",
+            2),
         envelope("pulp.timeline.command.insert_track",
                  R"({"before_track_id":"34","sequence_id":"5","track":)" +
                      std::string(parsed->raw(track)) + "}"),
