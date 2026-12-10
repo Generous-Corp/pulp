@@ -645,8 +645,11 @@ before a downstream re-export.
 When aligning an attested re-cut within the same milestone, compare each
 platform's release URL and archive digest with Vellum's renderer lock.
 The Linux x64 asset's release tag also feeds the visual-harness Dockerfile.
-Android closure exports use the manifest's prebuilt selectors for both ABIs;
-normal Android builds can still use the source builder.
+Android closure exports use the manifest's prebuilt selectors for both ABIs.
+For x64, the fetcher accepts `android-x86_64` and reads the identically named
+`release_assets` key. With `android-x64`, the plain fetch warns and exits 0
+without fetching. Keyed-cache mode returns an error. Normal Android builds
+can use the source builder.
 
 The Skia and V8 fetchers download through the shared `tools/scripts/download_retry.py`
 policy (6 attempts, 5-60s jittered backoff, 5xx/timeouts only; 4xx and sha256
