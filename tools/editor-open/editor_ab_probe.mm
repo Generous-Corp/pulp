@@ -461,6 +461,9 @@ int main(int argc, char** argv) {
                 const double tolerance =
                     std::numeric_limits<float>::epsilon() *
                     std::max({1.0, std::fabs(original->second), std::fabs(value)});
+                const double tolerance =
+                    std::numeric_limits<float>::epsilon() *
+                    std::max({1.0, std::fabs(original->second), std::fabs(value)});
                 // A host may explicitly initialize a parameter to its default. Once the
                 // scheduled block rendered, that acknowledged no-op is a valid receipt too.
                 if (current != current_values.end() &&
