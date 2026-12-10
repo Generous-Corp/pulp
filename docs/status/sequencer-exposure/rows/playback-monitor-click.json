@@ -31,7 +31,17 @@
     "core/playback/include/pulp/playback/capture_engine.hpp",
     "core/playback/include/pulp/playback/transport.hpp",
     "core/playback/src/transport.cpp",
-    "test/test_playback_host_callback_continuity.cpp"
+    "test/test_playback_host_callback_continuity.cpp",
+    "core/format/include/pulp/format/playback_context_projection.hpp",
+    "core/playback/src/audio_renderer_render.cpp",
+    "core/playback/src/automation_cursor.cpp",
+    "core/playback/src/host_sample_clock.hpp",
+    "core/playback/src/realtime_stretch_renderer.cpp",
+    "test/test_playback_automation_cursor.cpp",
+    "test/test_playback_continuous_host_clock.cpp",
+    "test/test_playback_note_renderer.cpp",
+    "test/test_playback_tempo_sync.cpp",
+    "test/test_playback_transport.cpp"
   ],
   "evidence": [
     {
@@ -132,7 +142,24 @@
         "capture certainty requires increasing accepted host boundaries",
         "small callback retries retain capture across supported high rates",
         "host callback durations respect the signed clock upper bound",
-        "confirmed callback gaps reanchor rendered musical sample phase"
+        "confirmed callback gaps reanchor rendered musical sample phase",
+        "rejected host projections leave the last accepted clock endpoint"
+      ]
+    },
+    {
+      "path": "core/format/include/pulp/format/playback_context_projection.hpp",
+      "needles": [
+        "range.host_sample_tick_start",
+        "range.host_ticks_per_frame"
+      ]
+    },
+    {
+      "path": "test/test_playback_continuous_host_clock.cpp",
+      "needles": [
+        "fractional host loops render musical samples independently of callback partitions",
+        "fractional host loop automation values retain phase across callback partitions",
+        "fractional host loop ProcessContext starts at the rendered sample beat",
+        "fractional host loop Stretch keeps its ratio and delayed mixer sample clock"
       ]
     }
   ],
