@@ -16,6 +16,7 @@ class RoundedCallbackClock final : public TempoSyncSource {
     TempoSyncCommand last_command{};
     std::uint32_t calls = 0;
     std::int64_t origin_micros = 0;
+    bool playing = true;
 
     TempoSyncHostTime time(std::int64_t micros) const noexcept {
         return make_host_time(origin_micros + micros);
@@ -37,7 +38,7 @@ class RoundedCallbackClock final : public TempoSyncSource {
                  .beat_start = elapsed(request.output_host_time_micros) * 2.0e-6,
                  .beat_end = elapsed(end) * 2.0e-6,
                  .is_playing_at_host_time_micros = origin_micros,
-                 .is_playing = true};
+                 .is_playing = playing};
         return TempoSyncError::None;
     }
 };
@@ -66,6 +67,27 @@ class LateRejectingLoopClock final : public TempoSyncSource {
                  .beat_start = close_recovery ? 2.0e-6 : starts[step],
                  .beat_end = close_recovery ? 4.0e-6 : ends[step],
                  .is_playing_at_host_time_micros = 0,
+                 .is_playing = true};
+        return TempoSyncError::None;
+    }
+};
+
+class PrecisePrefixClock final : public TempoSyncSource {
+  public:
+    std::uint32_t calls = 0;
+    std::int64_t playing_since = 0;
+
+    TempoSyncHostTime time(std::int64_t micros) const noexcept {
+        return make_host_time(micros);
+    }
+
+    TempoSyncError capture_audio_block(const TempoSyncBlockRequest&,
+                                       TempoSyncBlockState& state) noexcept override {
+        const auto start = 3.0 + 4.0 * calls++;
+        state = {.tempo_bpm = 120.0,
+                 .beat_start = start / timebase::kTicksPerQuarter,
+                 .beat_end = (start + 4.0) / timebase::kTicksPerQuarter,
+                 .is_playing_at_host_time_micros = playing_since,
                  .is_playing = true};
         return TempoSyncError::None;
     }
@@ -505,6 +527,203 @@ TEST_CASE("long rounded callback boundaries cannot hide a possible omitted frame
     CHECK(block.block_index == 3);
 }
 
+TEST_CASE("accepted host intervals span both signed clock extremes with wide rational rates",
+          "[playback][host-callback-exact]") {
+    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{maximum, maximum - 1});
+    PrecisePrefixClock source;
+    source.playing_since = std::numeric_limits<std::int64_t>::min();
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(1, source.time(source.playing_since), block) ==
+            TransportError::None);
+    REQUIRE(block.block_index == 0);
+    TransportError error;
+    std::size_t allocations = 0;
+    {
+        test::ScopedRtProcessProbe probe;
+        error = transport.begin_block(
+            1, source.time(std::numeric_limits<std::int64_t>::max() - 1'000'000), block);
+        allocations = probe.allocation_count();
+    }
+    REQUIRE(error == TransportError::None);
+    CHECK(allocations == 0);
+    CHECK(block.block_index == 2);
+}
+
+TEST_CASE("initially stopped host callbacks establish accepted boundary history",
+          "[playback][host-callback-stopped]") {
+    const auto refused = GENERATE(false, true);
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{kSampleRate, 1});
+    RoundedCallbackClock source;
+    source.playing = false;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    TransportSnapshot block;
+    if (refused)
+        refuse(transport, source, Refusal::Foreign, 3, block);
+    REQUIRE(transport.begin_block(1, source.time(3), block) == TransportError::None);
+    CHECK(block.block_index == 0);
+    REQUIRE(transport.begin_block(1, source.time(4), block) == TransportError::None);
+    CHECK(block.block_index == 1);
+    REQUIRE(transport.begin_block(1, source.time(4), block) == TransportError::None);
+    CHECK(block.block_index == 3);
+    transport.reset();
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    REQUIRE(transport.begin_block(1, source.time(4), block) == TransportError::None);
+    CHECK(block.block_index == 0);
+}
+
+TEST_CASE("fractional rate cumulative boundaries classify a possible omitted frame exactly",
+          "[playback][host-callback-exact]") {
+    constexpr std::uint32_t frames = 536'870'911;
+    const auto omitted = GENERATE(false, true);
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{5'726'623'025'777'778, 8'589'934'592});
+    RoundedCallbackClock source;
+    source.origin_micros = -1;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = frames, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(frames, source.time(0), block) == TransportError::None);
+    // The omitted-frame duration is 2.06e-10 us inside the rounding window.
+    REQUIRE(transport.begin_block(1, source.time(omitted ? 805'306'372 : 805'306'371), block) ==
+            TransportError::None);
+    CHECK(block.block_index == (omitted ? 2u : 1u));
+}
+
+TEST_CASE("fractional rate adjacent proof preserves continuous rounded callbacks",
+          "[playback][host-callback-exact]") {
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{5'771'362'303'999'999, 8'589'934'592});
+    RoundedCallbackClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 128, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    TransportSnapshot block;
+    for (std::uint64_t index = 0; index < 3; ++index) {
+        REQUIRE(transport.begin_block(128, source.time(191 * index), block) ==
+                TransportError::None);
+        // Rate = 671875 - 2^-33 Hz, phase 0.49 us: no callback is missing.
+        CHECK(block.block_index == index);
+        CHECK_THAT(block.ranges[0].host_sample_tick_start,
+                   WithinAbs(index * 128.0 * 2.0 * timebase::kTicksPerQuarter /
+                                 map.sample_rate().as_long_double(),
+                             1.0e-9));
+    }
+}
+
+TEST_CASE("stopped host callbacks retain capture continuity before Stop",
+          "[playback][host-callback-stopped]") {
+    const auto omitted = GENERATE(false, true);
+    const auto resumed = GENERATE(false, true);
+    CAPTURE(omitted, resumed);
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, {48'000, 1});
+    RoundedCallbackClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 5, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    auto config = recording_config(48'000, 5);
+    CaptureEngine capture;
+    REQUIRE(capture.prepare(config));
+    REQUIRE(capture.enqueue_command(CaptureCommand{}));
+    std::array<float, 5> input{};
+    const float* channel = input.data();
+    audio::Buffer<float> monitor(1, 5);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    TransportSnapshot block;
+    const auto process = [&](std::uint32_t frames, std::int64_t micros, int arrival) {
+        for (std::uint32_t frame = 0; frame < frames; ++frame)
+            input[frame] = static_cast<float>(100 + arrival + frame);
+        midi.clear();
+        midi.add(midi::MidiEvent::note_on(0, 60 + arrival, 100));
+        REQUIRE(transport.begin_block(frames, source.time(micros), block) == TransportError::None);
+        REQUIRE(capture.process({&channel, 1, frames}, output, midi, block) ==
+                CaptureProcessResult::Ok);
+    };
+    process(5, 0, 0);
+    source.playing = false;
+    process(1, 104, 5);
+    CHECK(block.block_index == 1);
+    REQUIRE(capture.recording());
+    REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    source.playing = resumed;
+    // Omit the callback before begin_block: capture sees every accepted snapshot.
+    process(2, omitted ? 146 : 125, omitted ? 7 : 6);
+    CHECK(block.block_index == (omitted ? 3u : 2u));
+    const auto observed = events(capture);
+    REQUIRE(observed.size() == 3);
+    CHECK(observed[1].type ==
+          (omitted ? CaptureEventType::TakeCancelled : CaptureEventType::TakeCompleted));
+    CHECK(observed[2].type == CaptureEventType::Stopped);
+    CHECK(capture.copy_audio(observed[1].take, output) == !omitted);
+    std::array<CapturedMidiEvent, 16> notes;
+    std::size_t copied = 0;
+    CHECK(capture.copy_midi(observed[1].take, notes, copied) == !omitted);
+}
+
+TEST_CASE("definitively early host callbacks cancel overlapping capture input",
+          "[playback][host-callback-early]") {
+    const auto overlap = GENERATE(false, true);
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, {48'000, 1});
+    RoundedCallbackClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 4, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    CaptureEngine capture;
+    REQUIRE(capture.prepare(recording_config(48'000, 4)));
+    REQUIRE(capture.enqueue_command(CaptureCommand{}));
+    std::array<float, 4> input{};
+    const float* channel = input.data();
+    audio::Buffer<float> monitor(1, 4);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    TransportSnapshot block;
+    const auto process = [&](std::int64_t micros, int arrival) {
+        for (std::size_t frame = 0; frame < input.size(); ++frame)
+            input[frame] = static_cast<float>(100 + arrival + frame);
+        midi.clear();
+        auto note = midi::MidiEvent::note_on(0, 60, 100);
+        note.sample_offset = arrival == 0 ? 3 : 0;
+        midi.add(note);
+        REQUIRE(transport.begin_block(4, source.time(micros), block) == TransportError::None);
+        REQUIRE(capture.process({&channel, 1, 4}, output, midi, block) == CaptureProcessResult::Ok);
+    };
+    process(0, 0);
+    const auto epoch = block.playback_epoch;
+    process(overlap ? 63 : 83, overlap ? 3 : 4);
+    CHECK(block.block_index == (overlap ? 2u : 1u));
+    CHECK(block.playback_epoch == epoch);
+    CHECK_FALSE(block.reset_requested);
+    REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    process(overlap ? 146 : 167, overlap ? 7 : 8);
+    const auto observed = events(capture);
+    REQUIRE(observed.size() == (overlap ? 4u : 3u));
+    CHECK(observed[1].type ==
+          (overlap ? CaptureEventType::TakeCancelled : CaptureEventType::TakeCompleted));
+    CHECK(observed.back().type == CaptureEventType::Stopped);
+    audio::Buffer<float> saved(1, 8);
+    CHECK(capture.copy_audio(observed[1].take, saved.view()) == !overlap);
+    std::array<CapturedMidiEvent, 16> notes;
+    std::size_t copied = 0;
+    CHECK(capture.copy_midi(observed[1].take, notes, copied) == !overlap);
+    if (!overlap) {
+        for (std::size_t frame = 0; frame < 8; ++frame)
+            CHECK(saved.channel(0)[frame] == static_cast<float>(100 + frame));
+        REQUIRE(copied == 2);
+        CHECK(notes[0].take_frame == 3);
+        CHECK(notes[1].take_frame == 4);
+    }
+}
+
 TEST_CASE("an omitted host callback prevents sealing a capture",
           "[playback][host-callback-omission]") {
     const auto rate = GENERATE(48'000u, kSampleRate);
@@ -578,6 +797,41 @@ TEST_CASE("a possible host callback gap drops a deferred loop prefix",
     std::uint32_t offset = 0;
     CHECK_FALSE(host_mapped_output_offset_for_tick(range, {0}, offset));
     CHECK(host_mapped_output_offset_for_tick(range, {rate == kSampleRate ? 2 : 60}, offset));
+}
+
+TEST_CASE("stale and early host clocks discard only the uncertain deferred prefix",
+          "[playback][host-callback-prefix]") {
+    const auto next_micros = GENERATE(2, 3, 4, 5);
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{kSampleRate, 1});
+    PrecisePrefixClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 2,
+                                    .loop = {true, {0}, {6}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(2, source.time(3), block) == TransportError::None);
+    REQUIRE(block.range_count == 1);
+    CHECK(block.ranges[0].host_tick_end == 6.0);
+    const auto epoch = block.playback_epoch;
+    const auto monotonic_end = block.ranges[0].monotonic_end;
+    REQUIRE(transport.begin_block(2, source.time(next_micros), block) == TransportError::None);
+    const bool continuous = next_micros == 5;
+    CHECK(block.block_index == (continuous ? 1u : 2u));
+    CHECK(block.playback_epoch == epoch);
+    CHECK_FALSE(block.reset_requested);
+    REQUIRE(block.range_count == 1);
+    const auto& range = block.ranges[0];
+    CHECK(range.discontinuity);
+    CHECK(range.loop_pass_index == 1);
+    CHECK(range.monotonic_start == monotonic_end);
+    CHECK_THAT(range.host_sample_tick_start, WithinAbs(1.0, 1.0e-12));
+    CHECK_THAT(range.host_tick_end, WithinAbs(5.0, 1.0e-12));
+    CHECK_THAT(range.host_tick_start, WithinAbs(continuous ? 0.0 : 1.0, 1.0e-12));
+    std::uint32_t offset = 99;
+    CHECK(host_mapped_output_offset_for_tick(range, {0}, offset) == continuous);
+    CHECK(host_mapped_output_offset_for_tick(range, {1}, offset));
+    CHECK(offset == 0);
 }
 
 TEST_CASE("confirmed callback gaps reanchor rendered musical sample phase",
