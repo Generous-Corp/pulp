@@ -1350,6 +1350,19 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                 with self.assertRaisesRegex(rac.ContentError, "duplicate key"):
                     rac.ProductMatrix.load(path)
 
+    def test_darwin_sdk_coverage_cannot_be_omitted_or_emptied(self) -> None:
+        for name, members in (
+            ("omitted", {"linux": ["pulp-sdk/lib/x.so"]}),
+            ("empty family", {"darwin": []}),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as td:
+                document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+                document["platform_sdk_members"] = members
+                path = Path(td) / "matrix.json"
+                path.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaisesRegex(rac.ContentError, "no SDK members declared for darwin-"):
+                    rac.ProductMatrix.load(path)
+
     def test_platform_member_maps_reject_invalid_entries(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "matrix.json"

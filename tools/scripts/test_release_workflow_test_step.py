@@ -3235,6 +3235,16 @@ class ReleaseMatrixOverlaysImportTrustedPolicy(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(document["cli_ui_mode_floor"], authoritative["cli_ui_mode_floor"])
 
+    def test_the_early_skip_contract_floor_is_imported_from_the_authoritative_matrix(self) -> None:
+        authoritative = json.loads(self.MATRIX.read_text(encoding="utf-8"))
+        source = dict(authoritative)
+        source["contract_floor"] = "999999.0.0"
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, document = self._run(index, json.dumps(source))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(document["contract_floor"], authoritative["contract_floor"])
+
     def test_repeated_keys_in_the_source_matrix_are_refused(self) -> None:
         text = self.MATRIX.read_text(encoding="utf-8")
         repeated = text.replace(

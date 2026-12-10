@@ -615,6 +615,16 @@ class ProductMatrix:
                 f"invalid release product matrix {path}: materialized binding "
                 "contract floor is declared without its CLI member"
             )
+        for platform in matrix.platforms:
+            if platform.startswith("darwin-") and not (
+                matrix.platform_sdk_members.get(platform)
+                or matrix.platform_sdk_members.get(platform_family(platform))
+            ):
+                raise ContentError(
+                    f"invalid release product matrix {path}: no SDK members "
+                    f"declared for {platform}; an empty or missing darwin "
+                    "entry would drop the AudioUnit SDK requirements"
+                )
         if not any(p.startswith("darwin-") for p in matrix.active_platforms):
             raise ContentError(
                 f"invalid release product matrix {path}: active_platforms must "

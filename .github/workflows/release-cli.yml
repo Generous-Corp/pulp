@@ -779,6 +779,9 @@ jobs:
               "control_standalone_host_floor"
           ]
           selected["cli_ui_mode_floor"] = authoritative["cli_ui_mode_floor"]
+          # The early-skip floor decides whether any archive is verified at
+          # all, so the selected source must not be able to raise it.
+          selected["contract_floor"] = authoritative["contract_floor"]
           selected["materialized_binding_contract_floor"] = authoritative[
               "materialized_binding_contract_floor"
           ]
@@ -2459,6 +2462,9 @@ jobs:
               "control_standalone_host_floor"
           ]
           selected["cli_ui_mode_floor"] = authoritative["cli_ui_mode_floor"]
+          # The early-skip floor decides whether any archive is verified at
+          # all, so the selected source must not be able to raise it.
+          selected["contract_floor"] = authoritative["contract_floor"]
           # WHICH platforms ship is current shipping policy, not a historical
           # artifact-membership fact, so it is imported from the trusted
           # default branch like the floors above: the same active_platforms
