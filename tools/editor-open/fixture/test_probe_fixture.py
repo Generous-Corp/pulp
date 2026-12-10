@@ -316,6 +316,22 @@ def midi_only_plugins_report_their_buses_and_notes(ctx):
     rc, d, err, _ = ctx.run("midi_no_ports", timeout=30)
     check(f, rc == 3 and d is None and "no audio output port and no note output port" in err,
           f"midi_no_ports: exit {rc}, wrote JSON {d is not None}, stderr {err.strip()[-200:]!r}")
+
+    # These controls exercise both ways a MIDI plug-in can have no audio output. The first
+    # omits the optional audio-ports extension entirely. The second keeps a negotiated mono
+    # audio input, so setup must pass that layout through to the process callback.
+    for mode, inputs in (("midi_echo_no_audio_ports", []), ("midi_mono_audio_echo", [1])):
+        rc, d, err, _ = ctx.run(mode, "--block", "128")
+        d = observed(f, mode, rc, d, err)
+        if not d:
+            continue
+        layout = d.get("bus_layout", {})
+        check(f, layout.get("audio_inputs") == inputs and layout.get("audio_outputs") == [] and
+              layout.get("note_in") == 1 and layout.get("note_out") == 1,
+              f"{mode}: negotiated layout {layout!r}")
+        check_midi_timeline(f, d)
+        check(f, d.get("midi_out") == note_schedule(d["midi_frames"], d["block"]),
+              f"{mode}: input notes were not echoed")
     return f
 
 
@@ -493,6 +509,12 @@ def midi_parameter_response_replays_at_the_reference_sample(ctx):
           f"reference did not record the applied parameter: {changes!r}")
     if not changes:
         return f
+    same_default = run(0, value=0.5)
+    if same_default:
+        check(f, same_default.get("midi_complete") is True and
+              len(same_default.get("midi_param_changes", [])) == 1 and
+              same_default["midi_param_changes"][0][1:] == [1, 0.5],
+              "same-default parameter initialization was not acknowledged")
     frame = changes[0][0]
     b = run(0, "--midi-param-frame", str(frame))
     if not b:

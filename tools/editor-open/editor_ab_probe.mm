@@ -374,6 +374,14 @@ int main(int argc, char** argv) {
                 std::this_thread::sleep_until(next_deadline);
             }
         });
+        bool audio_joined = false;
+        auto stop_audio = [&]() {
+            if (audio_joined)
+                return;
+            g_audio_run = false;
+            audio.join();
+            audio_joined = true;
+        };
 
         std::map<uint32_t, double> before = pl->params();
         // Close the current step (its end time, CPU and the parameters that changed in it) and
@@ -450,9 +458,15 @@ int main(int argc, char** argv) {
             if (delivered) {
                 const auto current_values = pl->params();
                 const auto current = current_values.find(id);
-                const double tolerance = std::fabs(value) * std::numeric_limits<float>::epsilon();
-                if (current != current_values.end() && current->second != original->second &&
-                    std::fabs(current->second - value) <= tolerance) {
+                const double tolerance = std::numeric_limits<float>::epsilon() *
+                                         std::max({1.0, std::fabs(original->second),
+                                                   std::fabs(value)});
+                // A host may explicitly initialize a parameter to its default. Once the
+                // scheduled block rendered, that acknowledged no-op is a valid receipt too.
+                if (current != current_values.end() &&
+                    std::fabs(current->second - value) <= tolerance &&
+                    (std::fabs(original->second - value) <= tolerance ||
+                     std::fabs(current->second - original->second) > tolerance)) {
                     midi_param_changes.push_back({frame, id, value});
                     return;
                 }
@@ -519,6 +533,13 @@ int main(int argc, char** argv) {
                     op = "rclick";
                 if (op != "label")
                     g_cur->ops.push_back(op);
+                if (measure_midi && (op == "click" || op == "drag" || op == "move" ||
+                                     op == "rclick" || op == "key" || op == "text")) {
+                    // UI events use the main-thread clock. Their audio-block effect cannot be
+                    // aligned to the sample clock without a host parameter-event receipt.
+                    std::lock_guard<std::mutex> lk(g_block_mu);
+                    g_midi_complete = false;
+                }
                 if (op == "label") {
                     std::string n;
                     in >> n;
@@ -798,6 +819,9 @@ int main(int argc, char** argv) {
             final_settle_ms += 100;
             final_layers = layers_alive_now();
         }
+        // Freeze the MIDI extent only after the final-close block has joined. This keeps the
+        // last completed block in both the step counters and the continuous MIDI stream.
+        stop_audio();
         finish();
         if (measure_midi) {
             {
@@ -816,8 +840,7 @@ int main(int argc, char** argv) {
         }
         if (g_window)
             [g_window orderOut:nil];
-        g_audio_run = false;
-        audio.join();
+        stop_audio();
         if (!wav.empty() && !write_wav(wav, out_l, out_r, (int)rate))
             return 5;
 

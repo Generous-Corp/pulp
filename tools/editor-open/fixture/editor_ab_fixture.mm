@@ -38,6 +38,8 @@
 //                         blocks it emits note 60 (velocity 100) at frame 5, and its note-off at
 //                         frame 5 fifty blocks later.
 //   midi_echo, midi_raw_echo, midi_mpe_echo, midi_ump_echo: echo the selected input dialect.
+//   midi_echo_no_audio_ports: echo CLAP notes without exposing the audio-ports extension.
+//   midi_mono_audio_echo: echo CLAP notes only when the mono audio input carries a signal.
 //   midi_param_echo: transpose after a gain change.
 //   midi_param_undeclared: transpose if the host sends an unlisted gain ID.
 //   midi_param_ignored: ignore the declared gain parameter in process().
@@ -500,6 +502,8 @@ bool midi_mode() {
     return g_mode.rfind("midi_", 0) == 0;
 }
 uint32_t ports_count(const clap_plugin_t*, bool is_input) {
+    if (mode("midi_mono_audio_echo"))
+        return is_input ? 1 : 0;
     if (midi_mode())
         return 0;
     return is_input && (mode("audio_aux_mono") || mode("audio_aux_stereo")) ? 2 : 1;
@@ -511,7 +515,7 @@ bool ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_audio_port_
     info->id = 2 * i + (is_input ? 0 : 1);
     std::strncpy(info->name, is_input ? "in" : "out", sizeof info->name - 1);
     info->flags = i == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
-    info->channel_count = i == 1 && mode("audio_aux_mono") ? 1 : 2;
+    info->channel_count = mode("midi_mono_audio_echo") || (i == 1 && mode("audio_aux_mono")) ? 1 : 2;
     info->port_type = info->channel_count == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
@@ -804,7 +808,16 @@ clap_process_status p_process(const clap_plugin_t* p, const clap_process_t* pr) 
             while (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) < deadline) {
             }
         }
-        if (mode("midi_echo") || mode("midi_raw_echo") || mode("midi_raw_pref_echo") ||
+        if (mode("midi_mono_audio_echo")) {
+            if (pr->audio_inputs_count != 1 || pr->audio_inputs[0].channel_count != 1 ||
+                !pr->audio_inputs[0].data32 || !pr->audio_inputs[0].data32[0])
+                return CLAP_PROCESS_ERROR;
+            const float* mono = pr->audio_inputs[0].data32[0];
+            if (std::any_of(mono, mono + pr->frames_count,
+                            [](float sample) { return std::fabs(sample) > 0.1f; }))
+                echo_midi(f, pr);
+        } else if (mode("midi_echo") || mode("midi_echo_no_audio_ports") ||
+            mode("midi_raw_echo") || mode("midi_raw_pref_echo") ||
             mode("midi_ump_echo") || mode("midi_mpe_echo") || g_mode.rfind("midi_param_", 0) == 0 ||
             mode("midi_drop") || mode("midi_changed"))
             echo_midi(f, pr);
@@ -835,7 +848,7 @@ const void* p_ext(const clap_plugin_t*, const char* id) {
     if (!std::strcmp(id, CLAP_EXT_STATE))
         return &kState;
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS))
-        return &kPorts;
+        return mode("midi_echo_no_audio_ports") ? nullptr : &kPorts;
     if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS))
         return &kNotePorts;
     if (!std::strcmp(id, CLAP_EXT_GUI))
