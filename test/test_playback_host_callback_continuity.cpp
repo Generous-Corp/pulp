@@ -137,8 +137,12 @@ TEST_CASE("capture certainty requires increasing accepted host boundaries",
         REQUIRE(allocations == 0);
     };
     process(3);
+    const auto first_tick = block.ranges[0].host_sample_tick_start;
+    constexpr auto ticks_per_frame = 2.0 * timebase::kTicksPerQuarter / kSampleRate;
     input = 0.5f;
     process(second_micros);
+    CHECK_THAT(block.ranges[0].host_sample_tick_start,
+               WithinAbs(first_tick + ticks_per_frame, 1.0e-9));
     const auto previous = transport.playhead();
     refuse(transport, source, refusal, next_micros, block);
     CHECK(transport.playhead() == previous);
@@ -165,6 +169,8 @@ TEST_CASE("capture certainty requires increasing accepted host boundaries",
     std::size_t copied = 0;
     CHECK(capture.copy_midi(observed[1].take, notes, copied) == complete);
     if (complete) {
+        CHECK_THAT(block.ranges[0].host_sample_tick_start,
+                   WithinAbs(first_tick + 2 * ticks_per_frame, 1.0e-9));
         CHECK(saved.channel(0)[0] == 0.25f);
         CHECK(saved.channel(0)[1] == 0.5f);
         REQUIRE(copied == 2);

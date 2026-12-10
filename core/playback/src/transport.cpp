@@ -615,10 +615,12 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
     static_assert(timebase::kMaximumCompiledSampleRate < 1'000'000);
     const bool stale_boundary = has_expected_tempo_sync_beat_ &&
                                 output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
+    // A failed backend call already consumed a block identity.
     const bool capture_gap =
-        stale_boundary || (callback_state == HostCallbackState::TokenRefused && recovering &&
-                           (confirmed_gap || !tempo_sync_frame_anchor_.proves_continuity(
-                                                 output_host_time.micros_, rate)));
+        (stale_boundary && callback_state != HostCallbackState::CaptureFailed) ||
+        (callback_state == HostCallbackState::TokenRefused && recovering &&
+         (confirmed_gap ||
+          !tempo_sync_frame_anchor_.proves_continuity(output_host_time.micros_, rate)));
 
     const auto next_block_index = block_index_;
     const auto error =
