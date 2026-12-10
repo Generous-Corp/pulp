@@ -267,9 +267,9 @@ struct ClapPlugin : Plugin {
                                         " channels; the probe renders stereo";
             return false;
         }
-        if (!in_ch.empty() && in_ch[0] != 2) {
-            *err =
-                "main input has " + std::to_string(in_ch[0]) + " channels; the probe feeds stereo";
+        if (!in_ch.empty() && in_ch[0] != 1 && in_ch[0] != 2) {
+            *err = "main input has " + std::to_string(in_ch[0]) +
+                   " channels; the probe supports mono or stereo";
             return false;
         }
         uint32_t extra = 0;
@@ -389,9 +389,12 @@ struct ClapPlugin : Plugin {
             const size_t port = is_in ? i : i - in_ch.size();
             const uint32_t nc = is_in ? in_ch[port] : out_ch[port];
             auto& c = chans[i];
-            if (port == 0)
-                c = {is_in ? in[0] : out[0], is_in ? in[1] : out[1]};
-            else
+            if (port == 0) {
+                if (is_in && nc == 1)
+                    c = {in[0]};
+                else
+                    c = {is_in ? in[0] : out[0], is_in ? in[1] : out[1]};
+            } else
                 for (uint32_t k = 0; k < nc; ++k, off += n) {
                     c.push_back(scratch.data() + off);
                     if (is_in)
