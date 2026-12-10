@@ -153,7 +153,9 @@ if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU AND PULP_SKIA_PROVIDES_DAWN AND NOT CMAKE_C
         # shipped and links no UI, so it keeps its own static device and Dawn,
         # isolated from the provider: the in-tree Vellum integration links it
         # (PulpVellumUiInTree.cmake), since core names no Vellum target.
-        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device-api pulp::runtime)
+        # Pulp runtime would pull in the UI provider when tracing forwards
+        # to its Perfetto session.
+        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device-api)
     else()
         target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device)
     endif()
