@@ -3912,9 +3912,12 @@ class ArchiveFramingRegression(unittest.TestCase):
             body = zip64[4:]
             duplicate = zip64 + b"\x01\x00" + len(body).to_bytes(2, "little") + body
             wrong_length = b"\x01\x00" + (len(body) + 8).to_bytes(2, "little") + body + bytes(8)
+            wrong_value = bytearray(zip64)
+            wrong_value[4:12] = (int.from_bytes(wrong_value[4:12], "little") + 1).to_bytes(8, "little")
             for label, extra_bytes, message in (
                 ("duplicate", duplicate, "duplicate ZIP64"),
                 ("surplus value", wrong_length, "contradictory ZIP64"),
+                ("wrong value", bytes(wrong_value), "central ZIP64 sizes disagree"),
             ):
                 with self.subTest(label):
                     path.write_bytes(grow(extra_bytes))

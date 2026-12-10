@@ -874,7 +874,29 @@ def _require_zip_directory(path: Path) -> None:
             _zip_name(raw_name, flags)
             central_extra = _read_exact(handle, extra_size)
             _validate_zip_extra(central_extra, raw_name, flags)
-            _validate_central_zip64(central_extra, header)
+            central_sizes = _validate_central_zip64(central_extra, header)
+            if central_sizes is not None:
+                saved = handle.tell()
+                local_offset = central_sizes[2]
+                if local_offset >= cd_offset:
+                    raise ContentError(f"{path.name}: ZIP64 local-header offset reaches the central directory")
+                handle.seek(local_offset)
+                local_header = _read_exact(handle, 30)
+                if local_header[:4] != b"PK\x03\x04":
+                    raise ContentError(f"{path.name}: ZIP64 local-header offset is not a local record")
+                local_flags = int.from_bytes(local_header[6:8], "little")
+                local_compressed = int.from_bytes(local_header[18:22], "little")
+                local_size = int.from_bytes(local_header[22:26], "little")
+                local_name_size, local_extra_size = struct.unpack_from("<2H", local_header, 26)
+                handle.seek(local_name_size, 1)
+                local_extra = _read_exact(handle, local_extra_size)
+                if not (local_flags & 0x08):
+                    local_size, local_compressed = _zip64_local_sizes(
+                        local_extra, local_size, local_compressed
+                    )
+                    if (central_sizes[0], central_sizes[1]) != (local_compressed, local_size):
+                        raise ContentError(f"{path.name}: central ZIP64 sizes disagree with the local header")
+                handle.seek(saved)
             handle.seek(comment_size, 1)
         if handle.tell() != boundary or actual_count != count:
             raise ContentError(f"{path.name}: ZIP central entry count mismatch")
@@ -918,7 +940,7 @@ def _validate_zip_extra(extra: bytes, raw_name: bytes, flags: int) -> None:
             raise ContentError("ZIP Unicode path disagrees with stored member name")
 
 
-def _validate_central_zip64(extra: bytes, header: bytes) -> None:
+def _validate_central_zip64(extra: bytes, header: bytes) -> tuple[int, int, int] | None:
     """A central ZIP64 field must be unique and hold exactly the values that
     the 0xFFFFFFFF sentinels in the fixed header promise. ZipFile lets a later
     duplicate overwrite an earlier one, so a repeated or oversized field would
@@ -933,6 +955,14 @@ def _validate_central_zip64(extra: bytes, header: bytes) -> None:
     # field up by tag see a zero-length record where others see none.
     if present != wanted or bool(fields) != bool(wanted):
         raise ContentError("contradictory ZIP64 central metadata: field length does not match the header sentinels")
+    if not fields:
+        return None
+    values = iter(int.from_bytes(fields[0][index:index + 8], "little")
+                  for index in range(0, len(fields[0]), 8))
+    resolved_size = next(values) if size == 0xFFFFFFFF else size
+    resolved_compressed = next(values) if compressed == 0xFFFFFFFF else compressed
+    resolved_offset = next(values) if offset == 0xFFFFFFFF else offset
+    return resolved_compressed, resolved_size, resolved_offset
 
 
 def _zip64_local_sizes(extra: bytes, size: int, compressed: int) -> tuple[int, int]:
