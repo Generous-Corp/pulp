@@ -19,6 +19,7 @@ from gate_common import (
     GitComparisonProvenance,
     git_batch_stdin,
     git_comparison_receipt,
+    parse_git_batch_blobs,
     read_git_path,
     resolve_git_comparison,
     set_git_probe_deadline,
@@ -1158,32 +1159,16 @@ class _GitProvenanceFacts:
         if not claims:
             return {}
         requests = sorted(claims)
-        input_bytes = "".join(f"{merge}:{path}\n" for merge, path in requests).encode()
-        result = self.run_binary("cat-file", "--batch", input_bytes=input_bytes)
+        queries = [f"{merge}:{path}".encode() for merge, path in requests]
+        result = self.run_binary("cat-file", "--batch", input_bytes=b"\n".join(queries) + b"\n")
         if result.returncode != 0:
             return {}
-        payload = result.stdout
-        offset = 0
-        blobs: dict[tuple[str, str], str] = {}
-        for claim in requests:
-            end = payload.find(b"\n", offset)
-            if end < 0:
-                break
-            header = payload[offset:end].split()
-            offset = end + 1
-            if len(header) < 3 or header[1] == b"missing":
-                continue
-            try:
-                size = int(header[2])
-            except ValueError:
-                break
-            content = payload[offset : offset + size]
-            offset += size
-            if offset < len(payload) and payload[offset : offset + 1] == b"\n":
-                offset += 1
-            if header[1] == b"blob":
-                blobs[claim] = content.decode("utf-8", errors="replace")
-        return blobs
+        try:
+            blobs = parse_git_batch_blobs(result.stdout, queries)
+        except ValueError:
+            return {}
+        return {claim: blobs[query].decode("utf-8", errors="replace")
+                for claim, query in zip(requests, queries) if query in blobs}
 
     def run_binary(
         self, *arguments: str, input_bytes: bytes = b""

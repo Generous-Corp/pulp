@@ -255,25 +255,33 @@ def ref_files(root: Path, rev: str, env: dict[str, str] | None = None, *,
             raise StoreError(f"unexpected entry in fragment listing: {record!r}")
     if not blobs:
         return None
-    out = _git(root, "cat-file", "--batch", stdin=("\n".join(blobs.values()) + "\n").encode(), env=env)
+    requests = {rel: oid.encode("ascii") for rel, oid in blobs.items()}
+    out = _git(root, "cat-file", "--batch", stdin=b"\n".join(requests.values()) + b"\n", env=env)
     if out.returncode != 0:
         if strict:
             raise StoreError(f"git cat-file --batch: {out.stderr.decode('utf-8', 'replace').strip()}")
         return None
-    texts: dict[str, str] = {}
-    data, pos = out.stdout, 0
-    while pos < len(data):
-        end = data.index(b"\n", pos)
-        header = data[pos:end].split()
-        pos = end + 1
-        if len(header) < 3 or header[1] == b"missing":
-            if strict:
-                raise StoreError(f"unreadable fragment in git cat-file --batch: {header!r}")
-            return None
-        size = int(header[2])
-        texts[header[0].decode()] = data[pos:pos + size].decode("utf-8", "strict" if strict else "replace")
-        pos += size + 1
-    return {rel: texts[sha] for rel, sha in blobs.items()}
+    try:
+        data, offset = out.stdout, 0
+        texts: dict[str, str] = {}
+        for rel, oid in requests.items():
+            header_end = data.index(b"\n", offset)
+            header = data[offset:header_end].split()
+            offset = header_end + 1
+            if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
+                raise ValueError(f"invalid or missing blob header for {rel}")
+            end = offset + int(header[2])
+            if data[end:end + 1] != b"\n":
+                raise ValueError(f"invalid object length or terminator for {rel}")
+            texts[rel] = data[offset:end].decode("utf-8", "strict" if strict else "replace")
+            offset = end + 1
+        if offset != len(data):
+            raise ValueError("unexpected trailing bytes")
+        return texts
+    except ValueError as exc:
+        if strict:
+            raise StoreError(f"unreadable fragment in git cat-file --batch: {exc}") from exc
+        return None
 
 
 def load_ref(root: Path, rev: str, env: dict[str, str] | None = None, *,

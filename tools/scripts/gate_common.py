@@ -365,6 +365,40 @@ def git_batch_stdin(request: bytes) -> Iterator[BinaryIO]:
         yield stream
 
 
+def parse_git_batch_blobs(data: bytes, queries: Iterable[bytes]) -> dict[bytes, bytes]:
+    """Return blob payloads after validating one complete reply per request."""
+    blobs: dict[bytes, bytes] = {}
+    offset = 0
+    oid_pattern = rb"[0-9a-f]{40}(?:[0-9a-f]{24})?"
+    for query in queries:
+        header_end = data.find(b"\n", offset)
+        if header_end < 0:
+            raise ValueError("missing object header")
+        header = data[offset:header_end]
+        offset = header_end + 1
+        if header == query + b" missing":
+            continue
+        fields = header.split()
+        if len(fields) != 3:
+            raise ValueError("invalid object header")
+        oid, kind, length = fields
+        if (not re.fullmatch(oid_pattern, oid)
+                or kind not in {b"blob", b"tree", b"commit", b"tag"}
+                or not length.isdigit()):
+            raise ValueError("invalid object header")
+        if oid != query and re.fullmatch(oid_pattern, query):
+            raise ValueError("unexpected object ID")
+        end = offset + int(length)
+        if data[end:end + 1] != b"\n":
+            raise ValueError("invalid object length or terminator")
+        if kind == b"blob":
+            blobs[query] = data[offset:end]
+        offset = end + 1
+    if offset != len(data):
+        raise ValueError("unexpected trailing bytes")
+    return blobs
+
+
 def commit_blobs(root: "str | Path", rev: str, paths: Iterable[str]) -> dict[str, str]:
     """Each path's text in commit ``rev``, read in one ``git cat-file --batch``.
 
@@ -385,34 +419,14 @@ def commit_blobs(root: "str | Path", rev: str, paths: Iterable[str]) -> dict[str
             ).stdout
     except OSError as exc:
         raise subprocess.CalledProcessError(1, command, stderr=str(exc)) from exc
-    texts: dict[str, str] = {}
-    at = 0
     try:
-        for name, query in zip(names, queries):
-            header_end = out.index(b"\n", at)
-            header = out[at:header_end]
-            at = header_end + 1
-            if header == query + b" missing":
-                continue
-            oid, kind, length = header.split()
-            if (not re.fullmatch(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?", oid)
-                    or kind not in {b"blob", b"tree", b"commit", b"tag"}
-                    or not length.isdigit()):
-                raise ValueError("invalid object header")
-            size = int(length)
-            end = at + size
-            if out[end:end + 1] != b"\n":
-                raise ValueError("invalid object length")
-            if kind == b"blob":
-                texts[name] = out[at:end].decode("utf-8", errors="replace")
-            at = end + 1
-        if at != len(out):
-            raise ValueError("unexpected trailing bytes")
+        blobs = parse_git_batch_blobs(out, queries)
     except ValueError as exc:
         raise subprocess.CalledProcessError(
             1, command, stderr=f"invalid git cat-file --batch response: {exc}"
         ) from exc
-    return texts
+    return {name: blobs[query].decode("utf-8", errors="replace")
+            for name, query in zip(names, queries) if query in blobs}
 
 
 def repo_root() -> Path:

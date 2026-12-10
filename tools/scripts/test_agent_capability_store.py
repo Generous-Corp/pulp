@@ -118,6 +118,19 @@ class RefFilesTests(unittest.TestCase):
             1,
         )
 
+    def test_rejects_incomplete_batch_frames(self) -> None:
+        real_git = store._git
+
+        def run(root, *args, **kwargs):
+            result = real_git(root, *args, **kwargs)
+            if args == ("cat-file", "--batch"):
+                result.stdout = result.stdout[:-1]
+            return result
+
+        with mock.patch.object(store, "_git", side_effect=run):
+            with self.assertRaises(store.StoreError):
+                store.ref_files(self.root, "HEAD", self.directory)
+
     def test_spool_failure_raises_store_error_before_starting_batch(self) -> None:
         with (
             mock.patch.object(gate_common.tempfile, "TemporaryFile",

@@ -496,6 +496,15 @@ def main() -> int:
                 raise AssertionError("batched release evidence control failed")
         if release_calls != [("cat-file", "--batch")]:
             raise AssertionError(f"release evidence was not batched: {release_calls}")
+        def truncate_git_batch(repo: Path, *arguments: str, **kwargs):
+            result = real_git_bytes(repo, *arguments, **kwargs)
+            if arguments == ("cat-file", "--batch"):
+                result.stdout = result.stdout[:-1]
+            return result
+
+        with mock.patch.object(sequencer_exposure_check, "_git_bytes", truncate_git_batch):
+            if not validate_release_evidence(valid, root):
+                raise AssertionError("release evidence accepted a truncated Git batch")
         release_timeout = validate_release_evidence(valid, root, timeout_seconds=0.0)
         if not release_timeout or "release evidence validation timed out" not in release_timeout[0]:
             raise AssertionError(f"release evidence timeout lacked receipt: {release_timeout}")

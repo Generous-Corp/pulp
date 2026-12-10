@@ -217,6 +217,35 @@ class RefTests(unittest.TestCase):
             with self.assertRaisesRegex(store.StoreError, "unreadable fragment"):
                 store.load_ref(repo.root, "HEAD", strict=True)
 
+    def test_strict_ref_read_rejects_incomplete_batch_frames(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            doc = sample_doc()
+            store.write_path(repo.root / store.FRAGMENT_DIR, doc)
+            repo.commit("Write fragments")
+            real_git = store._git
+
+            def alter_output(rewrite):
+                def run(root, *args, **kwargs):
+                    result = real_git(root, *args, **kwargs)
+                    if args == ("cat-file", "--batch"):
+                        result.stdout = rewrite(result.stdout)
+                    return result
+                return run
+
+            def overstate_length(data):
+                header, rest = data.split(b"\n", 1)
+                oid, kind, length = header.split()
+                return b" ".join((oid, kind, str(int(length) + len(data)).encode())) + b"\n" + rest
+
+            self.assertEqual(store.load_ref(repo.root, "HEAD", strict=True), doc)
+            for rewrite in (lambda data: data[:-1], lambda data: data + b"x", overstate_length):
+                with self.subTest(rewrite=rewrite), mock.patch.object(
+                    store, "_git", side_effect=alter_output(rewrite),
+                ):
+                    with self.assertRaises(store.StoreError):
+                        store.load_ref(repo.root, "HEAD", strict=True)
+
     def test_strict_ref_read_distinguishes_absent_and_malformed_legacy_list(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Repo(Path(tmp))
@@ -245,24 +274,23 @@ class GitBatchTransportTests(unittest.TestCase):
             request = blob + b"\n" + (missing + b"\n") * 32_768
             header = blob + b" blob " + str(len(payload)).encode("ascii") + b"\n"
             original_popen = subprocess.Popen
-            stdin_types = []
 
             def observe_popen(*args, **kwargs):
                 stdin = kwargs["stdin"]
-                stdin_types.append("pipe" if stdin == subprocess.PIPE else
-                                   stat.S_IFMT(os.fstat(stdin.fileno()).st_mode))
+                self.assertNotEqual(stdin, subprocess.PIPE)
+                self.assertTrue(stat.S_ISREG(os.fstat(stdin.fileno()).st_mode))
                 self.assertEqual(kwargs["stdout"], subprocess.PIPE)
                 self.assertEqual(kwargs["stderr"], subprocess.PIPE)
                 return original_popen(*args, **kwargs)
 
             bounded_run = partial(subprocess.run, timeout=30)
             with mock.patch.object(subprocess, "run", bounded_run), \
-                    mock.patch.object(subprocess, "Popen", side_effect=observe_popen):
+                    mock.patch.object(subprocess, "Popen", side_effect=observe_popen) as popen:
                 result = store._git(repo.root, "cat-file", "--batch", stdin=request, env=GIT_ENV)
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stderr, b"")
             self.assertEqual(result.stdout, header + payload + b"\n" + (missing + b" missing\n") * 32_768)
-            self.assertEqual(stdin_types, [stat.S_IFREG])
+            popen.assert_called_once()
 
     def test_batch_preserves_git_failure_status_and_stderr(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
