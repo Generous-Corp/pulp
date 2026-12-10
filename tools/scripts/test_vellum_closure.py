@@ -13,7 +13,7 @@ import shlex
 import tempfile
 from pathlib import Path
 from argparse import Namespace
-from vellum_closure_test_support import fixture_driver, PULP_APPLE_FLAGS
+from vellum_closure_test_support import fixture_driver, make_sdk, PULP_APPLE_FLAGS
 from vellum_closure import (
     is_host_absolute,
     ExternalResolver,
@@ -802,12 +802,20 @@ def gpu_configure(gpu=True, skia=True, text_shaping=True, system="Darwin", proce
                          "system": system, "processor": processor}}
 
 
+def skia_link(skia, **changes):
+    """A Skia link input with the archive the generation receipt names."""
+    link = {"dependency": "skia", "source": skia["source"], "pin": skia["pin"], "asset_sha256": skia["assets"][0],
+            "archive": {"path": f"@external/skia/{skia['pin']}/build/linux-x64-gpu/lib/Release/libskia.a",
+                        "sha256": "b" * 64}}
+    return link | changes
+
+
 def canvas_manifest(configure):
     from vellum_closure import fetchcontent_pins
     defines = (["PULP_HAS_SKIA=1"] if configure["identity"]["skia"] else []) + \
               (["PULP_HAS_TEXT_SHAPING=1"] if configure["identity"]["text_shaping"] else [])
     skia = fetchcontent_pins(REPO_ROOT)["skia"]
-    links = [{"dependency": "skia", "source": skia["source"], "pin": skia["pin"], "asset_sha256": skia["assets"][0]}] \
+    links = [skia_link(skia)] \
         if configure["identity"]["skia"] else []
     return {"source_root": str(REPO_ROOT), "build_dir": None, "files": [], "external_inputs": [],
             "targets": [{"name": "pulp-canvas", "link_targets": ["pulp-platform"], "compile_definitions": defines,
@@ -1042,9 +1050,10 @@ class IosBuildTargetTests(unittest.TestCase):
             (build / "CMakeCache.txt").write_text(
                 f"CMAKE_GENERATOR:INTERNAL={generator}\n"
                 f"CMAKE_OSX_SYSROOT:STRING={sdk}\n"
-                "CMAKE_OSX_ARCHITECTURES:STRING=arm64\n", encoding="utf-8")
+                "CMAKE_OSX_ARCHITECTURES:STRING=arm64\n"
+                "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/clang++\n", encoding="utf-8")
             sdk_path = build / ("iPhoneOS26.0.sdk" if sdk == "iphoneos" else "iPhoneSimulator26.0.sdk")
-            sdk_path.mkdir()
+            make_sdk(sdk_path)
             for group in targets["demo-id"]["compileGroups"]:
                 fragment = group["compileCommandFragments"][0]
                 fragment["fragment"] = fragment["fragment"].replace("/SDKs/" + sdk_path.name, str(sdk_path))
@@ -1057,15 +1066,52 @@ class IosBuildTargetTests(unittest.TestCase):
         else:
             self.assertEqual(len(violations), 1, violations)
 
+    def test_ninja_gate_checks_the_configured_compiler_and_requires_recipe_evidence(self):
+        from vellum_closure import ios_build_violations, ios_driver_output
+
+        def run(cache_extra, target_extra, compiler="/usr/bin/clang++"):
+            with tempfile.TemporaryDirectory() as td:
+                build = Path(td)
+                sdk_path = make_sdk(build / "iPhoneSimulator26.0.sdk")
+                (build / "CMakeCache.txt").write_text(
+                    "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_OSX_SYSROOT:STRING=iphonesimulator\n"
+                    f"CMAKE_CXX_COMPILER:FILEPATH={compiler}\n{cache_extra}", encoding="utf-8")
+                group = {"language": "CXX", "compileCommandFragments": [
+                    {"fragment": f"-arch arm64 -isysroot {sdk_path} {PULP_APPLE_FLAGS}"}]}
+                target = {"name": "demo", "sources": [{"path": "a.cpp", "compileGroupIndex": 0}],
+                          "compileGroups": [group]} | target_extra
+                ios_driver_output.cache_clear()
+                with unittest.mock.patch("vellum_closure.subprocess.run", side_effect=fixture_driver) as driver, \
+                     unittest.mock.patch("vellum_closure.codemodel", return_value=({}, {"demo-id": target})):
+                    result = ios_build_violations("ios-simulator-arm64", build, {"demo"})
+                    return result, [call.args[0][0] for call in driver.call_args_list]
+
+        violations, drivers = run("", {})
+        self.assertEqual(violations, [])
+        self.assertEqual(drivers, ["/usr/bin/clang++"])  # the configured compiler is the one dry-run
+        for label, cache, target, compiler in (
+            ("wrapper compiler", "", {}, "/tmp/wrapper/clang++"),
+            ("relative compiler", "", {}, "clang++"),
+            ("not a clang driver", "", {}, "/usr/bin/gcc"),
+            ("compiler launcher", "CMAKE_CXX_COMPILER_LAUNCHER:STRING=/tmp/ccache\n", {}, "/usr/bin/clang++"),
+            ("no compile groups", "", {"compileGroups": []}, "/usr/bin/clang++"),
+            ("source names a missing recipe", "", {"sources": [{"path": "a.cpp", "compileGroupIndex": 3}]},
+             "/usr/bin/clang++"),
+            ("unsupported language", "", {"compileGroups": [{"language": "Swift"}]}, "/usr/bin/clang++"),
+        ):
+            with self.subTest(label):
+                violations, _ = run(cache, target, compiler)
+                self.assertEqual(len(violations), 1, violations)
+
     def test_driver_requires_one_matching_frontend_and_caches_recipes(self):
         from vellum_closure import ios_target_flags_violation, ios_driver_output
 
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         sdk_path = Path(temporary.name) / "iPhoneSimulator26.0.sdk"
-        sdk_path.mkdir()
+        make_sdk(sdk_path)
         bare_sdk = sdk_path.parent / "iphonesimulator"
-        bare_sdk.mkdir()
+        make_sdk(bare_sdk)
         sdk_file = sdk_path.parent / "iPhoneSimulator25.0.sdk"
         sdk_file.touch()
         flags = f"-arch arm64 -isysroot {sdk_path}"
@@ -1136,11 +1182,12 @@ class IosBuildTargetTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="simulator-fixture-") as td:
             sdk = Path(td) / "iPhoneOS26.0.sdk"
-            sdk.mkdir()
+            make_sdk(sdk)
             flags = f"-arch arm64 -isysroot {sdk}"
             ios_driver_output.cache_clear()
             with unittest.mock.patch("vellum_closure.subprocess.run", side_effect=fixture_driver) as probe:
                 self.assertFalse(ios_target_flags_violation(flags, "iphoneos", require_arch=True))
+                (sdk / "SDKSettings.json").unlink()
                 sdk.rmdir()
                 self.assertTrue(ios_target_flags_violation(flags, "iphoneos", require_arch=True))
                 self.assertEqual(probe.call_count, 1)
@@ -1161,29 +1208,39 @@ class IosBuildTargetTests(unittest.TestCase):
             pbxproj = build / "Demo.xcodeproj/project.pbxproj"
             pbxproj.parent.mkdir()
             pbxproj.touch()
-            other_directory = build / "MacOSX.sdk"
-            other_directory.mkdir()
+            other_directory = make_sdk(build / "MacOSX.sdk")
             for sdk, basename in (("iphonesimulator", "iPhoneSimulator"), ("iphoneos", "iPhoneOS")):
-                directory = build / f"{basename}26.0.sdk"
-                directory.mkdir()
+                directory = make_sdk(build / f"{basename}26.0.sdk")
                 alias = build / f"{basename}.sdk"
                 alias.symlink_to(directory, target_is_directory=True)
                 wrong_alias = build / f"{basename}24.0.sdk"
                 wrong_alias.symlink_to(other_directory, target_is_directory=True)
+                # The name says this family; the SDK's own settings say it is the macOS SDK.
+                hidden = make_sdk(build / f"{basename}23.0.sdk", canonical="macosx15.0")
                 file = build / f"{basename}25.0.sdk"
                 file.touch()
                 missing = build / f"{basename}0.1.sdk"
+
+                def xcrun(command, **kwargs):
+                    available = {sdk: directory, f"{sdk}26.0": directory, f"{sdk}23.0": hidden}
+                    path = available.get(command[2])
+                    return subprocess.CompletedProcess(command, 0 if path else 1, str(path or ""), "")
+
                 for scope in ("project", "demo"):
                     project_settings = project["objects"]["project-release"]["buildSettings"]
                     project_settings.update(ARCHS="arm64", SDKROOT=sdk)
                     project["objects"]["demo-release"]["buildSettings"].clear()
                     settings = project["objects"][f"{scope}-release"]["buildSettings"]
-                    for value, accepted in ((sdk, True), (str(directory), True), (str(alias), True),
+                    for value, accepted in ((sdk, True), (f"{sdk}26.0", True), (str(directory), True), (str(alias), True),
+                                            (f"{sdk}99.0", False),  # no such SDK is installed
+                                            (f"{sdk}23.0", False),  # resolves to a directory that is not this family's SDK
+                                            (str(hidden), False),
                                             (str(missing), False), (str(file), False),
                                             (str(wrong_alias), False), (f"SDKs/{basename}26.0.sdk", False)):
                         settings["SDKROOT"] = value
                         with self.subTest(sdk=sdk, scope=scope, value=value), \
                              unittest.mock.patch.dict(os.environ, {"XCODE_XCCONFIG_FILE": ""}), \
+                             unittest.mock.patch("vellum_closure.subprocess.run", side_effect=xcrun), \
                              unittest.mock.patch("vellum_closure.subprocess.check_output",
                                                  return_value=json.dumps(project)):
                             violations = ios_xcode_violations(build, sdk, {"demo"})
@@ -2075,12 +2132,65 @@ class SkiaLinkInputTests(unittest.TestCase):
     def test_skia_consumer_records_skia_as_a_link_input(self):
         from vellum_closure import external_link_violations, fetchcontent_pins
         skia = fetchcontent_pins(REPO_ROOT)["skia"]
-        link = {"dependency": "skia", "source": skia["source"], "pin": skia["pin"], "asset_sha256": skia["assets"][0]}
+        link = skia_link(skia)
         canvas = {"name": "pulp-canvas", "compile_definitions": ["PULP_HAS_SKIA=1"], "external_link_inputs": [link]}
         self.assertEqual(external_link_violations({"targets": [canvas]}), [])
         self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": []}]}))
         self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [{**link, "pin": "0" * 40}]}]}))
         self.assertTrue(external_link_violations({"targets": [{"name": "pulp-runtime", "compile_definitions": [], "external_link_inputs": [link]}]}))
+
+    def test_link_input_must_name_the_archive_by_path_and_digest(self):
+        from vellum_closure import external_link_violations, fetchcontent_pins
+        skia = fetchcontent_pins(REPO_ROOT)["skia"]
+        canvas = {"name": "pulp-canvas", "compile_definitions": ["PULP_HAS_SKIA=1"]}
+        good = skia_link(skia)
+        self.assertEqual(external_link_violations({"targets": [{**canvas, "external_link_inputs": [good]}]}), [])
+        bad_archives = [
+            None, {}, {"path": good["archive"]["path"]},
+            {**good["archive"], "sha256": "z" * 64},
+            {**good["archive"], "path": f"@external/skia/{'0' * 40}/build/lib/libskia.a"},
+            {**good["archive"], "path": f"@external/skia/{skia['pin']}/build/include/SkCanvas.h"},
+            {**good["archive"], "path": f"@external/skia/{skia['pin']}/../libskia.a"},
+        ]
+        for archive in bad_archives:
+            with self.subTest(archive=archive):
+                link = {key: value for key, value in good.items() if key != "archive"}
+                if archive is not None:
+                    link["archive"] = archive
+                self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [link]}]}))
+
+    def test_resolver_records_the_archive_and_refuses_missing_or_different_ones(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            asset = "e" * 64
+            gen = root / f"skia/linux-x64-{asset}-receipt-v3"
+            lib = gen / "build/linux-x64-gpu/lib/Release/libskia.a"
+            (gen / "build/include").mkdir(parents=True)
+            lib.parent.mkdir(parents=True)
+            lib.write_bytes(b"archive")
+            digest = __import__("hashlib").sha256(b"archive").hexdigest()
+            (gen / ".skia-asset-sha256").write_text(asset + "\n", encoding="utf-8")
+
+            def seal(files):
+                (gen / ".skia-generation-manifest.json").write_text(
+                    json.dumps({"asset_sha256": asset, "files": files}), encoding="utf-8")
+
+            def link():
+                return ExternalResolver(root, None, pins).external_link_input(gen / "build/include")
+
+            pins = {"skia": {"source": "https://skia.googlesource.com/skia.git", "pin": "a" * 40, "assets": [asset]}}
+            relative = "build/linux-x64-gpu/lib/Release/libskia.a"
+            seal([{"path": relative, "sha256": digest, "size": 7}])
+            self.assertEqual(link()["archive"], {"path": f"@external/skia/{'a' * 40}/{relative}", "sha256": digest})
+            seal([])  # correct headers, empty receipt: no archive is named
+            self.assertIsNone(link())
+            seal([{"path": relative, "sha256": "0" * 64, "size": 7}])  # receipt digest differs from the bytes
+            self.assertIsNone(link())
+            seal([{"path": relative, "sha256": digest, "size": 7}])
+            lib.write_bytes(b"different")  # the archive on disk was replaced
+            self.assertIsNone(link())
+            lib.unlink()  # the archive is missing
+            self.assertIsNone(link())
 
     def test_a_missing_link_key_does_not_skip_the_check(self):
         from vellum_closure import external_link_violations
@@ -2092,7 +2202,7 @@ class SkiaLinkInputTests(unittest.TestCase):
     def test_non_skia_and_repeated_link_inputs_are_refused(self):
         from vellum_closure import external_link_violations, fetchcontent_pins
         skia = fetchcontent_pins(REPO_ROOT)["skia"]
-        link = {"dependency": "skia", "source": skia["source"], "pin": skia["pin"], "asset_sha256": skia["assets"][0]}
+        link = skia_link(skia)
         canvas = {"name": "pulp-canvas", "compile_definitions": ["PULP_HAS_SKIA=1"]}
         other = {**link, "dependency": "dawn"}
         self.assertIn("pulp-canvas records a link input other than Skia",

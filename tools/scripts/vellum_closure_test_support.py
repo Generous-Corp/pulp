@@ -11,6 +11,15 @@ PULP_APPLE_FLAGS = ('-Werror=reorder-init-list -Werror=initializer-overrides '
 _REAL_RUN = subprocess.run
 
 
+def make_sdk(path, canonical=None):
+    """An SDK directory whose own settings name it, as Apple's SDKs do."""
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    name = path.name.lower().removesuffix('.sdk')
+    (path / 'SDKSettings.json').write_text(json.dumps({'CanonicalName': canonical or name}), encoding='utf-8')
+    return path
+
+
 def fixture_driver(command, **kwargs):
     if command[:2] != ['/usr/bin/clang++', '-###']:
         return _REAL_RUN(command, **kwargs)

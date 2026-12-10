@@ -43,6 +43,8 @@ BUILD_DEPS_RE = re.compile(r"^@build/_deps/(?:pulp-mutable-)?(?P<name>[^/]+?)-(?
 SKIA_CACHE_RE = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-(?P<asset>[0-9a-f]{64})-receipt-v\d+")
 SKIA_RECEIPT = ".skia-generation-manifest.json"
 SKIA_ASSET_STAMP = ".skia-asset-sha256"
+# The static archive FindSkia.cmake links (libskia.a, or skia.lib on Windows).
+SKIA_ARCHIVE_NAMES = frozenset({"libskia.a", "skia.lib"})
 SYSTEM_RE = re.compile(r"^@system/(?P<package>[^/]+)/(?P<version>[^/]+)(?:/|$)")
 SYSTEM_PROVIDERS = {"dpkg", "rpm", "pkg-config", "windows-sdk", "msvc", "apple-sdk", "emsdk"}
 # A host location at the start of a value or after a delimiter (``=``, quote,
@@ -779,10 +781,21 @@ class ExternalResolver:
         metadata = self.pins.get("skia")
         if not located or not metadata:
             return None
-        receipt = self._skia_receipt(located[0])
+        root = located[0]
+        receipt = self._skia_receipt(root)
         if not receipt:
             return None
-        return {"dependency": "skia", "source": metadata["source"], "pin": metadata["pin"], "asset_sha256": receipt["asset"]}
+        # The include directory alone proves nothing about what links. Bind the
+        # row to the one Skia archive of this generation, by receipt and bytes.
+        archives = sorted(rel for rel in receipt["files"] if Path(rel).name in SKIA_ARCHIVE_NAMES)
+        if len(archives) != 1:
+            return None
+        archive = root / archives[0]
+        digest = sha256(archive) if archive.is_file() and not archive.is_symlink() else ""
+        if not digest or digest != receipt["files"][archives[0]]:
+            return None
+        return {"dependency": "skia", "source": metadata["source"], "pin": metadata["pin"], "asset_sha256": receipt["asset"],
+                "archive": {"path": f"@external/skia/{metadata['pin']}/{archives[0]}", "sha256": digest}}
 
     def portable(self, raw: str) -> str:
         """Express an include directory without host-specific prefixes."""
@@ -1441,7 +1454,11 @@ def ios_sdk_family(value: str) -> str | None:
     return match[1] if match else None
 
 
-def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = False) -> bool:
+IOS_DEFAULT_COMPILER = "/usr/bin/clang++"
+
+
+def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = False,
+                               compiler: str = IOS_DEFAULT_COMPILER) -> bool:
     """Require explicit architecture and SDK flags for compile recipes."""
     try:
         args = shlex.split(flags)
@@ -1497,21 +1514,21 @@ def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = Fal
             or (require_arch and (not architectures or not sysroots)))
     if invalid or not require_arch:
         return invalid
-    return ios_driver_violation(tuple(args), sdk)
+    return ios_driver_violation(tuple(args), sdk, compiler)
 
 
 @lru_cache(maxsize=256)
-def ios_driver_output(args: tuple[str, ...]):
+def ios_driver_output(args: tuple[str, ...], compiler: str = IOS_DEFAULT_COMPILER):
     return subprocess.run(
-        ["/usr/bin/clang++", "-###", *args, "-x", "c++", "-c", "/dev/null"],
+        [compiler, "-###", *args, "-x", "c++", "-c", "/dev/null"],
         env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/",
         capture_output=True, text=True, encoding="utf-8", timeout=10)
 
 
-def ios_driver_violation(args: tuple[str, ...], sdk: str) -> bool:
-    """Dry-run only allowlisted recipes; never execute their compiler or outputs."""
+def ios_driver_violation(args: tuple[str, ...], sdk: str, compiler: str = IOS_DEFAULT_COMPILER) -> bool:
+    """Dry-run only allowlisted recipes with the configured Apple driver; never run their outputs."""
     try:
-        result = ios_driver_output(args)
+        result = ios_driver_output(args, compiler)
         if result.returncode or "Apple clang version" not in result.stderr:
             return True
         commands = [shlex.split(line) for line in result.stderr.splitlines()
@@ -1544,23 +1561,39 @@ def ios_driver_violation(args: tuple[str, ...], sdk: str) -> bool:
                 or not re.fullmatch(r"arm64-apple-ios[1-9][0-9]*(?:\.[0-9]+){0,2}" + suffix, triples[0])
                 or len(roots) != 1 or ios_sdk_family(roots[0]) != sdk
                 or Path(roots[0]).suffix.lower() != ".sdk"
-                or not Path(roots[0]).is_absolute() or not Path(roots[0]).is_dir())
+                or not Path(roots[0]).is_absolute() or not ios_sdk_directory_matches(Path(roots[0]), sdk))
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
         return True
+
+
+def ios_sdk_directory_matches(path: Path, sdk: str) -> bool:
+    """The canonical SDK directory is the family's SDK, by its own settings and not its name."""
+    try:
+        resolved = path.resolve(strict=True)
+        if not resolved.is_dir() or resolved.suffix.lower() != ".sdk" or ios_sdk_family(str(resolved)) != sdk:
+            return False
+        settings = json.loads((resolved / "SDKSettings.json").read_text(encoding="utf-8"))
+        canonical = IOS_SDK_NAME.fullmatch(str(settings.get("CanonicalName", "")).lower())
+        return canonical is not None and canonical[1] == sdk
+    except (OSError, ValueError, RuntimeError, AttributeError):
+        return False
 
 
 def ios_xcode_sdkroot_matches(value: str, sdk: str) -> bool:
     identifier = IOS_SDK_NAME.fullmatch(value.lower())
     if identifier:
-        return identifier[1] == sdk
+        if identifier[1] != sdk:
+            return False
+        # A versioned identifier is only as good as the SDK the Apple toolchain resolves it to.
+        try:
+            result = subprocess.run(["xcrun", "--sdk", value.lower(), "--show-sdk-path"],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        root = result.stdout.strip()
+        return result.returncode == 0 and Path(root).is_absolute() and ios_sdk_directory_matches(Path(root), sdk)
     path = Path(value)
-    if not path.is_absolute() or path.suffix.lower() != ".sdk" or ios_sdk_family(value) != sdk:
-        return False
-    try:
-        resolved = path.resolve(strict=True)
-        return resolved.is_dir() and resolved.suffix.lower() == ".sdk" and ios_sdk_family(str(resolved)) == sdk
-    except (OSError, ValueError, RuntimeError):
-        return False
+    return path.is_absolute() and path.suffix.lower() == ".sdk" and ios_sdk_directory_matches(path, sdk)
 
 
 def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[str]:
@@ -1639,14 +1672,52 @@ def ios_build_violations(platform: str, build: Path, target_names: set[str]) -> 
     for target in targets.values():
         if target["name"] not in target_names:
             continue
-        for group in target.get("compileGroups", []):
+        groups = target.get("compileGroups", [])
+        compiles = [item for item in target.get("sources", []) if isinstance(item, dict) and "compileGroupIndex" in item]
+        if compiles and not groups:
+            violations.append(f"{target['name']}: compiles sources but the codemodel records no compile recipe")
+            continue
+        if any(not isinstance(item["compileGroupIndex"], int) or not 0 <= item["compileGroupIndex"] < len(groups)
+               for item in compiles):
+            violations.append(f"{target['name']}: a source names a compile recipe the codemodel does not record")
+            continue
+        for group in groups:
+            compiler = ios_configured_compiler(cache, str(group.get("language", "CXX")))
+            if compiler is None:
+                violations.append(
+                    f"{target['name']}: the configured {group.get('language', 'CXX')} compiler is not an Apple "
+                    "clang driver, or a compiler launcher can replace it")
+                break
             flags = " ".join(entry["fragment"] for entry in group.get("compileCommandFragments", []))
-            if ios_target_flags_violation(flags, sdk, require_arch=True):
+            if ios_target_flags_violation(flags, sdk, require_arch=True, compiler=compiler):
                 violations.append(
                     f"{target['name']}: iOS compile recipe requires -arch arm64 and a matching "
                     f"-isysroot for {sdk}, with no conflicting target flags")
                 break
     return violations
+
+
+APPLE_COMPILER_NAMES = {"C": {"clang", "cc"}, "CXX": {"clang++", "c++"},
+                        "OBJC": {"clang", "cc"}, "OBJCXX": {"clang++", "c++"}}
+
+
+def ios_configured_compiler(cache: dict[str, str], language: str) -> str | None:
+    """The compiler this configure selected, when it is an Apple clang driver nothing wraps."""
+    names = APPLE_COMPILER_NAMES.get(language)
+    if names is None or cache.get(f"CMAKE_{language}_COMPILER_LAUNCHER"):
+        return None
+    value = cache.get(f"CMAKE_{language}_COMPILER", "")
+    path = Path(value)
+    if not path.is_absolute() or path.name not in names:
+        return None
+    # The driver dry-run below fails closed when the file does not exist.
+    resolved = Path(os.path.realpath(path))
+    # The system shim or a clang inside an Apple developer directory; never a wrapper script.
+    trusted = ("/usr/bin", "/Library/Developer/CommandLineTools/usr/bin")
+    inside_xcode = ".app/Contents/Developer/" in path.as_posix() and ".app/Contents/Developer/" in resolved.as_posix()
+    if not (path.parent.as_posix() in trusted or inside_xcode) or resolved.name not in {"clang", "clang++", "c++", "cc", "xcrun"}:
+        return None
+    return str(path)
 
 
 def ios_platform_violations(platform: str, configure: dict) -> list[str]:
@@ -1779,6 +1850,18 @@ def configure_violations(data: dict) -> list[str]:
     return violations
 
 
+def skia_archive_bound(link: dict, skia: dict) -> bool:
+    """A Skia link input names its archive under the pinned Skia identity, with a digest."""
+    archive = link.get("archive")
+    if not isinstance(archive, dict):
+        return False
+    path, digest = archive.get("path"), archive.get("sha256")
+    prefix = f"@external/skia/{skia.get('pin')}/"
+    return (isinstance(path, str) and path.startswith(prefix) and Path(path).name in SKIA_ARCHIVE_NAMES
+            and ".." not in Path(path).parts
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None)
+
+
 def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None) -> list[str]:
     """A target that compiles against Skia records Skia as a link input, and only then."""
     pins = fetchcontent_pins(Path(__file__).resolve().parents[2])
@@ -1804,6 +1887,8 @@ def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None
             if link.get("pin") != skia.get("pin") or link.get("source") != skia.get("source") \
                     or link.get("asset_sha256") not in skia.get("assets", []):
                 violations.append(f"{target.get('name')} Skia link input does not match the manifest pin and assets")
+            elif not skia_archive_bound(link, skia):
+                violations.append(f"{target.get('name')} Skia link input does not name the Skia archive by path and digest")
             elif skia_asset_sha256 is not None and link["asset_sha256"] != skia_asset_sha256:
                 violations.append(f"{target.get('name')} Skia link input does not match the platform asset")
     return violations

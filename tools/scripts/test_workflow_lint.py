@@ -16,6 +16,7 @@ Run:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -27,7 +28,7 @@ import unittest
 from pathlib import Path
 
 import yaml
-from vellum_closure_test_support import PULP_APPLE_FLAGS
+from vellum_closure_test_support import PULP_APPLE_FLAGS, make_sdk
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
@@ -1050,6 +1051,11 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             ]
         ]
         export_cases = [(*case, {}) for case in export_cases]
+        # Correct headers and asset digest, but the generation names no Skia archive.
+        export_cases.append(
+            ("canvas", ["Release"], canvas, True, asset_sha,
+             "pulp-canvas compiles against Skia but records no Skia link input", "ios-simulator-arm64",
+             "STRING=iphonesimulator", "iphonesimulator", "arm64", "", {"no_archive": True}))
         foundation = ["pulp-events", "pulp-platform", "pulp-runtime", "pulp-simd"]
         for options, error in [
             ({}, ""),
@@ -1087,6 +1093,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 reply = build / ".cmake/api/v1/reply"
                 reply.mkdir(parents=True)
                 xcode_arch = settings.get("xcode_arch")
+                no_archive = settings.get("no_archive", False)
                 generator = "Xcode" if xcode_arch else "Ninja"
                 cache = f"CMAKE_BUILD_TYPE:STRING={settings.get('release', 'Release')}\n"
                 cache += f"CMAKE_GENERATOR:INTERNAL={generator}\n"
@@ -1094,6 +1101,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     cache += f"CMAKE_OSX_ARCHITECTURES:STRING={arch}\n"
                 if sdk:
                     cache += f"CMAKE_OSX_SYSROOT:{sdk}\n"
+                cache += "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/clang++\n"
                 gpu = settings.get("gpu", "ON")
                 skia = settings.get("skia", str(int(skia_enabled or unit != "canvas")))
                 cache += f"PULP_ENABLE_GPU:BOOL={gpu}\nPULP_HAS_SKIA:INTERNAL={skia}\n"
@@ -1103,6 +1111,12 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     plutil = root / "plutil"
                     plutil.write_text('#!/bin/bash\ncat "${@: -1}"\n', encoding="utf-8")
                     plutil.chmod(0o755)
+                    # The Apple toolchain resolves the project's SDK identifier to an SDK directory.
+                    xcode_sdk = make_sdk(root / "iPhoneSimulator27.2.sdk")
+                    xcrun = root / "xcrun"
+                    xcrun.write_text(f'#!/bin/bash\n[ "$2" = iphonesimulator ] && echo {shlex.quote(str(xcode_sdk))} '
+                                     '|| exit 1\n', encoding="utf-8")
+                    xcrun.chmod(0o755)
                     project = build / "Fixture.xcodeproj/project.pbxproj"
                     project.parent.mkdir()
                     objects = {
@@ -1137,8 +1151,15 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         include.mkdir(parents=True)
                         if link_sha:
                             (skia / ".skia-asset-sha256").write_text(link_sha, encoding="utf-8")
+                            archive = skia / "build/ios-gpu/lib/Release/libskia.a"
+                            if not no_archive:
+                                archive.parent.mkdir(parents=True)
+                                archive.write_bytes(b"skia archive")
+                            files = [] if no_archive else [{
+                                "path": archive.relative_to(skia).as_posix(),
+                                "sha256": hashlib.sha256(b"skia archive").hexdigest(), "size": 12}]
                             (skia / ".skia-generation-manifest.json").write_text(
-                                json.dumps({"asset_sha256": link_sha, "files": []}), encoding="utf-8")
+                                json.dumps({"asset_sha256": link_sha, "files": files}), encoding="utf-8")
                         target["compileGroups"] = [{
                             "includes": [{"path": include.as_posix()}],
                             "defines": [{"define": "PULP_HAS_SKIA=1"}],
@@ -1147,8 +1168,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         group = target.setdefault("compileGroups", [{}])[0]
                         sdk_path = ("/SDKs/iPhoneOS27.2.sdk" if platform == "ios-device-arm64"
                                     else "/SDKs/iPhoneSimulator27.2.sdk")
-                        local_sdk = root / Path(sdk_path).name
-                        local_sdk.mkdir(exist_ok=True)
+                        local_sdk = make_sdk(root / Path(sdk_path).name)
                         flags = settings.get("flags", f"-arch arm64 -isysroot {sdk_path} {PULP_APPLE_FLAGS}")
                         group["compileCommandFragments"] = [{
                             "fragment": flags.replace(sdk_path, str(local_sdk))
@@ -1182,6 +1202,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         self.assertEqual(manifest["targets"][0]["external_link_inputs"], [{
                             "dependency": "skia", "source": pin["source"], "pin": pin["pin"],
                             "asset_sha256": asset_sha,
+                            "archive": {"path": f"@external/skia/{pin['pin']}/build/ios-gpu/lib/Release/libskia.a",
+                                        "sha256": hashlib.sha256(b"skia archive").hexdigest()},
                         }])
 
 
