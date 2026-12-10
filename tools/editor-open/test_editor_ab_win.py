@@ -90,6 +90,27 @@ class WindowsJudgeTest(unittest.TestCase):
                 self.assertEqual(code, 3)
                 self.assertEqual(report["metrics"][metric]["verdict"], "INSENSITIVE")
 
+    def test_consistent_a_a_offset_is_insensitive(self):
+        for metric, threshold in win.THRESHOLDS.items():
+            with self.subTest(metric=metric):
+                saved = saved_runs({metric: threshold * 1.1})
+                for block in saved["blocks"]:
+                    block["aa"] = observation(**{metric: threshold * 1.1})
+                    block["controls"][metric] = observation(**{metric: threshold * 3})
+                report, code = win.evaluate(saved)
+                self.assertEqual(code, 3)
+                self.assertEqual(report["metrics"][metric]["verdict"], "INSENSITIVE")
+
+    def test_absent_control_records_count_as_misses(self):
+        saved = saved_runs()
+        for block in saved["blocks"][:2]:
+            del block["controls"]["close_ms"]
+        report, code = win.evaluate(saved)
+        row = report["metrics"]["close_ms"]
+        self.assertEqual((row["control_hits"], row["control_count"]), (8, 10))
+        self.assertEqual(row["verdict"], "INSENSITIVE")
+        self.assertEqual(code, 3)
+
     def test_path_mismatch_and_missing_content_refuse(self):
         for key, value in [("backend", "other"), ("path_changed", True)]:
             with self.subTest(field=key):

@@ -145,7 +145,11 @@ def evaluate(saved):
         baseline = median([block["a"][metric] for block in quiet])
         if metric == "main_ms_per_event":
             threshold = max(threshold, baseline * 0.10)
-        floor = robust_spread([row["aa"][metric] - row["a"][metric] for row in quiet])
+        aa_deltas = [row["aa"][metric] - row["a"][metric] for row in quiet]
+        floor = robust_spread(aa_deltas)
+        # A consistent offset between repetitions of the same binary has zero
+        # spread but still means the baseline disagrees with itself.
+        offset = median(aa_deltas)
         limit = max(threshold, 2 * floor)
         # Pair against both reference samples so a single fast reference
         # cannot create a positive defect detection.
@@ -154,16 +158,18 @@ def evaluate(saved):
             for row in quiet if metric in row
         ]
         hits = sum(delta >= limit for delta in control_deltas)
+        # A block whose control record is absent counts as a miss.
+        control_count = len(quiet)
         deltas = [row["b"][metric] - max(row["a"][metric], row["aa"][metric]) for row in quiet]
-        if (floor > threshold or floor > baseline
-                or len(control_deltas) < 10 or hits * 10 < len(control_deltas) * 9):
+        if (floor > threshold or floor > baseline or abs(offset) >= threshold
+                or control_count < 10 or hits * 10 < control_count * 9):
             verdict = "INSENSITIVE"
         else:
             verdict = "pass" if all(delta < limit for delta in deltas) else "FAIL"
         result["metrics"][metric] = dict(
             verdict=verdict, baseline=baseline, paired_deltas=deltas, aa_iqr=floor,
             threshold=threshold, regression_limit=limit,
-            control_hits=hits, control_count=len(control_deltas),
+            aa_offset=offset, control_hits=hits, control_count=control_count,
         )
     verdicts = {r["verdict"] for r in result["metrics"].values()}
     code = 1 if "FAIL" in verdicts else 3 if "INSENSITIVE" in verdicts else 0
