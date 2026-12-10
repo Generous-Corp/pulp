@@ -33,15 +33,6 @@ class DeletionInventoryTest(unittest.TestCase):
                 for entry in entries:
                     self.assertTrue((ROOT / entry["path"]).is_file(), entry)
 
-        blockers = data["subsystems"]["core/view"]
-        self.assertTrue(any(row["path"] == "inspect/CMakeLists.txt"
-                            and row["disposition"] == "blocks_deletion" for row in blockers))
-        self.assertTrue(any(row["path"].startswith("integrations/legacy-platform-hosts/win/")
-                            and row.get("platforms") == ["windows-x64", "windows-arm64"]
-                            and row["disposition"] == "blocks_deletion" for row in blockers))
-        self.assertTrue(any(row["path"].startswith("integrations/legacy-platform-hosts/web/")
-                            and row["disposition"] == "deleted_with_it" for row in blockers))
-
     def test_summary_tracks_counts_and_rejects_same_count_drift(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -136,6 +127,112 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
         self.assertEqual([(row["path"], row["references"]) for row in includes],
                          [("test/test_painted.cpp", ["pulp/render/skia_surface.hpp"])])
         self.assertTrue(any(row["path"] == "tools/runner/use.js" for row in data["core/view/js"]))
+
+    @staticmethod
+    def _repo(directory, files):
+        root = Path(directory)
+        files = {LEDGER: "", **files}
+        for name, contents in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents, encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "add", "--", *files], cwd=root, check=True)
+        return root
+
+    def test_dispositions_on_controlled_fixtures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {
+                "core/view/include/pulp/view/panel.hpp": "#pragma once\n",
+                "core/view/src/script_inspector_bridge.cpp": "#include <pulp/view/panel.hpp>\n",
+                "inspect/CMakeLists.txt": "add_library(pulp-inspect-runtime-eval "
+                                          "script_inspector_bridge.cpp)\n",
+                "integrations/legacy-platform-hosts/win/editor.cpp": "#include <pulp/view/panel.hpp>\n",
+                "integrations/legacy-platform-hosts/web/src/ui.cpp": "#include <pulp/view/panel.hpp>\n",
+            })
+            rows = inventory(root)["subsystems"]["core/view"]
+        by_path = {}
+        for row in rows:
+            by_path.setdefault(row["path"], row)
+        self.assertEqual(by_path["inspect/CMakeLists.txt"]["disposition"], "blocks_deletion")
+        self.assertEqual(by_path["integrations/legacy-platform-hosts/win/editor.cpp"]["platforms"],
+                         ["windows-x64", "windows-arm64"])
+        self.assertEqual(by_path["integrations/legacy-platform-hosts/win/editor.cpp"]["disposition"],
+                         "blocks_deletion")
+        self.assertEqual(by_path["integrations/legacy-platform-hosts/web/src/ui.cpp"]["disposition"],
+                         "deleted_with_it")
+        # Retained code in the same subsystem still depends on the candidate (f1).
+        self.assertEqual(by_path["core/view/src/script_inspector_bridge.cpp"]["disposition"],
+                         "blocks_deletion")
+
+    def test_retained_renderer_include_of_2d_candidate_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {
+                "core/render/include/pulp/render/skia_surface.hpp": "#pragma once\n",
+                "core/render/src/gpu_pass.cpp": "#include <pulp/render/skia_surface.hpp>\n",
+                "core/render/src/render_loop.cpp": "#include <pulp/render/skia_surface.hpp>\n",
+            })
+            rows = inventory(root)["subsystems"]["core/render"]
+        includes = {row["path"]: row for row in rows if row["kind"] == "include"}
+        self.assertEqual(set(includes), {"core/render/src/gpu_pass.cpp"})
+        self.assertEqual(includes["core/render/src/gpu_pass.cpp"]["disposition"], "blocks_deletion")
+
+    def test_shared_source_is_not_deleted_with_a_retired_target(self):
+        ledger = (
+            'set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS "ui|retired|legacy UI")\n'
+            'set(PULP_VELLUM_IN_TREE_RETIRED_TESTS "pulp-test-old|ui")\n'
+        )
+        files = {
+            "core/view/include/pulp/view/panel.hpp": "#pragma once\n",
+            "test/CMakeLists.txt": "add_executable(pulp-test-old shared.cpp only_old.cpp)\n"
+                                   "add_executable(pulp-test-live shared.cpp)\n",
+            "test/shared.cpp": "#include <pulp/view/panel.hpp>\n",
+            "test/only_old.cpp": "#include <pulp/view/panel.hpp>\n",
+            "other/shared.cpp": "#include <pulp/view/panel.hpp>\n",
+            LEDGER: ledger,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            rows = inventory(self._repo(directory, files))["subsystems"]["core/view"]
+        include = {row["path"]: row["disposition"] for row in rows if row["kind"] == "include"}
+        self.assertEqual(include["test/only_old.cpp"], "deleted_with_it")
+        self.assertNotEqual(include["test/shared.cpp"], "deleted_with_it")
+        self.assertNotEqual(include["other/shared.cpp"], "deleted_with_it")
+
+    def test_set_target_properties_scans_only_link_property_values(self):
+        files = {
+            "core/view/CMakeLists.txt": "add_library(pulp-view)\n",
+            "app/CMakeLists.txt": (
+                "add_library(app)\nadd_library(other)\n"
+                "set_target_properties(app PROPERTIES LINK_LIBRARIES other OUTPUT_NAME pulp-view)\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            rows = inventory(self._repo(directory, files))["subsystems"]["core/view"]
+        links = [row for row in rows if row["kind"] == "cmake_link"]
+        self.assertEqual(links, [])
+
+    def test_unresolved_condition_does_not_hide_local_link_list(self):
+        files = {
+            "core/view/CMakeLists.txt": "add_library(pulp-view)\n",
+            "app/CMakeLists.txt": (
+                "add_library(app)\nset(ui_libs pulp-view)\n"
+                "target_link_libraries(app PRIVATE $<${enclosing_condition}:${ui_libs}>)\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            rows = inventory(self._repo(directory, files))["subsystems"]["core/view"]
+        self.assertTrue(any(row["kind"] == "cmake_link" and row["target"] == "app"
+                            and row["references"] == ["pulp-view"] for row in rows), rows)
+
+    def test_missing_ledger_is_a_clear_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a.txt").write_text("x", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "add", "--", "a.txt"], cwd=root, check=True)
+            with self.assertRaises(SystemExit) as raised:
+                inventory(root)
+        self.assertIn(LEDGER, str(raised.exception))
 
 
 if __name__ == "__main__":

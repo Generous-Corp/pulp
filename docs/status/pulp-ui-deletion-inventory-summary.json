@@ -1,19 +1,19 @@
 {
   "consumer_edges_by_platform": {
-    "android-arm64-v8a": 34,
-    "android-x86_64": 34,
-    "darwin-arm64": 53,
-    "darwin-x64": 53,
+    "android-arm64-v8a": 35,
+    "android-x86_64": 35,
+    "darwin-arm64": 81,
+    "darwin-x64": 81,
     "ios-device-arm64": 26,
     "ios-simulator-arm64": 26,
-    "linux-arm64": 83,
-    "linux-x64": 83,
+    "linux-arm64": 111,
+    "linux-x64": 111,
     "unspecified": 3661,
-    "wasm32": 14,
-    "windows-arm64": 111,
-    "windows-x64": 111
+    "wasm32": 17,
+    "windows-arm64": 139,
+    "windows-x64": 139
   },
-  "full_inventory_sha256": "d4c0fea0b96a44051fce9bdab7698c9cf48ff4b9386680b5677f1775e89dacb8",
+  "full_inventory_sha256": "3ec66d22901d8f63bb5afdbee0c36ab37a8c74f5460f101c85ae75f8fd7ef0c2",
   "generate_full_inventory": "python3 tools/scripts/pulp_ui_deletion_inventory.py",
   "legacy_host_deletion_paths_by_platform": {
     "android-arm64-v8a": 8,
@@ -35,8 +35,8 @@
       "deletion_paths": 129
     },
     "core/render": {
-      "blocking_edges": 47,
-      "consumer_edges": 323,
+      "blocking_edges": 71,
+      "consumer_edges": 347,
       "deletion_paths": 23
     },
     "core/timeline_view": {
@@ -45,8 +45,8 @@
       "deletion_paths": 5
     },
     "core/view": {
-      "blocking_edges": 117,
-      "consumer_edges": 2371,
+      "blocking_edges": 121,
+      "consumer_edges": 2375,
       "deletion_paths": 600
     },
     "core/view/js": {

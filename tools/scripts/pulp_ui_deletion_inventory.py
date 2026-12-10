@@ -71,6 +71,7 @@ HELPER_LINKS = {
     "_pulp_configure_standalone_target", "pulp_add_test_suite", "pulp_add_test_group",
     "pulp_add_plugin", "pulp_add_plugin_bundle", "pulp_add_app",
 }
+LINK_PROPERTIES = {"LINK_LIBRARIES", "INTERFACE_LINK_LIBRARIES"}
 TARGET_DEFINITIONS = HELPER_LINKS | {"add_library", "add_executable", "add_custom_target",
                                     "add_test", "pulp_add_web_ui"}
 
@@ -110,6 +111,39 @@ def subsystem(path: str) -> str | None:
     return None
 
 
+def deletion_candidate(path: str, owner: str | None) -> bool:
+    """True when `path` is a source candidate deleted together with `owner`."""
+    return bool(owner) and path.startswith(owner + "/") and (
+        (owner != "core/render" or PurePosixPath(path).stem in RENDER_2D)
+        and (owner != "core/view" or not path.startswith("core/view/js/"))
+        and PurePosixPath(path).stem != "script_inspector_bridge")
+
+
+def retained_view_path(path: str) -> bool:
+    return path.startswith("core/view/") and PurePosixPath(path).stem == "script_inspector_bridge"
+
+
+def resolve_source(name: str, source_dir: str, paths: set[str], basenames: Counter) -> str | None:
+    """Resolve a CMake source argument to one tracked path, or None if ambiguous."""
+    clean = name.strip("\"")
+    candidates = [PurePosixPath(source_dir, clean).as_posix(), clean]
+    for candidate in candidates:
+        normalized = PurePosixPath(*(part for part in PurePosixPath(candidate).parts if part != "."))
+        parts: list[str] = []
+        for part in normalized.parts:
+            if part == "..":
+                if parts:
+                    parts.pop()
+            else:
+                parts.append(part)
+        if "/".join(parts) in paths:
+            return "/".join(parts)
+    base = PurePosixPath(clean).name
+    if "$" not in clean and basenames[base] == 1:
+        return next((path for path in paths if PurePosixPath(path).name == base), None)
+    return None
+
+
 def cmake_file(path: str) -> bool:
     return path.endswith(("CMakeLists.txt", ".cmake", ".cmake.in"))
 
@@ -139,18 +173,21 @@ def cmake_variables(calls: list[tuple[str, list[str]]]) -> dict[str, set[str]]:
     return values
 
 
-def expand(argument: str, values: dict[str, set[str]], seen: frozenset[str] = frozenset()) -> set[str]:
-    match = VARIABLE.search(argument)
+def expand(argument: str, values: dict[str, set[str]], seen: frozenset[str] = frozenset(),
+           start: int = 0) -> set[str]:
+    """Expand every known variable; keep unresolved ones (for example a condition
+    supplied by an enclosing CMake file) literal and continue past them."""
+    match = VARIABLE.search(argument, start)
     if not match:
         return {argument}
     variable = match[1]
     if variable in seen or variable not in values:
-        return {argument}
+        return expand(argument, values, seen, match.end())
     return {
         expanded
         for value in values[variable]
         for expanded in expand(argument[:match.start()] + value + argument[match.end():],
-                               values, seen | {variable})
+                               values, seen | {variable}, match.start())
     }
 
 
@@ -189,7 +226,7 @@ def disposition(path: str, target: str, references: set[str], retirement: set[st
              if ref.startswith(HOST_ROOT) and ref.split("/")[2] in HOST_PLATFORMS}
     port_hosts = hosts - {"android", "web"}
     if port_hosts:
-        platforms = tuple(platform for host in sorted(port_hosts) for platform in HOST_PLATFORMS[host])
+        platforms = tuple(platform for host in sorted(hosts) for platform in HOST_PLATFORMS[host])
         return ("blocks_deletion", platforms,
                 "Port the legacy host and its platform behavior, then remove it after the soak.")
     if hosts:
@@ -206,6 +243,9 @@ def disposition(path: str, target: str, references: set[str], retirement: set[st
     if "pulp/view/editor_bridge.hpp" in references and path.endswith("PulpVellumUiInTree.cmake"):
         return ("blocks_deletion", DESKTOP,
                 "Drop the legacy view attachment and remove the retained SDK header from the orphan list.")
+    if retained_view_path(path):
+        return ("blocks_deletion", DESKTOP,
+                "Relocate the retained inspector bridge sources before removing core/view.")
     if (PurePosixPath(path).stem in RENDER_HOLD or target in RENDER_HOLD_TARGETS
             or any(ref.startswith(("core/render/", "pulp/render/"))
                    and PurePosixPath(ref).stem in RENDER_HOLD for ref in references)):
@@ -308,6 +348,10 @@ def inventory(root: Path) -> dict:
         file_tokens[generated] = "core/view/js"
     retirements = {}
     retirement_reasons = {}
+    if LEDGER not in parsed:
+        raise SystemExit(f"inventory error: retirement ledger {LEDGER} is "
+                         + (f"not parseable: {unparsed[LEDGER]}" if LEDGER in unparsed
+                            else "not a tracked file"))
     for command, args in parsed[LEDGER]:
         if command != "set" or not args:
             continue
@@ -322,11 +366,15 @@ def inventory(root: Path) -> dict:
 
     entries = defaultdict(set)
     structured = defaultdict(set)
-    source_retirements = defaultdict(set)
+    # Resolved source path -> retirement category of each consuming target
+    # (None for a live consumer). A source retires only if all of them do.
+    source_consumers = defaultdict(list)
 
     def add(owner: str, path: str, kind: str, target: str, reference: str) -> None:
-        if owner != owned_paths[path] or path in {"inspect/CMakeLists.txt",
-                                                 "core/view/platform/mac/plugin_view_host_mac.mm"}:
+        # A consumer that is itself deleted with the same subsystem is not a
+        # blocker; a retained file in that subsystem still depends on it.
+        if not deletion_candidate(path, owner) or path in {
+                "inspect/CMakeLists.txt", "core/view/platform/mac/plugin_view_host_mac.mm"}:
             entries[owner, path, kind, target].add(reference)
             if kind != "reference":
                 structured[owner, path].add(reference)
@@ -348,23 +396,36 @@ def inventory(root: Path) -> dict:
         for command, args in calls:
             if not args:
                 continue
-            if command in TARGET_DEFINITIONS:
+            if command in TARGET_DEFINITIONS or command == "target_sources":
                 test = target_name(command, args)
                 retired = retirements.get(test)
-                if retired:
-                    names = {item for item in args if PurePosixPath(item).suffix in SOURCE_SUFFIXES}
-                    if test.startswith("pulp-test-"):
-                        stem = test.removeprefix("pulp-test-").replace("-", "_")
-                        names.add(f"test_{stem}.cpp")
-                    for name in names:
-                        source_retirements[PurePosixPath(name).name].add(retired)
+                names = {value for item in args for value in expand(item, values)
+                         if PurePosixPath(value).suffix in SOURCE_SUFFIXES}
+                if test.startswith("pulp-test-"):
+                    stem = test.removeprefix("pulp-test-").replace("-", "_")
+                    names.add(f"test_{stem}.cpp")
+                for name in names:
+                    resolved = resolve_source(name, source_dir, paths, basenames)
+                    if resolved:
+                        source_consumers[resolved].append(retired)
             if command == "target_link_libraries" or command in HELPER_LINKS:
                 kind, consumers, dependencies = "cmake_link", expand(args[0], values), args[1:]
             elif command in {"set_property", "set_target_properties"} and any(
                     item in {"LINK_LIBRARIES", "INTERFACE_LINK_LIBRARIES"} for item in args):
-                split = next((i for i, item in enumerate(args) if item in {"PROPERTY", "PROPERTIES"}), 0)
-                consumers = [item for item in args[:split] if item not in {"TARGET", "APPEND", "APPEND_STRING"}]
-                kind, dependencies = "cmake_link", args[split:]
+                marker = "PROPERTIES" if command == "set_target_properties" else "PROPERTY"
+                if marker not in args:
+                    continue
+                split = args.index(marker)
+                consumers = [item for item in args[:split]
+                             if item not in {"TARGET", "APPEND", "APPEND_STRING"}]
+                properties = args[split + 1:]
+                if marker == "PROPERTY":
+                    dependencies = properties[1:] if properties[0] in LINK_PROPERTIES else []
+                else:
+                    dependencies = [value for index in range(0, len(properties) - 1, 2)
+                                    if properties[index] in LINK_PROPERTIES
+                                    for value in properties[index + 1:index + 2]]
+                kind = "cmake_link"
             elif command in {"target_sources", "target_include_directories", "add_executable",
                              "add_library", "add_dependencies", "add_custom_target", "add_test",
                              "pulp_add_web_ui", "_pulp_add_lite_editor_objects"}:
@@ -433,7 +494,9 @@ def inventory(root: Path) -> dict:
     for (owner, path, kind, target), refs in sorted(entries.items()):
         retirement = {retirements[target]} if target in retirements else set()
         if not retirement and path_kind(path) == "test":
-            retirement = source_retirements.get(PurePosixPath(path).name, set())
+            consumers = source_consumers.get(path, [])
+            if consumers and all(consumers):
+                retirement = set(consumers)
         action, platforms, reason = disposition(path, target, refs, retirement)
         row = {"path": path, "kind": kind, "consumer": path_kind(path), "disposition": action}
         if target:
@@ -478,11 +541,7 @@ def inventory(root: Path) -> dict:
             and PurePosixPath(path).stem == "script_inspector_bridge"),
         "unparsed_cmake": unparsed,
         "deletion_paths": {
-            owner: sorted(path for path in paths if path.startswith(owner + "/")
-                          and (owner != "core/render"
-                               or PurePosixPath(path).stem in RENDER_2D)
-                          and (owner != "core/view" or not path.startswith("core/view/js/"))
-                          and PurePosixPath(path).stem != "script_inspector_bridge")
+            owner: sorted(path for path in paths if deletion_candidate(path, owner))
             for owner in SUBSYSTEMS
         },
         "legacy_host_deletion_paths": {

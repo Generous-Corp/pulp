@@ -24,6 +24,8 @@
    "docs/status/pulp-ui-deletion-inventory-summary.json",
    "inspect/CMakeLists.txt",
    "inspect/src",
+   "integrations/legacy-platform-hosts",
+   "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
    "test/CMakeLists.txt",
    "test/ctest_script_inputs",
    "test/fixtures",
