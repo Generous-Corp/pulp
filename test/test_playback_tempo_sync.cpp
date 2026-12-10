@@ -521,17 +521,20 @@ TEST_CASE("a rejected host block preserves the pending wrap and accepted transpo
             return make_host_time(micros);
         }
 
-        TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+        TempoSyncError capture_audio_block(const TempoSyncBlockRequest&,
                                            TempoSyncBlockState& state) noexcept override {
             constexpr std::array starts{3.0, -2.0, 5.0};
             constexpr std::array ends{5.0, -1.0, 7.0};
-            const auto index = static_cast<std::size_t>(request.output_host_time_micros);
+            const auto index = calls_++;
             state = {.tempo_bpm = index == 1 ? 480.0 : 120.0,
                      .beat_start = starts.at(index) / kTicksPerQuarter,
                      .beat_end = ends.at(index) / kTicksPerQuarter,
                      .is_playing = true};
             return TempoSyncError::None;
         }
+
+      private:
+        std::size_t calls_ = 0;
     } clock;
 
     const std::array points{TempoPoint{{0}, 120.0}};
@@ -549,7 +552,7 @@ TEST_CASE("a rejected host block preserves the pending wrap and accepted transpo
             TransportError::InvalidTempoSyncState);
     CHECK(transport.playhead() == accepted);
 
-    REQUIRE(transport.begin_block(1, clock.time(2), snapshot) == TransportError::None);
+    REQUIRE(transport.begin_block(1, clock.time(1), snapshot) == TransportError::None);
     REQUIRE(snapshot.range_count == 1);
     CHECK(snapshot.block_index == 2);
     CHECK(snapshot.playback_epoch == accepted.playback_epoch);

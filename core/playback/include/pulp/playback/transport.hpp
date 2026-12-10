@@ -303,7 +303,7 @@ class MasterTransport {
                                         TransportSnapshot& snapshot) noexcept;
     TransportError begin_tempo_synced_block(std::uint32_t frame_count,
                                             std::int64_t output_host_time_micros,
-                                            bool confirmed_callback_gap,
+                                            bool confirmed_callback_gap, bool possible_callback_gap,
                                             TransportSnapshot& snapshot) noexcept;
     void describe_projected_block(const DesiredState& desired, const BlockProjection& projection,
                                   TransportSnapshot& snapshot) const noexcept;
@@ -376,6 +376,8 @@ class MasterTransport {
 
         long double sample_elapsed_micros(double sample_rate) const noexcept;
         bool missed_callback(std::int64_t next_host_time_micros, double sample_rate) const noexcept;
+        bool could_omit_frame(std::int64_t next_host_time_micros,
+                              double sample_rate) const noexcept;
         bool proves_continuity(std::int64_t next_host_time_micros,
                                double sample_rate) const noexcept;
         void project(const TempoSyncBlockRequest& request, const TempoSyncBlockState& state,

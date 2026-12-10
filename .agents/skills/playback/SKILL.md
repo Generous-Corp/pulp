@@ -27,8 +27,10 @@ availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
 With a host tempo source, a capture take requires consecutive accepted
-callback identities. A projected loop pass completes the take only when its
-range endpoints agree with the recording session's loop. Tempo-source
+callback identities. When rounded timestamps could conceal an omitted frame,
+capture cancels the current take and playback omits the uncertain event prefix
+of a pending loop wrap. A projected loop pass completes the take only when its
+range endpoints agree with the recording session's exact sample bounds. Tempo-source
 command acknowledgment happens at the source boundary. A rejected local
 projection preserves the last accepted position and carries a pending seek
 into the next accepted playback epoch.

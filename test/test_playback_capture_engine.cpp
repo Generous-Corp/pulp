@@ -945,7 +945,7 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
     const auto sample_rate = GENERATE(48'000u, 768'000u);
     const auto priming_frames = GENERATE(1u, 2u, 3u);
     const auto host_micros = [sample_rate](std::uint32_t frame) {
-        return std::llround(frame * 1'000'000.0 / sample_rate);
+        return static_cast<std::int64_t>(frame * 1'000'000ull / sample_rate);
     };
     CAPTURE(static_cast<int>(token), retry, sample_rate, priming_frames);
 
@@ -974,8 +974,7 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
                 CaptureProcessResult::Ok);
     };
 
-    // At 768 kHz the starts are 0, 1, 3, 4, 5 us. The rounded end after
-    // the third frame is 4 us, only 1 us short of the next start after a skip.
+    // These timestamps certify continuity across each successful retry.
     for (std::uint32_t frame = 0; frame < priming_frames; ++frame) {
         REQUIRE(transport.begin_block(1, host.time(host_micros(frame)), snapshot) ==
                 TransportError::None);
@@ -997,21 +996,18 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
     REQUIRE(refuse() == TransportError::TempoSyncHostTimeRequired);
     CHECK(transport.playhead() == previous_playhead);
     CHECK(snapshot.block_index == priming_frames - 1);
-    // At 768 kHz a 3 us retry after two frames also fits one omitted
-    // frame under endpoint rounding. Transport retries; capture cannot certify it.
-    const bool ambiguous_retry = retry && sample_rate == 768'000u && priming_frames == 2u;
-    const bool complete = retry && !ambiguous_retry;
+    const bool complete = retry;
     if (retry) {
         REQUIRE(transport.begin_block(1, host.time(host_micros(priming_frames)), snapshot) ==
                 TransportError::None);
-        CHECK(snapshot.block_index == priming_frames + (ambiguous_retry ? 1u : 0u));
+        CHECK(snapshot.block_index == priming_frames);
         process(priming_frames);
     }
 
     REQUIRE(engine.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
     REQUIRE(transport.begin_block(1, host.time(host_micros(priming_frames + 1)), snapshot) ==
             TransportError::None);
-    CHECK(snapshot.block_index == priming_frames + 1 + (ambiguous_retry ? 1u : 0u));
+    CHECK(snapshot.block_index == priming_frames + 1);
     CHECK(snapshot.is_playing);
     CHECK(snapshot.playback_epoch == previous_playhead.playback_epoch);
     CHECK_FALSE(snapshot.reset_requested);
@@ -1019,7 +1015,7 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
     process(priming_frames + 1);
 
     const auto events = drain(engine);
-    REQUIRE(events.size() == (ambiguous_retry ? 4u : 3u));
+    REQUIRE(events.size() == 3);
     CHECK(events[0].type == CaptureEventType::Started);
     CHECK(events.back().type == CaptureEventType::Stopped);
     CHECK_FALSE(engine.recording());
@@ -1408,7 +1404,11 @@ TEST_CASE("capture engine finalizes a fractional host-loop pass at its explicit 
     before_wrap.range_count = 1;
     before_wrap.ranges[0].frame_count = 101;
     before_wrap.ranges[0].timeline_sample_start = {0};
-    before_wrap.ranges[0].timeline_tick_end = {1};
+    before_wrap.ranges[0].timeline_tick_end = {2'940};
+    before_wrap.ranges[0].host_beat_mapping = true;
+    before_wrap.ranges[0].has_precise_host_ticks = true;
+    before_wrap.ranges[0].host_tick_end = 2'940.0;
+    before_wrap.ranges[0].host_ticks_per_frame = 2'940.0 / 101;
     auto output_view = output.view();
     REQUIRE(engine.process(read_view(input), output_view, midi, before_wrap) ==
             CaptureProcessResult::Ok);
@@ -1418,7 +1418,8 @@ TEST_CASE("capture engine finalizes a fractional host-loop pass at its explicit 
     after_wrap.ranges[0].frame_count = 1;
     after_wrap.frame_count = 1;
     after_wrap.ranges[0].timeline_sample_start = {0};
-    after_wrap.ranges[0].timeline_tick_end = {1};
+    after_wrap.ranges[0].timeline_tick_end = {29};
+    after_wrap.ranges[0].host_tick_end = after_wrap.ranges[0].host_ticks_per_frame;
     after_wrap.ranges[0].discontinuity = true;
     after_wrap.ranges[0].loop_pass_index = 1;
     output_view = output.view();

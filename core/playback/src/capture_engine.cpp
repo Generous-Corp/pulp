@@ -414,14 +414,10 @@ bool CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept 
         range.loop_pass_index == previous_loop_pass_index_ &&
         (range.host_beat_mapping || range.timeline_sample_start == expected_timeline_sample_))
         return false;
-    const auto loop_end = session_.loop_end.value;
-    const auto loop_end_plus_one =
-        loop_end == std::numeric_limits<std::int64_t>::max() ? loop_end : loop_end + 1;
     if (same_clock_and_epoch && session_.loop_enabled && range.discontinuity &&
         range.loop_pass_index != 0 && range.loop_pass_index - 1 == previous_loop_pass_index_ &&
         range.timeline_sample_start == session_.loop_start &&
-        expected_timeline_sample_.value >= loop_end &&
-        expected_timeline_sample_.value <= loop_end_plus_one)
+        expected_timeline_sample_ == session_.loop_end)
         return true;
     cancel_active_takes();
     reset_placement_delay();

@@ -170,6 +170,8 @@ TEST_CASE("capture certainty requires increasing accepted host boundaries",
     constexpr auto ticks_per_frame = 2.0 * timebase::kTicksPerQuarter / kSampleRate;
     input = 0.5f;
     process(second_micros);
+    const bool ambiguous_second = second_micros == 5;
+    CHECK(block.block_index == (ambiguous_second ? 2u : 1u));
     CHECK_THAT(block.ranges[0].host_sample_tick_start,
                WithinAbs(first_tick + ticks_per_frame, 1.0e-9));
     const auto previous = transport.playhead();
@@ -180,18 +182,22 @@ TEST_CASE("capture certainty requires increasing accepted host boundaries",
     // 3,4,5 is a quantized continuous clock. 3,5,5 fits the cumulative
     // tolerance but cannot represent three distinct one-frame boundaries.
     const bool complete = second_micros == 4 && next_micros == 5;
-    CHECK(block.block_index == (complete ? 2u : 3u));
+    CHECK(block.block_index == (complete ? 2u : 3u + ambiguous_second));
     if (next_micros >= second_micros - 1) {
         CHECK(block.playback_epoch == previous.playback_epoch);
         CHECK_FALSE(block.reset_requested);
     }
     auto observed = events(capture);
-    REQUIRE(observed.size() == 3);
+    REQUIRE(observed.size() == (ambiguous_second ? 4u : 3u));
     CHECK(observed.front().type == CaptureEventType::Started);
     CHECK(observed.back().type == CaptureEventType::Stopped);
     CHECK(observed[1].type ==
           (complete ? CaptureEventType::TakeCompleted : CaptureEventType::TakeCancelled));
-    CHECK(observed[1].frame_count == 2);
+    CHECK(observed[1].frame_count == (ambiguous_second ? 1u : 2u));
+    if (ambiguous_second) {
+        CHECK(observed[2].type == CaptureEventType::TakeCancelled);
+        CHECK(observed[2].frame_count == 1);
+    }
     audio::Buffer<float> saved(1, 2);
     CHECK(capture.copy_audio(observed[1].take, saved.view()) == complete);
     std::array<CapturedMidiEvent, 2> notes;
@@ -413,7 +419,7 @@ TEST_CASE("capture rejects a repeated accepted block identity before Stop",
 
 TEST_CASE("an omitted host callback prevents sealing a capture",
           "[playback][host-callback-omission]") {
-    constexpr std::uint32_t rate = 48'000;
+    const auto rate = GENERATE(48'000u, kSampleRate);
     const auto map =
         require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{rate, 1});
     RoundedCallbackClock source;
@@ -430,12 +436,14 @@ TEST_CASE("an omitted host callback prevents sealing a capture",
     midi::MidiBuffer midi;
     midi.add(midi::MidiEvent::note_on(0, 60, 100));
     TransportSnapshot block;
-    REQUIRE(transport.begin_block(1, source.time(0), block) == TransportError::None);
+    REQUIRE(transport.begin_block(1, source.time(rate == kSampleRate ? 3 : 0), block) ==
+            TransportError::None);
     const auto epoch = block.playback_epoch;
     REQUIRE(capture.process({&channel, 1, 1}, output, midi, block) == CaptureProcessResult::Ok);
 
     REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
-    REQUIRE(transport.begin_block(1, source.time(42), block) == TransportError::None);
+    REQUIRE(transport.begin_block(1, source.time(rate == kSampleRate ? 5 : 42), block) ==
+            TransportError::None);
     CHECK(block.block_index == 2);
     CHECK(block.playback_epoch == epoch);
     CHECK_FALSE(block.reset_requested);
@@ -446,25 +454,29 @@ TEST_CASE("an omitted host callback prevents sealing a capture",
     CHECK_FALSE(capture.copy_audio(observed[1].take, output));
 }
 
-TEST_CASE("a confirmed host callback gap drops a deferred loop prefix",
+TEST_CASE("a possible host callback gap drops a deferred loop prefix",
           "[playback][host-callback-omission]") {
     const auto refusal = GENERATE(Refusal::None, Refusal::Backend);
-    constexpr std::uint32_t rate = 48'000;
+    const auto rate = GENERATE(48'000u, kSampleRate);
     const auto map =
         require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{rate, 1});
+    const auto wrap = rate == kSampleRate ? 5 : 120;
+    const auto first_time = rate == kSampleRate ? 3 : 78;
+    const auto lost_time = rate == kSampleRate ? 4 : 99;
+    const auto next_time = rate == kSampleRate ? 5 : 120;
     RoundedCallbackClock source;
     MasterTransport transport;
     REQUIRE(transport.prepare(map, {.max_buffer_size = 1,
-                                    .loop = {true, {0}, {120}},
+                                    .loop = {true, {0}, {wrap}},
                                     .tempo_sync_source = &source}) == TransportError::None);
     TransportSnapshot block;
-    REQUIRE(transport.begin_block(1, source.time(78), block) == TransportError::None);
+    REQUIRE(transport.begin_block(1, source.time(first_time), block) == TransportError::None);
     REQUIRE(block.range_count == 1);
-    REQUIRE(block.ranges[0].timeline_tick_end == timebase::TickPosition{120});
+    REQUIRE(block.ranges[0].timeline_tick_end == timebase::TickPosition{wrap});
     const auto epoch = block.playback_epoch;
     const auto monotonic_end = block.ranges[0].monotonic_end;
-    refuse(transport, source, refusal, 99, block);
-    REQUIRE(transport.begin_block(1, source.time(120), block) == TransportError::None);
+    refuse(transport, source, refusal, lost_time, block);
+    REQUIRE(transport.begin_block(1, source.time(next_time), block) == TransportError::None);
     REQUIRE(block.range_count == 1);
     CHECK(block.block_index == 2);
     CHECK(block.playback_epoch == epoch);
@@ -473,10 +485,11 @@ TEST_CASE("a confirmed host callback gap drops a deferred loop prefix",
     CHECK(range.loop_pass_index == 1);
     CHECK(range.monotonic_start == monotonic_end);
     CHECK_THAT(range.host_tick_start, WithinAbs(range.host_sample_tick_start, 1.0e-9));
-    CHECK_THAT(range.host_tick_end - range.host_tick_start, WithinAbs(29.4, 1.0));
+    CHECK_THAT(range.host_tick_end - range.host_tick_start,
+               WithinAbs(2.0 * timebase::kTicksPerQuarter / rate, 1.0));
     std::uint32_t offset = 0;
-    CHECK_FALSE(host_mapped_output_offset_for_tick(range, {10}, offset));
-    CHECK(host_mapped_output_offset_for_tick(range, {60}, offset));
+    CHECK_FALSE(host_mapped_output_offset_for_tick(range, {0}, offset));
+    CHECK(host_mapped_output_offset_for_tick(range, {rate == kSampleRate ? 2 : 60}, offset));
 }
 
 TEST_CASE("confirmed callback gaps reanchor rendered musical sample phase",
@@ -599,7 +612,7 @@ TEST_CASE("late host projection rejection does not resend acknowledged commands"
 
 TEST_CASE("capture only seals a wrap at its configured loop bounds",
           "[playback][capture-loop-boundary]") {
-    const auto loop_end = GENERATE(100, 200);
+    const auto loop_end = GENERATE(99, 100, 200);
     const auto delay = GENERATE(0u, 3u);
     const auto map =
         require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{48'000, 1});
