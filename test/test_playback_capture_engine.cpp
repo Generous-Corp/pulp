@@ -942,57 +942,77 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
     enum class Token { Missing, Default, Foreign };
     const auto token = GENERATE(Token::Missing, Token::Default, Token::Foreign);
     const bool retry = GENERATE(false, true);
-    CAPTURE(static_cast<int>(token), retry);
+    const auto sample_rate = GENERATE(48'000u, 768'000u);
+    const auto priming_frames = GENERATE(1u, 2u, 3u);
+    const auto host_micros = [sample_rate](std::uint32_t frame) {
+        return std::llround(frame * 1'000'000.0 / sample_rate);
+    };
+    CAPTURE(static_cast<int>(token), retry, sample_rate, priming_frames);
 
-    const auto map = constant_map();
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{sample_rate, 1});
     RoundedHostClock host, foreign_host;
     MasterTransport transport;
     REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &host}) ==
             TransportError::None);
     CaptureEngine engine;
-    REQUIRE(engine.prepare(capture_config(1)));
+    auto config = capture_config(1);
+    config.sample_rate = map.sample_rate();
+    REQUIRE(engine.prepare(config));
     REQUIRE(engine.enqueue_command(CaptureCommand{}));
     audio::Buffer<float> input(1, 1), monitor(1, 1);
     auto output = monitor.view();
     TransportSnapshot snapshot;
-    const auto process = [&](float sample, std::uint8_t note) {
-        input.channel(0)[0] = sample;
+    const auto sample_at = [](std::uint32_t frame) {
+        return 0.125f * static_cast<float>(frame + 1);
+    };
+    const auto process = [&](std::uint32_t frame) {
+        input.channel(0)[0] = sample_at(frame);
         midi::MidiBuffer midi;
-        midi.add(midi::MidiEvent::note_on(0, note, 100));
+        midi.add(midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + frame), 100));
         REQUIRE(engine.process(read_view(input), output, midi, snapshot) ==
                 CaptureProcessResult::Ok);
     };
 
-    REQUIRE(transport.begin_block(1, host.time(0), snapshot) == TransportError::None);
-    REQUIRE(snapshot.block_index == 0);
-    process(0.25f, 60);
+    // At 768 kHz the starts are 0, 1, 3, 4, 5 us. The rounded end after
+    // the third frame is 4 us, only 1 us short of the next start after a skip.
+    for (std::uint32_t frame = 0; frame < priming_frames; ++frame) {
+        REQUIRE(transport.begin_block(1, host.time(host_micros(frame)), snapshot) ==
+                TransportError::None);
+        REQUIRE(snapshot.block_index == frame);
+        process(frame);
+    }
     REQUIRE(engine.recording());
-    const auto first_playhead = transport.playhead();
+    const auto previous_playhead = transport.playhead();
 
     const auto refuse = [&] {
         if (token == Token::Missing)
             return transport.begin_block(1, snapshot);
-        const auto bad_time = token == Token::Foreign ? foreign_host.time(21) : TempoSyncHostTime{};
+        const auto bad_time = token == Token::Foreign
+                                  ? foreign_host.time(host_micros(priming_frames + 1))
+                                  : TempoSyncHostTime{};
         return transport.begin_block(1, bad_time, snapshot);
     };
     REQUIRE(refuse() == TransportError::TempoSyncHostTimeRequired);
     REQUIRE(refuse() == TransportError::TempoSyncHostTimeRequired);
-    CHECK(transport.playhead() == first_playhead);
-    CHECK(snapshot.block_index == 0);
+    CHECK(transport.playhead() == previous_playhead);
+    CHECK(snapshot.block_index == priming_frames - 1);
     if (retry) {
-        REQUIRE(transport.begin_block(1, host.time(21), snapshot) == TransportError::None);
-        CHECK(snapshot.block_index == 1);
-        process(0.5f, 61);
+        REQUIRE(transport.begin_block(1, host.time(host_micros(priming_frames)), snapshot) ==
+                TransportError::None);
+        CHECK(snapshot.block_index == priming_frames);
+        process(priming_frames);
     }
 
     REQUIRE(engine.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
-    REQUIRE(transport.begin_block(1, host.time(42), snapshot) == TransportError::None);
-    CHECK(snapshot.block_index == 2);
+    REQUIRE(transport.begin_block(1, host.time(host_micros(priming_frames + 1)), snapshot) ==
+            TransportError::None);
+    CHECK(snapshot.block_index == priming_frames + 1);
     CHECK(snapshot.is_playing);
-    CHECK(snapshot.playback_epoch == first_playhead.playback_epoch);
+    CHECK(snapshot.playback_epoch == previous_playhead.playback_epoch);
     CHECK_FALSE(snapshot.reset_requested);
     CHECK_FALSE(snapshot.ranges[0].discontinuity);
-    process(0.75f, 62);
+    process(priming_frames + 1);
 
     const auto events = drain(engine);
     REQUIRE(events.size() == 3);
@@ -1000,22 +1020,22 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
     CHECK(events[2].type == CaptureEventType::Stopped);
     CHECK_FALSE(engine.recording());
     const auto& take = events[1];
+    const auto take_frames = retry ? priming_frames + 1 : priming_frames;
     CHECK(take.type == (retry ? CaptureEventType::TakeCompleted : CaptureEventType::TakeCancelled));
-    CHECK(take.frame_count == (retry ? 2u : 1u));
+    CHECK(take.frame_count == take_frames);
     CHECK(engine.stats().completed_takes == (retry ? 1u : 0u));
-    audio::Buffer<float> captured(1, retry ? 2 : 1);
-    std::array<CapturedMidiEvent, 2> notes;
+    audio::Buffer<float> captured(1, take_frames);
+    std::array<CapturedMidiEvent, 4> notes;
     std::size_t copied = 0;
     CHECK(engine.copy_audio(take.take, captured.view()) == retry);
     CHECK(engine.copy_midi(take.take, notes, copied) == retry);
     if (retry) {
-        CHECK(captured.channel(0)[0] == 0.25f);
-        CHECK(captured.channel(0)[1] == 0.5f);
-        REQUIRE(copied == notes.size());
-        CHECK(notes[0].take_frame == 0);
-        CHECK(notes[0].event.data()[1] == 60);
-        CHECK(notes[1].take_frame == 1);
-        CHECK(notes[1].event.data()[1] == 61);
+        REQUIRE(copied == take_frames);
+        for (std::uint32_t frame = 0; frame < take_frames; ++frame) {
+            CHECK(captured.channel(0)[frame] == sample_at(frame));
+            CHECK(notes[frame].take_frame == frame);
+            CHECK(notes[frame].event.data()[1] == 60 + frame);
+        }
     }
 }
 

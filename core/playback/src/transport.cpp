@@ -592,11 +592,11 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
 
     // Missing tokens carry no time, and foreign clocks have unrelated origins.
     // Only the configured clock can confirm that the last block's end was missed.
-    const auto previous_end = tempo_sync_frame_anchor_.source_end_host_time_micros;
     const bool skipped_callback =
         callback_state == HostCallbackState::TokenRefused && has_expected_tempo_sync_beat_ &&
-        output_host_time.micros_ > previous_end &&
-        output_host_time.micros_ - kHostTimeRoundingToleranceMicros > previous_end;
+        tempo_sync_frame_anchor_.missed_callback(
+            output_host_time.micros_,
+            static_cast<double>(tempo_map_->sample_rate().as_long_double()));
 
     const auto next_block_index = block_index_;
     const auto error = begin_tempo_synced_block(frame_count, output_host_time.micros_, snapshot);
@@ -814,6 +814,28 @@ TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
     return TransportError::None;
 }
 
+long double
+MasterTransport::TempoSyncFrameAnchor::sample_elapsed_micros(double sample_rate) const noexcept {
+    return frames * 1'000'000.0L / sample_rate;
+}
+
+bool MasterTransport::TempoSyncFrameAnchor::missed_callback(std::int64_t next_host_time_micros,
+                                                            double sample_rate) const noexcept {
+    if (next_host_time_micros > source_end_host_time_micros &&
+        next_host_time_micros - kHostTimeRoundingToleranceMicros > source_end_host_time_micros)
+        return true;
+
+    // Rounding each block's duration can hide a skipped frame at high rates.
+    // Compare with the accumulated sample time using the same allowance for
+    // rounding the anchor and the incoming host time.
+    if (next_host_time_micros <= host_time_micros)
+        return false;
+    const auto elapsed_micros = static_cast<std::uint64_t>(next_host_time_micros) -
+                                static_cast<std::uint64_t>(host_time_micros);
+    return static_cast<long double>(elapsed_micros) - sample_elapsed_micros(sample_rate) >
+           kHostTimeRoundingToleranceMicros;
+}
+
 void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest& request,
                                                     const TempoSyncBlockState& state, bool reanchor,
                                                     long double& start, long double& end) noexcept {
@@ -830,7 +852,7 @@ void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest&
         return;
     const auto elapsed_micros =
         static_cast<long double>(request.output_host_time_micros) - host_time_micros;
-    const auto exact_start = frames * 1'000'000.0L / request.sample_rate;
+    const auto exact_start = sample_elapsed_micros(request.sample_rate);
     const auto source_elapsed =
         static_cast<long double>(request.output_host_time_micros) - source_end_host_time_micros;
     const auto rounded_beat_start =
