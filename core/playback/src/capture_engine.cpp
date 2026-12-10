@@ -413,7 +413,7 @@ bool CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept 
     if (same_clock_and_epoch && !range.discontinuity &&
         range.loop_pass_index == previous_loop_pass_index_ &&
         (range.host_beat_mapping || range.timeline_sample_start == expected_timeline_sample_))
-        return;
+        return false;
     const auto loop_end = session_.loop_end.value;
     const auto loop_end_plus_one =
         loop_end == std::numeric_limits<std::int64_t>::max() ? loop_end : loop_end + 1;
@@ -423,6 +423,9 @@ bool CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept 
         expected_timeline_sample_.value >= loop_end &&
         expected_timeline_sample_.value <= loop_end_plus_one)
         return true;
+    cancel_active_takes();
+    reset_placement_delay();
+    return false;
 }
 
 CaptureEngine::TakeSlot*
