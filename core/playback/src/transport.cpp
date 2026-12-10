@@ -63,14 +63,23 @@ double ticks_to_beats(timebase::TickPosition ticks) noexcept {
 struct HostLoopPosition {
     long double cycle_offset;
     long double phase;
+    long double local_tick;
 };
 
-HostLoopPosition reduce_host_loop(long double relative_tick, long double length) noexcept {
-    if (relative_tick < length)
-        return {0.0L, relative_tick};
+HostLoopPosition reduce_host_loop(long double tick, long double start, long double end,
+                                  long double length) noexcept {
+    // A distant loop start can erase the fractional tick or round across the
+    // first wrap. Keep the original coordinate until the loop actually wraps.
+    if (tick < end)
+        return {0.0L, 0.0L, tick};
+    const auto past_end = tick - end;
+    if (past_end < length)
+        return {length, past_end, start + past_end};
+
     // Derive the cycle from the same remainder that owns the half-open phase.
+    const auto relative_tick = tick - start;
     const auto phase = std::fmod(relative_tick, length);
-    return {relative_tick - phase, phase};
+    return {relative_tick - phase, phase, start + phase};
 }
 
 bool beat_fits_tick_domain(double beat) noexcept {
@@ -1009,21 +1018,21 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
                                  1.0e-9)))
             return TransportError::LoopTooShortForMaximumBlock;
 
-        auto start = reduce_host_loop(source_start - loop_start, loop_length);
-        const auto end = reduce_host_loop(source_end - loop_start, loop_length);
+        auto start = reduce_host_loop(source_start, loop_start, loop_end, loop_length);
+        const auto end = reduce_host_loop(source_end, loop_start, loop_end, loop_length);
         if (has_expected_tempo_sync_beat_ && !playback_epoch_changed) {
-            const auto previous = reduce_host_loop(previous_source_end - loop_start, loop_length);
+            const auto previous =
+                reduce_host_loop(previous_source_end, loop_start, loop_end, loop_length);
             // An uncorrected timestamp gap can straddle a wrap. An overlap can
             // instead put the next callback just before a wrap already emitted.
             wraps_between_blocks =
                 start.cycle_offset > previous.cycle_offset && !pending_discontinuity_;
-            const auto overlap = previous.cycle_offset - (source_start - loop_start);
             // The previous cycle already owns the wrap in this epoch, even if
             // the raw clock overlaps it after a timestamp reanchor.
             if (start.cycle_offset < previous.cycle_offset &&
                 end.cycle_offset >= previous.cycle_offset) {
-                start = {previous.cycle_offset, 0.0L};
-                source_span -= overlap;
+                start = {previous.cycle_offset, 0.0L, loop_start};
+                source_span = (source_end - previous_source_end) + previous.phase;
             }
         }
         const auto cycle_distance = end.cycle_offset - start.cycle_offset;
@@ -1031,14 +1040,15 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
             return TransportError::LoopTooShortForMaximumBlock;
         ends_at_loop = cycle_distance > 0.0L && end.phase == 0.0L;
         crosses_loop = cycle_distance > 0.0L && !ends_at_loop;
-        sample_tick_start = loop_start + start.phase;
+        sample_tick_start = start.local_tick;
         // A crossing after the last sample leaves its prefix for the next
         // contiguous callback. A missing callback takes that prefix with it.
         local_start = pending_discontinuity_ && !playback_epoch_changed && !confirmed_callback_gap
                           ? loop_start
                           : sample_tick_start;
-        local_end = cycle_distance > 0.0L ? loop_end : loop_start + end.phase;
-        ticks_to_wrap = loop_length - start.phase;
+        local_end = cycle_distance > 0.0L ? loop_end : end.local_tick;
+        ticks_to_wrap =
+            start.cycle_offset == 0.0L ? loop_end - source_start : loop_length - start.phase;
         ticks_after_wrap = end.phase;
     }
 

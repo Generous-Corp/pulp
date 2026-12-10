@@ -482,6 +482,37 @@ TEST_CASE("tempo sync projection preserves the two-range loop contract", "[playb
     REQUIRE(snapshot.ranges[0].frame_count + snapshot.ranges[1].frame_count == 4'800);
 }
 
+TEST_CASE("tempo sync keeps the host window inside a far-origin loop", "[playback][tempo-sync]") {
+    const std::array points{TempoPoint{{0}, 120.0}};
+    const auto map = require_compiled_tempo_map(points, RationalRate{56'448, 1});
+    // Even a binary128 intermediate loses the smaller start when rebased to
+    // the loop origin. Tick zero must stay outside the half-open event window.
+    const auto start = GENERATE(1.0, 0x1p-60);
+    FakeTempoSyncSource source;
+    source.next_beat = start / kTicksPerQuarter;
+    auto setup = config(source, 4);
+    setup.loop = {true, {std::numeric_limits<std::int64_t>::min()}, {10'000}};
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, setup) == TransportError::None);
+
+    TransportSnapshot snapshot;
+    REQUIRE(transport.begin_block(4, source.time(0), snapshot) == TransportError::None);
+    REQUIRE(snapshot.range_count == 1);
+    const auto& range = snapshot.ranges[0];
+    CHECK(range.host_tick_start == Catch::Approx(start));
+    CHECK(range.host_tick_end == start + 100.0);
+    CHECK(range.host_ticks_per_frame == Catch::Approx(25.0));
+    CHECK(range.loop_pass_index == 0);
+    CHECK_FALSE(range.discontinuity);
+    CHECK(host_mapped_document_sample_at_output_offset(range, map, 0) ==
+          Catch::Approx(start / 25.0));
+
+    std::uint32_t offset = 0;
+    CHECK_FALSE(host_mapped_output_offset_for_tick(range, {0}, offset));
+    REQUIRE(host_mapped_output_offset_for_tick(range, {49}, offset));
+    CHECK(offset == 1);
+}
+
 TEST_CASE("a rejected host block preserves the pending wrap and accepted transport position",
           "[playback][tempo-sync]") {
     class ScriptedClock final : public TempoSyncSource {
