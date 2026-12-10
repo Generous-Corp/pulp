@@ -246,6 +246,26 @@ class RefTests(unittest.TestCase):
                     with self.assertRaises(store.StoreError):
                         store.load_ref(repo.root, "HEAD", strict=True)
 
+    def test_strict_ref_read_rejects_a_tree_listing_without_its_final_nul(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            doc = sample_doc()
+            store.write_path(repo.root / store.FRAGMENT_DIR, doc)
+            repo.commit("Write fragments")
+            self.assertEqual(store.load_ref(repo.root, "HEAD", strict=True), doc)
+            real_git = store._git
+
+            def truncate_listing(root, *args, **kwargs):
+                result = real_git(root, *args, **kwargs)
+                if args[0] == "ls-tree" and "-z" in args:
+                    self.assertTrue(result.stdout.endswith(b"\0"))
+                    result.stdout = result.stdout[:-1]
+                return result
+
+            with mock.patch.object(store, "_git", side_effect=truncate_listing):
+                with self.assertRaisesRegex(store.StoreError, "unterminated fragment tree listing"):
+                    store.load_ref(repo.root, "HEAD", strict=True)
+
     def test_strict_ref_read_distinguishes_absent_and_malformed_legacy_list(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Repo(Path(tmp))

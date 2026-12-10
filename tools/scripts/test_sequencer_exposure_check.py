@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from unittest import mock
@@ -339,27 +340,27 @@ def initialize_history(root: Path) -> tuple[str, str, str, str]:
 def commit_batch_controls(root: Path, document: dict) -> None:
     release = document["rows"][0]["release"]
     revisions = sorted({release["accepted_head"], release["merge_sha"]})
-    requests = "\n".join(revisions) + "\n"
-    original = sequencer_exposure_check._git(root, "cat-file", "--batch-check", input_text=requests)
+    requests = ("\n".join(revisions) + "\n").encode("ascii")
+    original = sequencer_exposure_check._git_bytes(root, "cat-file", "--batch-check", input_bytes=requests)
     rows = original.stdout.splitlines(keepends=True)
     if original.returncode or len(rows) != 2:
         raise AssertionError(f"could not capture two commit replies: {original}")
     first, second = rows
     for reply, diagnostic in (
         (first, "incomplete commit object batch"),
-        (original.stdout.removesuffix("\n"), "incomplete commit object batch"),
+        (original.stdout.removesuffix(b"\n"), "incomplete commit object batch"),
         (second + first, "invalid commit object batch row"),
-        (f"{revisions[0]} blob\n" + second, "invalid commit object batch row"),
-        (f"{revisions[0]} blob 1\n" + second, "invalid commit object batch row"),
-        (f"{revisions[0]} commit unknown\n" + second, "invalid commit object batch row"),
-        (f"{revisions[1]} missing\n" + second, "invalid commit object batch row"),
+        (f"{revisions[0]} blob\n".encode("ascii") + second, "invalid commit object batch row"),
+        (f"{revisions[0]} blob 1\n".encode("ascii") + second, "invalid commit object batch row"),
+        (f"{revisions[0]} commit unknown\n".encode("ascii") + second, "invalid commit object batch row"),
+        (f"{revisions[1]} missing\n".encode("ascii") + second, "invalid commit object batch row"),
     ):
         def batch_only(_root, *arguments, **kwargs):
-            if arguments != ("cat-file", "--batch-check") or kwargs["input_text"] != requests:
+            if arguments != ("cat-file", "--batch-check") or kwargs["input_bytes"] != requests:
                 raise AssertionError(f"invalid commit batch caused another Git command: {arguments}")
-            return subprocess.CompletedProcess(original.args, 0, stdout=reply, stderr="")
+            return subprocess.CompletedProcess(original.args, 0, stdout=reply, stderr=b"")
 
-        with mock.patch.object(sequencer_exposure_check, "_git", side_effect=batch_only):
+        with mock.patch.object(sequencer_exposure_check, "_git_bytes", side_effect=batch_only):
             errors = validate_git_provenance(document, root)
         if not errors or diagnostic not in errors[0]:
             raise AssertionError(f"invalid commit batch lost its diagnostic: {errors}")
@@ -387,6 +388,49 @@ def commit_batch_controls(root: Path, document: dict) -> None:
     if launched.called or not errors or "fixture spool allocation failed" not in errors[0]:
         raise AssertionError(f"spool failure lost its diagnostic or launched Git: {errors}")
     _CHECK_TALLY["calibrated"] += 1
+
+
+def commit_missing_reply_controls(root: Path, document: dict) -> None:
+    probe = copy.deepcopy(document)
+    release = probe["rows"][0]["release"]
+    absent = "0" * len(release["merge_sha"])
+    release["accepted_head"] = absent
+    request = f"{absent}\n{release['merge_sha']}\n".encode("ascii")
+    command = ["git", "-C", str(root), "cat-file", "--batch-check"]
+    normal = subprocess.run(command, input=request, capture_output=True, check=True)
+    if normal.stderr or not normal.stdout.startswith(f"{absent} missing\n".encode("ascii")):
+        raise AssertionError(f"could not capture a healthy missing object response: {normal}")
+    broken = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(root / "absent-object-directory")}
+    damaged = subprocess.run(command, input=request, capture_output=True,
+                             env={**os.environ, **broken}, check=True)
+    if damaged.stdout != normal.stdout or b"alternate" not in damaged.stderr:
+        raise AssertionError(f"could not reproduce a degraded object store: {damaged}")
+
+    real_run = subprocess.run
+    failures = []
+    for name, extra_env, reply, diagnostic in (
+        ("broken alternate", broken, None, "alternate"),
+        ("bare carriage return", {}, normal.stdout.replace(b" missing\n", b" missing\r"),
+         "incomplete commit object batch"),
+    ):
+        fetches = []
+
+        def run_without_fetch(command, **kwargs):
+            if command[3:4] == ["fetch"]:
+                fetches.append(command)
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="fixture refuses fetch")
+            if command[-2:] == ["cat-file", "--batch-check"] and reply is not None:
+                return real_run([sys.executable, "-c", f"import sys; sys.stdout.buffer.write({reply!r})"],
+                                **kwargs)
+            return real_run(command, **kwargs)
+
+        with mock.patch.dict(os.environ, extra_env), \
+             mock.patch.object(subprocess, "run", side_effect=run_without_fetch):
+            errors = validate_git_provenance(probe, root)
+        if fetches or not errors or diagnostic not in errors[0]:
+            failures.append(f"{name}: fetch attempted={bool(fetches)}, errors={errors}")
+    if failures:
+        raise AssertionError("\n".join(failures))
 
 
 def spool_deadline_controls(root: Path) -> None:
@@ -555,13 +599,15 @@ def main() -> int:
         # The provenance pass must reuse immutable facts instead of spawning one
         # cat-file/rev-list/log/merge-base process per ledger row.
         calls: list[tuple[str, ...]] = []
-        real_git = sequencer_exposure_check._git
+        def count_calls(run):
+            def counted(repo: Path, *arguments: str, **kwargs):
+                calls.append(arguments)
+                return run(repo, *arguments, **kwargs)
+            return counted
 
-        def counting_git(repo: Path, *arguments: str, **kwargs):
-            calls.append(arguments)
-            return real_git(repo, *arguments, **kwargs)
-
-        with mock.patch.object(sequencer_exposure_check, "_git", counting_git):
+        with mock.patch.object(sequencer_exposure_check, "_git", count_calls(sequencer_exposure_check._git)), \
+             mock.patch.object(sequencer_exposure_check, "_git_bytes",
+                               count_calls(sequencer_exposure_check._git_bytes)):
             if validate_git_provenance(valid, root):
                 raise AssertionError("cached provenance control failed")
         if len(calls) > 4 or not any(
@@ -581,7 +627,7 @@ def main() -> int:
         with mock.patch.object(sequencer_exposure_check, "_git_bytes", counting_git_bytes):
             if validate_release_evidence(valid, root):
                 raise AssertionError("batched release evidence control failed")
-        if release_calls != [("cat-file", "--batch")]:
+        if release_calls != [("cat-file", "--batch-check"), ("cat-file", "--batch")]:
             raise AssertionError(f"release evidence was not batched: {release_calls}")
         def truncate_git_batch(repo: Path, *arguments: str, **kwargs):
             result = real_git_bytes(repo, *arguments, **kwargs)
@@ -636,6 +682,7 @@ def main() -> int:
         if provenance_errors:
             raise AssertionError("valid squash provenance failed:\n" + "\n".join(provenance_errors))
         commit_batch_controls(root, squash_valid)
+        commit_missing_reply_controls(root, squash_valid)
         spool_deadline_controls(root)
         frozen_provenance_errors = validate_git_provenance(
             squash_valid, root, merge_sha
