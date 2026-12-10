@@ -320,7 +320,7 @@ void MasterTransport::describe_projected_block(const DesiredState& desired,
 }
 
 void MasterTransport::accept_projected_block(timebase::TickPosition anchor_tick,
-                                            TransportSnapshot& snapshot) noexcept {
+                                             TransportSnapshot& snapshot) noexcept {
     if (snapshot.meter != meter_anchor_signature_) {
         if (first_block_) {
             meter_anchor_tick_ = {};

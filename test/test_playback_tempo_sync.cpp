@@ -486,7 +486,9 @@ TEST_CASE("a rejected host block preserves the pending wrap and accepted transpo
           "[playback][tempo-sync]") {
     class ScriptedClock final : public TempoSyncSource {
       public:
-        TempoSyncHostTime time(std::int64_t micros) const noexcept { return make_host_time(micros); }
+        TempoSyncHostTime time(std::int64_t micros) const noexcept {
+            return make_host_time(micros);
+        }
 
         TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
                                            TempoSyncBlockState& state) noexcept override {

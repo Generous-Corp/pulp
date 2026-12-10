@@ -308,7 +308,7 @@ class MasterTransport {
     void describe_projected_block(const DesiredState& desired, const BlockProjection& projection,
                                   TransportSnapshot& snapshot) const noexcept;
     void accept_projected_block(timebase::TickPosition anchor_tick,
-                               TransportSnapshot& snapshot) noexcept;
+                                TransportSnapshot& snapshot) noexcept;
     void advance_projected_range(TransportSnapshot& snapshot, std::uint8_t index) noexcept;
     void finish_projected_block(const DesiredState& desired, const BlockProjection& projection,
                                 TransportSnapshot& snapshot) noexcept;
