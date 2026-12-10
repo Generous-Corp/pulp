@@ -11,6 +11,17 @@ namespace {
 
 constexpr std::int64_t kHostTimeRoundingToleranceMicros = 1;
 
+long double host_time_distance(std::int64_t lhs, std::int64_t rhs) noexcept {
+    // Subtract in the integer domain before converting: long double can be
+    // binary64 and lose adjacent microseconds near either signed clock edge.
+    // Unsigned subtraction also covers distances larger than INT64_MAX.
+    if (lhs >= rhs)
+        return static_cast<long double>(static_cast<std::uint64_t>(lhs) -
+                                        static_cast<std::uint64_t>(rhs));
+    return -static_cast<long double>(static_cast<std::uint64_t>(rhs) -
+                                     static_cast<std::uint64_t>(lhs));
+}
+
 bool valid_meter(MeterSignature meter) noexcept {
     if (meter.numerator <= 0 || meter.denominator <= 0)
         return false;
@@ -598,9 +609,16 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
         callback_state != HostCallbackState::Ready && has_expected_tempo_sync_beat_;
     const bool confirmed_gap =
         recovering && tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
-    const bool capture_gap = callback_state == HostCallbackState::TokenRefused && recovering &&
-                             (confirmed_gap || !tempo_sync_frame_anchor_.proves_continuity(
-                                                   output_host_time.micros_, rate));
+    // Even one frame exceeds one microsecond at the compiled-rate ceiling.
+    // Distinct continuous boundaries must therefore have increasing rounded
+    // timestamps. A cumulative residual alone can accept 3, 5, 5 microseconds.
+    static_assert(timebase::kMaximumCompiledSampleRate < 1'000'000);
+    const bool stale_boundary = has_expected_tempo_sync_beat_ &&
+                                output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
+    const bool capture_gap =
+        stale_boundary || (callback_state == HostCallbackState::TokenRefused && recovering &&
+                           (confirmed_gap || !tempo_sync_frame_anchor_.proves_continuity(
+                                                 output_host_time.micros_, rate)));
 
     const auto next_block_index = block_index_;
     const auto error =
@@ -611,6 +629,8 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
         snapshot.block_index = block_index_++;
     else if (error != TransportError::None && block_index_ == next_block_index)
         ++block_index_;
+    if (error == TransportError::None)
+        last_tempo_sync_host_time_micros_ = output_host_time.micros_;
     host_callback_state_.store(error == TransportError::None ? HostCallbackState::Ready
                                                              : HostCallbackState::CaptureFailed,
                                std::memory_order_relaxed);
@@ -873,16 +893,15 @@ void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest&
     if (!tempo_sync_block_end_host_time_micros(request, rounded_end))
         return;
     const auto elapsed_micros =
-        static_cast<long double>(request.output_host_time_micros) - host_time_micros;
+        host_time_distance(request.output_host_time_micros, host_time_micros);
     const auto exact_start = sample_elapsed_micros(request.sample_rate);
     const auto source_elapsed =
-        static_cast<long double>(request.output_host_time_micros) - source_end_host_time_micros;
+        host_time_distance(request.output_host_time_micros, source_end_host_time_micros);
     const auto rounded_beat_start =
         static_cast<double>(source_beat_end + source_elapsed * tempo_bpm / 60'000'000.0L);
-    const auto rounded_beat_end =
-        static_cast<double>(state.beat_start + (static_cast<long double>(rounded_end) -
-                                                request.output_host_time_micros) *
-                                                   state.tempo_bpm / 60'000'000.0L);
+    const auto rounded_beat_end = static_cast<double>(
+        state.beat_start + host_time_distance(rounded_end, request.output_host_time_micros) *
+                               state.tempo_bpm / 60'000'000.0L);
     // Recognize the producer's rounded clock before applying the sample clock.
     // A tempo change belongs to the same sample boundary as the previous end;
     // it changes the slope, not the host timestamp's quantization phase.
@@ -971,7 +990,8 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         std::max(1.0e-9, 2.0 * state.tempo_bpm / (60.0 * request.sample_rate));
     const bool inferred_jump =
         has_expected_tempo_sync_beat_ && block_playing &&
-        !beats_nearly_equal(state.beat_start, expected_tempo_sync_beat_, continuity_tolerance);
+        !beats_nearly_equal(state.beat_start, tempo_sync_frame_anchor_.source_beat_end,
+                            continuity_tolerance);
     const bool loop_changed = !first_block_ && desired.loop != previous_loop_;
     const bool transport_started = block_playing && (first_block_ || !previous_playing_);
     const bool playback_epoch_changed =
@@ -1113,7 +1133,6 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
 
     finish_projected_block(desired, projection, snapshot);
     has_expected_tempo_sync_beat_ = block_playing;
-    expected_tempo_sync_beat_ = state.beat_end;
     applied_tempo_sync_playing_generation_ = desired.playing_generation;
     applied_tempo_sync_seek_generation_ = desired.seek_generation;
     applied_tempo_sync_tempo_generation_ = desired.tempo_sync_tempo_generation;
@@ -1160,7 +1179,7 @@ void MasterTransport::reset() noexcept {
     first_block_ = true;
     pending_discontinuity_ = false;
     has_expected_tempo_sync_beat_ = false;
-    expected_tempo_sync_beat_ = 0.0;
+    last_tempo_sync_host_time_micros_ = 0;
     host_callback_state_.store(HostCallbackState::Ready, std::memory_order_relaxed);
     tempo_sync_frame_anchor_ = {};
     // Retire the previous lifecycle's reading instead of leaving it readable

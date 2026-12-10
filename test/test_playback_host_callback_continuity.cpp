@@ -4,18 +4,21 @@
 
 #include <catch2/generators/catch_generators.hpp>
 
+#include <limits>
+
 namespace {
 
-constexpr std::uint32_t kSampleRate = 768'000;
+constexpr std::uint32_t kSampleRate = timebase::kMaximumCompiledSampleRate;
 
 class RoundedCallbackClock final : public TempoSyncSource {
   public:
     TempoSyncError error = TempoSyncError::None;
     TempoSyncCommand last_command{};
     std::uint32_t calls = 0;
+    std::int64_t origin_micros = 0;
 
     TempoSyncHostTime time(std::int64_t micros) const noexcept {
-        return make_host_time(micros);
+        return make_host_time(origin_micros + micros);
     }
 
     TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
@@ -27,34 +30,40 @@ class RoundedCallbackClock final : public TempoSyncSource {
         std::int64_t end = 0;
         if (!tempo_sync_block_end_host_time_micros(request, end))
             return TempoSyncError::InvalidRequest;
+        const auto elapsed = [this](std::int64_t time) {
+            return static_cast<std::uint64_t>(time) - static_cast<std::uint64_t>(origin_micros);
+        };
         state = {.tempo_bpm = 120.0,
-                 .beat_start = request.output_host_time_micros * 2.0e-6,
-                 .beat_end = end * 2.0e-6,
+                 .beat_start = elapsed(request.output_host_time_micros) * 2.0e-6,
+                 .beat_end = elapsed(end) * 2.0e-6,
+                 .is_playing_at_host_time_micros = origin_micros,
                  .is_playing = true};
         return TempoSyncError::None;
     }
 };
 
-enum class Refusal { Missing, Default, Foreign, Backend };
+enum class Refusal { None, Missing, Default, Foreign, Backend };
 
 void refuse(MasterTransport& transport, RoundedCallbackClock& source, Refusal refusal,
-            std::int64_t micros, TransportSnapshot& snapshot) {
+            std::int64_t micros, TransportSnapshot& snapshot, std::uint32_t frames = 1) {
     RoundedCallbackClock foreign;
     TransportError error = TransportError::None;
     switch (refusal) {
+    case Refusal::None:
+        return;
     case Refusal::Missing:
-        error = transport.begin_block(1, snapshot);
+        error = transport.begin_block(frames, snapshot);
         break;
     case Refusal::Default:
-        error = transport.begin_block(1, TempoSyncHostTime{}, snapshot);
+        error = transport.begin_block(frames, TempoSyncHostTime{}, snapshot);
         break;
     case Refusal::Foreign:
         // Its numerical value is unrelated to the configured source's clock.
-        error = transport.begin_block(1, foreign.time(9'000'000), snapshot);
+        error = transport.begin_block(frames, foreign.time(9'000'000), snapshot);
         break;
     case Refusal::Backend:
         source.error = TempoSyncError::BackendFailure;
-        error = transport.begin_block(1, source.time(micros), snapshot);
+        error = transport.begin_block(frames, source.time(micros), snapshot);
         source.error = TempoSyncError::None;
         break;
     }
@@ -70,10 +79,10 @@ std::vector<CaptureEvent> events(CaptureEngine& engine) {
     return result;
 }
 
-CaptureEngineConfig recording_config() {
+CaptureEngineConfig recording_config(std::uint32_t rate = kSampleRate, std::uint32_t frames = 1) {
     CaptureEngineConfig config;
-    config.sample_rate = {kSampleRate, 1};
-    config.maximum_block_size = 1;
+    config.sample_rate = {rate, 1};
+    config.maximum_block_size = frames;
     config.maximum_take_frames = 16;
     config.take_slots_per_track = 4;
     config.midi_events_per_take = 16;
@@ -86,6 +95,148 @@ CaptureEngineConfig recording_config() {
 }
 
 } // namespace
+
+TEST_CASE("capture certainty requires increasing accepted host boundaries",
+          "[playback][host-callback-boundary]") {
+    const auto refusal =
+        GENERATE(Refusal::None, Refusal::Missing, Refusal::Default, Refusal::Foreign);
+    const auto origin = GENERATE(std::int64_t{0}, std::numeric_limits<std::int64_t>::min() + 16,
+                                 std::numeric_limits<std::int64_t>::max() - 32);
+    const auto second_micros = GENERATE(4, 5);
+    const auto next_micros = GENERATE(3, 4, 5);
+    CAPTURE(static_cast<int>(refusal), origin, second_micros, next_micros);
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{kSampleRate, 1});
+    RoundedCallbackClock source;
+    source.origin_micros = origin;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    CaptureEngine capture;
+    REQUIRE(capture.prepare(recording_config()));
+    REQUIRE(capture.enqueue_command(CaptureCommand{}));
+    float input = 0.25f;
+    const float* channel = &input;
+    audio::Buffer<float> monitor(1, 1);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    midi.add(midi::MidiEvent::note_on(0, 60, 100));
+    TransportSnapshot block;
+    const auto process = [&](std::int64_t micros) {
+        TransportError transport_result;
+        CaptureProcessResult capture_result;
+        std::size_t allocations;
+        {
+            test::ScopedRtProcessProbe probe;
+            transport_result = transport.begin_block(1, source.time(micros), block);
+            capture_result = capture.process({&channel, 1, 1}, output, midi, block);
+            allocations = probe.allocation_count();
+        }
+        REQUIRE(transport_result == TransportError::None);
+        REQUIRE(capture_result == CaptureProcessResult::Ok);
+        REQUIRE(allocations == 0);
+    };
+    process(3);
+    input = 0.5f;
+    process(second_micros);
+    const auto previous = transport.playhead();
+    refuse(transport, source, refusal, next_micros, block);
+    CHECK(transport.playhead() == previous);
+    REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    process(next_micros);
+    // 3,4,5 is a quantized continuous clock. 3,5,5 fits the cumulative
+    // tolerance but cannot represent three distinct one-frame boundaries.
+    const bool complete = second_micros == 4 && next_micros == 5;
+    CHECK(block.block_index == (complete ? 2u : 3u));
+    if (next_micros >= second_micros - 1) {
+        CHECK(block.playback_epoch == previous.playback_epoch);
+        CHECK_FALSE(block.reset_requested);
+    }
+    auto observed = events(capture);
+    REQUIRE(observed.size() == 3);
+    CHECK(observed.front().type == CaptureEventType::Started);
+    CHECK(observed.back().type == CaptureEventType::Stopped);
+    CHECK(observed[1].type ==
+          (complete ? CaptureEventType::TakeCompleted : CaptureEventType::TakeCancelled));
+    CHECK(observed[1].frame_count == 2);
+    audio::Buffer<float> saved(1, 2);
+    CHECK(capture.copy_audio(observed[1].take, saved.view()) == complete);
+    std::array<CapturedMidiEvent, 2> notes;
+    std::size_t copied = 0;
+    CHECK(capture.copy_midi(observed[1].take, notes, copied) == complete);
+    if (complete) {
+        CHECK(saved.channel(0)[0] == 0.25f);
+        CHECK(saved.channel(0)[1] == 0.5f);
+        REQUIRE(copied == 2);
+        CHECK(notes[0].take_frame == 0);
+        CHECK(notes[1].take_frame == 1);
+    }
+    REQUIRE(capture.enqueue_command(CaptureCommand{}));
+    input = 0.75f;
+    process(16);
+    REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    process(17);
+    observed = events(capture);
+    REQUIRE(observed.size() == 3);
+    CHECK(observed[1].type == CaptureEventType::TakeCompleted);
+}
+
+TEST_CASE("small callback retries retain capture across supported high rates",
+          "[playback][host-callback-rate-bound]") {
+    const auto rate = GENERATE(48'000u, 192'000u, 384'000u, kSampleRate);
+    const auto frames = GENERATE(1u, 2u, 3u);
+    const auto refusal = GENERATE(Refusal::Missing, Refusal::Default, Refusal::Foreign);
+    CAPTURE(rate, frames, static_cast<int>(refusal));
+    const auto map =
+        require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{rate, 1});
+    RoundedCallbackClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = frames, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    CaptureEngine capture;
+    REQUIRE(capture.prepare(recording_config(rate, frames)));
+    REQUIRE(capture.enqueue_command(CaptureCommand{}));
+    const std::array<float, 3> input{0.25f, 0.5f, 0.75f};
+    const float* channel = input.data();
+    audio::Buffer<float> monitor(1, frames);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    TransportSnapshot block;
+    for (std::uint32_t index = 0; index != 3; ++index) {
+        const auto micros = static_cast<std::int64_t>(index * frames * 1'000'000ull / rate);
+        if (index == 2) {
+            refuse(transport, source, refusal, micros, block, frames);
+            REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+        }
+        REQUIRE(transport.begin_block(frames, source.time(micros), block) == TransportError::None);
+        CHECK(block.block_index == index);
+        REQUIRE(capture.process({&channel, 1, frames}, output, midi, block) ==
+                CaptureProcessResult::Ok);
+    }
+    const auto observed = events(capture);
+    REQUIRE(observed.size() == 3);
+    CHECK(observed[1].type == CaptureEventType::TakeCompleted);
+    CHECK(observed[1].frame_count == frames * 2);
+}
+
+TEST_CASE("host callback durations respect the signed clock upper bound",
+          "[playback][host-callback-clock-bound]") {
+    const auto frames = GENERATE(1u, 2u, 3u);
+    const auto rate = GENERATE(48'000u, 192'000u, 384'000u, kSampleRate);
+    const auto duration = static_cast<std::int64_t>(std::round(frames * 1'000'000.0L / rate));
+    TempoSyncBlockRequest request;
+    request.frame_count = frames;
+    request.sample_rate = rate;
+    request.output_host_time_micros = std::numeric_limits<std::int64_t>::max() - duration;
+    std::int64_t end = 0;
+    REQUIRE(tempo_sync_block_end_host_time_micros(request, end));
+    CHECK(end == std::numeric_limits<std::int64_t>::max());
+    ++request.output_host_time_micros;
+    CHECK_FALSE(tempo_sync_block_end_host_time_micros(request, end));
+    request.output_host_time_micros = std::numeric_limits<std::int64_t>::min();
+    REQUIRE(tempo_sync_block_end_host_time_micros(request, end));
+    CHECK(end == std::numeric_limits<std::int64_t>::min() + duration);
+}
 
 TEST_CASE("rounded callback ambiguity cancels capture before Stop and permits recovery",
           "[playback][host-callback-capture]") {

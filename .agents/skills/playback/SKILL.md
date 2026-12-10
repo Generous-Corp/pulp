@@ -139,6 +139,17 @@ timestamps retain one sample-time anchor across tempo changes. After a refused
 token, the next valid timestamp can confirm a gap but cannot always distinguish
 a retry from an omitted frame. Transport accepts the retry; capture requires
 proof of continuity and otherwise cancels the active take before consuming Stop.
+A cumulative residual is not sufficient: at 768 kHz, accepted boundaries
+`3,5,5` microseconds fit that tolerance but repeat a callback boundary. Retain
+the last accepted configured-source timestamp separately from the projection
+anchor. At the maximum compiled rate even one frame exceeds one microsecond,
+so a repeated or backward timestamp cannot certify capture. A refused token
+does not replace that evidence. Keep the `3,4,5` positive and small-block/rate
+controls; do not tighten the shared rounding tolerance to suppress ambiguity.
+Compare integer timestamps before converting their differences to floating
+point, including near both signed clock limits. Capture discards an ambiguous
+take because sealing it would silently omit or duplicate frames; transport
+can still consume queued controls once and recover at the next valid boundary.
 A confirmed gap, including recovery after a tempo-source error, reanchors sample
 projection to the source's current beat. For musical audio,
 derive the effective source-position step per output frame. A converter prepared only for

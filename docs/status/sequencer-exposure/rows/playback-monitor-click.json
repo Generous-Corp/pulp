@@ -28,7 +28,10 @@
     "test/test_playback_capture_engine.cpp",
     "test/test_playback_metronome.cpp",
     "test/test_timeline_monitor_session.cpp",
-    "core/playback/include/pulp/playback/capture_engine.hpp"
+    "core/playback/include/pulp/playback/capture_engine.hpp",
+    "core/playback/include/pulp/playback/transport.hpp",
+    "core/playback/src/transport.cpp",
+    "test/test_playback_host_callback_continuity.cpp"
   ],
   "evidence": [
     {
@@ -121,6 +124,15 @@
       "needles": [
         "make_control_timeline_monitor_executor(monitor.session(), rpc)",
         "omit-gesture-dispatch"
+      ]
+    },
+    {
+      "path": "test/test_playback_host_callback_continuity.cpp",
+      "needles": [
+        "capture certainty requires increasing accepted host boundaries",
+        "small callback retries retain capture across supported high rates",
+        "host callback durations respect the signed clock upper bound",
+        "confirmed callback gaps reanchor rendered musical sample phase"
       ]
     }
   ],

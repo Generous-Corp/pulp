@@ -355,7 +355,11 @@ class MasterTransport {
     bool first_block_ = true;
     bool pending_discontinuity_ = false;
     bool has_expected_tempo_sync_beat_ = false;
-    double expected_tempo_sync_beat_ = 0.0;
+    // The frame anchor already retains the previous source beat end. Reuse this
+    // slot for accepted boundary evidence without growing the transport layout.
+    static_assert(sizeof(std::int64_t) == sizeof(double) &&
+                  alignof(std::int64_t) == alignof(double));
+    std::int64_t last_tempo_sync_host_time_micros_ = 0;
     enum class HostCallbackState : std::uint8_t { Ready, TokenRefused, CaptureFailed, InFlight };
     static_assert(std::atomic<HostCallbackState>::is_always_lock_free);
     // Relaxed ordering suffices: this tracks refusals and callback occupancy.
