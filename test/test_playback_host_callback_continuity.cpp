@@ -417,6 +417,76 @@ TEST_CASE("capture rejects a repeated accepted block identity before Stop",
           (repeat ? CaptureEventType::TakeCancelled : CaptureEventType::TakeCompleted));
 }
 
+TEST_CASE("continuous rounded callbacks preserve capture and deferred loop playback",
+          "[playback][host-callback-omission]") {
+    constexpr std::uint32_t frames = 16;
+    const auto refusal = GENERATE(Refusal::None, Refusal::Foreign);
+    const auto map = shared_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{kSampleRate, 1});
+    RoundedCallbackClock source;
+    MasterTransport transport;
+    TransportSnapshot block;
+
+    SECTION("capture remains continuous") {
+        REQUIRE(transport.prepare(*map, {.max_buffer_size = frames, .tempo_sync_source = &source}) ==
+                TransportError::None);
+        auto config = recording_config(kSampleRate, frames);
+        config.maximum_take_frames = 64;
+        CaptureEngine capture;
+        REQUIRE(capture.prepare(config));
+        REQUIRE(capture.enqueue_command(CaptureCommand{}));
+        const std::array<float, frames> input{};
+        const float* channel = input.data();
+        audio::Buffer<float> monitor(1, frames);
+        auto output = monitor.view();
+        midi::MidiBuffer midi;
+        for (int time : {0, 21}) {
+            REQUIRE(transport.begin_block(frames, source.time(time), block) == TransportError::None);
+            REQUIRE(capture.process({&channel, 1, frames}, output, midi, block) ==
+                    CaptureProcessResult::Ok);
+        }
+        REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+        refuse(transport, source, refusal, 42, block, frames);
+        REQUIRE(transport.begin_block(frames, source.time(42), block) == TransportError::None);
+        CHECK(block.block_index == 2);
+        REQUIRE(capture.process({&channel, 1, frames}, output, midi, block) ==
+                CaptureProcessResult::Ok);
+        const auto observed = events(capture);
+        REQUIRE(observed.size() == 3);
+        CHECK(observed[1].type == CaptureEventType::TakeCompleted);
+        CHECK(observed[1].frame_count == 2 * frames);
+    }
+
+    SECTION("loop prefix and absolute phase remain continuous") {
+        std::vector<float> ramp(64);
+        for (std::size_t i = 0; i < ramp.size(); ++i)
+            ramp[i] = 0.25f + static_cast<float>(i) / 256.0f;
+        auto clip = take(Clip::create_absolute(
+            {100}, {0}, ramp.size(), {kSampleRate, 1}, MediaRef{{3}, {0}, ramp.size()}));
+        auto track = take(Track::create({10}, "absolute ramp", {clip}));
+        CompiledFixture compiled(
+            project_with_tracks({track}, {{3, "ramp", ramp.size(), {kSampleRate, 1}}}), map,
+            pool({{3, audio_data({ramp}, kSampleRate)}}));
+        const auto program = compiled.store.read();
+        REQUIRE(transport.prepare(*map, {.max_buffer_size = frames,
+                                         .loop = {true, {0}, {58}},
+                                         .tempo_sync_source = &source}) == TransportError::None);
+        for (int time : {0, 21})
+            REQUIRE(transport.begin_block(frames, source.time(time), block) == TransportError::None);
+        refuse(transport, source, refusal, 42, block, frames);
+        REQUIRE(transport.begin_block(frames, source.time(42), block) == TransportError::None);
+        CHECK(block.block_index == 2);
+        REQUIRE(block.range_count == 1);
+        std::uint32_t offset = 0;
+        CHECK(host_mapped_output_offset_for_tick(block.ranges[0], {0}, offset));
+        CHECK(offset == 0);
+        Output output(1, frames);
+        REQUIRE(ArrangementAudioRenderer::process(*program, block, output.view()) ==
+                AudioRenderStatus::Rendered);
+        CHECK_THAT(output.storage[0][0], WithinAbs(ramp[0], 1.0e-6));
+    }
+}
+
 TEST_CASE("an omitted host callback prevents sealing a capture",
           "[playback][host-callback-omission]") {
     const auto rate = GENERATE(48'000u, kSampleRate);
