@@ -443,15 +443,15 @@ TEST_CASE("continuous rounded callbacks preserve capture and deferred loop playb
           "[playback][host-callback-omission]") {
     constexpr std::uint32_t frames = 16;
     const auto refusal = GENERATE(Refusal::None, Refusal::Foreign);
-    const auto map = shared_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
-                                                RationalRate{kSampleRate, 1});
+    const auto map =
+        shared_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{kSampleRate, 1});
     RoundedCallbackClock source;
     MasterTransport transport;
     TransportSnapshot block;
 
     SECTION("capture remains continuous") {
-        REQUIRE(transport.prepare(*map, {.max_buffer_size = frames, .tempo_sync_source = &source}) ==
-                TransportError::None);
+        REQUIRE(transport.prepare(*map, {.max_buffer_size = frames,
+                                         .tempo_sync_source = &source}) == TransportError::None);
         auto config = recording_config(kSampleRate, frames);
         config.maximum_take_frames = 64;
         CaptureEngine capture;
@@ -463,7 +463,8 @@ TEST_CASE("continuous rounded callbacks preserve capture and deferred loop playb
         auto output = monitor.view();
         midi::MidiBuffer midi;
         for (int time : {0, 21}) {
-            REQUIRE(transport.begin_block(frames, source.time(time), block) == TransportError::None);
+            REQUIRE(transport.begin_block(frames, source.time(time), block) ==
+                    TransportError::None);
             REQUIRE(capture.process({&channel, 1, frames}, output, midi, block) ==
                     CaptureProcessResult::Ok);
         }
@@ -483,8 +484,8 @@ TEST_CASE("continuous rounded callbacks preserve capture and deferred loop playb
         std::vector<float> ramp(64);
         for (std::size_t i = 0; i < ramp.size(); ++i)
             ramp[i] = 0.25f + static_cast<float>(i) / 256.0f;
-        auto clip = take(Clip::create_absolute(
-            {100}, {0}, ramp.size(), {kSampleRate, 1}, MediaRef{{3}, {0}, ramp.size()}));
+        auto clip = take(Clip::create_absolute({100}, {0}, ramp.size(), {kSampleRate, 1},
+                                               MediaRef{{3}, {0}, ramp.size()}));
         auto track = take(Track::create({10}, "absolute ramp", {clip}));
         CompiledFixture compiled(
             project_with_tracks({track}, {{3, "ramp", ramp.size(), {kSampleRate, 1}}}), map,
@@ -494,7 +495,8 @@ TEST_CASE("continuous rounded callbacks preserve capture and deferred loop playb
                                          .loop = {true, {0}, {58}},
                                          .tempo_sync_source = &source}) == TransportError::None);
         for (int time : {0, 21})
-            REQUIRE(transport.begin_block(frames, source.time(time), block) == TransportError::None);
+            REQUIRE(transport.begin_block(frames, source.time(time), block) ==
+                    TransportError::None);
         refuse(transport, source, refusal, 42, block, frames);
         REQUIRE(transport.begin_block(frames, source.time(42), block) == TransportError::None);
         CHECK(block.block_index == 2);
@@ -512,8 +514,8 @@ TEST_CASE("continuous rounded callbacks preserve capture and deferred loop playb
 TEST_CASE("long rounded callback boundaries cannot hide a possible omitted frame",
           "[playback][host-callback-omission]") {
     constexpr std::uint32_t frames = 536'870'911;
-    const auto map = require_compiled_tempo_map(
-        std::array{TempoPoint{{0}, 120.0}}, RationalRate{5'726'623'025'777'778, 8'589'934'592});
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{5'726'623'025'777'778, 8'589'934'592});
     RoundedCallbackClock source;
     source.origin_micros = -1;
     MasterTransport transport;
