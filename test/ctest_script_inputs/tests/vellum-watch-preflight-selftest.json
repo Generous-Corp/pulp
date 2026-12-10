@@ -13,6 +13,7 @@
    ".github/vellum-ownership.json",
    "core/platform",
    "core/platform/src/file_dialog_stub.cpp",
+   "core/view",
    "core/view/cmake/PulpDesignUnits.cmake",
    "core/view/src/pointer_dispatch.cpp",
    "tools/scripts",
