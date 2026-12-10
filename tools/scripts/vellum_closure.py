@@ -624,6 +624,8 @@ class ExternalResolver:
         self.cmake = cache.get("CMAKE_COMMAND") or shutil.which("cmake") or "cmake"
         self._states: dict[Path, dict] = {}
         self._skia: dict[Path, dict | None] = {}
+        # Absolute path of each Skia archive a link input names, so the closure can list it as a verified input.
+        self.archive_paths: dict[str, Path] = {}
 
     def _git_state(self, root: Path, pin: str) -> dict | None:
         """Commit and local-modification identity of a git checkout.
@@ -794,8 +796,10 @@ class ExternalResolver:
         digest = sha256(archive) if archive.is_file() and not archive.is_symlink() else ""
         if not digest or digest != receipt["files"][archives[0]]:
             return None
+        name = f"@external/skia/{metadata['pin']}/{archives[0]}"
+        self.archive_paths[name] = archive
         return {"dependency": "skia", "source": metadata["source"], "pin": metadata["pin"], "asset_sha256": receipt["asset"],
-                "archive": {"path": f"@external/skia/{metadata['pin']}/{archives[0]}", "sha256": digest}}
+                "archive": {"path": name, "sha256": digest}}
 
     def portable(self, raw: str) -> str:
         """Express an include directory without host-specific prefixes."""
@@ -1667,6 +1671,10 @@ def ios_build_violations(platform: str, build: Path, target_names: set[str]) -> 
         return ios_xcode_violations(build, sdk, target_names)
     if generator not in {"Ninja", "Ninja Multi-Config", "Unix Makefiles"}:
         return [f"cannot verify effective iOS architecture for CMake generator {generator!r}"]
+    # Resolve the selected SDK whether or not any target has a compile recipe to inspect.
+    sysroot = cache.get("CMAKE_OSX_SYSROOT", "")
+    if not ios_xcode_sdkroot_matches(sysroot, sdk):
+        return [f"CMAKE_OSX_SYSROOT {sysroot!r} does not resolve to an installed {sdk} SDK"]
     _, targets = codemodel(build)
     violations = []
     for target in targets.values():
@@ -1866,6 +1874,10 @@ def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None
     """A target that compiles against Skia records Skia as a link input, and only then."""
     pins = fetchcontent_pins(Path(__file__).resolve().parents[2])
     skia = pins.get("skia") or {}
+    # The export verified each archive against its generation receipt and listed it as an external
+    # input; a link input must agree with that row, so a path and digest cannot be written by hand.
+    verified = {(row.get("path"), row.get("sha256"), row.get("asset_sha256"), row.get("pin"))
+                for row in data.get("external_inputs", []) if isinstance(row, dict)}
     violations: list[str] = []
     for target in data.get("targets", []):
         # An absent key is an empty list: omitting it must not skip the check.
@@ -1889,6 +1901,8 @@ def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None
                 violations.append(f"{target.get('name')} Skia link input does not match the manifest pin and assets")
             elif not skia_archive_bound(link, skia):
                 violations.append(f"{target.get('name')} Skia link input does not name the Skia archive by path and digest")
+            elif (link["archive"]["path"], link["archive"]["sha256"], link["asset_sha256"], link["pin"]) not in verified:
+                violations.append(f"{target.get('name')} Skia archive is not a receipt-verified external input")
             elif skia_asset_sha256 is not None and link["asset_sha256"] != skia_asset_sha256:
                 violations.append(f"{target.get('name')} Skia link input does not match the platform asset")
     return violations
@@ -2221,6 +2235,8 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
                 continue
         generated.add(rel)
     external_paths.update(p for p in normalized if is_host_absolute(p) and not p.startswith(source.resolve().as_posix()))
+    # A Skia archive a link input names is listed as an input the receipt verified byte for byte.
+    external_paths.update(path.as_posix() for path in resolver.archive_paths.values())
     external = [resolver.identify(p) for p in sorted(external_paths)]
     # Keep the exact CMake/script producers of the generated inputs this
     # closure actually holds, so the receipt can prove which repository rules

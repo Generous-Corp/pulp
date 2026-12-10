@@ -810,6 +810,13 @@ def skia_link(skia, **changes):
     return link | changes
 
 
+def skia_input(skia):
+    """The receipt-verified external input row that a Skia link input's archive must match."""
+    link = skia_link(skia)
+    return {"path": link["archive"]["path"], "source": skia["source"], "pin": skia["pin"],
+            "asset_sha256": link["asset_sha256"], "sha256": link["archive"]["sha256"]}
+
+
 def canvas_manifest(configure):
     from vellum_closure import fetchcontent_pins
     defines = (["PULP_HAS_SKIA=1"] if configure["identity"]["skia"] else []) + \
@@ -817,7 +824,8 @@ def canvas_manifest(configure):
     skia = fetchcontent_pins(REPO_ROOT)["skia"]
     links = [skia_link(skia)] \
         if configure["identity"]["skia"] else []
-    return {"source_root": str(REPO_ROOT), "build_dir": None, "files": [], "external_inputs": [],
+    return {"source_root": str(REPO_ROOT), "build_dir": None, "files": [],
+            "external_inputs": [skia_input(skia)] if configure["identity"]["skia"] else [],
             "targets": [{"name": "pulp-canvas", "link_targets": ["pulp-platform"], "compile_definitions": defines,
                          "external_link_inputs": links}],
             "transitive_link_targets": ["pulp-platform"], "generated_inputs": [], "configure": configure}
@@ -1047,13 +1055,13 @@ class IosBuildTargetTests(unittest.TestCase):
         ]}}
         with tempfile.TemporaryDirectory() as td:
             build = Path(td)
+            sdk_name = "iPhoneOS26.0.sdk" if sdk == "iphoneos" else "iPhoneSimulator26.0.sdk"
             (build / "CMakeCache.txt").write_text(
                 f"CMAKE_GENERATOR:INTERNAL={generator}\n"
-                f"CMAKE_OSX_SYSROOT:STRING={sdk}\n"
+                f"CMAKE_OSX_SYSROOT:STRING={build / sdk_name}\n"
                 "CMAKE_OSX_ARCHITECTURES:STRING=arm64\n"
                 "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/clang++\n", encoding="utf-8")
-            sdk_path = build / ("iPhoneOS26.0.sdk" if sdk == "iphoneos" else "iPhoneSimulator26.0.sdk")
-            make_sdk(sdk_path)
+            sdk_path = make_sdk(build / sdk_name)
             for group in targets["demo-id"]["compileGroups"]:
                 fragment = group["compileCommandFragments"][0]
                 fragment["fragment"] = fragment["fragment"].replace("/SDKs/" + sdk_path.name, str(sdk_path))
@@ -1069,12 +1077,16 @@ class IosBuildTargetTests(unittest.TestCase):
     def test_ninja_gate_checks_the_configured_compiler_and_requires_recipe_evidence(self):
         from vellum_closure import ios_build_violations, ios_driver_output
 
-        def run(cache_extra, target_extra, compiler="/usr/bin/clang++"):
+        def run(cache_extra, target_extra, compiler="/usr/bin/clang++", sysroot=None):
             with tempfile.TemporaryDirectory() as td:
                 build = Path(td)
                 sdk_path = make_sdk(build / "iPhoneSimulator26.0.sdk")
+                if sysroot == "missing":
+                    sysroot = str(build / "iPhoneSimulator99.0.sdk")
+                elif sysroot == "hidden":
+                    sysroot = str(make_sdk(build / "iPhoneSimulator23.0.sdk", canonical="macosx15.0"))
                 (build / "CMakeCache.txt").write_text(
-                    "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_OSX_SYSROOT:STRING=iphonesimulator\n"
+                    f"CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_OSX_SYSROOT:STRING={sysroot or sdk_path}\n"
                     f"CMAKE_CXX_COMPILER:FILEPATH={compiler}\n{cache_extra}", encoding="utf-8")
                 group = {"language": "CXX", "compileCommandFragments": [
                     {"fragment": f"-arch arm64 -isysroot {sdk_path} {PULP_APPLE_FLAGS}"}]}
@@ -1089,6 +1101,12 @@ class IosBuildTargetTests(unittest.TestCase):
         violations, drivers = run("", {})
         self.assertEqual(violations, [])
         self.assertEqual(drivers, ["/usr/bin/clang++"])  # the configured compiler is the one dry-run
+        # A target with no compile recipe still cannot certify an unavailable or mislabelled SDK.
+        for sysroot in ("missing", "hidden", "iphoneos", "iphonesimulator99.0"):
+            with self.subTest(sysroot=sysroot):
+                violations, _ = run("", {"sources": [], "compileGroups": []}, sysroot=sysroot)
+                self.assertEqual(len(violations), 1, violations)
+                self.assertIn("CMAKE_OSX_SYSROOT", violations[0])
         for label, cache, target, compiler in (
             ("wrapper compiler", "", {}, "/tmp/wrapper/clang++"),
             ("relative compiler", "", {}, "clang++"),
@@ -2133,18 +2151,28 @@ class SkiaLinkInputTests(unittest.TestCase):
         from vellum_closure import external_link_violations, fetchcontent_pins
         skia = fetchcontent_pins(REPO_ROOT)["skia"]
         link = skia_link(skia)
+        inputs = [skia_input(skia)]
         canvas = {"name": "pulp-canvas", "compile_definitions": ["PULP_HAS_SKIA=1"], "external_link_inputs": [link]}
-        self.assertEqual(external_link_violations({"targets": [canvas]}), [])
-        self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": []}]}))
-        self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [{**link, "pin": "0" * 40}]}]}))
-        self.assertTrue(external_link_violations({"targets": [{"name": "pulp-runtime", "compile_definitions": [], "external_link_inputs": [link]}]}))
+        self.assertEqual(external_link_violations({"targets": [canvas], "external_inputs": inputs}), [])
+        self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": []}], "external_inputs": inputs}))
+        self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [{**link, "pin": "0" * 40}]}], "external_inputs": inputs}))
+        self.assertTrue(external_link_violations({"targets": [{"name": "pulp-runtime", "compile_definitions": [], "external_link_inputs": [link]}], "external_inputs": inputs}))
 
     def test_link_input_must_name_the_archive_by_path_and_digest(self):
         from vellum_closure import external_link_violations, fetchcontent_pins
         skia = fetchcontent_pins(REPO_ROOT)["skia"]
         canvas = {"name": "pulp-canvas", "compile_definitions": ["PULP_HAS_SKIA=1"]}
         good = skia_link(skia)
-        self.assertEqual(external_link_violations({"targets": [{**canvas, "external_link_inputs": [good]}]}), [])
+        inputs = [skia_input(skia)]
+        self.assertEqual(external_link_violations({"targets": [{**canvas, "external_link_inputs": [good]}],
+                                                   "external_inputs": inputs}), [])
+        # A path and digest written by hand, with no receipt-verified external input behind them.
+        self.assertIn("pulp-canvas Skia archive is not a receipt-verified external input",
+                      external_link_violations({"targets": [{**canvas, "external_link_inputs": [good]}]}))
+        for changed in ({"sha256": "c" * 64}, {"asset_sha256": "d" * 64}, {"path": inputs[0]["path"] + "x"}):
+            with self.subTest(external_input=changed):
+                self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [good]}],
+                                                          "external_inputs": [inputs[0] | changed]}))
         bad_archives = [
             None, {}, {"path": good["archive"]["path"]},
             {**good["archive"], "sha256": "z" * 64},
@@ -2157,7 +2185,8 @@ class SkiaLinkInputTests(unittest.TestCase):
                 link = {key: value for key, value in good.items() if key != "archive"}
                 if archive is not None:
                     link["archive"] = archive
-                self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [link]}]}))
+                self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [link]}],
+                                                          "external_inputs": inputs}))
 
     def test_resolver_records_the_archive_and_refuses_missing_or_different_ones(self):
         with tempfile.TemporaryDirectory() as td:

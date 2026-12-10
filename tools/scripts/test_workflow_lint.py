@@ -1027,6 +1027,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
              "iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk", "iphoneos27.2", ""),
             ("ios-simulator-arm64", "PATH=/Applications/Xcode.app/Contents/Developer/Platforms/"
              "iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk", "iphonesimulator27.2", ""),
+            # A versioned identifier the Apple toolchain cannot resolve is not an SDK the build used.
+            ("ios-simulator-arm64", "STRING=iphonesimulator99.0", "iphonesimulator99.0", "does not resolve to an installed"),
             ("ios-device-arm64", "", None, "CMAKE_OSX_SYSROOT"),
             ("ios-simulator-arm64", "", None, "CMAKE_OSX_SYSROOT"),
             ("ios-device-arm64", "STRING=iphonesimulator", None, "CMAKE_OSX_SYSROOT"),
@@ -1095,6 +1097,19 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 xcode_arch = settings.get("xcode_arch")
                 no_archive = settings.get("no_archive", False)
                 generator = "Xcode" if xcode_arch else "Ninja"
+                # The Apple toolchain resolves an SDK identifier to the SDK directory; this host has none.
+                device_sdk = make_sdk(root / "iPhoneOS27.2.sdk")
+                simulator_sdk = make_sdk(root / "iPhoneSimulator27.2.sdk")
+                xcrun = root / "xcrun"
+                xcrun.write_text(
+                    '#!/bin/bash\ncase "$2" in\n'
+                    f'  iphonesimulator|iphonesimulator27.2) echo {shlex.quote(str(simulator_sdk))};;\n'
+                    f'  iphoneos|iphoneos27.2) echo {shlex.quote(str(device_sdk))};;\n'
+                    '  *) exit 1;;\nesac\n', encoding="utf-8")
+                xcrun.chmod(0o755)
+                if sdk.startswith("PATH=/Applications/"):
+                    # An installed Xcode SDK path, standing in for the fixture's own SDK directory.
+                    sdk = "PATH=" + str(device_sdk if "iPhoneOS" in sdk else simulator_sdk)
                 cache = f"CMAKE_BUILD_TYPE:STRING={settings.get('release', 'Release')}\n"
                 cache += f"CMAKE_GENERATOR:INTERNAL={generator}\n"
                 if arch is not None:
@@ -1111,12 +1126,6 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     plutil = root / "plutil"
                     plutil.write_text('#!/bin/bash\ncat "${@: -1}"\n', encoding="utf-8")
                     plutil.chmod(0o755)
-                    # The Apple toolchain resolves the project's SDK identifier to an SDK directory.
-                    xcode_sdk = make_sdk(root / "iPhoneSimulator27.2.sdk")
-                    xcrun = root / "xcrun"
-                    xcrun.write_text(f'#!/bin/bash\n[ "$2" = iphonesimulator ] && echo {shlex.quote(str(xcode_sdk))} '
-                                     '|| exit 1\n', encoding="utf-8")
-                    xcrun.chmod(0o755)
                     project = build / "Fixture.xcodeproj/project.pbxproj"
                     project.parent.mkdir()
                     objects = {
