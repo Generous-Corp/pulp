@@ -359,6 +359,7 @@ class MasterTransport {
     static_assert(sizeof(std::int64_t) == sizeof(double) &&
                   alignof(std::int64_t) == alignof(double));
     std::int64_t last_tempo_sync_host_time_micros_ = 0;
+    std::uint32_t last_tempo_sync_frame_count_ = 0;
     enum class HostCallbackState : std::uint8_t { Ready, TokenRefused, CaptureFailed, InFlight };
     static_assert(std::atomic<HostCallbackState>::is_always_lock_free);
     // Relaxed ordering suffices: this tracks refusals and callback occupancy.

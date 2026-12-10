@@ -22,6 +22,16 @@ long double host_time_distance(std::int64_t lhs, std::int64_t rhs) noexcept {
                                      static_cast<std::uint64_t>(lhs));
 }
 
+bool host_interval_proves_continuity(long double elapsed_micros, long double frame_count,
+                                     double sample_rate) noexcept {
+    const auto residual = elapsed_micros - frame_count * 1'000'000.0L / sample_rate;
+    // Independently rounded endpoints can differ by one microsecond. Exclude
+    // even one omitted frame, the shortest possible callback.
+    return std::abs(residual) <= kHostTimeRoundingToleranceMicros &&
+           residual + kHostTimeRoundingToleranceMicros < 1'000'000.0L / sample_rate;
+}
+
+
 bool valid_meter(MeterSignature meter) noexcept {
     if (meter.numerator <= 0 || meter.denominator <= 0)
         return false;
@@ -582,16 +592,21 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
     // overlap the intervals for a retry and an omitted frame. Keep transport
     // retry semantics, but require affirmative continuity before sealing a take.
     const auto rate = static_cast<double>(tempo_map_->sample_rate().as_long_double());
-    const bool confirmed_gap =
-        has_expected_tempo_sync_beat_ &&
-        tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
-    // Even one frame exceeds one microsecond at the compiled-rate ceiling.
-    // Distinct continuous boundaries must therefore have increasing rounded
-    // timestamps. A cumulative residual alone can accept 3, 5, 5 microseconds.
+    // Distinct continuous boundaries must have increasing rounded timestamps.
     static_assert(timebase::kMaximumCompiledSampleRate < 1'000'000);
     const bool stale_boundary = has_expected_tempo_sync_beat_ &&
                                 output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
-    const bool possible_gap = has_expected_tempo_sync_beat_ &&
+    // Adjacent boundaries can rule out an omission that still fits the
+    // cumulative timestamp, including after an untrusted token refusal.
+    const bool adjacent_continuity =
+        has_expected_tempo_sync_beat_ && !stale_boundary &&
+        host_interval_proves_continuity(
+            host_time_distance(output_host_time.micros_, last_tempo_sync_host_time_micros_),
+            last_tempo_sync_frame_count_, rate);
+    const bool confirmed_gap =
+        has_expected_tempo_sync_beat_ && !adjacent_continuity &&
+        tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
+    const bool possible_gap = has_expected_tempo_sync_beat_ && !adjacent_continuity &&
                               (confirmed_gap || tempo_sync_frame_anchor_.could_omit_frame(
                                                     output_host_time.micros_, rate));
     // A failed backend call already consumed a block identity.
@@ -599,6 +614,7 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
         callback_state != HostCallbackState::CaptureFailed &&
         (stale_boundary || possible_gap ||
          (callback_state == HostCallbackState::TokenRefused && has_expected_tempo_sync_beat_ &&
+          !adjacent_continuity &&
           !tempo_sync_frame_anchor_.proves_continuity(output_host_time.micros_, rate)));
 
     const auto next_block_index = block_index_;
@@ -610,8 +626,10 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
         snapshot.block_index = block_index_++;
     else if (error != TransportError::None && block_index_ == next_block_index)
         ++block_index_;
-    if (error == TransportError::None)
+    if (error == TransportError::None) {
         last_tempo_sync_host_time_micros_ = output_host_time.micros_;
+        last_tempo_sync_frame_count_ = frame_count;
+    }
     host_callback_state_.store(error == TransportError::None ? HostCallbackState::Ready
                                                              : HostCallbackState::CaptureFailed,
                                std::memory_order_relaxed);
@@ -862,15 +880,8 @@ bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(std::int64_t next_
                                                               double sample_rate) const noexcept {
     if (next_host_time_micros < host_time_micros)
         return false;
-    const auto elapsed_micros = static_cast<std::uint64_t>(next_host_time_micros) -
-                                static_cast<std::uint64_t>(host_time_micros);
-    const auto residual =
-        static_cast<long double>(elapsed_micros) - sample_elapsed_micros(sample_rate);
-    // Two independently rounded endpoints have up to one microsecond of
-    // relative error. Exclude even one omitted frame, the shortest possible
-    // callback; an interval compatible with both cases proves neither.
-    return std::abs(residual) <= kHostTimeRoundingToleranceMicros &&
-           residual + kHostTimeRoundingToleranceMicros < 1'000'000.0L / sample_rate;
+    return host_interval_proves_continuity(
+        host_time_distance(next_host_time_micros, host_time_micros), frames, sample_rate);
 }
 
 void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest& request,
@@ -1189,6 +1200,7 @@ void MasterTransport::reset() noexcept {
     pending_discontinuity_ = false;
     has_expected_tempo_sync_beat_ = false;
     last_tempo_sync_host_time_micros_ = 0;
+    last_tempo_sync_frame_count_ = 0;
     host_callback_state_.store(HostCallbackState::Ready, std::memory_order_relaxed);
     tempo_sync_frame_anchor_ = {};
     // Retire the previous lifecycle's reading instead of leaving it readable
