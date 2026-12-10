@@ -1128,20 +1128,20 @@ class _GitProvenanceFacts:
         ordered = sorted(revisions)
         if not all(SHA_RE.fullmatch(revision) for revision in ordered):
             raise _CommitBatchError("invalid commit object request")
-        expressions = [f"{revision}^{{commit}}" for revision in ordered]
+        # Resolving an object as a commit would also report existing blobs as missing.
         result = self.run(
-            "cat-file", "--batch-check", input_text="\n".join(expressions) + "\n"
+            "cat-file", "--batch-check", input_text="\n".join(ordered) + "\n"
         )
         if result.returncode:
             raise _CommitBatchError(
                 f"commit object batch failed (git exit {result.returncode}): {result.stderr.strip()}"
             )
         lines = result.stdout.split("\n")
-        if len(lines) != len(expressions) + 1 or lines[-1]:
+        if len(lines) != len(ordered) + 1 or lines[-1]:
             raise _CommitBatchError("incomplete commit object batch")
         found = {}
-        for revision, expression, line in zip(ordered, expressions, lines[:-1]):
-            if line == f"{expression} missing":
+        for revision, line in zip(ordered, lines[:-1]):
+            if line == f"{revision} missing":
                 found[revision] = False
                 continue
             fields = line.split(" ")

@@ -339,7 +339,7 @@ def initialize_history(root: Path) -> tuple[str, str, str, str]:
 def commit_batch_controls(root: Path, document: dict) -> None:
     release = document["rows"][0]["release"]
     revisions = sorted({release["accepted_head"], release["merge_sha"]})
-    requests = "".join(f"{revision}^{{commit}}\n" for revision in revisions)
+    requests = "\n".join(revisions) + "\n"
     original = sequencer_exposure_check._git(root, "cat-file", "--batch-check", input_text=requests)
     rows = original.stdout.splitlines(keepends=True)
     if original.returncode or len(rows) != 2:
@@ -352,7 +352,7 @@ def commit_batch_controls(root: Path, document: dict) -> None:
         (f"{revisions[0]} blob\n" + second, "invalid commit object batch row"),
         (f"{revisions[0]} blob 1\n" + second, "invalid commit object batch row"),
         (f"{revisions[0]} commit unknown\n" + second, "invalid commit object batch row"),
-        (f"{revisions[1]}^{{commit}} missing\n" + second, "invalid commit object batch row"),
+        (f"{revisions[1]} missing\n" + second, "invalid commit object batch row"),
     ):
         def batch_only(_root, *arguments, **kwargs):
             if arguments != ("cat-file", "--batch-check") or kwargs["input_text"] != requests:
@@ -364,6 +364,21 @@ def commit_batch_controls(root: Path, document: dict) -> None:
         if not errors or diagnostic not in errors[0]:
             raise AssertionError(f"invalid commit batch lost its diagnostic: {errors}")
         _CHECK_TALLY["calibrated"] += 1
+
+    wrong_type = copy.deepcopy(document)
+    wrong_type["rows"][0]["release"]["accepted_head"] = git(root, "rev-parse", "HEAD:squash.txt")
+    real_git = sequencer_exposure_check._git
+
+    def no_fetch(repo, *arguments, **kwargs):
+        if arguments[0] == "fetch":
+            raise AssertionError("a present non-commit object triggered the missing-object fetch")
+        return real_git(repo, *arguments, **kwargs)
+
+    with mock.patch.object(sequencer_exposure_check, "_git", side_effect=no_fetch):
+        errors = validate_git_provenance(wrong_type, root)
+    if not errors or "invalid commit object batch row" not in errors[0]:
+        raise AssertionError(f"present non-commit object was not refused: {errors}")
+    _CHECK_TALLY["calibrated"] += 1
 
     with mock.patch.object(sequencer_exposure_check, "git_batch_stdin",
                            side_effect=OSError("fixture spool allocation failed")), \
