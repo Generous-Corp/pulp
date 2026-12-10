@@ -1046,7 +1046,7 @@ TEST_CASE("Timeline CLI applies and clears the track mixer flags") {
             commands,
             R"([{"data":{"expected":)" + expected + R"(,"replacement":)" + replacement +
                 R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":)" +
-                std::to_string(version) + "}])");
+                std::to_string(version) + "}]");
         return run_cli(quote(PULP_CLI_BIN) + " seq apply " + quote(input) + " " + quote(commands) +
                        " --out " + quote(output) + " > " + quote(receipt) + " 2>&1");
     };
