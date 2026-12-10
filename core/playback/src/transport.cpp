@@ -24,11 +24,17 @@ long double host_time_distance(std::int64_t lhs, std::int64_t rhs) noexcept {
 
 bool host_interval_proves_continuity(long double elapsed_micros, long double frame_count,
                                      double sample_rate) noexcept {
-    const auto residual = elapsed_micros - frame_count * 1'000'000.0L / sample_rate;
-    // Independently rounded endpoints can differ by one microsecond. Exclude
-    // even one omitted frame, the shortest possible callback.
+    const auto duration = frame_count * 1'000'000.0L / sample_rate;
+    const auto frame_micros = 1'000'000.0L / sample_rate;
+    const auto residual = elapsed_micros - duration;
+    // Independently rounded endpoints can differ by one microsecond. Reserve
+    // additional error for converting the rational rate to double and for the
+    // arithmetic on the full duration before subtracting it to get the residual.
+    const auto arithmetic_error =
+        8.0L * std::numeric_limits<double>::epsilon() *
+        std::max({std::abs(elapsed_micros), duration, frame_micros});
     return std::abs(residual) <= kHostTimeRoundingToleranceMicros &&
-           residual + kHostTimeRoundingToleranceMicros < 1'000'000.0L / sample_rate;
+           residual + kHostTimeRoundingToleranceMicros + arithmetic_error < frame_micros;
 }
 
 

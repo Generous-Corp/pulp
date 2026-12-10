@@ -487,6 +487,24 @@ TEST_CASE("continuous rounded callbacks preserve capture and deferred loop playb
     }
 }
 
+TEST_CASE("long rounded callback boundaries cannot hide a possible omitted frame",
+          "[playback][host-callback-omission]") {
+    constexpr std::uint32_t frames = 536'870'911;
+    const auto map = require_compiled_tempo_map(
+        std::array{TempoPoint{{0}, 120.0}}, RationalRate{5'726'623'025'777'778, 8'589'934'592});
+    RoundedCallbackClock source;
+    source.origin_micros = -1;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = frames, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(1, source.time(0), block) == TransportError::None);
+    REQUIRE(transport.begin_block(frames, source.time(2), block) == TransportError::None);
+    REQUIRE(block.block_index == 1);
+    REQUIRE(transport.begin_block(1, source.time(805'306'374), block) == TransportError::None);
+    CHECK(block.block_index == 3);
+}
+
 TEST_CASE("an omitted host callback prevents sealing a capture",
           "[playback][host-callback-omission]") {
     const auto rate = GENERATE(48'000u, kSampleRate);
