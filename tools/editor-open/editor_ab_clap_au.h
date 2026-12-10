@@ -395,8 +395,6 @@ struct ClapPlugin : Plugin {
                 else
                     c = {is_in ? in[0] : out[0], is_in ? in[1] : out[1]};
             } else
-        }
-            else
                 for (uint32_t k = 0; k < nc; ++k, off += n) {
                     c.push_back(scratch.data() + off);
                     if (is_in)
