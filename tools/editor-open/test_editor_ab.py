@@ -4,7 +4,9 @@ and fails the defect it exists to catch (its negative control)."""
 from __future__ import annotations
 
 import copy
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -1726,6 +1728,127 @@ class NonMacEditorAB(unittest.TestCase):
         with patch.object(ab, "run_json", return_value=fixture):
             sample = ab.collect_sample(args, Path("plugin.clap"), "vellum", Path("trace"), "b")
         self.assertIsNone(ab.render_path(sample))
+
+
+class NonMacDriver(unittest.TestCase):
+    """Drive collection to verdict with controlled probe, observer and quiet helper."""
+
+    def run_driver(self, probe_for, quiet_for=None, pairs=5, observer=True):
+        calls = {"probe": [], "observer": [], "quiet": 0}
+        out = Path(tempfile.mkdtemp()) / "evidence"
+        args = SimpleNamespace(
+            probe="probe", a=Path("a.clap"), b=Path("b.clap"), out=out, pairs=pairs,
+            path_observer="observer" if observer else None, host_class="hosted",
+            quiet_check="quiet" if quiet_for else None)
+        counter = iter(range(1, 10_000))
+
+        def fake_json(command, **kwargs):
+            if command[0] == "probe":
+                plugin, mode = Path(command[1]), command[2]
+                calls["probe"].append((plugin.name, mode, kwargs["env"].get("PULP_TRACE_PATH")))
+                return probe_for(plugin.name, mode, next(counter))
+            if command[0] == "observer":
+                calls["observer"].append(command[1:])
+                _, pid, sha, plugin = command[1:]
+                provider = "pulp" if plugin == "a.clap" else "vellum"
+                return {"pid": int(pid), "binary_sha256": sha, "ui_provider": provider,
+                        "render_path": "cpu-raster", "backend": "gdi", "adapter_class": "none",
+                        "adapter_name": "none", "evidence": "trace"}
+            calls["quiet"] += 1
+            return quiet_for(calls["quiet"])
+
+        def fake_digest(path):
+            return "pulp" if path.name == "a.clap" else "vellum"
+
+        patches = (patch.object(ab, "run_json", fake_json), patch.object(ab, "digest", fake_digest),
+                   patch.object(ab, "calibration", lambda: 1000),
+                   patch.object(ab.platform, "system", lambda: "Windows"))
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        # a trace file must exist for the observer to be consulted
+        real_collect = ab.collect_sample
+
+        def collect(args_, plugin, receipt, trace, arm):
+            trace.touch()
+            return real_collect(args_, plugin, receipt, trace, arm)
+
+        with patch.object(ab, "collect_sample", collect):
+            code = ab.run(args)
+        return code, out, calls
+
+    @staticmethod
+    def healthy(plugin, mode, pid):
+        defect = mode == "defect"
+        return {"product": "com.pulp.gain", "pid": pid, "defect": defect,
+                "first_frame_ms": 20 + 8 * defect, "rss_bytes": (80 + 16 * defect) * 1024**2,
+                "frame_intervals_ms": [20 + 8 * defect] * ab.FRAMES}
+
+    def test_pass_exit_zero_binds_arms_observer_and_keeps_artifacts(self):
+        code, out, calls = self.run_driver(self.healthy)
+        self.assertEqual(code, 0)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual({row["status"] for row in verdict["metrics"].values()}, {"PASS"})
+        self.assertEqual(json.loads((out / "unmeasured.json").read_text(encoding="utf-8")), {})
+        self.assertEqual(len(verdict["blocks"]), 5)
+        for plugin, mode, trace in calls["probe"]:
+            self.assertTrue(trace.endswith(".pftrace"))
+        first = verdict["blocks"][0]
+        self.assertEqual(first["order"], list(ab.ARMS))
+        for arm, sample in first["samples"].items():
+            self.assertEqual(sample["expected_ui_provider"], "pulp" if arm in ("a", "aa") else "vellum")
+        # B-side arms ran the B plug-in; the defect arm ran in defect mode
+        modes = {(name, mode) for name, mode, _ in calls["probe"]}
+        self.assertEqual(modes, {("a.clap", "normal"), ("b.clap", "normal"), ("b.clap", "defect")})
+        # observer gets trace, pid, binary fingerprint and plug-in path
+        self.assertEqual(len(calls["observer"]), 20)
+        trace, pid, sha, plugin = calls["observer"][0]
+        self.assertEqual((sha, plugin), ("pulp", "a.clap"))
+        self.assertEqual(pid, str(first["samples"]["a"]["pid"]))
+
+    def test_planted_regression_exits_one(self):
+        def regressed(plugin, mode, pid):
+            sample = self.healthy(plugin, mode, pid)
+            if plugin == "b.clap":
+                sample["first_frame_ms"] += 20
+            return sample
+        code, out, _ = self.run_driver(regressed)
+        self.assertEqual(code, 1)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["metrics"]["first_frame_ms"]["status"], "FAIL")
+
+    def test_missing_observer_is_unmeasured_exit_two(self):
+        code, out, _ = self.run_driver(self.healthy, observer=False)
+        self.assertEqual(code, 2)
+        ledger = json.loads((out / "unmeasured.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(ledger), set(ab.METRICS))
+
+    def test_probe_failure_is_recorded_not_fatal(self):
+        def broken(plugin, mode, pid):
+            raise ValueError("probe exploded")
+        code, out, _ = self.run_driver(broken)
+        self.assertEqual(code, 2)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["blocks"][0]["samples"]["a"]["error"], "probe exploded")
+
+    def test_quiet_helper_failure_rejects_block_and_persists_evidence(self):
+        def flaky(call):
+            if call == 3:
+                raise ValueError("helper timed out")
+            return {"quiet": True}
+        code, out, _ = self.run_driver(self.healthy, quiet_for=flaky)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        rejected = [block for block in verdict["blocks"] if not block["quiet"]]
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("helper timed out", json.dumps(rejected[0]["host_quiet_receipts"]))
+        self.assertTrue((out / "unmeasured.json").is_file())
+        self.assertEqual(code, 0)
+
+    def test_digest_matches_sha256(self):
+        import hashlib
+        path = Path(tempfile.mkdtemp()) / "x.clap"
+        path.write_bytes(b"abc" * 1_000_000)
+        self.assertEqual(ab.digest(path), hashlib.sha256(b"abc" * 1_000_000).hexdigest())
 
 
 if __name__ == "__main__":

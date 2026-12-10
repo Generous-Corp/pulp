@@ -134,8 +134,12 @@ def host_quiet(receipt, host_class):
 
 
 def digest(path):
+    # hashlib.file_digest needs Python 3.11; hash in chunks for older interpreters.
+    sha = hashlib.sha256()
     with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+        for chunk in iter(lambda: source.read(1 << 20), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def run_json(command, **kwargs):
@@ -145,6 +149,16 @@ def run_json(command, **kwargs):
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value
+
+
+def quiet_receipt(args):
+    """Run the host quiet helper; a failure becomes a non-quiet receipt, not an abort."""
+    if not args.quiet_check:
+        return {"quiet": True}
+    try:
+        return run_json([args.quiet_check])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return {"quiet": False, "error": str(error)}
 
 
 def collect_sample(args, plugin, receipt, trace, arm):
@@ -180,7 +194,7 @@ def run(args):
     args.out.mkdir(parents=True, exist_ok=False)
     blocks = []
     for index in range(math.floor(args.pairs / 0.7)):
-        host_before = run_json([args.quiet_check]) if args.quiet_check else {"quiet": True}
+        host_before = quiet_receipt(args)
         cpu_before = linux_cpu() if is_linux else None
         before = calibration()
         order = ARMS[index % len(ARMS):] + ARMS[:index % len(ARMS)]
@@ -191,7 +205,7 @@ def run(args):
                                           args.out / f"{index:02d}-{arm}.pftrace", arm)
         after = calibration()
         cpu_after = linux_cpu() if is_linux else None
-        host_after = run_json([args.quiet_check]) if args.quiet_check else {"quiet": True}
+        host_after = quiet_receipt(args)
         blocks.append({"order": order, "samples": samples, "calibration_ns": [before, after],
                        "host_quiet_receipts": [host_before, host_after],
                        "linux_cpu_counters": [cpu_before, cpu_after],

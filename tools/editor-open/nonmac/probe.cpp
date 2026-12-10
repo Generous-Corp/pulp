@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -135,19 +136,21 @@ struct Editor {
 
 struct PixelSample {
     std::uint64_t hash = 14695981039346656037ULL;
-    std::uint32_t first = 0;
+    std::map<std::uint32_t, unsigned> colors;
     unsigned count = 0;
-    unsigned different = 0;
 
     void add(std::uint32_t pixel) {
-        if (count++ == 0)
-            first = pixel;
-        if (first != pixel)
-            ++different;
+        ++count;
+        ++colors[pixel];
         hash = (hash ^ pixel) * 1099511628211ULL;
     }
+    // Content means more than 1% of samples differ from the dominant color, so
+    // a blank field with a single stray foreground sample is not content.
     bool has_content() const {
-        return count > 0 && different > count / 100;
+        unsigned dominant = 0;
+        for (const auto& [pixel, n] : colors)
+            dominant = std::max(dominant, n);
+        return count > 0 && count - dominant > count / 100;
     }
 };
 
@@ -464,8 +467,17 @@ int probe(const std::filesystem::path& path, bool defect) {
 }
 } // namespace
 
+#if defined(_WIN32)
+// Wide entry point so plug-in paths outside the active narrow code page load.
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 3 || (wcscmp(argv[2], L"normal") != 0 && wcscmp(argv[2], L"defect") != 0))
+        return fail("Usage: pulp-editor-ab-nonmac-probe PulpGain.clap normal|defect");
+    return probe(std::filesystem::absolute(argv[1]), wcscmp(argv[2], L"defect") == 0);
+}
+#else
 int main(int argc, char** argv) {
     if (argc != 3 || (std::strcmp(argv[2], "normal") != 0 && std::strcmp(argv[2], "defect") != 0))
         return fail("Usage: pulp-editor-ab-nonmac-probe PulpGain.clap normal|defect");
     return probe(std::filesystem::absolute(argv[1]), std::strcmp(argv[2], "defect") == 0);
 }
+#endif
