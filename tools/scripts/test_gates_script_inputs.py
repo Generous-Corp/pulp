@@ -557,6 +557,19 @@ class GatesScriptInputsTests(unittest.TestCase):
         self.assertIn("cannot read the requested base: manifest at 'main'", result.stderr)
         self.assertNotIn("script-test-inputs: DRIFT", result.stderr)
 
+    def test_missing_requested_base_fails_before_configure(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(self.root / "tools/scripts/gates_script_inputs.py"),
+             "--base", "definitely-missing-ref", "--repo-root", str(self.root)],
+            cwd=self.root, env=self.env(), capture_output=True, encoding="utf-8", timeout=60,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn("definitely-missing-ref", output)
+        self.assertIn("does not resolve to a commit", output)
+        self.assertNotIn("NOT CHECKED", output)
+        self.assertEqual(self.configures(), [])
+
 
     def test_selftest_added_without_regenerating_the_manifest_fails(self) -> None:
         # The registration gains TIMEOUT 300; the hand-kept manifest still says 120.

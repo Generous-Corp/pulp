@@ -17,6 +17,7 @@ from typing import Any
 
 from gate_common import (
     GitComparisonProvenance,
+    git_batch_stdin,
     git_comparison_receipt,
     read_git_path,
     resolve_git_comparison,
@@ -1675,17 +1676,17 @@ def _git(
                 stdout="", stderr="git validation timed out at the run deadline",
             )
         timeout = min(timeout, remaining)
+    command = ["git", "-C", str(repo_root), *arguments]
+    options = dict(check=False, encoding="utf-8", capture_output=True, timeout=timeout)
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            text=True,
-            encoding="utf-8",
-            input=input_text,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
+        if input_text is None:
+            return subprocess.run(command, **options)
+        with git_batch_stdin(input_text.encode("utf-8")) as stream:
+            return subprocess.run(command, stdin=stream, **options)
+    except OSError as exc:
+        if input_text is None:
+            raise
+        return subprocess.CompletedProcess(command, 2, stdout="", stderr=str(exc))
     except subprocess.TimeoutExpired as expired:
         elapsed = timeout_seconds if timeout_seconds is not None else "configured"
         return subprocess.CompletedProcess(
@@ -1711,14 +1712,15 @@ def _git_bytes(
                 stdout=b"", stderr=b"git validation timed out at the run deadline",
             )
         timeout = min(timeout, remaining)
+    command = ["git", "-C", str(repo_root), *arguments]
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            input=input_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
+        with git_batch_stdin(input_bytes) as stream:
+            return subprocess.run(
+                command, check=False, stdin=stream, capture_output=True, timeout=timeout
+            )
+    except OSError as exc:
+        return subprocess.CompletedProcess(
+            command, 2, stdout=b"", stderr=str(exc).encode("utf-8", errors="replace")
         )
     except subprocess.TimeoutExpired as expired:
         elapsed = timeout_seconds if timeout_seconds is not None else "configured"

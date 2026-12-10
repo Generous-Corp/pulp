@@ -175,14 +175,15 @@ def main(argv: list[str]) -> int:
         os.environ[sst.GATES_BUILD_DIR_ENV] = str(Path(a.build_dir).expanduser())
 
     try:
+        if sti.resolve_base(root, a.base, strict=True) != a.base:
+            raise store.StoreError(f"{a.base!r} does not resolve to a commit")
         reasons = sti.touch_reasons(root, a.base)
         changed_paths = sti.changed_files(root, a.base)
         manifest_reasons = generated_manifest_reasons(changed_paths)
         census = census_reasons(root, a.base, changed_paths)
-    except subprocess.CalledProcessError as exc:
-        for test in (TEST, LANE_TEST, FAMILIES_TEST, CENSUS_TEST):
-            say(f"NOT CHECKED locally: {test} (could not diff against {a.base}: {exc})")
-        return 0
+    except (OSError, store.StoreError, subprocess.CalledProcessError) as exc:
+        say(f"  script-test-inputs: cannot diff against requested base {a.base!r}: {exc}")
+        return 1
     if not reasons and not manifest_reasons and not census:
         say("  script-test-inputs: diff touches no declared script input or generated test "
             "manifest input; nothing to check")
