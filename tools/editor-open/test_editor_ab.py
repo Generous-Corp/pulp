@@ -1761,6 +1761,15 @@ class MidiOutput(unittest.TestCase):
                 with self.subTest(first=order[0]["midi_out"], frames=frames):
                     self.assertEqual(gate(order, [messages(*frames)], "midi-output"), expected)
 
+    def test_exact_reference_occurrences_survive_early_duplicates(self):
+        def messages(*frames):
+            return midi_run([[frame, 0xb0, 7, 90] for frame in frames])
+
+        references = [messages(0, 64, 128), messages(64, 128, 193)]
+        for order in (references, references[::-1]):
+            self.assertEqual(gate(order, order, "midi-output"), "pass")
+            self.assertEqual(gate(order, [messages(0, 1, 257)], "midi-output"), "FAIL")
+
     def test_order_witness_must_leave_the_duplicate_in_its_variable_interval(self):
         y = [100, 0xb0, 8, 90]
         x = [110, 0xb0, 7, 90]

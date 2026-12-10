@@ -1376,25 +1376,43 @@ def midi_closest_occurrences(frames, occurrences, tolerance):
     return chosen
 
 
+def midi_approximate_occurrences(occurrences, tolerance):
+    """Match timed copies between exact anchors."""
+    anchor = min(occurrences, key=lambda seq: (len(seq), [frame for frame, _ in seq]))
+    frames = []
+    starts = [0] * len(occurrences)
+    for frame, _ in anchor:
+        matches = [bisect_left(seq, (frame - tolerance, 0), lo=start)
+                   for seq, start in zip(occurrences, starts)]
+        if all(index < len(seq) and seq[index][0] <= frame + tolerance
+               for seq, index in zip(occurrences, matches)):
+            starts = [index + 1 for index in matches]
+            frames.append(frame)
+    # Closest copies can leave early optional events in their own timing windows.
+    indices = [midi_closest_occurrences(frames, seq, tolerance) for seq in occurrences]
+    return zip(frames, zip(*indices))
+
+
 def midi_repeatable_events(a_lists, tolerance):
-    """Find repeatable occurrences per payload, anchored on its least populated reference."""
+    """Reserve exact occurrences before matching the remaining time windows."""
     positions = [midi_positions(events) for events in a_lists]
     slots = []
     for payload in set.intersection(*(set(p) for p in positions)):
-        # The frame sequence breaks ties independently of the order of the saved runs.
-        anchor = min((p[payload] for p in positions), key=lambda seq: (len(seq), [f for f, _ in seq]))
-        last = [None] * len(a_lists)
-        frames = []
-        for frame, _ in anchor:
-            event = (frame, *payload)
-            matches = [next_midi_match(event, pos, after, tolerance) for pos, after in zip(positions, last)]
-            if all(match is not None for match in matches):
-                last = matches
-                frames.append(frame)
-        # An early optional copy can be within tolerance of a repeatable event. Leave it in its
-        # own timing window when a closer copy can be used without taking a later event's match.
-        indices = [midi_closest_occurrences(frames, pos[payload], tolerance) for pos in positions]
-        slots.extend(((frame, *payload), matches) for frame, matches in zip(frames, zip(*indices)))
+        occurrences = [position[payload] for position in positions]
+        exact = Counter(frame for frame, _ in occurrences[0])
+        for seq in occurrences[1:]:
+            exact &= Counter(frame for frame, _ in seq)
+        starts = [0] * len(occurrences)
+        for frame, count in [*sorted(exact.items()), (None, 0)]:
+            ends = [len(seq) if frame is None else bisect_left(seq, (frame, 0), lo=start)
+                    for seq, start in zip(occurrences, starts)]
+            gaps = [seq[start:end] for seq, start, end in zip(occurrences, starts, ends)]
+            slots.extend(((time, *payload), indices)
+                         for time, indices in midi_approximate_occurrences(gaps, tolerance))
+            for offset in range(count):
+                slots.append(((frame, *payload),
+                              tuple(seq[end + offset][1] for seq, end in zip(occurrences, ends))))
+            starts = [end + count for end in ends]
     slots.sort()
     if not slots:
         return [], [()] * len(a_lists)
