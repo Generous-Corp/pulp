@@ -591,16 +591,19 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
     static_assert(timebase::kMaximumCompiledSampleRate < 1'000'000);
     const bool stale_boundary = has_expected_tempo_sync_beat_ &&
                                 output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
+    const bool possible_gap = has_expected_tempo_sync_beat_ &&
+                              (confirmed_gap || tempo_sync_frame_anchor_.could_omit_frame(
+                                                    output_host_time.micros_, rate));
     // A failed backend call already consumed a block identity.
     const bool capture_gap =
         callback_state != HostCallbackState::CaptureFailed &&
-        (stale_boundary || confirmed_gap ||
+        (stale_boundary || possible_gap ||
          (callback_state == HostCallbackState::TokenRefused && has_expected_tempo_sync_beat_ &&
           !tempo_sync_frame_anchor_.proves_continuity(output_host_time.micros_, rate)));
 
     const auto next_block_index = block_index_;
-    const auto error =
-        begin_tempo_synced_block(frame_count, output_host_time.micros_, confirmed_gap, snapshot);
+    const auto error = begin_tempo_synced_block(frame_count, output_host_time.micros_,
+                                                confirmed_gap, possible_gap, snapshot);
     // Capture must see a gap even when the next host beat is close enough to
     // stay in the same epoch. Multiple untrusted refusals coalesce into one gap.
     if (error == TransportError::None && capture_gap)
@@ -847,6 +850,14 @@ bool MasterTransport::TempoSyncFrameAnchor::missed_callback(std::int64_t next_ho
                           sample_elapsed_micros(sample_rate));
 }
 
+bool MasterTransport::TempoSyncFrameAnchor::could_omit_frame(std::int64_t next_host_time_micros,
+                                                             double sample_rate) const noexcept {
+    const auto elapsed_micros = host_time_distance(next_host_time_micros, host_time_micros);
+    const auto late_micros = elapsed_micros - sample_elapsed_micros(sample_rate);
+    // Rounded endpoints can fit both a continuous clock and a missed frame.
+    return late_micros + kHostTimeRoundingToleranceMicros >= 1'000'000.0L / sample_rate;
+}
+
 bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(std::int64_t next_host_time_micros,
                                                               double sample_rate) const noexcept {
     if (next_host_time_micros < host_time_micros)
@@ -924,6 +935,7 @@ void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest&
 TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_count,
                                                          std::int64_t output_host_time_micros,
                                                          bool confirmed_callback_gap,
+                                                         bool possible_callback_gap,
                                                          TransportSnapshot& snapshot) noexcept {
     runtime::ScopedNoAlloc no_alloc_guard;
     if (tempo_map_ == nullptr)
@@ -1048,8 +1060,8 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         crosses_loop = cycle_distance > 0.0L && !ends_at_loop;
         sample_tick_start = start.local_tick;
         // A crossing after the last sample leaves its prefix for the next
-        // contiguous callback. A missing callback takes that prefix with it.
-        local_start = pending_discontinuity_ && !playback_epoch_changed && !confirmed_callback_gap
+        // contiguous callback. Emit that prefix only with continuous input.
+        local_start = pending_discontinuity_ && !playback_epoch_changed && !possible_callback_gap
                           ? loop_start
                           : sample_tick_start;
         local_end = cycle_distance > 0.0L ? loop_end : end.local_tick;
