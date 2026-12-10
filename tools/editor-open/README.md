@@ -93,3 +93,41 @@ a symlink to one location). While it exists, `editor_ab.py` waits before each pr
 the window is its own (`--owner`, or `EDITOR_AB_OWNER`). Open the window before the first timed
 run and close it after the last one. A window more than 30 minutes past its expected end counts as
 abandoned, and waiters proceed with a warning.
+
+## Windows CLAP editor smoke
+
+Build `pulp-editor-ab-probe` and, with tests enabled, `pulp-editor-ab-fixture` on Windows.
+Run `ctest --test-dir build -C Release -R '^editor-ab-win-' --output-on-failure` from a Windows
+desktop session. The native test loads the fixture by path and exercises each metric through a
+real child HWND. Its planted faults deliberately exceed the smoke thresholds.
+
+Use `editor_ab.py win32`. The probe opens the first CLAP descriptor in an off-screen HWND,
+sends 32 mouse moves once first content is reported, closes, reopens, then closes again. It reports
+elapsed time through synchronous event dispatch, time to first content on both opens,
+synchronous hide and destroy time, and peak process working set in bytes.
+
+```powershell
+python tools/editor-open/editor_ab.py win32 --probe pulp-editor-ab-probe.exe --a A.clap --b B.clap --runs 12 --out windows-runs.json --control editor_open_to_content_ms=slow-open.clap --control reopen_to_content_ms=slow-reopen.clap --control close_ms=slow-close.clap --control main_ms_per_event=slow-input.clap --control max_rss_mb=extra-rss.clap
+python tools/editor-open/editor_ab.py win32 --evaluate windows-runs.json
+```
+
+Controls are copies of the editor build with one fault each, at the relevant threshold.
+The judge compares fresh A, A' and B processes in rotating order and hashes the supplied
+binaries before and after collection. Use fixed dependencies alongside each binary. Supply
+the same binary as A and B to exercise the A/A collection path. The regression threshold is
+the larger of twice the paired A/A IQR and the metric threshold (8 ms for each open, 5 ms for
+close, 16 MiB for RSS, and the larger of 0.2 ms and 10% of A for event time). A sensitive
+metric passes only when every retained pair is below the threshold. A control must reach it in at
+least 90% of at least ten retained blocks. Too few clean blocks, excessive A/A spread, or a
+missed control keep the affected result inconclusive. The calibration runs around each
+A/A/B group. Groups with over 5% drift are discarded before their receipts are checked.
+UTM runs also need an independently verified quiet host and guest.
+
+Editors supply first-content and renderer evidence through the optional host extension in
+[editor_ab_content.h](editor_ab_content.h). CPU paths report their actual raster backend.
+GPU paths report the backend and adapter of the device that submitted the frame, including
+whether it used WARP, other software, or hardware. A missing receipt, render-path switch,
+or different path or editor geometry across runs refuses comparison. A software adapter
+verdict covers the fallback path. Observations outside this smoke include display present
+pacing, frame intervals, GPU memory, DPI transitions, audio, and time spent painting outside
+the input handler.
