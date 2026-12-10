@@ -553,7 +553,8 @@ class CheckModeTests(unittest.TestCase):
         inv = repo.build / "inv.json"
         inv.write_text(json.dumps(inventory or repo.inventory()), encoding="utf-8")
         return subprocess.run([*script_command(fail_spool), "--repo-root", str(repo.root),
-                               "--inventory-json", str(inv), *args], capture_output=True, text=True, timeout=60,
+                               "--inventory-json", str(inv), *args], capture_output=True, text=True,
+                              encoding="utf-8", timeout=60,
                               env={**tool_env(event=event, strict=strict), **(extra_env or {})})
 
     def stale_alpha(self, repo: Repo) -> None:
@@ -1216,7 +1217,8 @@ class CompiledDataTests(unittest.TestCase):
         inv = repo.build / "inv.json"
         inv.write_text(json.dumps(repo.inventory()), encoding="utf-8")
         return subprocess.run([*script_command(fail_spool), "--repo-root", str(repo.root), "--build-dir", str(repo.build),
-                               "--inventory-json", str(inv), *args], capture_output=True, text=True, timeout=60,
+                               "--inventory-json", str(inv), *args], capture_output=True, text=True,
+                              encoding="utf-8", timeout=60,
                               env=tool_env(event=event, strict=False))
 
     def git_repo(self, repo: Repo) -> None:
