@@ -44,6 +44,10 @@ class RoundedCallbackClock final : public TempoSyncSource {
 
 class LateRejectingLoopClock final : public TempoSyncSource {
   public:
+    bool recover_at_prior_beat = false;
+    std::uint32_t tempo_requests = 0;
+    std::uint32_t seek_requests = 0;
+
     TempoSyncHostTime time(std::int64_t micros) const noexcept {
         return make_host_time(micros);
     }
@@ -55,9 +59,12 @@ class LateRejectingLoopClock final : public TempoSyncSource {
         const auto step = static_cast<std::size_t>(request.output_host_time_micros);
         if (step >= starts.size())
             return TempoSyncError::InvalidRequest;
+        tempo_requests += request.command.request_tempo;
+        seek_requests += request.command.request_beat;
+        const auto close_recovery = step == 2 && recover_at_prior_beat;
         state = {.tempo_bpm = step == 1 ? 480.0 : 120.0,
-                 .beat_start = starts[step],
-                 .beat_end = ends[step],
+                 .beat_start = close_recovery ? 2.0e-6 : starts[step],
+                 .beat_end = close_recovery ? 4.0e-6 : ends[step],
                  .is_playing_at_host_time_micros = 0,
                  .is_playing = true};
         return TempoSyncError::None;
@@ -559,4 +566,67 @@ TEST_CASE("rejected host projections leave the last accepted clock endpoint",
     CHECK(block.ranges[0].discontinuity);
     // 10e-6 beats equals 7.056 ticks, or 3.056 in this four-tick loop.
     CHECK_THAT(block.ranges[0].host_sample_tick_start, WithinAbs(3.056, 1.0e-8));
+}
+
+TEST_CASE("late host projection rejection does not resend acknowledged commands",
+          "[playback][host-callback-command-ack]") {
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{kSampleRate, 1});
+    LateRejectingLoopClock source;
+    source.recover_at_prior_beat = true;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1,
+                                    .loop = {true, {0}, {4}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(1, source.time(0), block) == TransportError::None);
+    const auto previous = transport.playhead();
+    REQUIRE(transport.seek({1}) == TransportError::None);
+    REQUIRE(transport.set_tempo_sync_tempo(120.0) == TransportError::None);
+    REQUIRE(transport.begin_block(1, source.time(1), block) ==
+            TransportError::LoopTooShortForMaximumBlock);
+    CHECK(source.tempo_requests == 1);
+    CHECK(source.seek_requests == 1);
+    CHECK(transport.playhead() == previous);
+
+    REQUIRE(transport.begin_block(1, source.time(2), block) == TransportError::None);
+    CHECK(source.tempo_requests == 1);
+    CHECK(source.seek_requests == 1);
+    CHECK(block.reset_requested);
+    CHECK(block.playback_epoch == previous.playback_epoch + 1);
+    CHECK(block.block_index == 2);
+}
+
+TEST_CASE("capture only seals a wrap at its configured loop bounds",
+          "[playback][capture-loop-boundary]") {
+    const auto loop_end = GENERATE(100, 200);
+    const auto delay = GENERATE(0u, 3u);
+    const auto map =
+        require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{48'000, 1});
+    constexpr std::uint32_t frames = 50;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = frames,
+                                    .loop = {true, {0}, {2'940}},
+                                    .initially_playing = true}) == TransportError::None);
+    auto config = recording_config(48'000, frames);
+    config.maximum_take_frames = 250;
+    config.placement_delay_frames = delay;
+    CaptureEngine capture;
+    REQUIRE(capture.prepare(config));
+    REQUIRE(capture.enqueue_command({.session = {.loop_enabled = true, .loop_end = {loop_end}}}));
+    audio::Buffer<float> input(1, frames), monitor(1, frames);
+    const float* channel = input.channel(0).data();
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    TransportSnapshot block;
+    for (int index = 0; index < 3; ++index) {
+        REQUIRE(transport.begin_block(frames, block) == TransportError::None);
+        REQUIRE(capture.process({&channel, 1, frames}, output, midi, block) ==
+                CaptureProcessResult::Ok);
+    }
+    const auto observed = events(capture);
+    REQUIRE(observed.size() == 2);
+    CHECK(observed[1].type ==
+          (loop_end == 100 ? CaptureEventType::TakeCompleted : CaptureEventType::TakeCancelled));
+    CHECK(observed[1].frame_count == (loop_end == 100 ? 100 : 100 - delay));
 }

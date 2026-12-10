@@ -72,6 +72,10 @@ CMake cache value is easier to audit.
 - Joining does not send the config's initial tempo, position, or play state.
   Only explicit `set_tempo_sync_tempo`, `seek`, and `set_playing` calls publish
   session commands, which avoids hijacking an existing jam on attach.
+- Validate the proposed Link state before committing commands. A successful
+  source capture acknowledges those commands even if Pulp refuses the local
+  range projection. An acknowledged seek starts a new playback epoch at the
+  next accepted block.
 - A Link-projected block retains Pulp's fixed one-or-two-range transport
   contract and precise fractional host ticks. `begin_scrub()` rejects an active
   shared tempo source because scrubbing needs a private repositioning clock;
