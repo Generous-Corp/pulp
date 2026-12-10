@@ -23,6 +23,31 @@ monitor audio, and an offline bounce. It also checks that the selected monitor
 channel changes while the program tap stays identical. Capture's legacy
 fixed-grid metronome retains its one-sample impulse.
 
+## Host clock continuity
+
+The session's optional `TempoSyncHostTime` comes from the configured tempo
+source. It identifies a clock domain and an output-boundary time, not a media
+callback. The session owns `MasterTransport`; the graph binding consumes its
+accepted snapshot. Neither boundary supplies a separate authoritative callback
+ID. `ProcessContext` sample timing downstream of that projection cannot prove
+which input callbacks were omitted.
+
+A missing or foreign token refuses transport without consuming queued transport
+commands. A valid retry remains accepted. After a refusal, capture continues a
+take only when the configured clock's rounded timestamp excludes even one
+omitted frame. Two independently rounded timestamps have up to one microsecond
+of relative error. At 768 kHz, a one-frame interval lasts about 1.302083
+microseconds, so some valid retries remain ambiguous. Those retries preserve
+transport behavior but skip a snapshot `block_index`: `CaptureEngine` cancels
+the old take before applying queued Stop. If recording continues, subsequent
+input starts a new take. A repeated snapshot identity also cancels the old take.
+
+A confirmed callback gap reanchors musical sample projection to the source's
+current beat, including recovery from a tempo-source error. It cannot reuse the
+omitted frame's phase merely because that phase fits the timestamp rounding
+allowance. Ordinary contiguous callbacks retain their accumulated sample clock.
+This does not change capture commands, transport controls, or their bindings.
+
 ## Controls and count-in
 
 The session registers five automatable values in `state()`. Bind it with

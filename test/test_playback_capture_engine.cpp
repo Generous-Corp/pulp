@@ -997,17 +997,21 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
     REQUIRE(refuse() == TransportError::TempoSyncHostTimeRequired);
     CHECK(transport.playhead() == previous_playhead);
     CHECK(snapshot.block_index == priming_frames - 1);
+    // At 768 kHz a 3 us retry after two frames also fits one omitted
+    // frame under endpoint rounding. Transport retries; capture cannot certify it.
+    const bool ambiguous_retry = retry && sample_rate == 768'000u && priming_frames == 2u;
+    const bool complete = retry && !ambiguous_retry;
     if (retry) {
         REQUIRE(transport.begin_block(1, host.time(host_micros(priming_frames)), snapshot) ==
                 TransportError::None);
-        CHECK(snapshot.block_index == priming_frames);
+        CHECK(snapshot.block_index == priming_frames + (ambiguous_retry ? 1u : 0u));
         process(priming_frames);
     }
 
     REQUIRE(engine.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
     REQUIRE(transport.begin_block(1, host.time(host_micros(priming_frames + 1)), snapshot) ==
             TransportError::None);
-    CHECK(snapshot.block_index == priming_frames + 1);
+    CHECK(snapshot.block_index == priming_frames + 1 + (ambiguous_retry ? 1u : 0u));
     CHECK(snapshot.is_playing);
     CHECK(snapshot.playback_epoch == previous_playhead.playback_epoch);
     CHECK_FALSE(snapshot.reset_requested);
@@ -1015,21 +1019,22 @@ TEST_CASE("capture resolves rejected host tokens before applying queued Stop",
     process(priming_frames + 1);
 
     const auto events = drain(engine);
-    REQUIRE(events.size() == 3);
+    REQUIRE(events.size() == (ambiguous_retry ? 4u : 3u));
     CHECK(events[0].type == CaptureEventType::Started);
-    CHECK(events[2].type == CaptureEventType::Stopped);
+    CHECK(events.back().type == CaptureEventType::Stopped);
     CHECK_FALSE(engine.recording());
     const auto& take = events[1];
-    const auto take_frames = retry ? priming_frames + 1 : priming_frames;
-    CHECK(take.type == (retry ? CaptureEventType::TakeCompleted : CaptureEventType::TakeCancelled));
+    const auto take_frames = complete ? priming_frames + 1 : priming_frames;
+    CHECK(take.type ==
+          (complete ? CaptureEventType::TakeCompleted : CaptureEventType::TakeCancelled));
     CHECK(take.frame_count == take_frames);
     CHECK(engine.stats().completed_takes == (retry ? 1u : 0u));
     audio::Buffer<float> captured(1, take_frames);
     std::array<CapturedMidiEvent, 4> notes;
     std::size_t copied = 0;
-    CHECK(engine.copy_audio(take.take, captured.view()) == retry);
-    CHECK(engine.copy_midi(take.take, notes, copied) == retry);
-    if (retry) {
+    CHECK(engine.copy_audio(take.take, captured.view()) == complete);
+    CHECK(engine.copy_midi(take.take, notes, copied) == complete);
+    if (complete) {
         REQUIRE(copied == take_frames);
         for (std::uint32_t frame = 0; frame < take_frames; ++frame) {
             CHECK(captured.channel(0)[frame] == sample_at(frame));

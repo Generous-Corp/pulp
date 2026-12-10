@@ -135,9 +135,12 @@ event window. Musical audio, automation, live Stretch and `ProcessContext`
 use the sample clock to locate rendered frames. MIDI scheduling uses the
 half-open event window. A fractional loop crossing clips that window and a
 deferred wrap retains its event prefix in the next callback. Rounded host
-timestamps retain one sample-time anchor across tempo changes. The next valid
-timestamp from the configured source distinguishes an immediate token retry
-from an omitted callback, which breaks capture continuity. For musical audio,
+timestamps retain one sample-time anchor across tempo changes. After a refused
+token, the next valid timestamp can confirm a gap but cannot always distinguish
+a retry from an omitted frame. Transport accepts the retry; capture requires
+proof of continuity and otherwise cancels the active take before consuming Stop.
+A confirmed gap, including recovery after a tempo-source error, reanchors sample
+projection to the source's current beat. For musical audio,
 derive the effective source-position step per output frame. A converter prepared only for
 the asset-rate/timeline-rate ratio cannot anti-alias faster host playback, so
 prepare and share a per-MediaRef-range multiresolution audio pyramid off the

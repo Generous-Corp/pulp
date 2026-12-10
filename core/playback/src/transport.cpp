@@ -590,23 +590,30 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
     if (callback_state == HostCallbackState::InFlight)
         return TransportError::InvalidTempoSyncState;
 
-    // Missing tokens carry no time, and foreign clocks have unrelated origins.
-    // Only the configured clock can confirm that the last block's end was missed.
-    const bool skipped_callback =
-        callback_state == HostCallbackState::TokenRefused && has_expected_tempo_sync_beat_ &&
-        tempo_sync_frame_anchor_.missed_callback(
-            output_host_time.micros_,
-            static_cast<double>(tempo_map_->sample_rate().as_long_double()));
+    // Missing/foreign tokens cannot identify a callback. Rounded timestamps can
+    // overlap the intervals for a retry and an omitted frame. Keep transport
+    // retry semantics, but require affirmative continuity before sealing a take.
+    const auto rate = static_cast<double>(tempo_map_->sample_rate().as_long_double());
+    const bool recovering =
+        callback_state != HostCallbackState::Ready && has_expected_tempo_sync_beat_;
+    const bool confirmed_gap =
+        recovering && tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
+    const bool capture_gap = callback_state == HostCallbackState::TokenRefused && recovering &&
+                             (confirmed_gap || !tempo_sync_frame_anchor_.proves_continuity(
+                                                   output_host_time.micros_, rate));
 
     const auto next_block_index = block_index_;
-    const auto error = begin_tempo_synced_block(frame_count, output_host_time.micros_, snapshot);
+    const auto error =
+        begin_tempo_synced_block(frame_count, output_host_time.micros_, confirmed_gap, snapshot);
     // Capture must see a gap even when the next host beat is close enough to
     // stay in the same epoch. Multiple untrusted refusals coalesce into one gap.
-    if (error == TransportError::None && skipped_callback)
+    if (error == TransportError::None && capture_gap)
         snapshot.block_index = block_index_++;
     else if (error != TransportError::None && block_index_ == next_block_index)
         ++block_index_;
-    host_callback_state_.store(HostCallbackState::Ready, std::memory_order_relaxed);
+    host_callback_state_.store(error == TransportError::None ? HostCallbackState::Ready
+                                                             : HostCallbackState::CaptureFailed,
+                               std::memory_order_relaxed);
     return error;
 }
 
@@ -836,6 +843,17 @@ bool MasterTransport::TempoSyncFrameAnchor::missed_callback(std::int64_t next_ho
            kHostTimeRoundingToleranceMicros;
 }
 
+bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(std::int64_t next_host_time_micros,
+                                                              double sample_rate) const noexcept {
+    const auto residual = static_cast<long double>(next_host_time_micros) - host_time_micros -
+                          sample_elapsed_micros(sample_rate);
+    // Two independently rounded endpoints have up to one microsecond of
+    // relative error. Exclude even one omitted frame, the shortest possible
+    // callback; an interval compatible with both cases proves neither.
+    return std::abs(residual) <= kHostTimeRoundingToleranceMicros &&
+           residual + kHostTimeRoundingToleranceMicros < 1'000'000.0L / sample_rate;
+}
+
 void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest& request,
                                                     const TempoSyncBlockState& state, bool reanchor,
                                                     long double& start, long double& end) noexcept {
@@ -898,6 +916,7 @@ void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest&
 
 TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_count,
                                                          std::int64_t output_host_time_micros,
+                                                         bool confirmed_callback_gap,
                                                          TransportSnapshot& snapshot) noexcept {
     runtime::ScopedNoAlloc no_alloc_guard;
     if (tempo_map_ == nullptr)
@@ -965,8 +984,9 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
     auto source_start = host_ticks(state.beat_start);
     auto source_end = block_playing ? host_ticks(state.beat_end) : source_start;
     if (block_playing)
-        tempo_sync_frame_anchor_.project(request, state, playback_epoch_changed, source_start,
-                                         source_end);
+        tempo_sync_frame_anchor_.project(request, state,
+                                         playback_epoch_changed || confirmed_callback_gap,
+                                         source_start, source_end);
     const auto ticks_per_frame = (source_end - source_start) / frame_count;
     auto local_start = source_start;
     auto sample_tick_start = source_start;
