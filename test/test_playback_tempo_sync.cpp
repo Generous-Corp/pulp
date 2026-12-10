@@ -482,6 +482,51 @@ TEST_CASE("tempo sync projection preserves the two-range loop contract", "[playb
     REQUIRE(snapshot.ranges[0].frame_count + snapshot.ranges[1].frame_count == 4'800);
 }
 
+TEST_CASE("a rejected host block preserves the pending wrap and accepted transport position",
+          "[playback][tempo-sync]") {
+    class ScriptedClock final : public TempoSyncSource {
+      public:
+        TempoSyncHostTime time(std::int64_t micros) const noexcept { return make_host_time(micros); }
+
+        TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                           TempoSyncBlockState& state) noexcept override {
+            constexpr std::array starts{3.0, -2.0, 5.0};
+            constexpr std::array ends{5.0, -1.0, 7.0};
+            const auto index = static_cast<std::size_t>(request.output_host_time_micros);
+            state = {.tempo_bpm = index == 1 ? 480.0 : 120.0,
+                     .beat_start = starts.at(index) / kTicksPerQuarter,
+                     .beat_end = ends.at(index) / kTicksPerQuarter,
+                     .is_playing = true};
+            return TempoSyncError::None;
+        }
+    } clock;
+
+    const std::array points{TempoPoint{{0}, 120.0}};
+    const auto map = require_compiled_tempo_map(points, RationalRate{768'000, 1});
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1,
+                                    .loop = {true, {0}, {4}},
+                                    .tempo_sync_source = &clock}) == TransportError::None);
+
+    TransportSnapshot snapshot;
+    REQUIRE(transport.begin_block(1, clock.time(0), snapshot) == TransportError::None);
+    const auto accepted = transport.playhead();
+    const auto accepted_end = snapshot.ranges[0].monotonic_end;
+    REQUIRE(transport.begin_block(1, clock.time(1), snapshot) ==
+            TransportError::InvalidTempoSyncState);
+    CHECK(transport.playhead() == accepted);
+
+    REQUIRE(transport.begin_block(1, clock.time(2), snapshot) == TransportError::None);
+    REQUIRE(snapshot.range_count == 1);
+    CHECK(snapshot.block_index == 2);
+    CHECK(snapshot.playback_epoch == accepted.playback_epoch);
+    CHECK(snapshot.ranges[0].monotonic_start == accepted_end);
+    CHECK(snapshot.ranges[0].timeline_tick_start == TickPosition{0});
+    CHECK(snapshot.ranges[0].loop_pass_index == 1);
+    CHECK(snapshot.ranges[0].discontinuity);
+    CHECK_FALSE(snapshot.ranges[0].tempo_changed);
+}
+
 TEST_CASE("tempo sync continuity tolerates timestamp quantization but detects jumps",
           "[playback][tempo-sync]") {
     const auto map = constant_map();

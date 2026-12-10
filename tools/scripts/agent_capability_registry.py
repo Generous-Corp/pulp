@@ -1690,7 +1690,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:7111c7da2f0ac9e22eca7f425720662b77a14865c0d6f7cf4786948f23526b7e",
+        "fingerprint": "sha256:c22c14d84f7f124c103464af8bfa6dc1e19bd64af39ee638d01c524e37915d95",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
