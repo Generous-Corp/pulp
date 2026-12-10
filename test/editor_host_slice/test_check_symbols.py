@@ -186,6 +186,17 @@ class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
         self.assertFalse(ok)
 
 
+    def test_an_unresolved_weak_load_of_the_combined_provider_fails(self):
+        lib = "@rpath/libvellum-skia-dawn-provider.dylib"
+        ok, what = cs.direct_provider_check({lib: None}, set(), weak_loads={lib})
+        self.assertFalse(ok, what)
+
+    def test_an_unresolved_weak_load_of_an_unrelated_library_passes(self):
+        lib = "@rpath/libsomething-optional.dylib"
+        ok, what = cs.direct_provider_check({lib: None}, set(), weak_loads={lib})
+        self.assertTrue(ok, what)
+
+
 class SharedCacheInspection(unittest.TestCase):
     def test_cache_candidate_requires_matching_process_architecture(self):
         alias = Path("/System/Library/Frameworks/Foundation.framework/Foundation")

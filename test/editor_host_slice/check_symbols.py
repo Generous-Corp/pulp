@@ -634,12 +634,17 @@ def file_identity(path: Path) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
+# Install names that identify a Vellum mirror provider even when the file cannot be resolved:
+# the legacy per-module mirrors and the combined provider (libvellum-skia-dawn-provider).
+PROVIDER_NAME = re.compile(r"vellum-mirror|vellum-[\w-]*provider")
+
+
 def direct_provider_check(executable_libraries: dict[str, Path | None],
                           providers: set[Path], weak_loads: set[str] | frozenset[str] = frozenset()
                           ) -> tuple[bool, str]:
     identities = {file_identity(path) for path in providers}
     direct = [lib for lib, path in executable_libraries.items()
-              if "vellum-mirror" in lib or (path is not None and path.is_file() and file_identity(path) in identities)]
+              if PROVIDER_NAME.search(lib) or (path is not None and path.is_file() and file_identity(path) in identities)]
     if direct:
         return False, f"vellum: loads no mirror provider directly (first: {direct[0]})"
     # Cache hits already have a resolved path; only optional loads may be absent.
