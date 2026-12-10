@@ -923,13 +923,32 @@ class ActionMajorPinTests(unittest.TestCase):
 
 
 class X11DiagnosisTests(unittest.TestCase):
+    @staticmethod
+    def _runs(condition: str, event: str, ref_a: str, ref_b: str, repo: str = "primary") -> bool:
+        """Evaluate a workflow `if:` for an event; empty refs mean no X11 dispatch."""
+        env = {"event": event, "repo": repo, "a": ref_a, "b": ref_b}
+        expr = condition.replace("github.event_name", "event").replace("github.repository", "repo")
+        expr = expr.replace("vars.PULP_PRIMARY_REPO", "'primary'")
+        expr = expr.replace("inputs.x11_ref_a", "a").replace("inputs.x11_ref_b", "b")
+        expr = expr.replace("&&", " and ").replace("||", " or ")
+        expr = re.sub(r"!(?!=)", " not ", expr)
+        expr = re.sub(r"\bevent_name\b", "event", expr)
+        return bool(eval(expr, {"__builtins__": {}}, env))  # noqa: S307 - fixed workflow text
+
+    def test_tracking_baseline_excludes_x11_diagnostic_runs(self) -> None:
+        text = (REPO_ROOT / ".github" / "workflows" / "cross-platform-check.yml").read_text(encoding="utf-8")
+        run_name = yaml.load(text, Loader=yaml.BaseLoader)["run-name"]
+        self.assertIn("inputs.x11_ref_a || inputs.x11_ref_b", run_name)
+        self.assertIn("X11 diagnosis", run_name)
+        self.assertIn('startswith(\\"X11 diagnosis\\") | not', text)
+
     def test_x11_dispatch_only_runs_the_advisory_matrix(self) -> None:
         workflow = REPO_ROOT / ".github" / "workflows" / "cross-platform-check.yml"
         jobs = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
         diagnosis = jobs.pop("x11-diagnosis")
         self.assertEqual(
             diagnosis["if"],
-            "(github.event_name != 'schedule' || github.repository == 'danielraffel/pulp') && (github.event_name == 'workflow_dispatch' && (inputs.x11_ref_a != '' || inputs.x11_ref_b != ''))",
+            "github.event_name == 'workflow_dispatch' && github.repository == vars.PULP_PRIMARY_REPO && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')",
         )
         self.assertEqual(diagnosis["runs-on"], "ubuntu-24.04")
         self.assertEqual(diagnosis["timeout-minutes"], "90")
@@ -941,8 +960,14 @@ class X11DiagnosisTests(unittest.TestCase):
                 {"side": "B", "ref": "${{ inputs.x11_ref_b }}"},
             ]},
         })
+        for name in ("windows-runner", "windows"):
+            self.assertTrue(self._runs(jobs[name]["if"], "workflow_dispatch", "", ""), name)
+            self.assertFalse(self._runs(jobs[name]["if"], "workflow_dispatch", "ref", ""), name)
+            self.assertFalse(self._runs(jobs[name]["if"], "workflow_dispatch", "", "ref"), name)
+            self.assertTrue(self._runs(jobs[name]["if"], "schedule", "", "", repo="primary"), name)
+            self.assertFalse(self._runs(jobs[name]["if"], "schedule", "", "", repo="fork"), name)
         for job in jobs.values():
-            self.assertIn("&& !inputs.x11_ref_a && !inputs.x11_ref_b", job["if"])
+            self.assertIn("!inputs.x11_ref_a && !inputs.x11_ref_b", job["if"])
         build = next(step for step in diagnosis["steps"] if step.get("name") ==
                      "Configure and build X11 test binaries")
         self.assertIn(x11_diagnosis.GLX_BINARY, build["run"])

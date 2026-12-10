@@ -1,5 +1,9 @@
 name: Cross-platform check
 
+# X11 diagnoses are diagnostics, not nightlies: the title lets the tracking job
+# keep them out of its last-green baseline (the runs API has no inputs).
+run-name: ${{ (inputs.x11_ref_a || inputs.x11_ref_b) && 'X11 diagnosis (diagnostic, not a nightly)' || github.workflow }}
+
 # Nightly cross-platform safety net.
 #
 # Pulp's team actively develops and tests on macOS; Linux, Windows, and
@@ -79,7 +83,7 @@ concurrency:
 jobs:
   x11-diagnosis:
     name: X11 diagnosis (${{ matrix.side }})
-    if: (github.event_name != 'schedule' || github.repository == 'danielraffel/pulp') && (github.event_name == 'workflow_dispatch' && (inputs.x11_ref_a != '' || inputs.x11_ref_b != ''))
+    if: github.event_name == 'workflow_dispatch' && github.repository == vars.PULP_PRIMARY_REPO && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -393,7 +397,7 @@ jobs:
   # GitHub-hosted windows-latest needs PULP_ALLOW_HOSTED_WINDOWS=1.
   windows-runner:
     name: Resolve Windows runner
-    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO && !inputs.x11_ref_a && !inputs.x11_ref_b
+    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -417,7 +421,7 @@ jobs:
   windows:
     name: Windows build + test
     needs: windows-runner
-    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO && !inputs.x11_ref_a && !inputs.x11_ref_b
+    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ${{ fromJSON(needs.windows-runner.outputs.runs_on) }}
     # A cold hosted build takes about 2.5 hours (4 vCPUs, no remote ccache) and
     # the suite about 30 minutes more; 180 cancelled the job mid-suite. The
@@ -769,7 +773,7 @@ jobs:
 
           last_green_sha=$(
             gh api "repos/${repo}/actions/workflows/cross-platform-check.yml/runs?status=success&branch=main&per_page=20" \
-              --jq "[.workflow_runs[] | select((.id | tostring) != \"${run_id}\")] | first | .head_sha // \"\"" \
+              --jq "[.workflow_runs[] | select((.id | tostring) != \"${run_id}\" and ((.display_title // \"\") | startswith(\"X11 diagnosis\") | not))] | first | .head_sha // \"\"" \
               2>/dev/null || echo ""
           )
 
