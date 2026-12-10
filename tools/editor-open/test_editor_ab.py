@@ -4,12 +4,17 @@ and fails the defect it exists to catch (its negative control)."""
 from __future__ import annotations
 
 import copy
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editor_ab  # noqa: E402
+from nonmac import editor_ab_nonmac as ab  # noqa: E402
 
 
 def step(name, **kw):
@@ -1605,6 +1610,245 @@ class CutoverMetrics(unittest.TestCase):
         b = [with_step(r, "knob", events=20, event_ms_total=40.0) for r in runs()]
         self.assertEqual(self.rows(a, b)["main_ms_per_event"], "FAIL")
         self.assertEqual(self.rows(a, a)["main_ms_per_event"], "pass")
+
+
+def paired_fixture(pairs=10):
+    blocks = []
+    for index in range(pairs):
+        samples = {}
+        for arm_index, arm in enumerate(ab.ARMS):
+            provider = "pulp" if arm in ("a", "aa") else "vellum"
+            defect = arm == "defect"
+            pid = 1000 + index * len(ab.ARMS) + arm_index
+            samples[arm] = {
+                "first_frame_ms": 20 + 8 * defect,
+                "frame_intervals_ms": [20 + 8 * defect] * ab.FRAMES,
+                "rss_bytes": (80 + 16 * defect) * 1024**2,
+                "pid": pid,
+                "binary_sha256": provider,
+                "expected_ui_provider": provider,
+                "path": {"pid": pid, "binary_sha256": provider, "ui_provider": provider,
+                         "render_path": "cpu-raster", "backend": "gdi", "adapter_class": "none",
+                         "adapter_name": "none", "evidence": "paint trace"},
+            }
+        blocks.append({"quiet": True, "samples": samples})
+    return blocks
+
+
+class NonMacEditorAB(unittest.TestCase):
+    def test_quiet_equivalent_builds_pass_with_all_controls_detected(self):
+        rows = ab.judge(paired_fixture(), 10)
+        self.assertEqual({row["status"] for row in rows.values()}, {"PASS"})
+        self.assertTrue(all(row["defects_detected"] == 10 for row in rows.values()))
+
+    def test_regression_per_metric(self):
+        for key, value in (("first_frame_ms", 45), ("frame_intervals_ms", [40] * ab.FRAMES),
+                           ("rss_bytes", 128 * 1024**2)):
+            with self.subTest(key=key):
+                blocks = paired_fixture()
+                for block in blocks:
+                    for arm in ("b", "defect"):
+                        sample = block["samples"][arm]
+                        old_value = sample[key]
+                        base = block["samples"]["a"][key]
+                        if isinstance(value, list):
+                            sample[key] = [v + old - a for v, old, a in zip(value, old_value, base)]
+                        else:
+                            sample[key] = value + old_value - base
+                rows = ab.judge(blocks, 10)
+                self.assertEqual(rows[key.replace("intervals", "interval")]["status"], "FAIL")
+                self.assertEqual(sum(row["status"] == "PASS" for row in rows.values()), 2)
+
+    def test_undetected_control_withholds_pass(self):
+        blocks = paired_fixture()
+        for block in blocks[:2]:
+            block["samples"]["defect"]["first_frame_ms"] = 20
+        row = ab.judge(blocks, 10)["first_frame_ms"]
+        self.assertEqual(row["status"], "UNMEASURED")
+        self.assertEqual(row["defects_detected"], 8)
+        self.assertIn("INSENSITIVE", row["reason"])
+        blocks[0]["samples"]["defect"]["first_frame_ms"] = 28
+        self.assertEqual(ab.judge(blocks, 10)["first_frame_ms"]["status"], "PASS")
+
+    def test_noisy_aa_withholds_pass_even_if_negative_is_visible(self):
+        blocks = paired_fixture()
+        for block in blocks[::2]:
+            block["samples"]["aa"]["first_frame_ms"] += 16
+        self.assertEqual(ab.judge(blocks, 10)["first_frame_ms"]["status"], "UNMEASURED")
+
+    def test_bad_path_or_wrong_provider_withholds_pass(self):
+        for field, value in (("backend", "x11"), ("pid", 1), ("binary_sha256", "other"),
+                             ("adapter_class", "hardware"), ("ui_provider", "pulp"),
+                             ("evidence", "")):
+            with self.subTest(field=field):
+                blocks = paired_fixture()
+                blocks[0]["samples"]["b"]["path"][field] = value
+                rows = ab.judge(blocks, 10)
+                self.assertEqual({row["status"] for row in rows.values()}, {"UNMEASURED"})
+
+    def test_missing_and_nonfinite_observation_is_unmeasured(self):
+        blocks = paired_fixture()
+        blocks[0]["samples"]["b"]["frame_intervals_ms"].pop()
+        rows = ab.judge(blocks, 10)
+        self.assertEqual(rows["frame_interval_ms"]["status"], "UNMEASURED")
+        self.assertEqual(rows["rss_bytes"]["status"], "UNMEASURED")
+        self.assertEqual(rows["first_frame_ms"]["status"], "PASS")
+        blocks = paired_fixture()
+        blocks[1]["samples"]["b"]["rss_bytes"] = float("nan")
+        self.assertEqual(ab.judge(blocks, 10)["rss_bytes"]["status"], "UNMEASURED")
+
+    def test_smoke_requires_all_five_pairs_to_agree(self):
+        blocks = paired_fixture(5)
+        blocks[0]["samples"]["b"]["first_frame_ms"] += 20
+        blocks[0]["samples"]["defect"]["first_frame_ms"] += 20
+        self.assertEqual(ab.judge(blocks, 5)["first_frame_ms"]["status"], "UNMEASURED")
+
+    def test_too_many_noisy_blocks_withhold_pass(self):
+        clean = paired_fixture()
+        noisy = [{"quiet": False}] * 5
+        self.assertEqual(ab.judge(clean + noisy, 10)["first_frame_ms"]["status"], "UNMEASURED")
+        self.assertEqual(ab.judge(clean + noisy[:4], 10)["first_frame_ms"]["status"], "PASS")
+        self.assertFalse(ab.quiet_block(100, 106, None, None))
+        self.assertFalse(ab.quiet_block(100, 103, (10, 0), (110, 2)))
+        self.assertTrue(ab.quiet_block(100, 103, (10, 0), (110, 1)))
+
+    def test_vm_quiet_policy(self):
+        receipt = {"quiet": True, "running_vms": 1, "host_idle_percent": [80, 85, 90],
+                   "guest_idle_percent": 90}
+        self.assertTrue(ab.host_quiet(receipt, "utm"))
+        self.assertFalse(ab.host_quiet(dict(receipt, running_vms=2), "utm"))
+        self.assertFalse(ab.host_quiet(dict(receipt, guest_idle_percent=89), "utm"))
+        self.assertFalse(ab.host_quiet({"quiet": True}, "proxmox"))
+        self.assertTrue(ab.host_quiet({"quiet": True, "pinned_cores": True}, "proxmox"))
+
+    def test_probe_cannot_supply_its_own_path(self):
+        fixture = copy.deepcopy(paired_fixture()[0]["samples"]["b"])
+        fixture.update(product="com.pulp.gain", defect=False)
+        args = SimpleNamespace(probe="probe", path_observer=None)
+        with patch.object(ab, "run_json", return_value=fixture):
+            sample = ab.collect_sample(args, Path("plugin.clap"), "vellum", Path("trace"), "b")
+        self.assertIsNone(ab.render_path(sample))
+
+
+class NonMacDriver(unittest.TestCase):
+    """Drive collection to verdict with controlled probe, observer and quiet helper."""
+
+    def run_driver(self, probe_for, quiet_for=None, pairs=5, observer=True):
+        calls = {"probe": [], "observer": [], "quiet": 0}
+        out = Path(tempfile.mkdtemp()) / "evidence"
+        args = SimpleNamespace(
+            probe="probe", a=Path("a.clap"), b=Path("b.clap"), out=out, pairs=pairs,
+            path_observer="observer" if observer else None, host_class="hosted",
+            quiet_check="quiet" if quiet_for else None)
+        counter = iter(range(1, 10_000))
+
+        def fake_json(command, **kwargs):
+            if command[0] == "probe":
+                plugin, mode = Path(command[1]), command[2]
+                calls["probe"].append((plugin.name, mode, kwargs["env"].get("PULP_TRACE_PATH")))
+                return probe_for(plugin.name, mode, next(counter))
+            if command[0] == "observer":
+                calls["observer"].append(command[1:])
+                _, pid, sha, plugin = command[1:]
+                provider = "pulp" if plugin == "a.clap" else "vellum"
+                return {"pid": int(pid), "binary_sha256": sha, "ui_provider": provider,
+                        "render_path": "cpu-raster", "backend": "gdi", "adapter_class": "none",
+                        "adapter_name": "none", "evidence": "trace"}
+            calls["quiet"] += 1
+            return quiet_for(calls["quiet"])
+
+        def fake_digest(path):
+            return "pulp" if path.name == "a.clap" else "vellum"
+
+        patches = (patch.object(ab, "run_json", fake_json), patch.object(ab, "digest", fake_digest),
+                   patch.object(ab, "calibration", lambda: 1000),
+                   patch.object(ab.platform, "system", lambda: "Windows"))
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        # a trace file must exist for the observer to be consulted
+        real_collect = ab.collect_sample
+
+        def collect(args_, plugin, receipt, trace, arm):
+            trace.touch()
+            return real_collect(args_, plugin, receipt, trace, arm)
+
+        with patch.object(ab, "collect_sample", collect):
+            code = ab.run(args)
+        return code, out, calls
+
+    @staticmethod
+    def healthy(plugin, mode, pid):
+        defect = mode == "defect"
+        return {"product": "com.pulp.gain", "pid": pid, "defect": defect,
+                "first_frame_ms": 20 + 8 * defect, "rss_bytes": (80 + 16 * defect) * 1024**2,
+                "frame_intervals_ms": [20 + 8 * defect] * ab.FRAMES}
+
+    def test_pass_exit_zero_binds_arms_observer_and_keeps_artifacts(self):
+        code, out, calls = self.run_driver(self.healthy)
+        self.assertEqual(code, 0)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual({row["status"] for row in verdict["metrics"].values()}, {"PASS"})
+        self.assertEqual(json.loads((out / "unmeasured.json").read_text(encoding="utf-8")), {})
+        self.assertEqual(len(verdict["blocks"]), 5)
+        for plugin, mode, trace in calls["probe"]:
+            self.assertTrue(trace.endswith(".pftrace"))
+        first = verdict["blocks"][0]
+        self.assertEqual(first["order"], list(ab.ARMS))
+        for arm, sample in first["samples"].items():
+            self.assertEqual(sample["expected_ui_provider"], "pulp" if arm in ("a", "aa") else "vellum")
+        # B-side arms ran the B plug-in; the defect arm ran in defect mode
+        modes = {(name, mode) for name, mode, _ in calls["probe"]}
+        self.assertEqual(modes, {("a.clap", "normal"), ("b.clap", "normal"), ("b.clap", "defect")})
+        # observer gets trace, pid, binary fingerprint and plug-in path
+        self.assertEqual(len(calls["observer"]), 20)
+        trace, pid, sha, plugin = calls["observer"][0]
+        self.assertEqual((sha, plugin), ("pulp", "a.clap"))
+        self.assertEqual(pid, str(first["samples"]["a"]["pid"]))
+
+    def test_planted_regression_exits_one(self):
+        def regressed(plugin, mode, pid):
+            sample = self.healthy(plugin, mode, pid)
+            if plugin == "b.clap":
+                sample["first_frame_ms"] += 20
+            return sample
+        code, out, _ = self.run_driver(regressed)
+        self.assertEqual(code, 1)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["metrics"]["first_frame_ms"]["status"], "FAIL")
+
+    def test_missing_observer_is_unmeasured_exit_two(self):
+        code, out, _ = self.run_driver(self.healthy, observer=False)
+        self.assertEqual(code, 2)
+        ledger = json.loads((out / "unmeasured.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(ledger), set(ab.METRICS))
+
+    def test_probe_failure_is_recorded_not_fatal(self):
+        def broken(plugin, mode, pid):
+            raise ValueError("probe exploded")
+        code, out, _ = self.run_driver(broken)
+        self.assertEqual(code, 2)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["blocks"][0]["samples"]["a"]["error"], "probe exploded")
+
+    def test_quiet_helper_failure_rejects_block_and_persists_evidence(self):
+        def flaky(call):
+            if call == 3:
+                raise ValueError("helper timed out")
+            return {"quiet": True}
+        code, out, _ = self.run_driver(self.healthy, quiet_for=flaky)
+        verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+        rejected = [block for block in verdict["blocks"] if not block["quiet"]]
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("helper timed out", json.dumps(rejected[0]["host_quiet_receipts"]))
+        self.assertTrue((out / "unmeasured.json").is_file())
+        self.assertEqual(code, 0)
+
+    def test_digest_matches_sha256(self):
+        import hashlib
+        path = Path(tempfile.mkdtemp()) / "x.clap"
+        path.write_bytes(b"abc" * 1_000_000)
+        self.assertEqual(ab.digest(path), hashlib.sha256(b"abc" * 1_000_000).hexdigest())
 
 
 if __name__ == "__main__":
