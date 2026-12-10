@@ -25,6 +25,7 @@ import argparse
 import ctypes
 import platform
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -258,11 +259,19 @@ def dependency_candidates(install_name: str, loader: Path, executable: Path,
     return [expand_load_path(install_name, loader, executable)]
 
 
+def is_disk_file(path: Path) -> bool:
+    # Path.is_file() can suppress I/O and permission errors.
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def unique_disk_image(install_name: str, candidates: list[Path], arch: str) -> Path | None:
     """Resolve the first disk or proven cache candidate in runpath order."""
     for candidate in candidates:
-        if candidate.is_file() and image_supports_macos(candidate, arch, dylib=True):
-            return candidate.resolve()
+        if is_disk_file(candidate) and image_supports_macos(candidate, arch, dylib=True):
+            return candidate.resolve(strict=True)
         # An ineligible disk image tells us nothing about this path in the cache.
         if system_library(str(candidate)):
             cached = shared_cache_contains(candidate, arch)
@@ -490,13 +499,15 @@ def system_library(path: str) -> bool:
 
 
 def verify_load_identities(executable: Path, arch: str
-                           ) -> tuple[dict[Path, dict[str, Path | None]], dict[str, Path | None]]:
+                           ) -> tuple[dict[Path, dict[str, Path | None]], dict[str, Path | None],
+                                      dict[Path, str]]:
     """Resolve startup identities and the executable's declared lazy loads."""
     claims: dict[str, set[Path]] = defaultdict(set)
     lookups: list[tuple[str, set[str], Path]] = []
     visited: set[Path] = set()
     images_by_file: dict[tuple[int, int], Path] = {}
     dependencies: dict[Path, dict[str, Path | None]] = {}
+    install_names: dict[Path, str] = {}
     metadata: dict[Path, tuple[list[str], list[str], set[str]]] = {}
     lazy_loads: list[str] = []
 
@@ -515,6 +526,7 @@ def verify_load_identities(executable: Path, arch: str
         if image != executable:
             if install_name is None:
                 raise ValueError(f"cannot read LC_ID_DYLIB from {image}")
+            install_names[image] = install_name
             claims[install_name].add(image)
             claims[str(image)].add(image)
 
@@ -582,7 +594,7 @@ def verify_load_identities(executable: Path, arch: str
     for lib, keys, image in lookups:
         if any(claims[key] - {image} for key in keys):
             raise ValueError(f"ambiguous Mach-O load identity for {lib}")
-    return dependencies, lazy
+    return dependencies, lazy, install_names
 
 
 def sdk_image(path: Path | None, sdk_root: Path) -> bool:
@@ -637,15 +649,15 @@ def file_identity(path: Path) -> tuple[int, int]:
 
 
 def direct_provider_check(executable_libraries: dict[str, Path | None],
-                          providers: set[Path], weak_loads: set[str] | frozenset[str] = frozenset()
+                          providers: dict[Path, str], weak_loads: set[str] | frozenset[str] = frozenset()
                           ) -> tuple[bool, str]:
     identities = {file_identity(path) for path in providers}
-    names = {path.name for path in providers}
+    install_names = set(providers.values())
     for lib, path in executable_libraries.items():
         name = Path(lib).name
         if ("vellum-mirror" in lib or VELLUM_PROVIDER_INSTALL_NAME.fullmatch(name)
-                or (path is None and name in names)
-                or (path is not None and path.is_file() and file_identity(path) in identities)):
+                or lib in install_names
+                or (path is not None and is_disk_file(path) and file_identity(path) in identities)):
             return False, f"vellum: loads no mirror provider directly (first: {lib})"
     # Cache hits already have a resolved path; only optional loads may be absent.
     unresolved = [lib for lib, path in executable_libraries.items()
@@ -802,11 +814,11 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     weak_loads: set[str] = set()
     load_command_paths(
         run("otool", "-l", str(executable)), weak_loads=weak_loads)
-    dependencies, lazy = verify_load_identities(executable, arch)
+    dependencies, lazy, install_names = verify_load_identities(executable, arch)
     direct = dependencies[executable]
     ui_identity = file_identity(ui)
     ui_paths = {path for path in direct.values()
-                if path is not None and path.is_file() and file_identity(path) == ui_identity}
+                if path is not None and is_disk_file(path) and file_identity(path) == ui_identity}
     if len(ui_paths) != 1:
         raise ValueError(f"expected a unique resolved direct dependency for {ui} in {executable}")
     ui = ui_paths.pop()
@@ -827,7 +839,10 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
                for path in set(resolved.values()) if sdk_image(path, sdk_root)}
 
     binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
-    direct_check = direct_provider_check(direct | lazy, providers, weak_loads - lazy.keys())
+    if not providers <= install_names.keys():
+        raise ValueError("cannot verify LC_ID_DYLIB for every SDK provider")
+    provider_names = {path: install_names[path] for path in providers}
+    direct_check = direct_provider_check(direct | lazy, provider_names, weak_loads - lazy.keys())
     for ok, what in binding:
         check(ok, what)
     check(*direct_check)
