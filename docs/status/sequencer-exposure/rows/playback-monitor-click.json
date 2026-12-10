@@ -41,7 +41,10 @@
     "test/test_playback_continuous_host_clock.cpp",
     "test/test_playback_note_renderer.cpp",
     "test/test_playback_tempo_sync.cpp",
-    "test/test_playback_transport.cpp"
+    "test/test_playback_transport.cpp",
+    "core/host/src/timeline_graph_binding_candidate.cpp",
+    "core/playback/adapters/ableton_link.cpp",
+    "core/playback/include/pulp/playback/tempo_sync.hpp"
   ],
   "evidence": [
     {
