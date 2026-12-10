@@ -1,5 +1,7 @@
 #pragma once
 
+#include "host_sample_clock.hpp"
+
 #include <pulp/playback/track_mixer_program.hpp>
 #include <pulp/playback/track_mixer_ramp.hpp>
 #include <pulp/playback/transport.hpp>
@@ -66,14 +68,7 @@ inline void apply_track_mixer_polarity(const TrackMixerProgram& mixer,
         for (std::uint32_t frame = 0; frame < range.frame_count; ++frame) {
             float value;
             if (range.host_beat_mapping) {
-                const auto start = range.has_precise_host_ticks
-                                       ? static_cast<long double>(range.host_tick_start)
-                                       : static_cast<long double>(range.timeline_tick_start.value);
-                const auto end = range.has_precise_host_ticks
-                                     ? static_cast<long double>(range.host_tick_end)
-                                     : static_cast<long double>(range.timeline_tick_end.value);
-                const auto fraction = static_cast<long double>(frame) / range.frame_count;
-                value = mute.value_at_tick(start + (end - start) * fraction);
+                value = mute.value_at_tick(host_sample_tick(range, frame));
             } else {
                 value = mute.value_at(timebase::SamplePosition{
                     range.timeline_sample_start.value +

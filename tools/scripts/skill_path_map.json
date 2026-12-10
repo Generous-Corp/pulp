@@ -386,8 +386,17 @@
     "hosting": {
       "paths": [
         "core/host/**",
+        "docs/guides/playback-monitor-click.md",
+        "core/signal/include/pulp/signal/panner.hpp",
+        "test/test_signal_graph_mixer_parallel.cpp",
+        "test/support/mixer_graph.hpp",
+        "test/fixtures/mixer-routing.pulpgraph",
         "examples/plugin-host-demo/**",
-        "tools/cli/cmd_host.cpp"
+        "tools/cli/cmd_host.cpp",
+        "test/support/mixer_topology.hpp",
+        "test/test_graph_mixer_topology.cpp",
+        "docs/guides/latency-proof.md",
+        "docs/guides/multi-bus-audio.md"
       ]
     },
     "import-design": {
@@ -548,6 +557,8 @@
         "tools/timeline/src/timeline_project_loader.cpp",
         "examples/timeline-phase1/*audio_player*",
         "docs/reference/modules.md",
+        "docs/guides/playback-monitor-click.md",
+        "test/ctest_script_inputs/executables/pulp-test-playback-metronome.json",
         "core/format/include/pulp/format/playback_context_projection.hpp",
         "test/test_playback_*.cpp",
         "core/host/include/pulp/host/recording_track_parameters.hpp",

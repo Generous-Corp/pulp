@@ -637,6 +637,70 @@ TEST_CASE("bounce stems retain compensation across pre-roll and tail") {
     }
 }
 
+TEST_CASE("bounce stems retain the shared arrangement and device mixer route") {
+    constexpr std::size_t frames = 128;
+    const auto map = tempo_map();
+    const auto first = take(timeline::Track::create({10}, "arrangement", {audio_clip()}));
+    auto device_clip = take(timeline::Clip::create_absolute({101}, {0}, 512, {48'000, 1},
+                                                            timeline::MediaRef{{3}, {0}, 512}, {}));
+    const auto second = take(timeline::Track::create(timeline::TrackInput{
+        .id = {11},
+        .name = "arrangement and device",
+        .clips = {std::move(device_clip)},
+        .mixer = {0.5f, 0.0f},
+    }));
+    const auto sequence =
+        take(timeline::Sequence::create({2}, "root", std::nullopt, std::nullopt, {first, second}));
+    const auto reference = audio_project();
+    auto project = std::make_shared<const timeline::Project>(
+        take(timeline::Project::create(timeline::ProjectInput{
+            {1}, "shared mixer route", 1'000, {2}, {reference->assets().front()}, {sequence}})));
+    ProgramHarness programs;
+    programs.publish(std::move(project), map, asset_pool(std::vector<float>(512, 0.5f)), 1);
+    const auto program = programs.store.read();
+    REQUIRE(program);
+
+    auto bounce = [&](bool include_stems) {
+        SignalGraph graph;
+        auto topology = build_device_free_timeline_graph(graph, *program, 1);
+        REQUIRE(topology);
+        auto route = std::find_if(topology.routes.begin(), topology.routes.end(),
+                                  [](const auto& item) { return item.track_id.value == 11; });
+        REQUIRE(route != topology.routes.end());
+        REQUIRE(route->audio_destination == topology.output_node);
+        CustomNodeType device;
+        device.type_id = "test.stem-shared-device";
+        device.num_output_ports = 1;
+        device.process = [](audio::BufferView<float>& output, const audio::BufferView<const float>&,
+                            int count) { std::fill_n(output.channel_ptr(0), count, 0.25f); };
+        REQUIRE(graph.register_custom_node_type(std::move(device)));
+        route->post_device_audio_source = graph.add_custom_node("test.stem-shared-device");
+        REQUIRE(route->post_device_audio_source != 0);
+        route->post_mixer_audio_destination = route->audio_destination;
+        route->post_mixer_audio_destination_first_port = route->audio_destination_first_port;
+        TimelineGraphPlaybackBinding binding(graph, programs.store);
+        auto config = render_config();
+        config.output_channels = 1;
+        const TimelineOfflineRenderOptions options{.start_tick = {0},
+                                                   .end_tick = map->samples_to_ticks({frames})};
+        return render_timeline_offline(graph, binding, *program, std::move(topology), config,
+                                       options, include_stems);
+    };
+
+    const auto master = bounce(false);
+    const auto stems = bounce(true);
+    REQUIRE(master);
+    REQUIRE(stems);
+    REQUIRE(stems.stems.size() == 2);
+    REQUIRE(stems.stems[1].track_id.value == 11);
+    REQUIRE(stems.audio.channels == master.audio.channels);
+    REQUIRE(stems.audio.num_frames() == frames);
+    // Track 10 contributes its 0.5 clip. Track 11 mixes a 0.5 clip and a
+    // 0.25 device signal, then applies its 0.5 track gain.
+    CHECK(stems.stems[1].audio.channels[0] == std::vector<float>(frames, 0.375f));
+    CHECK(stems.audio.channels[0] == std::vector<float>(frames, 0.875f));
+}
+
 TEST_CASE("the device-free builder refuses a zero channel count and adds nothing") {
     const auto map = tempo_map();
     ProgramHarness programs;

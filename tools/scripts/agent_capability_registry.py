@@ -207,6 +207,41 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         "capability_keys": [],
         "rationale": "Host transport and WAV bounce orchestration over the prepared timeline graph.",
     },
+    {
+        'include': 'pulp/host/timeline_monitor_session.hpp',
+        'fingerprint': 'sha256:64783cdf251481f4e6c6e58c0acd448b4feb646ecd4b5fac2c150cfe364f7f0f',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'TimelineMonitorSession owns canonical state controls and adds click only to its separate live monitor output.',
+    },
+    {
+        'include': 'pulp/host/monitor_click_controls.hpp',
+        'fingerprint': 'sha256:03e1614b4c6cb8a1e9a1586cbda15e808c55004689efc606754a7b5879386274',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'StateStore registration and callback reads for a caller-owned playback monitor.',
+    },
+    {
+        'include': 'pulp/playback/metronome.hpp',
+        'fingerprint': 'sha256:2531540f18375e3cf4c4f4ea3ff1862d472bf55c943543258cd7235e48a10f82',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Transport scheduling and monitor rendering for a caller-owned output route.',
+    },
+    {
+        "include": "pulp/host/mixer_routing.hpp",
+        "fingerprint": "sha256:df9631cb6d69800e90ad2a896dbc9531f7d26b08ade8b55373cf5be8dc8b0517",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Pure mixer routing calculations used by host graph authoring. Forge exemption, owner: hosting.",
+    },
+    {
+        "include": "pulp/signal/panner.hpp",
+        "fingerprint": "sha256:1abc51794f7eaf3b80c343fee98c4db3d711c4fad36018d0423a9a84d0998664",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Stereo pan-law gains and their application; the pure evaluator shares the existing panner law. Mixer authoring utility owned by hosting.",
+    },
     {'include': 'pulp/midi/detail/sysex_bytes.hpp', 'fingerprint': 'sha256:48962f63d4eda0319ab2f323873f7f808eb072b05b9bfa62ca4e0d7d1aa7802f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection.'},
     {'include': 'pulp/midi/sysex_accumulator.hpp', 'fingerprint': 'sha256:2340943679c7aef93d84033719138c54d0e23f063d82ff5c4ca107427deaf12a', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Assembles framed SysEx from live transport bytes, including interleaved realtime and aborted messages.'},
     {'include': 'pulp/host/signal_graph_control.hpp', 'fingerprint': 'sha256:a5ec96c0088ae008f86367e0a94cfc0de42e9e86ab66b3716606dcb9adf89fa4', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Product graph authority over existing typed edits and strict graph-file reload; no independent executor or DSP capability.'},
@@ -1358,7 +1393,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/capture_engine.hpp",
-        "fingerprint": "sha256:d7aac8af8ec08fce3e9a934b53e081a8f6154bb3afc3805380213838b3cfcae1",
+        "fingerprint": "sha256:dcc4239d42590f2b84a3533585f5c63d23b2f8ce6d80878e2d695762f12bcfbf",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1667,7 +1702,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:fd25dfd0e69c3355cce4802bc9bb40771218d35cb4d7c2fd529749b25fceb993",
+        "fingerprint": "sha256:7111c7da2f0ac9e22eca7f425720662b77a14865c0d6f7cf4786948f23526b7e",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

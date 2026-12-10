@@ -106,6 +106,7 @@ updated to the directories.
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
   so ordinary header edits do not invalidate unrelated evidence.
+  Preserve neighboring capability bindings and review their fingerprints separately.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by

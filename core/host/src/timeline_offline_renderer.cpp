@@ -342,12 +342,17 @@ bool route_stems(SignalGraph& graph, TimelineDeviceFreeGraph& topology,
         for (PortIndex c = 0; c < channels; ++c)
             if (!graph.connect(node, c, topology.output_node, c))
                 return false;
-        if (route.post_device_audio_source != 0) {
-            route.post_mixer_audio_destination = node;
-            route.post_mixer_audio_destination_first_port = 0;
-        } else {
+        const bool has_device = route.post_device_audio_source != 0;
+        const bool shared_destination =
+            route.audio_destination == route.post_mixer_audio_destination &&
+            route.audio_destination_first_port == route.post_mixer_audio_destination_first_port;
+        if (!has_device || shared_destination) {
             route.audio_destination = node;
             route.audio_destination_first_port = 0;
+        }
+        if (has_device) {
+            route.post_mixer_audio_destination = node;
+            route.post_mixer_audio_destination_first_port = 0;
         }
         captures.push_back({node, std::move(block)});
     }

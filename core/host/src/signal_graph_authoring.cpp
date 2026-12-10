@@ -22,6 +22,7 @@
 #include <memory>
 #include <queue>
 #include <random>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -261,6 +262,32 @@ void SignalGraph::set_parallel_routing_enabled(bool enabled) noexcept {
         return;
     parallel_routing_enabled_.store(enabled, std::memory_order_relaxed);
     detail::advance_execution_selection_generation(execution_selection_generation_);
+}
+
+bool SignalGraph::set_parallel_routing_worker_count(std::uint32_t count) noexcept {
+    GraphMutationLock lock(*this);
+    const auto active = worker_pool_.worker_count();
+    if (active != 0)
+        return count == active || count == requested_parallel_worker_count_;
+    if (count > 16)
+        return false;
+    requested_parallel_worker_count_ = count;
+    return true;
+}
+
+std::uint32_t SignalGraph::parallel_routing_worker_count() const noexcept {
+    GraphMutationLock lock(*this);
+    const auto active = worker_pool_.worker_count();
+    return active != 0 ? active : requested_parallel_worker_count_;
+}
+
+bool SignalGraph::start_parallel_worker_pool_locked_() {
+    assert_graph_mutation_locked_();
+    if (worker_pool_.worker_count() != 0)
+        return worker_pool_.running();
+    const auto count = requested_parallel_worker_count_;
+    const auto hardware = std::thread::hardware_concurrency();
+    return worker_pool_.start(count == 0 ? std::clamp(hardware, 2u, 16u) : count);
 }
 
 namespace {

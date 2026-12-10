@@ -8,6 +8,7 @@
 #include <pulp/timebase/loop_region.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <type_traits>
 
@@ -66,6 +67,11 @@ struct TransportRange {
     /// Transport producers own this state so newly attached renderers and
     /// renderers that skip a callback observe the same pass.
     std::uint64_t loop_pass_index = 0;
+    /// Affine sample clock, independent of the half-open event tick window.
+    /// A fractional loop crossing clips that window but does not change the
+    /// clock slope. Zero step retains endpoint interpolation for older producers.
+    double host_sample_tick_start = 0.0;
+    double host_ticks_per_frame = 0.0;
 };
 
 struct TransportSnapshot {
@@ -241,6 +247,10 @@ class MasterTransport {
     /// output_host_time names the first sample's output-boundary time and must
     /// have been produced by the configured TempoSyncSource. Required only when
     /// a source is configured; the ordinary document-clock path is unchanged.
+    /// A rejected token may be retried without consuming transport commands.
+    /// If rounded host times cannot prove callback continuity, the accepted
+    /// snapshot skips a block_index so capture cancels rather than seals a take.
+    /// Confirmed gaps also reanchor the host sample projection.
     TransportError begin_block(std::uint32_t frame_count, TempoSyncHostTime output_host_time,
                                TransportSnapshot& snapshot) noexcept;
 
@@ -294,6 +304,7 @@ class MasterTransport {
                                         TransportSnapshot& snapshot) noexcept;
     TransportError begin_tempo_synced_block(std::uint32_t frame_count,
                                             std::int64_t output_host_time_micros,
+                                            bool confirmed_callback_gap,
                                             TransportSnapshot& snapshot) noexcept;
     void begin_projected_block(const DesiredState& desired, const BlockProjection& projection,
                                timebase::TickPosition anchor_tick,
@@ -344,7 +355,33 @@ class MasterTransport {
     bool first_block_ = true;
     bool pending_discontinuity_ = false;
     bool has_expected_tempo_sync_beat_ = false;
-    double expected_tempo_sync_beat_ = 0.0;
+    // The frame anchor already retains the previous source beat end. Reuse this
+    // slot for accepted boundary evidence without growing the transport layout.
+    static_assert(sizeof(std::int64_t) == sizeof(double) &&
+                  alignof(std::int64_t) == alignof(double));
+    std::int64_t last_tempo_sync_host_time_micros_ = 0;
+    enum class HostCallbackState : std::uint8_t { Ready, TokenRefused, CaptureFailed, InFlight };
+    static_assert(std::atomic<HostCallbackState>::is_always_lock_free);
+    // Relaxed ordering suffices: this tracks refusals and callback occupancy.
+    // The audio consumer owns the timing and projection state.
+    std::atomic<HostCallbackState> host_callback_state_{HostCallbackState::Ready};
+    struct TempoSyncFrameAnchor {
+        std::int64_t host_time_micros = 0;
+        std::int64_t frames = 0;
+        std::int64_t source_end_host_time_micros = 0;
+        double source_beat_end = 0.0;
+        double tempo_bpm = 120.0;
+        std::int64_t tempo_frame = 0;
+        long double tempo_tick = 0.0L;
+        long double tick_end = 0.0L;
+
+        long double sample_elapsed_micros(double sample_rate) const noexcept;
+        bool missed_callback(std::int64_t next_host_time_micros, double sample_rate) const noexcept;
+        bool proves_continuity(std::int64_t next_host_time_micros,
+                               double sample_rate) const noexcept;
+        void project(const TempoSyncBlockRequest& request, const TempoSyncBlockState& state,
+                     bool reanchor, long double& start, long double& end) noexcept;
+    } tempo_sync_frame_anchor_;
 };
 
 } // namespace pulp::playback

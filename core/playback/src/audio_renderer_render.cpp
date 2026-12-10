@@ -2,6 +2,7 @@
 
 #include "audio_renderer_internal.hpp"
 #include "clip_fade_envelope.hpp"
+#include "host_sample_clock.hpp"
 #include "track_mixer_render.hpp"
 #include <pulp/playback/realtime_stretch_renderer.hpp>
 
@@ -129,22 +130,13 @@ bool preflight_host_source_steps(const AudioTrackRendererProgram& track,
                                  const TransportRange& range,
                                  const timebase::CompiledTempoMap& tempo_map) noexcept {
     const auto clips = track.clips();
-    const auto range_tick_start = range.has_precise_host_ticks
-                                      ? static_cast<long double>(range.host_tick_start)
-                                      : static_cast<long double>(range.timeline_tick_start.value);
-    const auto range_tick_end = range.has_precise_host_ticks
-                                    ? static_cast<long double>(range.host_tick_end)
-                                    : static_cast<long double>(range.timeline_tick_end.value);
     timebase::TempoTickCursor position_cursor(tempo_map);
     timebase::TempoTickCursor clip_start_cursor(tempo_map);
     auto first_clip = clips.begin();
-    auto document_tick = range_tick_start;
+    auto document_tick = detail::host_sample_tick(range, 0);
     auto document_position = position_cursor.advance_fractional(document_tick);
     for (std::uint32_t output_frame = 0; output_frame < range.frame_count; ++output_frame) {
-        const auto next_document_tick =
-            range_tick_start +
-            (range_tick_end - range_tick_start) * (static_cast<long double>(output_frame + 1u) /
-                                                   static_cast<long double>(range.frame_count));
+        const auto next_document_tick = detail::host_sample_tick(range, output_frame + 1u);
         const auto next_document_position = position_cursor.advance_fractional(next_document_tick);
         while (first_clip != clips.end()) {
             const auto ended =
@@ -270,19 +262,10 @@ void render_track(const AudioTrackRendererProgram& track, const TransportRange& 
                     if (host_mixer_mapping) {
                         const auto output_frame =
                             static_cast<std::uint64_t>(overlap_start - range_start) + frame;
-                        const auto host_fraction = static_cast<long double>(output_frame) /
-                                                   static_cast<long double>(range.frame_count);
-                        const auto tick_start =
-                            range.has_precise_host_ticks
-                                ? static_cast<long double>(range.host_tick_start)
-                                : static_cast<long double>(range.timeline_tick_start.value);
-                        const auto tick_end =
-                            range.has_precise_host_ticks
-                                ? static_cast<long double>(range.host_tick_end)
-                                : static_cast<long double>(range.timeline_tick_end.value);
-                        mixer_factor = mixer.factor_at_tick(tick_start + (tick_end - tick_start) *
-                                                                             host_fraction,
-                                                            channel, output.num_channels());
+                        mixer_factor = mixer.factor_at_tick(
+                            detail::host_sample_tick(range,
+                                                     static_cast<std::uint32_t>(output_frame)),
+                            channel, output.num_channels());
                     } else {
                         mixer_factor =
                             mixer.factor(timebase::SamplePosition{overlap_start +
@@ -314,17 +297,7 @@ void render_host_beat_mapped_track(const AudioTrackRendererProgram& track,
         mixer.restart(tempo_map);
     const auto clips = track.clips();
     for (std::uint32_t output_frame = 0; output_frame < range.frame_count; ++output_frame) {
-        const auto fraction =
-            static_cast<long double>(output_frame) / static_cast<long double>(range.frame_count);
-        const auto range_tick_start =
-            range.has_precise_host_ticks
-                ? static_cast<long double>(range.host_tick_start)
-                : static_cast<long double>(range.timeline_tick_start.value);
-        const auto range_tick_end = range.has_precise_host_ticks
-                                        ? static_cast<long double>(range.host_tick_end)
-                                        : static_cast<long double>(range.timeline_tick_end.value);
-        const auto document_tick =
-            range_tick_start + (range_tick_end - range_tick_start) * fraction;
+        const auto document_tick = detail::host_sample_tick(range, output_frame);
         const auto document_position = tempo_map.fractional_ticks_to_samples(document_tick);
         auto clip = std::lower_bound(
             clips.begin(), clips.end(), document_position,
@@ -360,10 +333,7 @@ void render_host_beat_mapped_track(const AudioTrackRendererProgram& track,
                 continue;
             const auto next_document_position =
                 host_mapped_document_sample_at_output_offset(range, tempo_map, output_frame + 1u);
-            const auto next_document_tick =
-                range_tick_start +
-                (range_tick_end - range_tick_start) * (static_cast<long double>(output_frame + 1u) /
-                                                       static_cast<long double>(range.frame_count));
+            const auto next_document_tick = detail::host_sample_tick(range, output_frame + 1u);
             const auto read_point =
                 source_read_point(*clip, document_position, next_document_position, document_tick,
                                   next_document_tick, clip_start_position);
@@ -509,16 +479,7 @@ void apply_track_mixer(const TrackMixerProgram& mixer, const TransportSnapshot& 
             for (std::uint32_t frame = 0; frame < range.frame_count; ++frame) {
                 float factor = 1.0f;
                 if (range.host_beat_mapping) {
-                    const auto fraction = static_cast<long double>(frame) /
-                                          static_cast<long double>(range.frame_count);
-                    const auto start =
-                        range.has_precise_host_ticks
-                            ? static_cast<long double>(range.host_tick_start)
-                            : static_cast<long double>(range.timeline_tick_start.value);
-                    const auto end = range.has_precise_host_ticks
-                                         ? static_cast<long double>(range.host_tick_end)
-                                         : static_cast<long double>(range.timeline_tick_end.value);
-                    factor = run.factor_at_tick(start + (end - start) * fraction, channel,
+                    factor = run.factor_at_tick(detail::host_sample_tick(range, frame), channel,
                                                 output.num_channels());
                 } else {
                     factor = run.factor(

@@ -26,6 +26,18 @@ For this phase, only `ProviderKind::Arrangement` with the arrangement-only
 availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
+For playback click, compile a `CompiledMeterMap` off the audio thread and
+pass it in `ClickSchedule`. This map owns click timing irrespective of
+`MasterTransport::set_meter()`. Derive pre-roll bounds with `count_in_window()`
+and seek to the returned `start_tick` before opening the performance path. Pass
+the returned `start_tick` and `end_tick` as the schedule's tick bounds when
+following host time; a rounded document sample cannot recover an authored tick.
+Use `click_tick_output_offset()` for the matching program gate. Sample-bound
+callers keep their existing document-sample semantics. Keep one `MonitorClickRenderer` per monitor stream and
+pass the current snapshot after the program graph renders. Capture uses
+`render_click_impulses()` with its legacy fixed tick interval and level. See the
+[monitor click guide](../../../docs/guides/playback-monitor-click.md).
+
 For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread.
 Use `DecodedAudioAssetPool::decode_file()` for a local WAV, FLAC, AIFF, MP3, or Ogg Vorbis file,
 `decode_media()` for verified bytes with a format extension, or `decode_wav()`
@@ -121,9 +133,30 @@ tick endpoints through every callback and nested `ProcessContext` projection;
 integer `timeline_tick_*` fields remain compatibility metadata and must not
 drive host-mapped interpolation, loop admission, note scheduling, automation
 refinement, MIDI clock, or metronome enumeration. A precise host-mapping
-rejection must not fall back to document-tempo placement. For musical audio,
-derive the
-effective source-position step per output frame. A converter prepared only for
+rejection must not fall back to document-tempo placement. Host ranges can carry
+`host_sample_tick_start` and `host_ticks_per_frame` separately from the half-open
+event window. Musical audio, automation, live Stretch and `ProcessContext`
+use the sample clock to locate rendered frames. MIDI scheduling uses the
+half-open event window. A fractional loop crossing clips that window and a
+deferred wrap retains its event prefix in the next callback. Rounded host
+timestamps retain one sample-time anchor across tempo changes. After a refused
+token, the next valid timestamp can confirm a gap but cannot always distinguish
+a retry from an omitted frame. Transport accepts the retry; capture requires
+proof of continuity and otherwise cancels the active take before consuming Stop.
+A cumulative residual is not sufficient: at 768 kHz, accepted boundaries
+`3,5,5` microseconds fit that tolerance but repeat a callback boundary. Retain
+the last accepted configured-source timestamp separately from the projection
+anchor. At the maximum compiled rate even one frame exceeds one microsecond,
+so a repeated or backward timestamp cannot certify capture. A refused token
+does not replace that evidence. Keep the `3,4,5` positive and small-block/rate
+controls; do not tighten the shared rounding tolerance to suppress ambiguity.
+Compare integer timestamps before converting their differences to floating
+point, including near both signed clock limits. Capture discards an ambiguous
+take because sealing it would silently omit or duplicate frames; transport
+can still consume queued controls once and recover at the next valid boundary.
+A confirmed gap, including recovery after a tempo-source error, reanchors sample
+projection to the source's current beat. For musical audio,
+derive the effective source-position step per output frame. A converter prepared only for
 the asset-rate/timeline-rate ratio cannot anti-alias faster host playback, so
 prepare and share a per-MediaRef-range multiresolution audio pyramid off the
 audio thread. Build it incrementally inside the compiler work budget, count it
@@ -1831,3 +1864,12 @@ Offline rendering evaluates the toggle directly; persistent track renderers
 ramp the resulting polarity after the device chain, once per output frame.
 Wire payloads carrying mute lanes require a version 5 reader. A nested mute
 lane is refused until a child has its own mixer bus.
+
+## Capture monitor click and compensated sends
+
+The metronome in `CaptureSession` follows the recording transport and writes
+to the configured monitor channel. Use it for capture monitoring. When
+checking compensated playback, route pre-fader and post-fader sends as audio
+branches in `SignalGraph`. Test a reported insert delay across a block
+boundary with the dry output and both the return and sidechain audible. A
+gain-only mix has no delay history to expose a compensation error.

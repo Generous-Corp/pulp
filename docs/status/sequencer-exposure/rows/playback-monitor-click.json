@@ -1,0 +1,245 @@
+{
+  "id": "playback-monitor-click",
+  "title": "Playback schedules a meter-aware monitor click and count-in",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "8b9ed787-eb1d-4c58-a778-7e9c94270e41",
+  "owned_paths": [
+    ".agents/skills/hosting/SKILL.md",
+    ".agents/skills/playback/SKILL.md",
+    ".agents/skills/timeline/SKILL.md",
+    "core/host/include/pulp/host/monitor_click_controls.hpp",
+    "core/host/include/pulp/host/timeline_monitor_session.hpp",
+    "core/host/src/timeline_monitor_session.cpp",
+    "core/host/src/timeline_offline_renderer.cpp",
+    "core/playback/include/pulp/playback/metronome.hpp",
+    "core/playback/src/capture_engine.cpp",
+    "docs/guides/playback-monitor-click.md",
+    "docs/reference/modules.md",
+    "docs/status/sequencer-exposure/rows/playback-monitor-click.json",
+    "examples/capability-control/state-client.mjs",
+    "inspect/include/pulp/inspect/control_timeline_monitor_executor.hpp",
+    "test/cmake/monitor_click_control_tests.cmake",
+    "test/cmake/test_installed_monitor_click_consumer.cmake",
+    "test/cmake/timeline_tests.cmake",
+    "test/consumers/monitor_click/main.cpp",
+    "test/ctest_script_inputs/executables/pulp-test-playback-metronome.json",
+    "test/test_control_monitor_click_e2e.cpp",
+    "test/test_playback_capture_engine.cpp",
+    "test/test_playback_metronome.cpp",
+    "test/test_timeline_monitor_session.cpp",
+    "core/playback/include/pulp/playback/capture_engine.hpp",
+    "core/playback/include/pulp/playback/transport.hpp",
+    "core/playback/src/transport.cpp",
+    "test/test_playback_host_callback_continuity.cpp"
+  ],
+  "evidence": [
+    {
+      "path": "core/playback/include/pulp/playback/metronome.hpp",
+      "needles": [
+        "struct ClickSchedule {",
+        "count_in_window(",
+        "class MonitorClickRenderer {",
+        "click_tick_output_offset(",
+        "kInvalidRoute"
+      ]
+    },
+    {
+      "path": "core/playback/src/capture_engine.cpp",
+      "needles": [
+        "render_click_impulses("
+      ]
+    },
+    {
+      "path": "test/test_playback_metronome.cpp",
+      "needles": [
+        "playback click lands on exact samples across a tempo ramp and meter change",
+        "playback count-in renders only its half-open window without capture",
+        "playback click tone decays identically across callback boundaries",
+        "monitor click controls register automatable route and count-in values",
+        "playback host count-in retains authored tick window boundaries",
+        "playback click refuses unavailable routes and clears the carried voice",
+        "playback authored count-in window is stable across callback partitions"
+      ]
+    },
+    {
+      "path": "test/test_playback_capture_engine.cpp",
+      "needles": [
+        "capture metronome matches the fixed-grid impulse reference across a ramp loop wrap"
+      ]
+    },
+    {
+      "path": ".agents/skills/playback/SKILL.md",
+      "needles": [
+        "For playback click, compile a `CompiledMeterMap` off the audio thread"
+      ]
+    },
+    {
+      "path": ".agents/skills/timeline/SKILL.md",
+      "needles": [
+        "The live click belongs in the device monitor path after program rendering."
+      ]
+    },
+    {
+      "path": "test/cmake/timeline_tests.cmake",
+      "needles": [
+        "pulp_add_test_suite(pulp-test-playback-metronome"
+      ]
+    },
+    {
+      "path": "core/host/include/pulp/host/monitor_click_controls.hpp",
+      "needles": [
+        "class MonitorClickControls {",
+        "store.add_parameter(parameter)",
+        "has_output_channel("
+      ]
+    },
+    {
+      "path": "docs/guides/playback-monitor-click.md",
+      "needles": [
+        "Forge disposition is **exempt**, owner **host::TimelineMonitorSession**",
+        "dev.pulp.state/parameter-gesture@1"
+      ]
+    },
+    {
+      "path": "core/host/src/timeline_monitor_session.cpp",
+      "needles": [
+        "copy_audio(program, program_output)",
+        "renderer_.render(*monitor, snapshot, schedule, settings.route)"
+      ]
+    },
+    {
+      "path": "test/test_timeline_monitor_session.cpp",
+      "needles": [
+        "timeline session excludes monitor click from recording and bounce",
+        "timeline session count-in opens at the authored tick under host tempo",
+        "timeline session refuses unavailable count-in channels without muting playback",
+        "timeline session rechecks the channel before consuming a count-in start",
+        "timeline session releases an active count-in mute when its channel disappears",
+        "timeline session preserves program-only output with an unavailable click channel"
+      ]
+    },
+    {
+      "path": "test/test_control_monitor_click_e2e.cpp",
+      "needles": [
+        "make_control_timeline_monitor_executor(monitor.session(), rpc)",
+        "omit-gesture-dispatch"
+      ]
+    },
+    {
+      "path": "test/test_playback_host_callback_continuity.cpp",
+      "needles": [
+        "capture certainty requires increasing accepted host boundaries",
+        "small callback retries retain capture across supported high rates",
+        "host callback durations respect the signed clock upper bound",
+        "confirmed callback gaps reanchor rendered musical sample phase"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "The host session owns the StateStore, transport and monitor. An installed consumer compiles, links and renders through public APIs; its host execution is pending.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/playback/include/pulp/playback/metronome.hpp",
+          "needles": [
+            "count_in_window(",
+            "class MonitorClickRenderer {"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/cmake/test_installed_monitor_click_consumer.cmake",
+          "needles": [
+            "monitor-click-consumer",
+            "run_step(test"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "The offline renderer uses TimelineMonitorSession with the program output only. A registered same-engine fixture compares live taps with the offline bounce."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "The MCP timeline renderer reads program audio. The monitor click is a live output concern."
+    },
+    "live_product_control": {
+      "disposition": "gap",
+      "rationale": "Applications can install the monitor executor to reach the session store through canonical CLI, MCP and JavaScript controls. A broker fixture exercises those routes and the dispatcher refusal. Production live reachability requires a product-owned timeline session and control binding.",
+      "evidence": [
+        {
+          "kind": "executor_binding",
+          "path": "inspect/include/pulp/inspect/control_timeline_monitor_executor.hpp",
+          "needles": [
+            "make_control_timeline_monitor_executor",
+            "dev.pulp.state/parameter-gesture@1"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/test_control_monitor_click_e2e.cpp",
+          "needles": [
+            "monitor click state reaches the live session through CLI, MCP and JavaScript",
+            "omit-gesture-dispatch"
+          ]
+        },
+        {
+          "kind": "capability_definition",
+          "path": "inspect/include/pulp/inspect/capability_definitions.inc",
+          "needles": [
+            "PULP_INSPECT_CAPABILITY(StateRead,",
+            "PULP_INSPECT_CAPABILITY(StateWrite,"
+          ]
+        },
+        {
+          "kind": "operation_definition",
+          "path": "inspect/src/control_manifest.cpp",
+          "needles": [
+            "StateWrite, \"state/parameter-gesture\",",
+            "StateRead, \"state/read\","
+          ]
+        },
+        {
+          "kind": "profile_policy",
+          "path": "inspect/src/control_installed_host.cpp",
+          "needles": [
+            "exact_plan",
+            "controller_lease"
+          ]
+        },
+        {
+          "kind": "cli_projection",
+          "path": "tools/cli/cmd_control.cpp",
+          "needles": [
+            "control_operation_registry()"
+          ]
+        },
+        {
+          "kind": "mcp_projection",
+          "path": "tools/mcp/mcp_control_tool_catalog.cpp",
+          "needles": [
+            "control_operation_registry()"
+          ]
+        }
+      ],
+      "owner": "Pulp session engine",
+      "dependencies": [
+        "session-pull-engine"
+      ]
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Forge exempt, owner host::TimelineMonitorSession::process. The monitor is downstream of program audio; the owning state is reachable through dev.pulp.state/parameter-gesture@1."
+    }
+  }
+}
