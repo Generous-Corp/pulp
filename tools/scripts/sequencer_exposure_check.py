@@ -1118,9 +1118,9 @@ class _GitProvenanceFacts:
         return result
 
     def clear_object_batch(self) -> None:
-        for key in tuple(self._cache):
-            if key and key[0] == "cat-file" and "--batch-check" in key:
-                del self._cache[key]
+        for key in tuple(self._binary_cache):
+            if key[:2] == ("cat-file", "--batch-check"):
+                del self._binary_cache[key]
 
     def commit_objects(self, revisions: set[str]) -> dict[str, bool]:
         if not revisions:
@@ -1129,24 +1129,25 @@ class _GitProvenanceFacts:
         if not all(SHA_RE.fullmatch(revision) for revision in ordered):
             raise _CommitBatchError("invalid commit object request")
         # Resolving an object as a commit would also report existing blobs as missing.
-        result = self.run(
-            "cat-file", "--batch-check", input_text="\n".join(ordered) + "\n"
+        result = self.run_binary(
+            "cat-file", "--batch-check", input_bytes=("\n".join(ordered) + "\n").encode("ascii")
         )
-        if result.returncode:
+        if result.returncode or result.stderr:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
             raise _CommitBatchError(
-                f"commit object batch failed (git exit {result.returncode}): {result.stderr.strip()}"
+                f"commit object batch failed (git exit {result.returncode}): {detail}"
             )
-        lines = result.stdout.split("\n")
+        lines = result.stdout.split(b"\n")
         if len(lines) != len(ordered) + 1 or lines[-1]:
             raise _CommitBatchError("incomplete commit object batch")
         found = {}
         for revision, line in zip(ordered, lines[:-1]):
-            if line == f"{revision} missing":
+            oid = revision.encode("ascii")
+            if line == oid + b" missing":
                 found[revision] = False
                 continue
-            fields = line.split(" ")
-            if (len(fields) != 3 or fields[:2] != [revision, "commit"]
-                    or not fields[2].isascii() or not fields[2].isdecimal()):
+            fields = line.split(b" ")
+            if len(fields) != 3 or fields[:2] != [oid, b"commit"] or not fields[2].isdigit():
                 raise _CommitBatchError(f"invalid commit object batch row for {revision}")
             found[revision] = True
         return found

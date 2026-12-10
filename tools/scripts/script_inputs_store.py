@@ -245,6 +245,8 @@ def ref_files(root: Path, rev: str, env: dict[str, str] | None = None, *,
         if strict:
             raise StoreError(f"git ls-tree: {listing.stderr.decode('utf-8', 'replace').strip()}")
         return None
+    if strict and listing.stdout and not listing.stdout.endswith(b"\0"):
+        raise StoreError("unterminated fragment tree listing")
     blobs: dict[str, str] = {}
     for record in listing.stdout.decode("utf-8", "replace").split("\0"):
         meta, _, path = record.partition("\t")
