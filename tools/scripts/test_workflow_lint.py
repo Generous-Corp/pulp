@@ -857,6 +857,13 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
         self.steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
 
+    def test_reusable_skia_platform_input_is_optional_like_dispatch(self) -> None:
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml").read_text(encoding="utf-8"))
+        triggers = workflow.get("on", workflow.get(True))
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            with self.subTest(trigger=trigger):
+                self.assertFalse(triggers[trigger]["inputs"]["skia_platform"].get("required", False))
+
     def test_closure_codemodel_query_exists_before_configure(self) -> None:
         step = next(step for step in self.steps if step.get("name") == "Configure")
         commands = step["run"].splitlines()
@@ -1160,7 +1167,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         include.mkdir(parents=True)
                         if link_sha:
                             (skia / ".skia-asset-sha256").write_text(link_sha, encoding="utf-8")
-                            archive = skia / "build/ios-gpu/lib/Release/libskia.a"
+                            archive = skia / "build/ios-gpu/lib/Release/simulator-arm64/libskia.a"
                             if not no_archive:
                                 archive.parent.mkdir(parents=True)
                                 archive.write_bytes(b"skia archive")
@@ -1211,7 +1218,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         self.assertEqual(manifest["targets"][0]["external_link_inputs"], [{
                             "dependency": "skia", "source": pin["source"], "pin": pin["pin"],
                             "asset_sha256": asset_sha,
-                            "archive": {"path": f"@external/skia/{pin['pin']}/build/ios-gpu/lib/Release/libskia.a",
+                            "archive": {"path": f"@external/skia/{pin['pin']}/build/ios-gpu/lib/Release/simulator-arm64/libskia.a",
                                         "sha256": hashlib.sha256(b"skia archive").hexdigest()},
                         }])
 

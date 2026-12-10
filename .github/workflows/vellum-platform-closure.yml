@@ -82,8 +82,9 @@ on:
         type: string
         default: ''
       skia_platform:
+        description: 'Optional Skia fetch selector. Must match the platform pin if supplied'
         type: string
-        required: true
+        default: ''
       renderer_asset:
         type: string
         required: false

@@ -1113,6 +1113,8 @@ class IosBuildTargetTests(unittest.TestCase):
             ("not a clang driver", "", {}, "/usr/bin/gcc"),
             ("compiler launcher", "CMAKE_CXX_COMPILER_LAUNCHER:STRING=/tmp/ccache\n", {}, "/usr/bin/clang++"),
             ("no compile groups", "", {"compileGroups": []}, "/usr/bin/clang++"),
+            ("compilable source without a recipe entry", "",
+             {"sources": [{"path": "a.cpp", "compileGroupIndex": 0}, {"path": "b.mm"}]}, "/usr/bin/clang++"),
             ("source names a missing recipe", "", {"sources": [{"path": "a.cpp", "compileGroupIndex": 3}]},
              "/usr/bin/clang++"),
             ("unsupported language", "", {"compileGroups": [{"language": "Swift"}]}, "/usr/bin/clang++"),
@@ -2220,6 +2222,36 @@ class SkiaLinkInputTests(unittest.TestCase):
             self.assertIsNone(link())
             lib.unlink()  # the archive is missing
             self.assertIsNone(link())
+
+    def test_ios_archive_follows_the_slice_the_configure_selects(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            asset = "e" * 64
+            gen = root / f"skia/ios-simulator-arm64-x86_64-{asset}-receipt-v3"
+            (gen / "build/include").mkdir(parents=True)
+            rows = []
+            for slice_name in ("device-arm64", "simulator-arm64", "simulator-x86_64"):
+                lib = gen / f"build/ios-gpu/lib/Release/{slice_name}/libskia.a"
+                lib.parent.mkdir(parents=True)
+                lib.write_bytes(slice_name.encode())
+                rows.append({"path": lib.relative_to(gen).as_posix(),
+                             "sha256": __import__("hashlib").sha256(slice_name.encode()).hexdigest(), "size": 1})
+            (gen / ".skia-asset-sha256").write_text(asset + "\n", encoding="utf-8")
+            (gen / ".skia-generation-manifest.json").write_text(
+                json.dumps({"asset_sha256": asset, "files": rows}), encoding="utf-8")
+            pins = {"skia": {"source": "https://skia.googlesource.com/skia.git", "pin": "a" * 40, "assets": [asset]}}
+
+            def link(sysroot, architectures="arm64"):
+                build = root / "build"
+                build.mkdir(exist_ok=True)
+                (build / "CMakeCache.txt").write_text(
+                    f"CMAKE_OSX_SYSROOT:STRING={sysroot}\nCMAKE_OSX_ARCHITECTURES:STRING={architectures}\n", encoding="utf-8")
+                return ExternalResolver(root, build, pins).external_link_input(gen / "build/include")
+
+            self.assertTrue(link("iphonesimulator")["archive"]["path"].endswith("/simulator-arm64/libskia.a"))
+            self.assertTrue(link("iphoneos18.0")["archive"]["path"].endswith("/device-arm64/libskia.a"))
+            self.assertIsNone(link("iphonesimulator", "x86_64"))  # the arm64 slice is not what that configure links
+            self.assertIsNone(link("macosx"))
 
     def test_a_missing_link_key_does_not_skip_the_check(self):
         from vellum_closure import external_link_violations

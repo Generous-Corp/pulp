@@ -624,6 +624,7 @@ class ExternalResolver:
         self.cmake = cache.get("CMAKE_COMMAND") or shutil.which("cmake") or "cmake"
         self._states: dict[Path, dict] = {}
         self._skia: dict[Path, dict | None] = {}
+        self.cache = cache
         # Absolute path of each Skia archive a link input names, so the closure can list it as a verified input.
         self.archive_paths: dict[str, Path] = {}
 
@@ -790,6 +791,10 @@ class ExternalResolver:
         # The include directory alone proves nothing about what links. Bind the
         # row to the one Skia archive of this generation, by receipt and bytes.
         archives = sorted(rel for rel in receipt["files"] if Path(rel).name in SKIA_ARCHIVE_NAMES)
+        if any("/ios-gpu/" in f"/{rel}" for rel in archives):
+            # FindSkia.cmake links the per-arch directory the configure's SDK and architecture select.
+            wanted = ios_skia_arch_dir(self.cache)
+            archives = [rel for rel in archives if Path(rel).parent.name == wanted]
         if len(archives) != 1:
             return None
         archive = root / archives[0]
@@ -1570,6 +1575,14 @@ def ios_driver_violation(args: tuple[str, ...], sdk: str, compiler: str = IOS_DE
         return True
 
 
+def ios_skia_arch_dir(cache: dict[str, str]) -> str | None:
+    """The per-arch Skia directory FindSkia.cmake selects for an arm64 iOS configure."""
+    if cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
+        return None
+    family = ios_sdk_family(cache.get("CMAKE_OSX_SYSROOT", ""))
+    return {"iphoneos": "device-arm64", "iphonesimulator": "simulator-arm64"}.get(family)
+
+
 def ios_sdk_directory_matches(path: Path, sdk: str) -> bool:
     """The canonical SDK directory is the family's SDK, by its own settings and not its name."""
     try:
@@ -1685,6 +1698,12 @@ def ios_build_violations(platform: str, build: Path, target_names: set[str]) -> 
         if compiles and not groups:
             violations.append(f"{target['name']}: compiles sources but the codemodel records no compile recipe")
             continue
+        compilable = [item for item in target.get("sources", [])
+                      if isinstance(item, dict) and "compileGroupIndex" not in item
+                      and Path(str(item.get("path", ""))).suffix.lower() in COMPILED_SOURCE_SUFFIXES]
+        if compilable:
+            violations.append(f"{target['name']}: {compilable[0].get('path')} is compiled but the codemodel records no compile recipe for it")
+            continue
         if any(not isinstance(item["compileGroupIndex"], int) or not 0 <= item["compileGroupIndex"] < len(groups)
                for item in compiles):
             violations.append(f"{target['name']}: a source names a compile recipe the codemodel does not record")
@@ -1705,6 +1724,7 @@ def ios_build_violations(platform: str, build: Path, target_names: set[str]) -> 
     return violations
 
 
+COMPILED_SOURCE_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx", ".c++", ".m", ".mm"})
 APPLE_COMPILER_NAMES = {"C": {"clang", "cc"}, "CXX": {"clang++", "c++"},
                         "OBJC": {"clang", "cc"}, "OBJCXX": {"clang++", "c++"}}
 
