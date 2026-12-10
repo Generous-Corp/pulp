@@ -753,7 +753,7 @@ def direct_trie_exports(data: bytes) -> set[str]:
 
 def strong_exports(binary: Path, arch: str) -> set[str]:
     magic = image_magic(binary)
-    if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+    if magic in FAT_ARCH_RECORDS:
         with tempfile.TemporaryDirectory() as directory:
             thin = Path(directory) / binary.name
             run("xcrun", "lipo", "-thin", arch, str(binary), "-output", str(thin))
