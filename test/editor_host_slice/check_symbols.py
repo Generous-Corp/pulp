@@ -44,6 +44,8 @@ DEMANGLED_UI = re.compile(
 MENTIONS_UI = re.compile(r"\bpulp::(view|canvas|render)::")
 MIRROR_SPELLINGS = ("pulp", "vellum")
 
+VELLUM_PROVIDER_INSTALL_NAME = re.compile(r"libvellum-skia-dawn-provider(?:-[^/]+)?\.dylib")
+
 
 def ui_namespace(raw: str, name: str) -> str | None:
     """Read the outermost owner, never a demangled return type."""
@@ -638,10 +640,13 @@ def direct_provider_check(executable_libraries: dict[str, Path | None],
                           providers: set[Path], weak_loads: set[str] | frozenset[str] = frozenset()
                           ) -> tuple[bool, str]:
     identities = {file_identity(path) for path in providers}
-    direct = [lib for lib, path in executable_libraries.items()
-              if "vellum-mirror" in lib or (path is not None and path.is_file() and file_identity(path) in identities)]
-    if direct:
-        return False, f"vellum: loads no mirror provider directly (first: {direct[0]})"
+    names = {path.name for path in providers}
+    for lib, path in executable_libraries.items():
+        name = Path(lib).name
+        if ("vellum-mirror" in lib or VELLUM_PROVIDER_INSTALL_NAME.fullmatch(name)
+                or (path is None and name in names)
+                or (path is not None and path.is_file() and file_identity(path) in identities)):
+            return False, f"vellum: loads no mirror provider directly (first: {lib})"
     # Cache hits already have a resolved path; only optional loads may be absent.
     unresolved = [lib for lib, path in executable_libraries.items()
                   if path is None and lib not in weak_loads]

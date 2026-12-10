@@ -185,6 +185,21 @@ class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
         ok, _ = cs.direct_provider_check({"@rpath/libvellum-mirror-view-core.dylib": None}, set())
         self.assertFalse(ok)
 
+    def test_unresolved_provider_loads_fail_but_unrelated_weak_load_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = Path(directory) / "libvellum-skia-dawn-provider-58490c5d53ce.dylib"
+            provider.touch()
+            for name in ("libvellum-skia-dawn-provider.dylib", provider.name, "libvellum-mirror-view-core.dylib"):
+                with self.subTest(name=name):
+                    install_name = f"@rpath/{name}"
+                    ok, what = cs.direct_provider_check(
+                        {install_name: None}, {provider}, {install_name})
+                    self.assertFalse(ok, what)
+
+            optional = "@rpath/liboptional-helper.dylib"
+            ok, what = cs.direct_provider_check({optional: None}, {provider}, {optional})
+            self.assertTrue(ok, what)
+
 
 class SharedCacheInspection(unittest.TestCase):
     def test_cache_candidate_requires_matching_process_architecture(self):
@@ -535,7 +550,8 @@ class MachOBindingCensus(unittest.TestCase):
         harmless = self.root / "ordinary.dylib"
         self.plant(harmless)
         self.exe_rpaths = [str(self.root), str(self.sdk)]
-        for kind in ("LC_LOAD_DYLIB", "LC_LAZY_LOAD_DYLIB"):
+        for kind in ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB",
+                     "LC_LOAD_UPWARD_DYLIB", "LC_LAZY_LOAD_DYLIB"):
             with self.subTest(kind=kind):
                 self.exe_libs = [str(self.ui), str(harmless)]
                 self.load_kinds[str(harmless)] = kind
@@ -551,6 +567,18 @@ class MachOBindingCensus(unittest.TestCase):
         self.exe_libs[-1] = str(unused_mirror)
         self.load_kinds[str(unused_mirror)] = "LC_LAZY_LOAD_DYLIB"
         self.assert_census_fails(self.DIRECT_FAILURE)
+
+    def test_unresolved_weak_provider_is_rejected_by_the_census(self):
+        self.exe_rpaths = [str(self.root)]
+        for name, allowed in (("liboptional-helper.dylib", True), (self.provider.name, False)):
+            with self.subTest(name=name):
+                load = f"@rpath/{name}"
+                self.load_kinds[load] = "LC_LOAD_WEAK_DYLIB"
+                self.exe_libs = [str(self.ui), load]
+                if allowed:
+                    self.assert_census_passes()
+                else:
+                    self.assert_census_fails(self.DIRECT_FAILURE)
 
     def test_unmodeled_lazy_linkedit_dependencies_are_rejected(self):
         self.assert_census_passes()
