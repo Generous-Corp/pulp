@@ -573,10 +573,9 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
     // overlap the intervals for a retry and an omitted frame. Keep transport
     // retry semantics, but require affirmative continuity before sealing a take.
     const auto rate = static_cast<double>(tempo_map_->sample_rate().as_long_double());
-    const bool recovering =
-        callback_state != HostCallbackState::Ready && has_expected_tempo_sync_beat_;
     const bool confirmed_gap =
-        recovering && tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
+        has_expected_tempo_sync_beat_ &&
+        tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
     // Even one frame exceeds one microsecond at the compiled-rate ceiling.
     // Distinct continuous boundaries must therefore have increasing rounded
     // timestamps. A cumulative residual alone can accept 3, 5, 5 microseconds.
@@ -585,9 +584,9 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
                                 output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
     // A failed backend call already consumed a block identity.
     const bool capture_gap =
-        (stale_boundary && callback_state != HostCallbackState::CaptureFailed) ||
-        (callback_state == HostCallbackState::TokenRefused && recovering &&
-         (confirmed_gap ||
+        callback_state != HostCallbackState::CaptureFailed &&
+        (stale_boundary || confirmed_gap ||
+         (callback_state == HostCallbackState::TokenRefused && has_expected_tempo_sync_beat_ &&
           !tempo_sync_frame_anchor_.proves_continuity(output_host_time.micros_, rate)));
 
     const auto next_block_index = block_index_;
@@ -821,19 +820,22 @@ MasterTransport::TempoSyncFrameAnchor::sample_elapsed_micros(double sample_rate)
 
 bool MasterTransport::TempoSyncFrameAnchor::missed_callback(std::int64_t next_host_time_micros,
                                                             double sample_rate) const noexcept {
-    if (next_host_time_micros > source_end_host_time_micros &&
-        next_host_time_micros - kHostTimeRoundingToleranceMicros > source_end_host_time_micros)
+    const auto frame_micros = 1'000'000.0L / sample_rate;
+    const auto can_omit_frame = [frame_micros](long double late_micros) {
+        return late_micros > kHostTimeRoundingToleranceMicros &&
+               late_micros + kHostTimeRoundingToleranceMicros >= frame_micros;
+    };
+    if (can_omit_frame(host_time_distance(next_host_time_micros, source_end_host_time_micros)))
         return true;
 
-    // Rounding each block's duration can hide a skipped frame at high rates.
-    // Compare with the accumulated sample time using the same allowance for
-    // rounding the anchor and the incoming host time.
+    // At high rates, rounding the previous duration can hide an omitted frame.
+    // A small clock reanchor still cannot account for an entire input frame.
     if (next_host_time_micros <= host_time_micros)
         return false;
     const auto elapsed_micros = static_cast<std::uint64_t>(next_host_time_micros) -
                                 static_cast<std::uint64_t>(host_time_micros);
-    return static_cast<long double>(elapsed_micros) - sample_elapsed_micros(sample_rate) >
-           kHostTimeRoundingToleranceMicros;
+    return can_omit_frame(static_cast<long double>(elapsed_micros) -
+                          sample_elapsed_micros(sample_rate));
 }
 
 bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(std::int64_t next_host_time_micros,
@@ -1031,10 +1033,10 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         crosses_loop = cycle_distance > 0.0L && !ends_at_loop;
         sample_tick_start = loop_start + start.phase;
         // A crossing after the last sample leaves its prefix for the next
-        // callback. Its first sample keeps its real phase, while MIDI owns
-        // the entire new pass starting at the loop boundary.
-        local_start =
-            pending_discontinuity_ && !playback_epoch_changed ? loop_start : sample_tick_start;
+        // contiguous callback. A missing callback takes that prefix with it.
+        local_start = pending_discontinuity_ && !playback_epoch_changed && !confirmed_callback_gap
+                          ? loop_start
+                          : sample_tick_start;
         local_end = cycle_distance > 0.0L ? loop_end : loop_start + end.phase;
         ticks_to_wrap = loop_length - start.phase;
         ticks_after_wrap = end.phase;
