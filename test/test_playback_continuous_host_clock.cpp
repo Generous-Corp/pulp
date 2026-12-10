@@ -282,28 +282,123 @@ TEST_CASE("fractional host loop Stretch keeps its ratio and delayed mixer sample
     const auto program = compiled.store.read();
     const auto* compiled_track = program->find_track({10});
     REQUIRE(compiled_track);
+
+    SECTION("out-of-range sample ratios refuse without consuming runtime state") {
+        for (const auto block_size : {64u, 1u}) {
+            CAPTURE(block_size);
+            RealtimeStretchProgramRuntime runtime;
+            REQUIRE(runtime.prepare(*program, 48'000.0, 128, 1, limits));
+            for (const auto ratio : {0.98, 1.02, 1.0}) {
+                CAPTURE(ratio);
+                auto block = snapshot(*program, block_size);
+                auto& range = block.ranges[0];
+                range.host_beat_mapping = true;
+                range.has_precise_host_ticks = true;
+                range.host_ticks_per_frame = kTicksPerFrame / ratio;
+                range.host_tick_end = block_size * range.host_ticks_per_frame;
+                REQUIRE(valid_transport_ranges(block));
+                Output output(1, block_size);
+                RealtimeStretchRenderCode preflight;
+                RealtimeStretchRenderCode status;
+                std::size_t allocations;
+                {
+                    test::ScopedRtProcessProbe probe;
+                    preflight =
+                        runtime.preflight_track(*program, *compiled_track, block, output.view());
+                    status = runtime.process_track(*program, *compiled_track,
+                                                   compiled_track->mixer(), block, output.view());
+                    allocations = probe.allocation_count();
+                }
+                REQUIRE(allocations == 0);
+                const auto expected = ratio == 1.0 ? RealtimeStretchRenderCode::GapIdentityChanged
+                                                   : RealtimeStretchRenderCode::ImpossibleRatio;
+                REQUIRE(preflight == expected);
+                REQUIRE(status == expected);
+                for (const auto sample : output.storage[0])
+                    REQUIRE(sample == 0.0f);
+            }
+        }
+    }
+
+    SECTION("partial input survives a continuous callback start rounded past its end") {
+        for (const auto start_error : {0.0, 2.0e-10}) {
+            CAPTURE(start_error);
+            RealtimeStretchProgramRuntime runtime;
+            REQUIRE(runtime.prepare(*program, 48'000.0, 128, 1, limits));
+            for (std::uint32_t frame = 0; frame < 3; ++frame) {
+                CAPTURE(frame);
+                auto block = snapshot(*program, 1);
+                auto& range = block.ranges[0];
+                range.host_beat_mapping = true;
+                range.has_precise_host_ticks = true;
+                // Leave a partial input, then cross its end by much less than
+                // the transport continuity tolerance on the next callback.
+                const auto start = frame == 0 ? 0.0 : frame - 1.0e-10 + start_error;
+                const auto step = frame == 0 ? 1.0 - 1.0e-10 : 1.0;
+                range.host_tick_start = range.host_sample_tick_start = start * kTicksPerFrame;
+                range.host_ticks_per_frame = step * kTicksPerFrame;
+                range.host_tick_end = range.host_tick_start + range.host_ticks_per_frame;
+                REQUIRE(valid_transport_ranges(block));
+                Output output(1, 1);
+                RealtimeStretchRenderCode preflight;
+                RealtimeStretchRenderCode status;
+                std::size_t allocations;
+                {
+                    test::ScopedRtProcessProbe probe;
+                    preflight =
+                        runtime.preflight_track(*program, *compiled_track, block, output.view());
+                    status = runtime.process_track(*program, *compiled_track,
+                                                   compiled_track->mixer(), block, output.view());
+                    allocations = probe.allocation_count();
+                }
+                const auto expected = frame == 0 ? RealtimeStretchRenderCode::GapIdentityChanged
+                                                 : RealtimeStretchRenderCode::Rendered;
+                REQUIRE(allocations == 0);
+                REQUIRE(preflight == expected);
+                REQUIRE(status == expected);
+            }
+        }
+    }
+
     for (const auto block_size : {64u, 1u}) {
-        CAPTURE(block_size);
-        RealtimeStretchProgramRuntime runtime;
-        REQUIRE(runtime.prepare(*program, 48'000.0, 128, 1, limits));
-        const auto latency = runtime.latency_samples();
-        REQUIRE(latency > 0);
-        const auto frames = ((latency + 768u + 63u) / 64u) * 64u;
-        const std::vector<std::uint32_t> partitions(frames / block_size, block_size);
-        std::vector<float> samples;
-        visit_blocks(program->tempo_map(), partitions, [&](const TransportSnapshot& block) {
-            Output output(1, block.frame_count);
-            std::fill(output.storage[0].begin(), output.storage[0].end(), 0.5f);
-            const auto status = runtime.process_track(
-                *program, *compiled_track, compiled_track->mixer(), block, output.view());
-            REQUIRE((status == RealtimeStretchRenderCode::Rendered ||
-                     status == RealtimeStretchRenderCode::GapIdentityChanged));
-            samples.insert(samples.end(), output.storage[0].begin(), output.storage[0].end());
-        });
-        for (std::size_t frame = 0; frame < samples.size(); ++frame) {
-            CAPTURE(frame, latency);
-            const auto expected = frame < latency ? 0.0f : 0.5f * expected_gain(frame - latency);
-            REQUIRE_THAT(samples[frame], WithinAbs(expected, 2.0e-6f));
+        DYNAMIC_SECTION("fractional loop with " << block_size << " frames per callback") {
+            CAPTURE(block_size);
+            RealtimeStretchProgramRuntime runtime;
+            REQUIRE(runtime.prepare(*program, 48'000.0, 128, 1, limits));
+            REQUIRE(runtime.track_uses_realtime_stretch(compiled_track->id()));
+            const auto latency = runtime.latency_samples();
+            REQUIRE(latency > 0);
+            const auto frames = ((latency + 768u + 63u) / 64u) * 64u;
+            const std::vector<std::uint32_t> partitions(frames / block_size, block_size);
+            std::vector<float> samples;
+            visit_blocks(program->tempo_map(), partitions, [&](const TransportSnapshot& block) {
+                Output output(1, block.frame_count);
+                std::fill(output.storage[0].begin(), output.storage[0].end(), 0.5f);
+                RealtimeStretchRenderCode preflight;
+                RealtimeStretchRenderCode status;
+                std::size_t allocations;
+                {
+                    test::ScopedRtProcessProbe probe;
+                    preflight =
+                        runtime.preflight_track(*program, *compiled_track, block, output.view());
+                    status = runtime.process_track(*program, *compiled_track,
+                                                   compiled_track->mixer(), block, output.view());
+                    allocations = probe.allocation_count();
+                }
+                CAPTURE(block.block_index, preflight, status, latency);
+                REQUIRE(allocations == 0);
+                REQUIRE((preflight == RealtimeStretchRenderCode::Rendered ||
+                         preflight == RealtimeStretchRenderCode::GapIdentityChanged));
+                REQUIRE((status == RealtimeStretchRenderCode::Rendered ||
+                         status == RealtimeStretchRenderCode::GapIdentityChanged));
+                samples.insert(samples.end(), output.storage[0].begin(), output.storage[0].end());
+            });
+            for (std::size_t frame = 0; frame < samples.size(); ++frame) {
+                CAPTURE(frame, latency);
+                const auto expected =
+                    frame < latency ? 0.0f : 0.5f * expected_gain(frame - latency);
+                REQUIRE_THAT(samples[frame], WithinAbs(expected, 2.0e-6f));
+            }
         }
     }
 }

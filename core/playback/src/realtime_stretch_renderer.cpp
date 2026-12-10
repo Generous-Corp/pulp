@@ -551,14 +551,27 @@ RealtimeStretchRenderCode RealtimeStretchProgramRuntime::preflight_track(
         }
 
         if (host_beat_mapping) {
-            auto covered = start;
+            // A callback can leave only rounding residue of an input sample.
+            // Dividing two subtractions over that residue amplifies cancellation;
+            // admit the actual output-sample steps before accumulating input.
+            auto previous = start;
+            for (std::uint32_t frame = 1; frame <= range.frame_count; ++frame) {
+                const auto position =
+                    host_mapped_document_sample_at_output_offset(range, *impl_->tempo_map, frame);
+                const auto density = 1.0L / (position - previous);
+                if (!std::isfinite(density) || density < 1.0L / impl_->maximum_ratio ||
+                    density > impl_->maximum_ratio)
+                    return RealtimeStretchRenderCode::ImpossibleRatio;
+                previous = position;
+            }
+            // Continuous callbacks share the previous endpoint. Reusing it keeps
+            // a nearly completed input sample ahead of the integration cursor.
+            auto covered = expected;
             while (has_meaningful_document_span(covered, end)) {
                 const auto segment_end = std::min(end, next_input + 1.0L);
                 const auto contribution =
                     host_output_for_document_span(range, *impl_->tempo_map, covered, segment_end);
-                const auto density = contribution / (segment_end - covered);
-                if (!std::isfinite(contribution) || !std::isfinite(density) ||
-                    density < 1.0L / impl_->maximum_ratio || density > impl_->maximum_ratio)
+                if (!std::isfinite(contribution))
                     return RealtimeStretchRenderCode::ImpossibleRatio;
                 pending_output += contribution;
                 covered = segment_end;
@@ -670,7 +683,7 @@ RealtimeStretchRenderCode RealtimeStretchProgramRuntime::process_track(
             lane->pending_host_output = 0.0L;
         }
         if (host_mapped_producer) {
-            auto covered = range_start;
+            auto covered = lane->expected_document_start;
             while (has_meaningful_document_span(covered, range_end)) {
                 const auto segment_end = std::min(range_end, lane->next_document_input + 1.0L);
                 const auto contribution =
