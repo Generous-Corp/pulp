@@ -376,11 +376,12 @@ class MasterTransport {
         long double tick_end = 0.0L;
 
         long double sample_elapsed_micros(double sample_rate) const noexcept;
-        bool missed_callback(std::int64_t next_host_time_micros, double sample_rate) const noexcept;
+        bool missed_callback(std::int64_t next_host_time_micros,
+                             timebase::RationalRate sample_rate) const noexcept;
         bool could_omit_frame(std::int64_t next_host_time_micros,
-                              double sample_rate) const noexcept;
+                              timebase::RationalRate sample_rate) const noexcept;
         bool proves_continuity(std::int64_t next_host_time_micros,
-                               double sample_rate) const noexcept;
+                               timebase::RationalRate sample_rate) const noexcept;
         void project(const TempoSyncBlockRequest& request, const TempoSyncBlockState& state,
                      bool reanchor, long double& start, long double& end) noexcept;
     } tempo_sync_frame_anchor_;
