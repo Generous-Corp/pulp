@@ -197,7 +197,7 @@ void CaptureEngine::release() noexcept {
     slots_.clear();
     placement_history_ = {};
     reset_placement_delay();
-    stop_tail_remaining_ = 0;
+    stop_pending_ = false;
     session_ = {};
     active_sequence_ = 0;
     has_previous_range_ = false;
@@ -284,6 +284,7 @@ void CaptureEngine::apply_track_command(const CaptureCommand& command) noexcept 
 void CaptureEngine::reset_placement_delay() noexcept {
     history_cursor_ = 0;
     history_fill_remaining_ = placement_history_.size();
+    placement_tail_remaining_ = 0;
 }
 
 void CaptureEngine::start_session(const CaptureCommand& command) noexcept {
@@ -306,20 +307,21 @@ void CaptureEngine::start_session(const CaptureCommand& command) noexcept {
 }
 
 void CaptureEngine::stop_session(const CaptureCommand& command, bool cancelled) noexcept {
-    if (!recording_ || (!cancelled && stop_tail_remaining_ != 0) ||
+    if (!recording_ || (!cancelled && stop_pending_) ||
         (command.sequence != 0 && command.sequence != active_sequence_)) {
         push_session_event(CaptureEventType::CommandRejected, command.sequence);
         return;
     }
-    if (!cancelled && has_previous_range_ && !placement_history_.empty()) {
-        stop_tail_remaining_ = placement_history_.size();
+    if (!cancelled && placement_tail_remaining_ != 0) {
+        stop_pending_ = true;
         return;
     }
     finish_session(cancelled);
 }
 
 void CaptureEngine::finish_session(bool cancelled) noexcept {
-    stop_tail_remaining_ = 0;
+    reset_placement_delay();
+    stop_pending_ = false;
     if (cancelled)
         cancel_active_takes();
     else
@@ -359,7 +361,7 @@ void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
             track.monitor &&
             (!runtime.monitor_mode ||
              monitor_track_input(*runtime.monitor_mode, runtime.armed, transport.is_playing,
-                                 recording_ && stop_tail_remaining_ == 0));
+                                 recording_ && !stop_pending_));
         const float target = monitor ? 1.0f : 0.0f;
         const float initial = runtime.monitor_gain < 0.0f ? target : runtime.monitor_gain;
         // Keep the transition duration in frames even when the host changes block size.
@@ -388,7 +390,7 @@ void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
 
 void CaptureEngine::render_metronome(audio::BufferView<float>& output,
                                      const TransportSnapshot& transport) noexcept {
-    if (!recording_ || stop_tail_remaining_ != 0 || !session_.metronome_enabled)
+    if (!recording_ || stop_pending_ || !session_.metronome_enabled)
         return;
     const auto status = render_click_impulses(
         output, transport,
@@ -564,6 +566,7 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
     } else {
         process_delayed(input, midi_input, range.sample_offset, range.frame_count,
                         {&range, &tempo_map, first, end, punch_end_reached, loop_wrap});
+        placement_tail_remaining_ = placement_history_.size();
     }
     expected_timeline_sample_ = range_end;
     previous_playback_epoch_ = range.playback_epoch;
@@ -600,6 +603,8 @@ void CaptureEngine::process_delayed(const audio::BufferView<const float>& input,
             entry = {position, eligible, window.loop_wrap && frame == 0,
                      window.punch_end_reached && window.end == 0 && frame == 0,
                      window.punch_end_reached && window.end > 0 && frame == window.end - 1};
+        } else {
+            entry = {};
         }
         if (++history_cursor_ == placement_history_.size())
             history_cursor_ = 0;
@@ -752,7 +757,7 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
         cancel_active_takes();
         reset_placement_delay();
         has_previous_range_ = false;
-        if (stop_tail_remaining_ != 0)
+        if (stop_pending_)
             finish_session(false);
     }
     drain_commands([this](const CaptureCommand& command) noexcept { apply_command(command); });
@@ -761,17 +766,18 @@ CaptureProcessResult CaptureEngine::process(const audio::BufferView<const float>
     if (!recording_)
         return CaptureProcessResult::Ok;
     previous_block_index_ = transport.block_index;
-    if (stop_tail_remaining_ != 0) {
+    if (stop_pending_ || !transport.is_playing) {
+        // Input can arrive for earlier playing positions while transport is stopped.
         const auto frames = static_cast<std::uint32_t>(
-            std::min<std::size_t>(stop_tail_remaining_, transport.frame_count));
-        process_delayed(input, midi_input, 0, frames, {});
-        stop_tail_remaining_ -= frames;
-        if (stop_tail_remaining_ == 0)
+            std::min<std::size_t>(placement_tail_remaining_, transport.frame_count));
+        if (frames != 0) {
+            process_delayed(input, midi_input, 0, frames, {});
+            placement_tail_remaining_ -= frames;
+        }
+        if (stop_pending_ && placement_tail_remaining_ == 0)
             finish_session(false);
         return CaptureProcessResult::Ok;
     }
-    if (!transport.is_playing)
-        return CaptureProcessResult::Ok;
     for (std::uint8_t range_index = 0; range_index < transport.range_count; ++range_index)
         process_range(input, midi_input, transport.ranges[range_index], *transport.tempo_map);
     return CaptureProcessResult::Ok;

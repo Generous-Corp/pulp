@@ -121,6 +121,7 @@ TransportSnapshot host_capture_block(const CompiledTempoMap& map, std::uint32_t 
 class RoundedHostClock final : public TempoSyncSource {
   public:
     TempoSyncError error = TempoSyncError::None;
+    bool playing = true;
     std::optional<TempoSyncBlockState> state_override;
     MasterTransport* reenter_transport = nullptr;
     TempoSyncHostTime reenter_token;
@@ -152,7 +153,7 @@ class RoundedHostClock final : public TempoSyncSource {
         state = {.tempo_bpm = 120.0,
                  .beat_start = beat_offset_ + start_beat,
                  .beat_end = beat_offset_ + end_micros * beats_per_microsecond,
-                 .is_playing = true};
+                 .is_playing = playing};
         return TempoSyncError::None;
     }
 
@@ -2231,6 +2232,139 @@ TEST_CASE("capture seals unpunched host loop passes at the delayed wrap",
     verify_host_loop_capture({5, 3, 5, 3}, 3, false);
     // Observe the old take on both sides of arrival 11.
     verify_host_loop_capture({7, 4, 1, 4}, 3, false);
+}
+
+TEST_CASE("capture preserves delayed input when transport stops before capture",
+          "[capture-stop-continuity][capture-delay]") {
+    enum class StopOrder { WhilePlaying, OnFirstStopped, AfterFirstStopped, AfterTailDrained };
+    const auto order = GENERATE(StopOrder::WhilePlaying, StopOrder::OnFirstStopped,
+                                StopOrder::AfterFirstStopped, StopOrder::AfterTailDrained);
+    const auto host_clock = GENERATE(false, true);
+    CAPTURE(order, host_clock);
+
+    constexpr std::uint32_t delay = 3;
+    constexpr std::uint32_t live_frames = 5;
+    constexpr std::uint64_t sequence = 11;
+    const auto map = constant_map();
+    RoundedHostClock host;
+    MasterTransport transport;
+    MasterTransportConfig transport_config;
+    transport_config.max_buffer_size = live_frames;
+    transport_config.initially_playing = true;
+    if (host_clock)
+        transport_config.tempo_sync_source = &host;
+    REQUIRE(transport.prepare(map, transport_config) == TransportError::None);
+    auto config = capture_config(live_frames);
+    config.placement_delay_frames = delay;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+
+    audio::Buffer<float> input(1, live_frames), monitor(1, live_frames);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    std::uint32_t arrival = 0;
+    std::uint64_t block_index = 0;
+    const auto process = [&](std::uint32_t frames, bool playing, std::uint32_t audio_base,
+                             std::uint8_t note_base) {
+        TransportSnapshot snapshot;
+        if (host_clock) {
+            host.playing = playing;
+            const auto micros = std::llround(arrival * 1'000'000.0 / 48'000.0);
+            REQUIRE(transport.begin_block(frames, host.time(micros), snapshot) ==
+                    TransportError::None);
+        } else {
+            REQUIRE(transport.set_playing(playing) == TransportError::None);
+            snapshot = next_block(transport, frames);
+        }
+        REQUIRE(snapshot.block_index == block_index++);
+        REQUIRE(snapshot.is_playing == playing);
+        REQUIRE(snapshot.range_count == 1);
+        REQUIRE(snapshot.ranges[0].host_beat_mapping == host_clock);
+        fill_absolute(input, audio_base + arrival);
+        midi.clear();
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            auto note = midi::MidiEvent::note_on(
+                0, static_cast<std::uint8_t>(note_base + arrival + frame), 100);
+            note.sample_offset = static_cast<std::int32_t>(frame);
+            midi.add(note);
+        }
+        REQUIRE(engine.process(read_view(input), output, midi, snapshot) == CaptureProcessResult::Ok);
+        arrival += frames;
+        return snapshot.ranges[0].timeline_sample_start;
+    };
+    const auto check_completion = [&](std::uint64_t take_sequence, SamplePosition placement,
+                                      std::uint32_t frames, float first_sample, int first_note) {
+        const auto events = drain(engine);
+        REQUIRE(events.size() == 2);
+        REQUIRE(events[0].type == CaptureEventType::TakeCompleted);
+        CHECK(events[0].sequence == take_sequence);
+        CHECK(events[1].type == CaptureEventType::Stopped);
+        CHECK(events[1].sequence == take_sequence);
+        CHECK(events[0].placement_start == placement);
+        REQUIRE(events[0].frame_count == frames);
+        CHECK(events[0].midi_event_count == frames);
+        audio::Buffer<float> pcm(1, frames);
+        REQUIRE(engine.copy_audio(events[0].take, pcm.view()));
+        std::array<CapturedMidiEvent, live_frames> notes;
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(events[0].take, notes, copied));
+        REQUIRE(copied == frames);
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            CHECK(pcm.channel(0)[frame] == first_sample + static_cast<float>(frame));
+            CHECK(notes[frame].take_frame == frame);
+            CHECK(notes[frame].event.is_note_on());
+            CHECK(static_cast<int>(notes[frame].event.data()[1]) ==
+                  first_note + static_cast<int>(frame));
+        }
+        CHECK_FALSE(engine.recording());
+    };
+
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Start, .sequence = sequence}));
+    REQUIRE(process(live_frames, true, 100, 40) == SamplePosition{0});
+    const auto started = drain(engine);
+    REQUIRE(started.size() == 1);
+    CHECK(started[0].type == CaptureEventType::Started);
+    CHECK(started[0].sequence == sequence);
+
+    const auto stop = [&](std::uint64_t take_sequence) {
+        REQUIRE(
+            engine.enqueue_command({.type = CaptureCommandType::Stop, .sequence = take_sequence}));
+    };
+    const bool playing_tail = order == StopOrder::WhilePlaying;
+    const bool stop_before_callback = playing_tail || order == StopOrder::OnFirstStopped;
+    if (stop_before_callback)
+        stop(sequence);
+    process(1, playing_tail, 100, 40);
+    if (order == StopOrder::AfterTailDrained)
+        process(delay, false, 100, 40);
+    REQUIRE(engine.recording());
+    REQUIRE(drain(engine).empty());
+    if (!stop_before_callback)
+        stop(sequence);
+    process(order == StopOrder::AfterTailDrained ? 1 : delay, playing_tail, 100, 40);
+    check_completion(sequence, {0}, live_frames, 103.0f, 43);
+    CHECK(engine.stats().completed_takes == 1);
+
+    constexpr std::uint32_t fresh_frames = 2;
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Start, .sequence = sequence + 1}));
+    const auto first_fresh_arrival = arrival;
+    const auto fresh_placement = process(fresh_frames, true, 500, 70);
+    const auto fresh_started = drain(engine);
+    REQUIRE(fresh_started.size() == 1);
+    CHECK(fresh_started[0].type == CaptureEventType::Started);
+    CHECK(fresh_started[0].sequence == sequence + 1);
+    if (stop_before_callback)
+        stop(sequence + 1);
+    process(1, false, 500, 70);
+    REQUIRE(engine.recording());
+    REQUIRE(drain(engine).empty());
+    if (!stop_before_callback)
+        stop(sequence + 1);
+    process(delay - 1, false, 500, 70);
+    check_completion(sequence + 1, fresh_placement, fresh_frames,
+                     static_cast<float>(500 + first_fresh_arrival + delay),
+                     static_cast<int>(70 + first_fresh_arrival + delay));
+    CHECK(engine.stats().completed_takes == 2);
 }
 
 TEST_CASE("capture cancels delayed Stop across a callback gap",

@@ -1393,7 +1393,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/capture_engine.hpp",
-        "fingerprint": "sha256:dcc4239d42590f2b84a3533585f5c63d23b2f8ce6d80878e2d695762f12bcfbf",
+        "fingerprint": "sha256:74c3ec5957828267e35977b3af607e425e2f37db9e8d97071bffd5f16b4e2ff7",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

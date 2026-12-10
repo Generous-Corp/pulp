@@ -84,7 +84,7 @@ struct CapturedMidiEvent {
 
 enum class CaptureCommandType : std::uint8_t {
     Start,
-    Stop, ///< Drain the configured input delay before reporting Stopped.
+    Stop, ///< Drain pending delayed input before reporting Stopped.
     Cancel,
     ReleaseTake,
     SetTrackArm,         ///< At the next callback. Disarming seals the active take.
@@ -299,7 +299,7 @@ class CaptureEngine {
     std::vector<CapturePosition> placement_history_;
     std::size_t history_cursor_ = 0;
     std::size_t history_fill_remaining_ = 0;
-    std::size_t stop_tail_remaining_ = 0;
+    std::size_t placement_tail_remaining_ = 0;
     std::uint64_t active_sequence_ = 0;
     timebase::SamplePosition expected_timeline_sample_;
     std::uint64_t previous_block_index_ = 0;
@@ -308,6 +308,7 @@ class CaptureEngine {
     bool previous_host_beat_mapping_ = false;
     bool has_previous_range_ = false;
     bool metronome_overload_reported_ = false;
+    bool stop_pending_ = false;
     bool recording_ = false;
     bool prepared_ = false;
     std::atomic<bool> recording_snapshot_{false};
