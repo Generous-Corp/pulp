@@ -28,6 +28,7 @@ import zipfile
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 from sdk_capability_handoff import (
     CAPABILITIES_PATH,
@@ -614,8 +615,8 @@ _S_IFREG = 0o100000
 def _zip_entry_kind(info: zipfile.ZipInfo) -> str:
     """A ZIP entry's kind from all of its metadata, which must agree.
 
-    A directory is named with a trailing slash; its Unix type, when one is
-    recorded, is a directory, and so is its DOS attribute. A file has no
+    A directory is named with a trailing slash; its Unix type is absent or
+    directory, and its DOS directory bit may be set or clear. A file has no
     trailing slash, a regular-file Unix type or none, and no DOS directory
     attribute. Any other combination (a link, a device, or metadata that
     contradicts the name) is refused as an unsupported entry.
@@ -1138,21 +1139,21 @@ class Archive:
     def _safe_name(raw: str) -> str:
         return archive_entry_path(raw, raw.endswith("/"))
 
-    def read(self, name: str, *, limit: int = 1024 * 1024) -> bytes:
+    def open_member(self, name: str) -> BinaryIO:
         if name not in self.members:
             raise ContentError(f"{self.path.name}: missing member {name}")
         raw_name = self.members[name].raw_name
         if self._zip is not None:
-            with self._zip.open(raw_name) as handle:
-                data = handle.read(limit + 1)
-        else:
-            assert self._tar is not None
-            info = self._tar.getmember(raw_name)
-            handle = self._tar.extractfile(info)
-            if handle is None:
-                raise ContentError(f"{self.path.name}: cannot read member {name}")
-            with handle:
-                data = handle.read(limit + 1)
+            return self._zip.open(raw_name)
+        assert self._tar is not None
+        handle = self._tar.extractfile(self._tar.getmember(raw_name))
+        if handle is None:
+            raise ContentError(f"{self.path.name}: cannot read member {name}")
+        return handle
+
+    def read(self, name: str, *, limit: int = 1024 * 1024) -> bytes:
+        with self.open_member(name) as handle:
+            data = handle.read(limit + 1)
         if len(data) > limit:
             raise ContentError(f"{self.path.name}: {name} exceeds read limit")
         return data
@@ -1280,6 +1281,9 @@ def _require_tar_framing(path: Path) -> list[str]:
                     raise ContentError(f"{path.name}: unsupported archive entry (GNU sparse)")
                 extension = info.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
                 size = info.size
+                # A PAX replacement cannot make an invalid stored size valid.
+                if size < 0:
+                    raise ContentError(f"{path.name}: negative TAR payload size")
                 # PAX can override the size, but the stored header field is
                 # what readers that ignore PAX use: both must be zero.
                 if info.isdir() and size:
@@ -1983,10 +1987,56 @@ def bundled_runtime_members(expected: frozenset[str] | set[str]) -> frozenset[st
 
 
 def sdk_executable_members(
-    platform: str, matrix: ProductMatrix, version: str, required: frozenset[str]
+    platform: str, matrix: ProductMatrix, version: str, present: set[str]
 ) -> frozenset[str]:
     importer = f"pulp-sdk/{importer_path(platform).as_posix()}"
-    return sdk_binary_members(platform, matrix, version) | (required & {importer})
+    return sdk_binary_members(platform, matrix, version) | (present & {importer})
+
+
+def darwin_native_members(archive: Archive) -> frozenset[str]:
+    """Find native payloads regardless of name, mode or version requirements.
+
+    This selects inputs for codesign, which validates the binaries. Universal
+    static archives contain only ar slices and do not carry code signatures.
+    """
+    thin_magic = {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe"}
+    fat_formats = {
+        b"\xca\xfe\xba\xbe": ">IIIII", b"\xbe\xba\xfe\xca": "<IIIII",
+        b"\xca\xfe\xba\xbf": ">IIQQII", b"\xbf\xba\xfe\xca": "<IIQQII",
+    }
+    members = set()
+    for name in archive.members:
+        if name.casefold().endswith(".dylib"):
+            members.add(name)
+            continue
+        with archive.open_member(name) as handle:
+            magic = handle.read(4)
+            if magic in thin_magic:
+                members.add(name)
+            elif magic in fat_formats:
+                members.add(name)
+                record = fat_formats[magic]
+                count_bytes = handle.read(4)
+                if len(count_bytes) != 4:
+                    continue
+                count = int.from_bytes(count_bytes, "big" if record[0] == ">" else "little")
+                # Bound the static-archive exception; other fat inputs must
+                # still pass codesign, including truncated or malformed ones.
+                if not 0 < count <= 64:
+                    continue
+                table_size = count * struct.calcsize(record)
+                table = handle.read(table_size)
+                if len(table) != table_size:
+                    continue
+                for _cpu, _subtype, offset, size, *_rest in struct.iter_unpack(record, table):
+                    if offset < 8 + table_size or size < 8:
+                        break
+                    handle.seek(offset)
+                    if handle.read(8) != b"!<arch>\n":
+                        break
+                else:
+                    members.remove(name)
+    return frozenset(members)
 
 
 def require_executable(archive: Archive, names: frozenset[str]) -> None:
@@ -2432,8 +2482,8 @@ def verify_sdk_archive(
         if not platform.startswith("windows-"):
             require_executable(
                 archive,
-                sdk_executable_members(platform, matrix, version, required)
-                | bundled_runtime_members(required),
+                sdk_executable_members(platform, matrix, version, names)
+                | bundled_runtime_members(names),
             )
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_SDK_MEMBER, 0o700)
@@ -2483,12 +2533,9 @@ def verify_native_macos_signatures(
             )
             with context as archive:
                 if is_sdk:
-                    required = required_sdk_members(
-                        platform, matrix, version, sdk_ui_from_vellum(archive)
-                    )
-                    members = sdk_executable_members(platform, matrix, version, required) | {
+                    members = sdk_executable_members(platform, matrix, version, set(archive.members)) | {
                         "pulp-sdk/lib/libwgpu_native.dylib"
-                    }
+                    } | darwin_native_members(archive)
                 else:
                     members = cli_binary_members(platform, matrix, version) | {
                         cli_runtime_member(platform)

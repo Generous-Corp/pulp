@@ -1806,6 +1806,13 @@ entries are read in full (encryption and methods other than stored and deflate
 are refused), and entry counts and sizes are capped. Denylists compare folded
 paths.
 
+Darwin SDK signature checks cover present optional importers, bundled Node,
+all dylibs, and Mach-O payloads discovered from their headers, regardless of
+filename or executable mode. Universal static archives with only ar slices,
+scripts and ordinary static archives do not require code signatures. Version floors
+still decide which products must be present. TAR framing rejects negative
+stored sizes before PAX overrides; valid local size overrides remain supported.
+
 ### Shipyard pin: one source of truth
 
 `tools/shipyard.toml` is the only Shipyard pin. Local installs, `shipyard pr`,

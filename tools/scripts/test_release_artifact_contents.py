@@ -3974,6 +3974,37 @@ class ArchiveFramingRegression(unittest.TestCase):
             with self.assertRaisesRegex(rac.ContentError, "nonempty TAR directory"):
                 self._validate(path, "tar")
 
+    def test_tar_stored_negative_size_is_refused_before_pax_override(self):
+        for kind in (tarfile.XHDTYPE, tarfile.SOLARIS_XHDTYPE):
+            for file_type in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                for payload in (b"", b"payload"):
+                    with self.subTest(kind=kind, file_type=file_type, payload=payload), tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / "archive.tar.gz"
+                        extension = self._pax_record(kind, [("size", str(len(payload)))])
+
+                        def write(stored_size):
+                            info = tarfile.TarInfo("file")
+                            info.type = file_type
+                            info.mode = 0o644
+                            info.size = stored_size
+                            header = info.tobuf(tarfile.GNU_FORMAT)
+                            self.assertEqual(tarfile.TarInfo.frombuf(header, "utf-8", "strict").size, stored_size)
+                            path.write_bytes(gzip.compress(
+                                extension + header + payload + bytes(-len(payload) % 512) + bytes(1024)
+                            ))
+
+                        # Valid PAX sizes may differ from the nonnegative base size.
+                        for stored_size in (0, len(payload), 1024):
+                            write(stored_size)
+                            self._validate(path, "tar")
+                            with rac.Archive(path, "tar") as archive:
+                                self.assertEqual(archive.read("file"), payload)
+                        write(-1)
+                        with self.assertRaisesRegex(rac.ContentError, "negative TAR payload size"), mock.patch.object(
+                            rac.tarfile, "open", side_effect=AssertionError("invalid stored size reached inventory"),
+                        ):
+                            self._validate(path, "tar")
+
     def test_commentless_zip_whose_end_record_field_holds_the_marker_is_accepted(self):
         raw = self._zip_bytes((("file", b"x"),))
         central = raw[raw.index(b"PK\x01\x02"):raw.rindex(b"PK\x05\x06")]
@@ -4228,11 +4259,15 @@ class SdkUiSourceDetection(unittest.TestCase):
         ui_from_vellum: str,
         cli_ui_from_vellum: bool | None,
         matrix: "rac.ProductMatrix" = RULE_MATRIX,
+        *,
+        sdk_extras: dict[str, bytes] | None = None,
+        sdk_modes: dict[str, int] | None = None,
     ) -> None:
         """A darwin-arm64 release: an SDK in `ui_from_vellum`'s mode, and a CLI
         whose host declares `cli_capabilities` and that records
         `cli_ui_from_vellum` as its own build's mode (None: no record)."""
         platform = "darwin-arm64"
+        sdk_extras = sdk_extras or {}
         cli = set(rac.cli_members(platform, matrix, VERSION))
         if cli_ui_from_vellum is None:
             cli.discard(rac.CLI_UI_MODE_MEMBER)
@@ -4254,9 +4289,10 @@ class SdkUiSourceDetection(unittest.TestCase):
         write_archive(
             root / rac.sdk_asset_name(platform),
             set(rac.required_sdk_members(
-                platform, matrix, VERSION, ui_from_vellum == "ON")),
+                platform, matrix, VERSION, ui_from_vellum == "ON")) | set(sdk_extras),
             as_zip=False,
             platform=platform,
+            mode_overrides=sdk_modes,
             payload_overrides={
                 **(vellum_mode_sdk_overrides(platform) if ui_from_vellum == "ON" else {}),
                 rac.CONTROL_STANDALONE_HOST_SDK_MANIFEST: standalone_manifest_payload(sdk_capabilities),
@@ -4264,6 +4300,7 @@ class SdkUiSourceDetection(unittest.TestCase):
                 rac.SDK_PULP_CONFIG_MEMBER: (
                     f'set(PULP_SDK_UI_FROM_VELLUM "{ui_from_vellum}")\n'.encode()
                 ),
+                **sdk_extras,
             },
         )
 
@@ -4340,6 +4377,127 @@ class SdkUiSourceDetection(unittest.TestCase):
             pre_handoff = replace(RULE_MATRIX, capability_handoff_floor="999999.0.0")
             self._platform(root, STANDALONE_GPU_CAPABILITIES, "OFF", False, pre_handoff)
             self.verify(root, pre_handoff, native_signatures=True)
+
+    def test_native_signatures_cover_optional_sdk_importer(self) -> None:
+        importer = "pulp-sdk/bin/pulp-import-design"
+        matrix = replace(RULE_MATRIX, capability_handoff_floor="999999.0.0")
+        payload = member_payload(importer, "darwin-arm64")
+        checked = []
+        unsigned = False
+
+        def codesign(args, **_kwargs):
+            self.assertEqual(args[:-1], ["codesign", "--verify", "--strict", "--verbose=2"])
+            if args[-1].endswith("/" + importer):
+                self.assertEqual(Path(args[-1]).read_bytes(), payload)
+                checked.append(importer)
+                if unsigned:
+                    return subprocess.CompletedProcess(args, 1, "", "optional importer unsigned")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            rac.sys, "platform", "darwin"
+        ), mock.patch.object(rac.subprocess, "run", side_effect=codesign):
+            root = Path(td)
+            for ui_mode in ("OFF", "ON"):
+                self.assertNotIn(importer, rac.required_sdk_members("darwin-arm64", matrix, VERSION, ui_mode == "ON"))
+                self._platform(root, STANDALONE_GPU_CAPABILITIES, ui_mode, False, matrix)
+                self.verify(root, matrix, native_signatures=True)
+            self.assertEqual(checked, [])
+
+            self._platform(root, STANDALONE_GPU_CAPABILITIES, "OFF", False, matrix,
+                           sdk_extras={importer: payload})
+            self.verify(root, matrix, native_signatures=True)
+            unsigned = True
+            with self.assertRaisesRegex(rac.ContentError, f"{importer}: invalid or missing code signature: optional importer unsigned"):
+                self.verify(root, matrix, native_signatures=True)
+            self.assertEqual(checked, [importer, importer])
+            self._platform(root, STANDALONE_GPU_CAPABILITIES, "OFF", False, matrix,
+                           sdk_extras={importer: payload}, sdk_modes={importer: 0o644})
+            with self.assertRaisesRegex(rac.ContentError, "non-executable shipped binary"):
+                self.verify(root, matrix)
+
+    @staticmethod
+    def _universal_payload(slices, endian, wide):
+        # Synthetic fat headers for routing tests; codesign is controlled below.
+        record = endian + ("IIQQII" if wide else "IIIII")
+        offset = 8 + len(slices) * struct.calcsize(record)
+        table = bytearray(struct.pack(endian + "II", 0xCAFEBABF if wide else 0xCAFEBABE, len(slices)))
+        for index, payload in enumerate(slices):
+            fields = (index + 1, 0, offset, len(payload), 0)
+            table.extend(struct.pack(record, *fields, *([0] if wide else [])))
+            offset += len(payload)
+        return bytes(table) + b"".join(slices)
+
+    def test_native_signatures_cover_additional_sdk_native_payloads(self) -> None:
+        matrix = replace(RULE_MATRIX, capability_handoff_floor="999999.0.0")
+        cases = [("pulp-sdk/lib/optional.dylib", b"dylib fixture")]
+        for endian in (">", "<"):
+            for wide in (False, True):
+                native = struct.pack(endian + "7I", 0xFEEDFACF if wide else 0xFEEDFACE, 0, 0, 2, 0, 0, 0)
+                if wide:
+                    native += bytes(4)
+                # Neither a native-looking name nor an executable mode is needed.
+                cases.append(("pulp-sdk/share/optional.dat", native))
+                cases.append(("pulp-sdk/lib/optional.a", self._universal_payload([b"!<arch>\n", native], endian, wide)))
+        # Incomplete fat records must reach codesign, never the static exception.
+        for payload in (
+            bytes.fromhex("cafebabe"),
+            struct.pack(">II", 0xCAFEBABE, 0),
+            struct.pack(">II", 0xCAFEBABE, 65),
+            struct.pack(">II", 0xCAFEBABE, 1),
+            struct.pack(">7I", 0xCAFEBABE, 1, 1, 0, 0, 8, 0),
+            struct.pack(">7I", 0xCAFEBABE, 1, 1, 0, 28, 1, 0) + b"!<arch>\n",
+            struct.pack(">7I", 0xCAFEBABE, 1, 1, 0, 4096, 8, 0),
+        ):
+            cases.append(("pulp-sdk/share/optional.dat", payload))
+        for member, payload in cases:
+            with self.subTest(member=member, payload=payload.hex()), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                self._platform(root, STANDALONE_GPU_CAPABILITIES, "OFF", False, matrix,
+                               sdk_extras={member: payload})
+                checked = []
+                unsigned = False
+
+                def codesign(args, **_kwargs):
+                    self.assertEqual(args[:-1], ["codesign", "--verify", "--strict", "--verbose=2"])
+                    if args[-1].endswith("/" + member):
+                        self.assertEqual(Path(args[-1]).read_bytes(), payload)
+                        checked.append(member)
+                        if unsigned:
+                            return subprocess.CompletedProcess(args, 1, "", "optional native payload unsigned")
+                    return subprocess.CompletedProcess(args, 0, "", "")
+
+                with mock.patch.object(rac.sys, "platform", "darwin"), mock.patch.object(
+                    rac.subprocess, "run", side_effect=codesign,
+                ):
+                    self.verify(root, matrix, native_signatures=True)
+                    unsigned = True
+                    with self.assertRaisesRegex(rac.ContentError, "invalid or missing code signature: optional native payload unsigned"):
+                        self.verify(root, matrix, native_signatures=True)
+                    self.assertEqual(checked, [member, member])
+
+    def test_native_signatures_allow_sdk_scripts_and_static_archives(self) -> None:
+        matrix = replace(RULE_MATRIX, capability_handoff_floor="999999.0.0")
+        extras = {
+            "pulp-sdk/bin/optional.sh": b"#!/bin/sh\nexit 0\n",
+            "pulp-sdk/lib/optional.a": b"!<arch>\n",
+        }
+        for endian in (">", "<"):
+            for wide in (False, True):
+                extras[f"pulp-sdk/lib/static-{endian == '<'}-{wide}.a"] = self._universal_payload(
+                    [b"!<arch>\n", b"!<arch>\n"], endian, wide,
+                )
+
+        def codesign(args, **_kwargs):
+            self.assertFalse(any(args[-1].endswith("/" + member) for member in extras))
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(rac.sys, "platform", "darwin"), mock.patch.object(
+            rac.subprocess, "run", side_effect=codesign,
+        ):
+            root = Path(td)
+            self._platform(root, STANDALONE_GPU_CAPABILITIES, "OFF", False, matrix, sdk_extras=extras)
+            self.verify(root, matrix, native_signatures=True)
 
     def test_cli_host_is_judged_by_the_cli_record_not_the_sdk(self) -> None:
         contract = sorted(
