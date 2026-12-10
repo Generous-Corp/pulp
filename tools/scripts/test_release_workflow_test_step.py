@@ -3302,5 +3302,83 @@ class ReleaseDownloadStepRejectsAmbiguousLock(unittest.TestCase):
             self.assertFalse((Path(td) / "pulp-vellum-sdk-digest").exists())
 
 
+class ReleasePolicyReadersRejectRepeatedKeys(unittest.TestCase):
+    """Every reader of a policy matrix in release-cli.yml refuses repeated keys."""
+
+    WORKFLOW = REPO_ROOT / ".github/workflows/release-cli.yml"
+    MATRIX = REPO_ROOT / "tools/scripts/release_product_matrix.json"
+
+    def _repeated(self, key: str) -> str:
+        text = self.MATRIX.read_text(encoding="utf-8")
+        repeated = text.replace(f'"{key}":', f'"{key}": "0.0.0", "{key}":', 1)
+        self.assertNotEqual(repeated, text)
+        return repeated
+
+    def _snippets(self, marker: str) -> list[str]:
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        bodies = re.findall(r"<<'(PY|PYCONTRACT)'\n(.*?)\n\s+\1\n", text, re.DOTALL)
+        found = [textwrap.dedent(body) for _, body in bodies if marker in body]
+        self.assertEqual(len(found), 1, marker)
+        return found
+
+    def _refused(self, code: str, args: list[str], *, cwd: str | None = None) -> None:
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", code, *args],
+            capture_output=True, text=True, encoding="utf-8", check=False, cwd=cwd,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("repeated JSON key", result.stderr)
+
+    def test_the_marker_era_substitution_guard_refuses_repeated_keys(self) -> None:
+        code = self._snippets("marker-era releases cannot substitute")[0]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "m.json"
+            path.write_text(self._repeated("sdk_provenance_floor"), encoding="utf-8")
+            self._refused(code, [str(path)])
+
+    def test_the_source_ui_contract_reader_refuses_repeated_keys(self) -> None:
+        code = self._snippets("ui_from_vellum_platforms")[0]
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "tools/scripts"
+            target.mkdir(parents=True)
+            (target / "release_product_matrix.json").write_text(
+                self._repeated("ui_from_vellum_platforms"), encoding="utf-8"
+            )
+            self._refused(code, ["darwin-arm64"], cwd=td)
+
+    def test_the_release_era_selector_refuses_repeated_keys(self) -> None:
+        code = self._snippets('"marker-era"')[0]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "m.json"
+            path.write_text(self._repeated("sdk_provenance_floor"), encoding="utf-8")
+            self._refused(code, ["1.0.0", str(path)])
+
+    def test_the_control_floor_readers_refuse_repeated_keys(self) -> None:
+        for key in ("control_broker_floor", "control_standalone_host_floor"):
+            with self.subTest(key=key):
+                code = self._snippets(
+                    f'print(json.load(handle, object_pairs_hook=reject_repeated_keys)["{key}"])'
+                )[0]
+                with tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "m.json"
+                    path.write_text(self._repeated(key), encoding="utf-8")
+                    self._refused(code, [str(path)])
+
+    def test_the_publication_floor_comparison_refuses_repeated_keys(self) -> None:
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        found = re.findall(r"python3 -c '(import json,sys; print\(json\.load[^']*)'", text)
+        self.assertEqual(len(found), 1)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "m.json"
+            path.write_text(self._repeated("control_standalone_host_floor"), encoding="utf-8")
+            self._refused(found[0], [str(path)])
+
+    def test_no_policy_matrix_is_read_with_a_plain_json_load(self) -> None:
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        for match in re.finditer(r"json\.load\(", text):
+            window = text[match.start(): match.start() + 400]
+            self.assertIn("object_pairs_hook", window, window[:120])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

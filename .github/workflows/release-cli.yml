@@ -212,7 +212,18 @@ jobs:
           def version(value):
               return tuple(int(part) for part in value.removeprefix("v").split("."))
 
-          matrix = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          matrix = json.loads(
+              Path(sys.argv[1]).read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           floor = matrix["sdk_provenance_floor"]
           if version(os.environ["RELEASE_VERSION"]) >= version(floor):
               raise SystemExit(
@@ -431,7 +442,18 @@ jobs:
           py="$(command -v python3 || command -v python)"
           SOURCE_UI_FROM_VELLUM="$("$py" -I - "$MATRIX_PLATFORM" <<'PYCONTRACT'
           import json, sys
-          data = json.load(open("tools/scripts/release_product_matrix.json", encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          data = json.load(
+              open("tools/scripts/release_product_matrix.json", encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           platforms = data.get("ui_from_vellum_platforms")
           if platforms is None:
               print("ABSENT")
@@ -600,11 +622,19 @@ jobs:
           import json
           import sys
 
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
           def version(value):
               return tuple(int(part) for part in value.removeprefix("v").split("."))
 
           with open(sys.argv[2], encoding="utf-8") as handle:
-              matrix = json.load(handle)
+              matrix = json.load(handle, object_pairs_hook=reject_repeated_keys)
           print(
               "marker-era"
               if version(sys.argv[1]) >= version(matrix["sdk_provenance_floor"])
@@ -830,8 +860,16 @@ jobs:
           import json
           import sys
 
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
           with open(sys.argv[1], encoding="utf-8") as handle:
-              print(json.load(handle)["control_broker_floor"])
+              print(json.load(handle, object_pairs_hook=reject_repeated_keys)["control_broker_floor"])
           PY
           )"
           echo "PULP_CONTROL_BROKER_FLOOR=$control_broker_floor" >> "$GITHUB_ENV"
@@ -839,8 +877,16 @@ jobs:
           import json
           import sys
 
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
           with open(sys.argv[1], encoding="utf-8") as handle:
-              print(json.load(handle)["control_standalone_host_floor"])
+              print(json.load(handle, object_pairs_hook=reject_repeated_keys)["control_standalone_host_floor"])
           PY
           )"
           echo "PULP_CONTROL_STANDALONE_HOST_FLOOR=$control_standalone_host_floor" >> "$GITHUB_ENV"
@@ -2496,7 +2542,7 @@ jobs:
           control_registry_args=()
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' \
               "${TAG#v}" \
-              "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["control_standalone_host_floor"])' "$publication_matrix")"; then
+              "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]), object_pairs_hook=lambda p: dict(p) if len({k for k, _ in p}) == len(p) else sys.exit("::error::repeated JSON key in a release matrix"))["control_standalone_host_floor"])' "$publication_matrix")"; then
             control_registry_digest="$(git show \
               "${matrix_ref}:inspect/include/pulp/inspect/control_registry_digest.inc" \
               | python3 -c 'import re,sys; text=sys.stdin.read(); match=re.search(r"[0-9a-f]{64}", text); print(match.group(0) if match else "")')"
