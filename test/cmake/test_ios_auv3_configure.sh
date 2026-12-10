@@ -25,7 +25,6 @@ trap 'rm -rf "${build_dir}"' EXIT
 
 log="${build_dir}/configure.log"
 
-set +e
 # 1200s configure ceiling (20 min) — fresh worktrees on the self-hosted
 # runner spend 4–5 minutes on libc header detection (alloca / float /
 # iconv / inttypes / ...), 1–2 minutes on mbedtls FetchContent unpack
@@ -48,6 +47,13 @@ else
     timeout_cmd=()
 fi
 
+# CMake reads the query before evaluating the project. A fresh build must
+# have a reply after this configure, before the exporter can retry it.
+query_dir="${build_dir}/build/.cmake/api/v1/query"
+mkdir -p "${query_dir}"
+touch "${query_dir}/codemodel-v2"
+
+set +e
 "${timeout_cmd[@]}" cmake \
     -S "${pulp_root}" \
     -B "${build_dir}/build" \
@@ -75,6 +81,32 @@ if [[ ${status} -ne 0 ]]; then
     tail -n 80 "${log}" >&2
     exit 1
 fi
+
+reply_dir="${build_dir}/build/.cmake/api/v1/reply"
+if ! compgen -G "${reply_dir}/index-*.json" >/dev/null ||
+   ! compgen -G "${reply_dir}/codemodel-v2-*.json" >/dev/null; then
+    echo "FAIL: iOS Simulator first configure did not produce a CMake codemodel reply"
+    exit 1
+fi
+foundation="${build_dir}/foundation.json"
+# Keep these checkout-relative literals visible to the CTest input scanner.
+closure_exporter="tools/scripts/vellum_closure.py"
+closure_units="tools/scripts/vellum_d3_units.json"
+python3 "${pulp_root}/${closure_exporter}" manifest \
+    --source-root "${pulp_root}" --build-dir "${build_dir}/build" \
+    --unit-manifest "${pulp_root}/${closure_units}" --unit foundation \
+    --output "${foundation}"
+python3 -I - "${foundation}" <<'PY'
+import json, sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if missing := manifest["missing_targets"]:
+    raise SystemExit(f"FAIL: iOS foundation closure missing required targets: {', '.join(missing)}")
+platform = next(target for target in manifest["targets"] if target["name"] == "pulp-platform")
+if "core/platform/include/pulp/platform/alert.hpp" not in platform.get("public_headers", []):
+    raise SystemExit("FAIL: iOS foundation closure lacks the declared pulp/platform/alert.hpp header")
+PY
 
 if ! grep -q 'Pulp iOS AUv3: PulpSineSynth (type: aumu, subtype: PsSn)' "${log}"; then
     echo "FAIL: expected 'Pulp iOS AUv3: PulpSineSynth (type: aumu, subtype: PsSn)' status message"
