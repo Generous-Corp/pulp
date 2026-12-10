@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from unittest import mock
@@ -443,9 +445,26 @@ def main() -> int:
             for error in validate_document(copy.deepcopy(valid), unreadable)
         ):
             raise AssertionError("an unreadable authority vocabulary was skipped, not refused")
-        provenance_errors = validate_git_provenance(valid, root)
+        real_run = subprocess.run
+        batch_failures = []
+
+        def run_with_batch_control(command, **kwargs):
+            if tuple(command[-2:]) in {("cat-file", "--batch-check"), ("cat-file", "--batch")}:
+                stream = kwargs.get("stdin")
+                if ("input" in kwargs or stream is None
+                        or not stat.S_ISREG(os.fstat(stream.fileno()).st_mode)):
+                    batch_failures.append(command[-1])
+            return real_run(command, **kwargs)
+
+        with mock.patch.object(subprocess, "run", side_effect=run_with_batch_control):
+            provenance_errors = validate_git_provenance(valid, root)
+            release_errors = validate_release_evidence(valid, root)
+        if batch_failures:
+            raise AssertionError(f"sequencer Git batches did not receive regular request files: {batch_failures}")
         if provenance_errors:
             raise AssertionError("valid provenance failed:\n" + "\n".join(provenance_errors))
+        if release_errors:
+            raise AssertionError("valid release evidence failed:\n" + "\n".join(release_errors))
         # The provenance pass must reuse immutable facts instead of spawning one
         # cat-file/rev-list/log/merge-base process per ledger row.
         calls: list[tuple[str, ...]] = []
@@ -477,6 +496,15 @@ def main() -> int:
                 raise AssertionError("batched release evidence control failed")
         if release_calls != [("cat-file", "--batch")]:
             raise AssertionError(f"release evidence was not batched: {release_calls}")
+        def truncate_git_batch(repo: Path, *arguments: str, **kwargs):
+            result = real_git_bytes(repo, *arguments, **kwargs)
+            if arguments == ("cat-file", "--batch"):
+                result.stdout = result.stdout[:-1]
+            return result
+
+        with mock.patch.object(sequencer_exposure_check, "_git_bytes", truncate_git_batch):
+            if not validate_release_evidence(valid, root):
+                raise AssertionError("release evidence accepted a truncated Git batch")
         release_timeout = validate_release_evidence(valid, root, timeout_seconds=0.0)
         if not release_timeout or "release evidence validation timed out" not in release_timeout[0]:
             raise AssertionError(f"release evidence timeout lacked receipt: {release_timeout}")

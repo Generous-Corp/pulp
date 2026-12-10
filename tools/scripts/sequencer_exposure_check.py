@@ -17,7 +17,9 @@ from typing import Any
 
 from gate_common import (
     GitComparisonProvenance,
+    git_batch_stdin,
     git_comparison_receipt,
+    parse_git_batch_blobs,
     read_git_path,
     resolve_git_comparison,
     set_git_probe_deadline,
@@ -1157,32 +1159,16 @@ class _GitProvenanceFacts:
         if not claims:
             return {}
         requests = sorted(claims)
-        input_bytes = "".join(f"{merge}:{path}\n" for merge, path in requests).encode()
-        result = self.run_binary("cat-file", "--batch", input_bytes=input_bytes)
+        queries = [f"{merge}:{path}".encode() for merge, path in requests]
+        result = self.run_binary("cat-file", "--batch", input_bytes=b"\n".join(queries) + b"\n")
         if result.returncode != 0:
             return {}
-        payload = result.stdout
-        offset = 0
-        blobs: dict[tuple[str, str], str] = {}
-        for claim in requests:
-            end = payload.find(b"\n", offset)
-            if end < 0:
-                break
-            header = payload[offset:end].split()
-            offset = end + 1
-            if len(header) < 3 or header[1] == b"missing":
-                continue
-            try:
-                size = int(header[2])
-            except ValueError:
-                break
-            content = payload[offset : offset + size]
-            offset += size
-            if offset < len(payload) and payload[offset : offset + 1] == b"\n":
-                offset += 1
-            if header[1] == b"blob":
-                blobs[claim] = content.decode("utf-8", errors="replace")
-        return blobs
+        try:
+            blobs = parse_git_batch_blobs(result.stdout, queries)
+        except ValueError:
+            return {}
+        return {claim: blobs[query].decode("utf-8", errors="replace")
+                for claim, query in zip(requests, queries) if query in blobs}
 
     def run_binary(
         self, *arguments: str, input_bytes: bytes = b""
@@ -1675,17 +1661,17 @@ def _git(
                 stdout="", stderr="git validation timed out at the run deadline",
             )
         timeout = min(timeout, remaining)
+    command = ["git", "-C", str(repo_root), *arguments]
+    options = dict(check=False, encoding="utf-8", capture_output=True, timeout=timeout)
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            text=True,
-            encoding="utf-8",
-            input=input_text,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
+        if input_text is None:
+            return subprocess.run(command, **options)
+        with git_batch_stdin(input_text.encode("utf-8")) as stream:
+            return subprocess.run(command, stdin=stream, **options)
+    except OSError as exc:
+        if input_text is None:
+            raise
+        return subprocess.CompletedProcess(command, 2, stdout="", stderr=str(exc))
     except subprocess.TimeoutExpired as expired:
         elapsed = timeout_seconds if timeout_seconds is not None else "configured"
         return subprocess.CompletedProcess(
@@ -1711,14 +1697,15 @@ def _git_bytes(
                 stdout=b"", stderr=b"git validation timed out at the run deadline",
             )
         timeout = min(timeout, remaining)
+    command = ["git", "-C", str(repo_root), *arguments]
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            input=input_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
+        with git_batch_stdin(input_bytes) as stream:
+            return subprocess.run(
+                command, check=False, stdin=stream, capture_output=True, timeout=timeout
+            )
+    except OSError as exc:
+        return subprocess.CompletedProcess(
+            command, 2, stdout=b"", stderr=str(exc).encode("utf-8", errors="replace")
         )
     except subprocess.TimeoutExpired as expired:
         elapsed = timeout_seconds if timeout_seconds is not None else "configured"

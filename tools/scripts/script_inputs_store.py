@@ -35,6 +35,8 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 # Spelled as one literal so script_test_inputs.py records the directory as an
@@ -52,7 +54,7 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class StoreError(ValueError):
-    """A fragment directory that does not describe one consistent document."""
+    """A fragment store that cannot be read or describes an inconsistent document."""
 
 
 def slug(name: str) -> str:
@@ -215,53 +217,99 @@ def location(root: Path) -> Path:
 
 def _git(root: Path, *args: str, stdin: bytes | None = None,
          env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, env=env)
+    command = ["git", "-C", str(root), *args]
+    if stdin is not None and args == ("cat-file", "--batch"):
+        # Git can fill stdout with a streamed blob while Python is still writing
+        # object IDs. Give Git a regular file so Python only has to drain output.
+        with ExitStack() as files:
+            try:
+                # Unbuffered writes surface spool errors before Git starts.
+                request = files.enter_context(tempfile.TemporaryFile(buffering=0))
+                written = request.write(stdin)
+                if written != len(stdin):
+                    raise StoreError(f"cannot spool git cat-file --batch request: wrote {written} of {len(stdin)} bytes")
+                request.seek(0)
+            except OSError as exc:
+                raise StoreError(f"cannot spool git cat-file --batch request: {exc}") from exc
+            return subprocess.run(command, stdin=request, capture_output=True, env=env)
+    return subprocess.run(command, input=stdin, capture_output=True, env=env)
 
 
-def ref_files(root: Path, rev: str, env: dict[str, str] | None = None) -> dict[str, str] | None:
+def ref_files(root: Path, rev: str, env: dict[str, str] | None = None, *,
+              strict: bool = False) -> dict[str, str] | None:
     """The fragment texts at `rev`, or None when `rev` has no fragment directory."""
-    listing = _git(root, "ls-tree", "-r", "-z", "--full-tree", rev, "--", FRAGMENT_DIR.as_posix() + "/",
-                   env=env)
+    prefix = FRAGMENT_DIR.as_posix() + "/"
+    listing = _git(root, "ls-tree", "-r", "-z", "--full-tree", rev, "--",
+                   FRAGMENT_DIR.as_posix() if strict else prefix, env=env)
     if listing.returncode != 0:
+        if strict:
+            raise StoreError(f"git ls-tree: {listing.stderr.decode('utf-8', 'replace').strip()}")
         return None
     blobs: dict[str, str] = {}
-    prefix = FRAGMENT_DIR.as_posix() + "/"
     for record in listing.stdout.decode("utf-8", "replace").split("\0"):
         meta, _, path = record.partition("\t")
         parts = meta.split()
         if len(parts) == 3 and parts[1] == "blob" and path.startswith(prefix):
             blobs[path[len(prefix):]] = parts[2]
+        elif strict and record:
+            raise StoreError(f"unexpected entry in fragment listing: {record!r}")
     if not blobs:
         return None
-    out = _git(root, "cat-file", "--batch", stdin=("\n".join(blobs.values()) + "\n").encode(), env=env)
+    requests = {rel: oid.encode("ascii") for rel, oid in blobs.items()}
+    out = _git(root, "cat-file", "--batch", stdin=b"\n".join(requests.values()) + b"\n", env=env)
     if out.returncode != 0:
-        return None
-    texts: dict[str, str] = {}
-    data, pos = out.stdout, 0
-    while pos < len(data):
-        end = data.index(b"\n", pos)
-        header = data[pos:end].split()
-        pos = end + 1
-        if len(header) < 3 or header[1] == b"missing":
-            return None
-        size = int(header[2])
-        texts[header[0].decode()] = data[pos:pos + size].decode("utf-8", "replace")
-        pos += size + 1
-    return {rel: texts[sha] for rel, sha in blobs.items()}
-
-
-def load_ref(root: Path, rev: str, env: dict[str, str] | None = None) -> dict | None:
-    """The list as `rev` has it (fragments, else the legacy file), or None."""
-    files = ref_files(root, rev, env)
-    if files is not None:
-        return join(files)
-    shown = _git(root, "show", f"{rev}:{LEGACY_LIST.as_posix()}", env=env)
-    if shown.returncode != 0:
+        if strict:
+            raise StoreError(f"git cat-file --batch: {out.stderr.decode('utf-8', 'replace').strip()}")
         return None
     try:
-        return json.loads(shown.stdout.decode("utf-8", "replace"))
-    except json.JSONDecodeError:
+        data, offset = out.stdout, 0
+        texts: dict[str, str] = {}
+        for rel, oid in requests.items():
+            header_end = data.index(b"\n", offset)
+            header = data[offset:header_end].split()
+            offset = header_end + 1
+            if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
+                raise ValueError(f"invalid or missing blob header for {rel}")
+            end = offset + int(header[2])
+            if data[end:end + 1] != b"\n":
+                raise ValueError(f"invalid object length or terminator for {rel}")
+            texts[rel] = data[offset:end].decode("utf-8", "strict" if strict else "replace")
+            offset = end + 1
+        if offset != len(data):
+            raise ValueError("unexpected trailing bytes")
+        return texts
+    except ValueError as exc:
+        if strict:
+            raise StoreError(f"unreadable fragment in git cat-file --batch: {exc}") from exc
         return None
+
+
+def load_ref(root: Path, rev: str, env: dict[str, str] | None = None, *,
+             strict: bool = False) -> dict | None:
+    """Read fragments or the legacy file at `rev`. In strict mode, None means absent."""
+    files = ref_files(root, rev, env, strict=strict)
+    if files is not None:
+        return join(files)
+    if strict:
+        listing = _git(root, "ls-tree", "--full-tree", rev, "--", LEGACY_LIST.as_posix(), env=env)
+        if listing.returncode != 0:
+            raise StoreError(f"git ls-tree: {listing.stderr.decode('utf-8', 'replace').strip()}")
+        if not listing.stdout:
+            return None
+    shown = _git(root, "show", f"{rev}:{LEGACY_LIST.as_posix()}", env=env)
+    if shown.returncode != 0:
+        if strict:
+            raise StoreError(f"git show: {shown.stderr.decode('utf-8', 'replace').strip()}")
+        return None
+    try:
+        doc = json.loads(shown.stdout.decode("utf-8", "strict" if strict else "replace"))
+    except json.JSONDecodeError as exc:
+        if strict:
+            raise StoreError(f"{LEGACY_LIST}: {exc}") from exc
+        return None
+    if strict and not isinstance(doc, dict):
+        raise StoreError(f"{LEGACY_LIST}: expected a JSON object")
+    return doc
 
 
 def ref_identity(root: Path, rev: str = "HEAD") -> str | None:

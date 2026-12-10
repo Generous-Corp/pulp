@@ -9,12 +9,17 @@ not measuring anything.
 """
 from __future__ import annotations
 
+import errno
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -178,6 +183,152 @@ class RefTests(unittest.TestCase):
             ident_old = store.ref_identity(repo.root, old)
             ident_new = store.ref_identity(repo.root, "HEAD")
             self.assertTrue(ident_old and ident_new and ident_old != ident_new)
+
+    def test_spool_failure_does_not_read_legacy_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            doc = sample_doc()
+            store.write_path(repo.root / store.FRAGMENT_DIR, doc)
+            store.write_path(repo.root / store.LEGACY_LIST, {"tests": {"old": entry("old")}})
+            repo.commit("fragments and legacy file")
+            self.assertEqual(store.load_ref(repo.root, "HEAD", env=GIT_ENV), doc)
+
+            run = subprocess.run
+
+            def list_fragments(command, **kwargs):
+                self.assertEqual(command[3], "ls-tree")
+                return run(command, **kwargs)
+
+            with mock.patch.object(tempfile, "TemporaryFile", side_effect=OSError(errno.ENOSPC, "disk full")), \
+                    mock.patch.object(subprocess, "run", side_effect=list_fragments) as git:
+                with self.assertRaisesRegex(store.StoreError, "cannot spool git cat-file --batch request"):
+                    store.load_ref(repo.root, "HEAD", env=GIT_ENV)
+            git.assert_called_once()
+
+    def test_strict_ref_read_rejects_a_missing_fragment_blob(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            store.write_path(repo.root / store.FRAGMENT_DIR, sample_doc())
+            store.write_path(repo.root / store.LEGACY_LIST, {"tests": {}})
+            repo.commit("fragments and legacy file")
+            meta = store.FRAGMENT_DIR / store.META_FILE
+            oid = repo.git("rev-parse", f"HEAD:{meta.as_posix()}").stdout.strip()
+            (repo.root / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+            with self.assertRaisesRegex(store.StoreError, "unreadable fragment"):
+                store.load_ref(repo.root, "HEAD", strict=True)
+
+    def test_strict_ref_read_rejects_incomplete_batch_frames(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            doc = sample_doc()
+            store.write_path(repo.root / store.FRAGMENT_DIR, doc)
+            repo.commit("Write fragments")
+            real_git = store._git
+
+            def alter_output(rewrite):
+                def run(root, *args, **kwargs):
+                    result = real_git(root, *args, **kwargs)
+                    if args == ("cat-file", "--batch"):
+                        result.stdout = rewrite(result.stdout)
+                    return result
+                return run
+
+            def overstate_length(data):
+                header, rest = data.split(b"\n", 1)
+                oid, kind, length = header.split()
+                return b" ".join((oid, kind, str(int(length) + len(data)).encode())) + b"\n" + rest
+
+            self.assertEqual(store.load_ref(repo.root, "HEAD", strict=True), doc)
+            for rewrite in (lambda data: data[:-1], lambda data: data + b"x", overstate_length):
+                with self.subTest(rewrite=rewrite), mock.patch.object(
+                    store, "_git", side_effect=alter_output(rewrite),
+                ):
+                    with self.assertRaises(store.StoreError):
+                        store.load_ref(repo.root, "HEAD", strict=True)
+
+    def test_strict_ref_read_distinguishes_absent_and_malformed_legacy_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            legacy = repo.root / store.LEGACY_LIST
+            legacy.parent.mkdir()
+            legacy.write_text("{", encoding="utf-8")
+            repo.commit("malformed legacy list")
+            with self.assertRaisesRegex(store.StoreError, store.LEGACY_LIST.as_posix()):
+                store.load_ref(repo.root, "HEAD", strict=True)
+            legacy.unlink()
+            repo.commit("no manifest")
+            self.assertIsNone(store.load_ref(repo.root, "HEAD", strict=True))
+
+
+class GitBatchTransportTests(unittest.TestCase):
+    def test_large_batch_uses_file_stdin_and_captures_raw_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            repo.git("config", "core.bigFileThreshold", "64k")
+            payload = bytes(range(256)) * 8192
+            blob = subprocess.run(
+                ["git", "-C", str(repo.root), "hash-object", "-w", "--stdin"],
+                input=payload, capture_output=True, env=GIT_ENV, check=True,
+            ).stdout.strip()
+            missing = b"0" * len(blob)
+            request = blob + b"\n" + (missing + b"\n") * 32_768
+            header = blob + b" blob " + str(len(payload)).encode("ascii") + b"\n"
+            original_popen = subprocess.Popen
+
+            def observe_popen(*args, **kwargs):
+                stdin = kwargs["stdin"]
+                self.assertNotEqual(stdin, subprocess.PIPE)
+                self.assertTrue(stat.S_ISREG(os.fstat(stdin.fileno()).st_mode))
+                self.assertEqual(kwargs["stdout"], subprocess.PIPE)
+                self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+                return original_popen(*args, **kwargs)
+
+            bounded_run = partial(subprocess.run, timeout=30)
+            with mock.patch.object(subprocess, "run", bounded_run), \
+                    mock.patch.object(subprocess, "Popen", side_effect=observe_popen) as popen:
+                result = store._git(repo.root, "cat-file", "--batch", stdin=request, env=GIT_ENV)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stderr, b"")
+            self.assertEqual(result.stdout, header + payload + b"\n" + (missing + b" missing\n") * 32_768)
+            popen.assert_called_once()
+
+    def test_batch_preserves_git_failure_status_and_stderr(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "missing"
+            request = b"HEAD\n"
+            expected = subprocess.run(["git", "-C", str(missing), "cat-file", "--batch"],
+                                      input=request, capture_output=True, env=GIT_ENV)
+            actual = store._git(missing, "cat-file", "--batch", stdin=request, env=GIT_ENV)
+            self.assertNotEqual(expected.returncode, 0)
+            self.assertTrue(expected.stderr)
+            self.assertEqual((actual.args, actual.returncode, actual.stdout, actual.stderr),
+                             (expected.args, expected.returncode, expected.stdout, expected.stderr))
+
+    def test_batch_does_not_start_git_when_spooling_fails(self) -> None:
+        stdin = b"HEAD\n"
+        for operation in ("allocate", "write", "short write", "seek"):
+            with self.subTest(operation=operation):
+                error = OSError(errno.ENOSPC, "disk full")
+                spool = mock.MagicMock()
+                request = spool.__enter__.return_value
+                request.write.return_value = len(stdin)
+                if operation == "short write":
+                    request.write.return_value = len(stdin) - 1
+                elif operation == "write":
+                    request.write.side_effect = error
+                elif operation == "seek":
+                    request.seek.side_effect = error
+
+                with mock.patch.object(tempfile, "TemporaryFile", return_value=spool,
+                                       side_effect=error if operation == "allocate" else None) as temp, \
+                        mock.patch.object(subprocess, "run") as run:
+                    detail = "wrote 4 of 5 bytes" if operation == "short write" else "disk full"
+                    with self.assertRaisesRegex(store.StoreError, f"cannot spool git cat-file --batch request: .*{detail}"):
+                        store._git(Path("."), "cat-file", "--batch", stdin=stdin, env=GIT_ENV)
+                temp.assert_called_once_with(buffering=0)
+                run.assert_not_called()
+                if operation != "allocate":
+                    spool.__exit__.assert_called_once()
 
 
 class MergeTests(unittest.TestCase):
