@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""Behaviour tests for tools/ci/vellum_product_smoke.py.
+
+These import and execute the manual smoke driver, so they run as their own
+process in workflow-lint.yml. The required structural suite
+(test_workflow_lint.py) deliberately never imports this driver: a change that
+only touches the driver must not be able to end the lint process before its
+assertions run.
+
+Run:
+    python3 tools/scripts/test_vellum_product_smoke.py
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import math
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(REPO_ROOT / "tools/ci"))
+import vellum_product_smoke as product_smoke  # noqa: E402
+
+
+class VellumProductSmokeTests(unittest.TestCase):
+    NATIVE_RUNNERS = {
+        "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
+        "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
+        "linux-x64": {"runner": "ubuntu-24.04"},
+        "linux-arm64": {"runner": "ubuntu-24.04-arm"},
+    }
+
+    def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
+        expected = self.NATIVE_RUNNERS
+        for platform in (*expected, None, "", "all", "macos-arm64", "WINDOWS-X64",
+                         "linux-x64 ", "linux-x64\nwindows-x64"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                output.touch()
+                env = dict(os.environ, GITHUB_OUTPUT=str(output))
+                env.pop("PLATFORM", None)
+                if platform is not None:
+                    env["PLATFORM"] = platform
+                result = subprocess.run(
+                    [sys.executable, REPO_ROOT / "tools/ci/vellum_product_smoke.py", "select-platform"],
+                    env=env, capture_output=True, encoding="utf-8",
+                )
+                emitted = output.read_text(encoding="utf-8").splitlines()
+                if platform in expected:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len(emitted), 1, emitted)
+                    key, matrix = emitted[0].split("=", 1)
+                    self.assertEqual(key, "matrix")
+                    self.assertEqual(json.loads(matrix), {
+                        "include": [{"platform": platform, **expected[platform]}],
+                    })
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Unsupported or missing smoke platform", result.stderr)
+                    self.assertEqual(emitted, [])
+
+    def test_sdk_preflight_validates_lock_before_dependency_setup(self) -> None:
+        current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for script in ("tools/deps/pulp_lock.py", "tools/ci/vellum_product_smoke.py"):
+                destination = root / script
+                destination.parent.mkdir(parents=True)
+                shutil.copyfile(REPO_ROOT / script, destination)
+            lock_file = root / "pulp.lock"
+
+            def run_preflight(platform: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, root / "tools/ci/vellum_product_smoke.py", "preflight", platform],
+                    cwd=root,
+                    capture_output=True, encoding="utf-8",
+                )
+
+            for entry in (True, "placeholder", {"url": "https://example.test/linux.tar.gz"},
+                          {"unrelated": "value"}):
+                with self.subTest(entry=entry):
+                    lock = copy.deepcopy(current)
+                    lock["vellum"].setdefault("sdk", {})["linux-x64"] = entry
+                    lock_file.write_text(json.dumps(lock), encoding="utf-8")
+                    result = run_preflight("linux-x64")
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn("pulp.lock: ", result.stdout)
+                    self.assertNotIn("pulp.lock: valid", result.stdout)
+                    self.assertNotIn("configure blocked", result.stderr)
+
+            for platform in product_smoke.PLATFORMS:
+                with self.subTest(platform=platform):
+                    lock = copy.deepcopy(current)
+                    lock["vellum"].get("sdk", {}).pop(platform, None)
+                    lock_file.write_text(json.dumps(lock), encoding="utf-8")
+                    result = run_preflight(platform)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn("pulp.lock: valid", result.stdout)
+                    self.assertIn(f"{platform}: configure blocked.", result.stderr)
+
+            platform = "linux-x64"
+            if current["schema"] == "pulp.lock.v1":
+                shutil.copyfile(REPO_ROOT / "pulp.lock", lock_file)
+                # V1 cannot express a Linux SDK pin. Stub the SDK check after the real validator.
+                with (mock.patch.object(product_smoke, "ROOT", root),
+                      mock.patch.object(product_smoke, "require_sdk") as require_sdk,
+                      mock.patch.object(sys, "argv", ["vellum_product_smoke.py", "preflight", platform])):
+                    self.assertEqual(product_smoke.main(), 0)
+                    require_sdk.assert_called_once_with(current, platform)
+            else:
+                self.assertEqual(current["schema"], "pulp.lock.v2")
+                lock = copy.deepcopy(current)
+                sdk = lock["vellum"]["sdk"]
+                sdk[platform] = {**sdk["darwin-arm64"],
+                                 "url": f"https://example.test/vellum-sdk-{platform}.tar.gz"}
+                lock_file.write_text(json.dumps(lock), encoding="utf-8")
+
+                result = run_preflight(platform)
+                self.assertEqual(result.returncode, 0, result)
+                self.assertIn("pulp.lock: valid", result.stdout)
+
+    def setUp(self) -> None:
+        self.metrics = {
+            "schema": "pulp.audio.summarize.v1", "sample_rate": 48000,
+            "frames": product_smoke.FRAMES, "num_channels": 2,
+            "channels": [dict(peak=0.2, nan_samples=0, inf_samples=0) for _ in range(2)],
+        }
+        self.probe = {
+            "schema": "pulp.gpu-probe-result.v1",
+            "recipe_id": product_smoke.STFT_RECIPE,
+            "verdict": "pass",
+            "adapter": {"class": "hardware", "status": "authentic", "name": "A test GPU"},
+            "numeric_sample_count": 1024,
+            "passes": [
+                dict(sequence=0, name="prepare", verdict="pass", work_completed=True,
+                     code="stft_hardware_adapter_prepared"),
+                dict(sequence=1, name="forward", verdict="pass", work_completed=True,
+                     code="stft_forward_completed"),
+                dict(sequence=2, name="magnitude", verdict="pass", work_completed=True,
+                     code="stft_magnitude_finite_nonzero"),
+                dict(sequence=3, name="oracle", verdict="pass", work_completed=True,
+                     code="cpu_fft_oracle_match", expected=0.0, observed=0.001,
+                     absolute_error=0.001),
+            ],
+        }
+
+    def test_audio_requires_finite_nonsilent_stereo_and_a_silent_control(self) -> None:
+        product_smoke.check_audio(self.metrics, with_note=True)
+        for field, invalid in (("peak", 0), ("peak", float("nan")), ("peak", float("inf")),
+                               ("nan_samples", 1), ("inf_samples", 1)):
+            with self.subTest(field=field, invalid=invalid):
+                metrics = copy.deepcopy(self.metrics)
+                # Both output channels must satisfy the audio contract.
+                metrics["channels"][1][field] = invalid
+                with self.assertRaises(ValueError):
+                    product_smoke.check_audio(metrics, with_note=True)
+        with self.assertRaisesRegex(ValueError, "without a MIDI note"):
+            product_smoke.check_audio(self.metrics, with_note=False)
+        for channel in self.metrics["channels"]:
+            channel["peak"] = 0
+        product_smoke.check_audio(self.metrics, with_note=False)
+
+    def test_editor_pixel_judge_rejects_a_blank_frame(self) -> None:
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return (struct.pack(">I", len(data)) + kind + data +
+                    struct.pack(">I", zlib.crc32(kind + data)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "editor.png"
+            for blank in (False, True):
+                rows = b"".join(
+                    b"\0" + b"".join(bytes((0 if blank else col * 16, 0, 0)) for col in range(16))
+                    for _ in range(16)
+                )
+                path.write_bytes(
+                    b"\x89PNG\r\n\x1a\n" +
+                    chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0)) +
+                    chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+                )
+                result = subprocess.run(
+                    [sys.executable, product_smoke.PNG_JUDGE, path], capture_output=True
+                )
+                self.assertEqual(result.returncode, int(blank), result.stderr.decode())
+
+    @staticmethod
+    def float_wav(left: float, right: float, *, frames: int = 24000,
+                  channels: int = 2, format_tag: int = 3) -> bytes:
+        # The CLAP probe writes Float32 with the canonical mono/stereo header.
+        fmt = struct.pack("<HHIIHH", format_tag, channels, 48000, 48000 * channels * 4,
+                          channels * 4, 32)
+        samples = struct.pack("<" + "f" * channels, *(left, right)[:channels]) * frames
+        body = b"WAVE" + b"".join(
+            kind + struct.pack("<I", len(data)) + data
+            for kind, data in ((b"fmt ", fmt), (b"data", samples))
+        )
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
+    def test_product_checks_the_rendered_wav_independently_of_metrics(self) -> None:
+        tone, silence = self.float_wav(0.2, -0.2), self.float_wav(0, 0)
+        controls = (
+            ("truncated data", tone[:-4], silence),
+            ("trailing data", tone + bytes(1), silence),
+            ("wrong RIFF extent", tone[:4] + struct.pack("<I", len(tone)) + tone[8:], silence),
+            ("wrong data extent", tone[:40] + struct.pack("<I", 192008) + tone[44:], silence),
+            ("integer format tag", self.float_wav(0.2, -0.2, format_tag=1), silence),
+            ("invalid WAV", b"audio", silence),
+            ("wrong frame count", self.float_wav(0.2, -0.2, frames=23999), silence),
+            ("wrong channel count", self.float_wav(0.2, 0, channels=1), silence),
+            ("nonfinite sample", self.float_wav(0.2, float("nan")), silence),
+            ("silent note channel", self.float_wav(0.2, 0), silence),
+            ("no-note signal", tone, self.float_wav(0, -0.2)),
+        )
+        quiet_metrics = copy.deepcopy(self.metrics)
+        for channel in quiet_metrics["channels"]:
+            channel["peak"] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            (evidence / "note.json").write_text(json.dumps(self.metrics), encoding="utf-8")
+            (evidence / "no-note.json").write_text(json.dumps(quiet_metrics), encoding="utf-8")
+            with (mock.patch.object(product_smoke, "target_paths", return_value=(evidence,) * 4),
+                  mock.patch.object(product_smoke.subprocess, "run"),
+                  mock.patch.object(product_smoke, "summary")):
+                (evidence / "note.wav").write_bytes(tone)
+                (evidence / "no-note.wav").write_bytes(silence)
+                product_smoke.check_product(evidence, evidence)
+                for label, note_wav, no_note_wav in controls:
+                    with self.subTest(defect=label):
+                        (evidence / "note.wav").write_bytes(note_wav)
+                        (evidence / "no-note.wav").write_bytes(no_note_wav)
+                        with self.assertRaisesRegex(ValueError, r"\.wav:"):
+                            product_smoke.check_product(evidence, evidence)
+
+    def test_editor_child_omits_ci_without_mutating_other_environments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            clap, editor, render, cli = (evidence / name for name in
+                                         ("PulpTone.clap", "editor", "render", "pulp-cli"))
+            (evidence / "note.wav").write_bytes(self.float_wav(0.2, -0.2))
+            (evidence / "no-note.wav").write_bytes(self.float_wav(0, 0))
+            child_env = {"PATH": "fixture-path", "DISPLAY": ":42"}
+            with (mock.patch.dict(product_smoke.os.environ, {**child_env, "CI": "true"},
+                                  clear=True),
+                  mock.patch.object(product_smoke, "target_paths",
+                                    return_value=(clap, editor, render, cli)),
+                  mock.patch.object(product_smoke, "load_json"),
+                  mock.patch.object(product_smoke, "check_audio"),
+                  mock.patch.object(product_smoke, "summary"),
+                  mock.patch.object(product_smoke.subprocess, "run") as run):
+                product_smoke.check_product(evidence, evidence)
+                audio_note, audio_no_note, capture, judge = run.call_args_list
+                self.assertIn(editor, capture.args[0])
+                self.assertEqual(capture.kwargs["env"], child_env)
+                self.assertEqual(product_smoke.os.environ["CI"], "true")
+                for child in (audio_note, audio_no_note, judge):
+                    self.assertNotIn("env", child.kwargs)
+
+    def test_smoke_targets_are_guarded_by_a_default_off_option(self) -> None:
+        cmake = (REPO_ROOT / "examples/pulp-tone/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertRegex(cmake, r'option\(PULP_BUILD_VELLUM_PRODUCT_SMOKE\s+"[^"]+"\s+OFF\)')
+        scope = cmake.split("if(PULP_BUILD_VELLUM_PRODUCT_SMOKE)\n", 1)[1]
+        scope, validations = scope.split("# ── Validation Tests", 1)
+        for text in ("TARGET PulpTone_CLAP", "TARGET pulp-cli", "pulp-tone-smoke-",
+                     "pulp-tone-clap-render-probe", "pulp-tone-editor-probe"):
+            self.assertIn(text, scope)
+            self.assertNotIn(text, validations)
+
+    def software_probe(self, name: str) -> dict:
+        probe = copy.deepcopy(self.probe)
+        probe.update(verdict="unverified", adapter=dict(status="authentic", name=name,
+                                                       **{"class": "software"}))
+        probe["passes"][0].update(verdict="unverified", code="stft_adapter_unverified")
+        return probe
+
+    def test_hardware_probe_passes_and_software_numerics_are_unmeasured(self) -> None:
+        self.assertIn("4/4", product_smoke.check_gpu_probe(self.probe, 0))
+        for name in ("Microsoft WARP", "llvmpipe (LLVM 18)"):
+            with self.subTest(name=name):
+                result = product_smoke.check_gpu_probe(self.software_probe(name), 2)
+                self.assertIn("SKIP (UNMEASURED)", result)
+
+    def test_stft_receipts_enforce_the_recipe_oracle_tolerance(self) -> None:
+        rounded_max = 0.030000001192092896
+        receipt_max = 0.030000002
+        maximum_failure = "STFT receipt maximum .*recipe tolerance"
+        for receipt, returncode, verdict in (
+            (self.probe, 0, "4/4"),
+            (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
+        ):
+            for bins, aggregate, failure in (
+                ([(2.0, 2.8e-6)], 2.8e-6, None),
+                ([(2.0, 0.03)], 0.03, None),
+                # The rounded bin can exceed the tolerance at the stored expected 2.0.
+                ([(2.0, rounded_max)], 0.0300000011, None),
+                ([(2.0, rounded_max)], receipt_max, maximum_failure),
+                # Only the bin with expected 3.0 can admit the original maximum.
+                ([(2.0, rounded_max), (3.0, rounded_max)], receipt_max, None),
+                ([(3.0, rounded_max), (2.0, rounded_max)], receipt_max, None),
+                ([(2.0, rounded_max), (3.0, 0.02)], receipt_max, maximum_failure),
+                ([(2.0, 0.030000003054738045)], 0.030000003054738045, "STFT.*tolerance"),
+                ([(2.0, 2.80000017482962e-6)], 2.8e-6, "STFT.*disagrees"),
+                ([(2.0, 0.030001)], 0.030001, "STFT.*tolerance"),
+                ([(2.0, 1.0)], 1.0, "STFT.*tolerance"),
+            ):
+                with self.subTest(returncode=returncode, bins=bins, aggregate=aggregate):
+                    receipt["tolerance"] = {"absolute": 0.01, "relative": 0.01}
+                    receipt["passes"][-1].update(observed=aggregate, absolute_error=aggregate)
+
+                    def emit_probe(args, *, stdout, env):
+                        stdout.write(json.dumps(receipt).encode())
+                        payload = Path(args[args.index("--artifacts") + 1])
+                        payload.mkdir()
+                        expected, errors = zip(*bins)
+                        padding = (0.0,) * (1024 - len(bins))
+                        for name, values in (
+                            ("expected-magnitude.f32", expected),
+                            ("observed-magnitude.f32", tuple(value + error for value, error in bins)),
+                            ("absolute-error.f32", errors),
+                        ):
+                            (payload / name).write_bytes(struct.pack("<1024f", *(values + padding)))
+                        return subprocess.CompletedProcess(args, returncode)
+
+                    with (tempfile.TemporaryDirectory() as tmp,
+                          mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe)):
+                        destination = Path(tmp) / "probe"
+                        if failure:
+                            with self.assertRaisesRegex(ValueError, failure):
+                                product_smoke.run_gpu_probe(Path("pulp"), destination)
+                        else:
+                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
+
+    def test_stft_artifacts_agree_with_completed_magnitude_receipt(self) -> None:
+        count = 1024
+        # Mirror the magnitudes of a real-input spectrum and round the complex
+        # components before computing the double magnitude and oracle error.
+        half_spectrum = tuple(
+            (1.25 + (index % 13) / 2, 0.0 if index in (0, 512) else (index % 23) / 4)
+            for index in range(count // 2 + 1)
+        )
+        spectrum = half_spectrum + tuple((real, -imaginary)
+                                         for real, imaginary in half_spectrum[-2:0:-1])
+        reference = tuple(math.hypot(real, imaginary) for real, imaginary in spectrum)
+        observed = tuple(math.hypot(struct.unpack("<f", struct.pack("<f", real + 1.7e-6))[0],
+                                    imaginary) for real, imaginary in spectrum)
+        errors = tuple(abs(a - b) for a, b in zip(observed, reference))
+        zeros = (0.0,) * count
+
+        for label, expected_bins, observed_bins, error_bins, rejection in (
+            ("producer-shaped", reference, observed, errors, None),
+            ("all zero", zeros, zeros, zeros, "contradict the finite, nonzero receipt"),
+            ("inconsistent per-bin errors", reference, observed, zeros, "disagrees with its magnitudes"),
+            ("nonfinite magnitude", reference, (math.inf, *observed[1:]), errors,
+             "invalid observed magnitude"),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                receipt = copy.deepcopy(self.probe)
+                receipt["tolerance"] = {"absolute": 0.01, "relative": 0.01}
+                aggregate = max(error_bins)
+                receipt["passes"][-1].update(observed=aggregate, absolute_error=aggregate)
+
+                def emit_probe(args, *, stdout, env):
+                    stdout.write(json.dumps(receipt).encode())
+                    payload = Path(args[args.index("--artifacts") + 1])
+                    payload.mkdir()
+                    for name, bins in (
+                        ("expected-magnitude.f32", expected_bins),
+                        ("observed-magnitude.f32", observed_bins),
+                        ("absolute-error.f32", error_bins),
+                    ):
+                        (payload / name).write_bytes(struct.pack("<1024f", *bins))
+                    return subprocess.CompletedProcess(args, 0)
+
+                with mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe):
+                    destination = Path(tmp) / "probe"
+                    if rejection:
+                        with self.assertRaisesRegex(ValueError, rejection):
+                            product_smoke.run_gpu_probe(Path("pulp"), destination)
+                    else:
+                        self.assertIn("4/4", product_smoke.run_gpu_probe(Path("pulp"), destination))
+
+    def test_stft_error_uses_asymmetric_float32_rounding_intervals(self) -> None:
+        midpoint = 1.0 + 2.0 ** -24
+        expected_exact = 1.0 - 2.0 ** -26
+        observed_exact = math.nextafter(1.0 + 2.0 ** -25, math.inf)
+        cases = (
+            ("independent rounding", expected_exact, observed_exact, observed_exact - expected_exact, None),
+            ("largest difference", 1.0 - 2.0 ** -25, midpoint, 3.0 * 2.0 ** -25, None),
+            ("impossible difference", 1.0, 1.0, 2.0 ** -23, "disagrees with its magnitudes"),
+            ("adjacent bins", 1.0, 1.0 + 2.0 ** -23, 0.0, "disagrees with its magnitudes"),
+        )
+        for receipt, returncode, verdict in (
+            (self.probe, 0, "4/4"),
+            (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
+        ):
+            for label, expected, observed, error, rejection in cases:
+                with self.subTest(verdict=verdict, case=label), tempfile.TemporaryDirectory() as tmp:
+                    receipt["tolerance"] = product_smoke.STFT_TOLERANCE
+                    receipt["passes"][-1].update(observed=error, absolute_error=error)
+
+                    def emit_probe(args, *, stdout, env):
+                        stdout.write(json.dumps(receipt).encode())
+                        payload = Path(args[args.index("--artifacts") + 1])
+                        payload.mkdir()
+                        for name, value in (
+                            ("expected-magnitude.f32", expected),
+                            ("observed-magnitude.f32", observed),
+                            ("absolute-error.f32", error),
+                        ):
+                            (payload / name).write_bytes(struct.pack("<f", value) * 1024)
+                        return subprocess.CompletedProcess(args, returncode)
+
+                    with mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe):
+                        destination = Path(tmp) / "probe"
+                        if rejection:
+                            with self.assertRaisesRegex(ValueError, rejection):
+                                product_smoke.run_gpu_probe(Path("pulp"), destination)
+                        else:
+                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
+
+    def test_stft_receipt_maximum_agrees_with_bin_error_intervals(self) -> None:
+        upper = 3.0 * 2.0 ** -25
+        above_upper = upper + 2.0 ** -49
+        lower = 2.0 ** -52
+        below_lower = lower - 2.0 ** -78
+        same = (1.0, 1.0, upper)
+        adjacent = (1.0, 1.0 + 2.0 ** -23, lower)
+        minimum_failure = "receipt maximum is below the minimum feasible per-bin error"
+        cases = (
+            ("exact upper bound", (same,), upper, None),
+            ("exact lower bound", (adjacent,), lower, None),
+            ("above upper bound", (same,), above_upper, "receipt maximum .*magnitudes"),
+            ("below lower bound", (adjacent,), below_lower, minimum_failure),
+            ("one tied bin admits maximum", (same, (2.0, 2.0, upper)), above_upper, None),
+            ("another tied bin needs a larger error", ((2.0, 2.0, lower), adjacent),
+             below_lower, minimum_failure),
+        )
+        for receipt, returncode, verdict in (
+            (copy.deepcopy(self.probe), 0, "4/4"),
+            (self.software_probe("llvmpipe"), 2, "SKIP (UNMEASURED)"),
+        ):
+            receipt["tolerance"] = product_smoke.STFT_TOLERANCE
+            for label, bins, aggregate, rejection in cases:
+                with self.subTest(verdict=verdict, case=label), tempfile.TemporaryDirectory() as tmp:
+                    receipt["passes"][-1].update(observed=aggregate, absolute_error=aggregate)
+
+                    def emit_probe(args, *, stdout, env):
+                        stdout.write(json.dumps(receipt).encode())
+                        payload = Path(args[args.index("--artifacts") + 1])
+                        payload.mkdir()
+                        for name, values in zip(
+                            ("expected-magnitude.f32", "observed-magnitude.f32", "absolute-error.f32"),
+                            zip(*bins),
+                        ):
+                            values += (values[0],) * (1024 - len(values))
+                            (payload / name).write_bytes(struct.pack("<1024f", *values))
+                        return subprocess.CompletedProcess(args, returncode)
+
+                    with mock.patch.object(product_smoke.subprocess, "run", side_effect=emit_probe):
+                        destination = Path(tmp) / "probe"
+                        if rejection:
+                            with self.assertRaisesRegex(ValueError, rejection):
+                                product_smoke.run_gpu_probe(Path("pulp"), destination)
+                        else:
+                            self.assertIn(verdict, product_smoke.run_gpu_probe(Path("pulp"), destination))
+
+    def test_hardware_ctest_requires_gpu_convolver_delivery(self) -> None:
+        with (mock.patch.object(product_smoke, "target_paths", return_value=(Path("pulp"),) * 4),
+              mock.patch.object(product_smoke, "run_gpu_probe", return_value="Hardware STFT"),
+              mock.patch.object(product_smoke, "check_gpu_tests"),
+              mock.patch.object(product_smoke, "summary"),
+              mock.patch.object(product_smoke.subprocess, "run") as run):
+            product_smoke.check_gpu(Path("build"), Path("evidence"))
+        ctest = run.call_args_list[-1]
+        self.assertEqual(ctest.args[0][0], "ctest")
+        self.assertIn("GpuConvolver matches direct convolution", ctest.args[0][-1])
+        self.assertEqual(ctest.kwargs["env"].get("PULP_SMOKE_REQUIRE_HARDWARE_CONVOLVER"), "1")
+
+    def test_gpu_rejects_malformed_or_contradictory_execution_receipts(self) -> None:
+        controls = (
+            ("duplicate", lambda r: r.update(passes=[r["passes"][0]] * 4)),
+            ("reordered", lambda r: r["passes"].reverse()),
+            ("wrong stage name", lambda r: r["passes"][2].update(name="oracle")),
+            ("wrong stage ID", lambda r: r["passes"][0].update(sequence=False)),
+            ("wrong code", lambda r: r["passes"][1].update(code="other")),
+            ("partial work", lambda r: r["passes"][2].update(work_completed=False)),
+            ("missing stage", lambda r: r["passes"].pop()),
+            ("malformed stage", lambda r: r["passes"].__setitem__(0, None)),
+            ("partial samples", lambda r: r.update(numeric_sample_count=512)),
+            ("nonfinite oracle", lambda r: r["passes"][3].update(observed=float("nan"))),
+            ("contradictory oracle", lambda r: r["passes"][3].update(absolute_error=0.1)),
+            ("unknown identity", lambda r: r["adapter"].update(status="unverified")),
+        )
+        for receipt, exit_code in ((self.probe, 0), (self.software_probe("llvmpipe"), 2)):
+            for label, plant in controls:
+                with self.subTest(exit_code=exit_code, defect=label):
+                    probe = copy.deepcopy(receipt)
+                    plant(probe)
+                    with self.assertRaises(ValueError):
+                        product_smoke.check_gpu_probe(probe, exit_code)
+            with self.subTest(exit_code=exit_code, defect="wrong exit"):
+                with self.assertRaises(ValueError):
+                    product_smoke.check_gpu_probe(receipt, 2 - exit_code)
+
+        for receipt, exit_code in ((self.probe, 0), (self.software_probe("llvmpipe"), 2)):
+            receipt["adapter"].update({"class": "hardware", "name": "llvmpipe"})
+            with self.assertRaises(ValueError):
+                product_smoke.check_gpu_probe(receipt, exit_code)
+
+    def test_gpu_failure_is_rejected_with_software_or_hardware(self) -> None:
+        for receipt in (self.probe, self.software_probe("Microsoft WARP")):
+            for stage, code in ((2, "stft_magnitude_invalid"), (3, "cpu_fft_oracle_mismatch")):
+                probe = copy.deepcopy(receipt)
+                probe["verdict"] = "fail"
+                probe["passes"][stage].update(verdict="fail", code=code)
+                for returncode in (1, 2):
+                    with self.subTest(stage=stage, returncode=returncode):
+                        with self.assertRaisesRegex(ValueError, "GPU audio STFT failed"):
+                            product_smoke.check_gpu_probe(probe, returncode)
+
+    def test_synthetic_software_receipt_without_work_fails(self) -> None:
+        probe = self.software_probe("llvmpipe")
+        for step in probe["passes"]:
+            step.update(verdict="unverified", work_completed=False, code="stft_adapter_unverified")
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(probe, 2)
+
+    def test_gpu_command_fails_when_probe_emits_no_receipt(self) -> None:
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(stderr):
+            cli = Path(tmp) / "pulp-cli"
+            with (mock.patch.object(sys, "argv", ["smoke", "gpu", tmp, tmp]),
+                  mock.patch.object(product_smoke, "target_paths", return_value=(cli,) * 4),
+                  mock.patch.object(product_smoke.subprocess, "run",
+                                    return_value=subprocess.CompletedProcess([cli], 2))):
+                self.assertEqual(product_smoke.main(), 1)
+        self.assertIn("::error::Expecting value", stderr.getvalue())
+
+    def test_ambiguous_initialization_failure_is_not_adapter_absence(self) -> None:
+        # The producer emits this same receipt for failed adapter selection,
+        # RequestDevice failure, and pipeline initialization failure.
+        self.probe.update(adapter={"class": "unknown", "status": "unavailable"},
+                          verdict="unavailable", numeric_sample_count=0)
+        for step in self.probe["passes"]:
+            step.update(verdict="unavailable", work_completed=False,
+                        code="gpu_stft_adapter_unavailable",
+                        expected=None, observed=None, absolute_error=None)
+        with self.assertRaisesRegex(ValueError, "initialization.*absence"):
+            product_smoke.check_gpu_probe(self.probe, 2)
+
+    def test_gpu_provider_disabled_control_requires_typed_failure(self) -> None:
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 0, disabled=True)
+        self.probe["verdict"] = "fail"
+        for step, code in zip(self.probe["passes"], (
+            "stft_window_mismatch", "stft_forward_failed",
+            "stft_magnitude_invalid", "cpu_fft_oracle_mismatch",
+        )):
+            step.update(verdict="fail", work_completed=False, code=code)
+        self.probe["passes"][3].update(observed=0.0, absolute_error=0.0)
+        self.assertIn("0/4", product_smoke.check_gpu_probe(self.probe, 1, disabled=True))
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 2, disabled=True)
+        self.probe["passes"][2]["verdict"] = "pass"
+        with self.assertRaises(ValueError):
+            product_smoke.check_gpu_probe(self.probe, 1, disabled=True)
+
+    def test_ctest_receipt_rejects_a_skip_or_missing_test(self) -> None:
+        cases = [f'<testcase name="{name}" status="run"/>' for name in product_smoke.GPU_TESTS]
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = Path(tmp) / "ctest.xml"
+            for entries, passes in (
+                (cases, True), (cases[1:], False),
+                ([cases[0][:-2] + "><skipped/></testcase>", *cases[1:]], False),
+                ([cases[0][:-2] + "><failure/></testcase>", *cases[1:]], False),
+            ):
+                junit.write_text("<testsuite>" + "".join(entries) + "</testsuite>", encoding="utf-8")
+                if passes:
+                    product_smoke.check_gpu_tests(junit)
+                else:
+                    with self.assertRaises(ValueError):
+                        product_smoke.check_gpu_tests(junit)
+
+
+if __name__ == "__main__":
+    unittest.main()

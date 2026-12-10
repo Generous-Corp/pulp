@@ -142,6 +142,7 @@ tools/scripts/verify_control_shipping_native_evidence.py
 tools/scripts/test_verify_control_shipping_native_evidence.py
 tools/scripts/test_control_shipping_native_workflow.py
 tools/scripts/test_workflow_lint.py
+tools/scripts/test_vellum_product_smoke.py
 tools/scripts/test_visual_python_deps_step.py
 tools/scripts/test_node_build_deps_step.py
 tools/scripts/test_build_fetch_resilience.py
