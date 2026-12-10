@@ -170,6 +170,50 @@ class TraceFrameCostTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertIn("name = 'custom_pump'", captured["query"])
 
+    def test_drawable_acquire_matches_only_the_adjacent_gpu_frame(self):
+        processor = MODULE.resolve_processor("")
+        if not processor:
+            self.skipTest("trace_processor not installed (pulp trace fetch)")
+        events = []
+
+        def event(name, ts, dur, category="render", thread_id=1):
+            events.append({"ph": "X", "name": name, "cat": category, "ts": ts,
+                           "dur": dur, "pid": 1, "tid": thread_id})
+
+        def frame(ts, submit=True):
+            event("plugin_editor_frame", ts, 2000)
+            if submit:
+                event("gpu_submit", ts + 100, 300, "gpu")
+
+        event("drawable_acquire", 1000, 4000)
+        frame(5001)
+        event("drawable_acquire", 10000, 8000)
+        event("drawable_acquire", 19000, 1000)
+        frame(20001)
+        event("drawable_acquire", 26000, 7000, thread_id=2)
+        frame(33001)
+        event("drawable_acquire", 36000, 1000)
+        frame(37001, submit=False)
+        event("drawable_acquire", 40000, 1000)
+        event("other_renderer_work", 41001, 1000)
+        frame(42002)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "drawable.json"
+            trace.write_text(json.dumps({"traceEvents": events}), encoding="utf-8")
+            query = MODULE.build_query("plugin_editor_frame", "", drawable_acquire=True)
+            frames, stats = MODULE.parse(MODULE.run_processor(processor, trace, query))
+
+        self.assertFalse(stats)
+        self.assertEqual(len(frames), 5)
+        self.assertEqual(sorted(f.drawable_acquire_ms for f in frames
+                                if f.drawable_acquire_ms is not None), [1.0, 4.0])
+        summary = MODULE.summarize(frames, drawable_acquire=True)
+        self.assertEqual(summary["drawable_acquire_frames"], 2)
+        self.assertEqual(summary["drawable_acquire_ms"]["p95"], 4.0)
+        self.assertEqual(summary["frame_ms"]["p95"], 2.0)
+        self.assertIsNone(MODULE.summarize([], drawable_acquire=True)["drawable_acquire_ms"])
+
     def test_real_trace_processor_on_a_fixture(self):
         processor = MODULE.resolve_processor("")
         if not processor or not FIXTURE.is_file():
