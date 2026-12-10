@@ -83,7 +83,7 @@ concurrency:
 jobs:
   x11-diagnosis:
     name: X11 diagnosis (${{ matrix.side }})
-    if: github.event_name == 'workflow_dispatch' && github.repository == vars.PULP_PRIMARY_REPO && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')
+    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && github.event_name == 'workflow_dispatch' && github.repository == vars.PULP_PRIMARY_REPO && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:

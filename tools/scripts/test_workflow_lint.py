@@ -948,7 +948,7 @@ class X11DiagnosisTests(unittest.TestCase):
         diagnosis = jobs.pop("x11-diagnosis")
         self.assertEqual(
             diagnosis["if"],
-            "github.event_name == 'workflow_dispatch' && github.repository == vars.PULP_PRIMARY_REPO && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')",
+            "(github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && github.event_name == 'workflow_dispatch' && github.repository == vars.PULP_PRIMARY_REPO && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')",
         )
         self.assertEqual(diagnosis["runs-on"], "ubuntu-24.04")
         self.assertEqual(diagnosis["timeout-minutes"], "90")
