@@ -1065,7 +1065,7 @@ TEST_CASE("host token refusals stay local to an eligible callback",
         const auto later_other_token = other_host.time(42);
         REQUIRE(transport.begin_block(1, later_other_token, snapshot) ==
                 TransportError::TempoSyncHostTimeRequired);
-        REQUIRE(other_transport.begin_block(1, later_other_token, other_snapshot) ==
+        REQUIRE(other_transport.begin_block(1, other_token, other_snapshot) ==
                 TransportError::None);
         CHECK(other_snapshot.block_index == 1);
         REQUIRE(transport.begin_block(1, host.time(42), snapshot) == TransportError::None);
@@ -1076,7 +1076,7 @@ TEST_CASE("host token refusals stay local to an eligible callback",
                 TransportError::TempoSyncHostTimeRequired);
         REQUIRE(transport.begin_block(2, TempoSyncHostTime{}, snapshot) ==
                 TransportError::TempoSyncHostTimeRequired);
-        REQUIRE(transport.begin_block(1, host.time(42), snapshot) == TransportError::None);
+        REQUIRE(transport.begin_block(1, host.time(21), snapshot) == TransportError::None);
         CHECK(snapshot.block_index == 1);
         CHECK(other_transport.playhead() == other_playhead);
     }
@@ -1086,7 +1086,7 @@ TEST_CASE("host token refusals stay local to an eligible callback",
         REQUIRE(transport.begin_block(1, host.time(21), snapshot) == TransportError::None);
         CHECK(host.reenter_result == TransportError::TempoSyncHostTimeRequired);
         CHECK(snapshot.block_index == 1);
-        REQUIRE(transport.begin_block(1, host.time(63), snapshot) == TransportError::None);
+        REQUIRE(transport.begin_block(1, host.time(42), snapshot) == TransportError::None);
         CHECK(snapshot.block_index == 2);
         CHECK(other_transport.playhead() == other_playhead);
     }

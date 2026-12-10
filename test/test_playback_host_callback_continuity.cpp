@@ -404,6 +404,74 @@ TEST_CASE("capture rejects a repeated accepted block identity before Stop",
           (repeat ? CaptureEventType::TakeCancelled : CaptureEventType::TakeCompleted));
 }
 
+TEST_CASE("an omitted host callback prevents sealing a capture",
+          "[playback][host-callback-omission]") {
+    constexpr std::uint32_t rate = 48'000;
+    const auto map =
+        require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{rate, 1});
+    RoundedCallbackClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    CaptureEngine capture;
+    REQUIRE(capture.prepare(recording_config(rate)));
+    REQUIRE(capture.enqueue_command(CaptureCommand{}));
+    const float input = 0.25f;
+    const float* channel = &input;
+    audio::Buffer<float> monitor(1, 1);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    midi.add(midi::MidiEvent::note_on(0, 60, 100));
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(1, source.time(0), block) == TransportError::None);
+    const auto epoch = block.playback_epoch;
+    REQUIRE(capture.process({&channel, 1, 1}, output, midi, block) == CaptureProcessResult::Ok);
+
+    REQUIRE(capture.enqueue_command(CaptureCommand{.type = CaptureCommandType::Stop}));
+    REQUIRE(transport.begin_block(1, source.time(42), block) == TransportError::None);
+    CHECK(block.block_index == 2);
+    CHECK(block.playback_epoch == epoch);
+    CHECK_FALSE(block.reset_requested);
+    REQUIRE(capture.process({&channel, 1, 1}, output, midi, block) == CaptureProcessResult::Ok);
+    const auto observed = events(capture);
+    REQUIRE(observed.size() == 3);
+    CHECK(observed[1].type == CaptureEventType::TakeCancelled);
+    CHECK_FALSE(capture.copy_audio(observed[1].take, output));
+}
+
+TEST_CASE("a confirmed host callback gap drops a deferred loop prefix",
+          "[playback][host-callback-omission]") {
+    const auto refusal = GENERATE(Refusal::None, Refusal::Backend);
+    constexpr std::uint32_t rate = 48'000;
+    const auto map =
+        require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}}, RationalRate{rate, 1});
+    RoundedCallbackClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1,
+                                    .loop = {true, {0}, {120}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(1, source.time(78), block) == TransportError::None);
+    REQUIRE(block.range_count == 1);
+    REQUIRE(block.ranges[0].timeline_tick_end == timebase::TickPosition{120});
+    const auto epoch = block.playback_epoch;
+    const auto monotonic_end = block.ranges[0].monotonic_end;
+    refuse(transport, source, refusal, 99, block);
+    REQUIRE(transport.begin_block(1, source.time(120), block) == TransportError::None);
+    REQUIRE(block.range_count == 1);
+    CHECK(block.block_index == 2);
+    CHECK(block.playback_epoch == epoch);
+    const auto& range = block.ranges[0];
+    CHECK(range.discontinuity);
+    CHECK(range.loop_pass_index == 1);
+    CHECK(range.monotonic_start == monotonic_end);
+    CHECK_THAT(range.host_tick_start, WithinAbs(range.host_sample_tick_start, 1.0e-9));
+    CHECK_THAT(range.host_tick_end - range.host_tick_start, WithinAbs(29.4, 1.0));
+    std::uint32_t offset = 0;
+    CHECK_FALSE(host_mapped_output_offset_for_tick(range, {10}, offset));
+    CHECK(host_mapped_output_offset_for_tick(range, {60}, offset));
+}
+
 TEST_CASE("confirmed callback gaps reanchor rendered musical sample phase",
           "[playback][host-callback-sample-phase]") {
     const auto refusal =
