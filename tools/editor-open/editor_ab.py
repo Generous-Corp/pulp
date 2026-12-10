@@ -2488,6 +2488,11 @@ def evaluate(saved):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["win32"]:
+        import editor_ab_win
+        return editor_ab_win.main(argv[1:])
+
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--a")
     ap.add_argument("--b")

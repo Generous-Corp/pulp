@@ -102,6 +102,8 @@ using Clock = std::chrono::steady_clock;
 @interface EditorAbWindow : NSWindow
 @end
 
+#include "editor_ab_json.hpp"
+
 namespace {
 
 double now_ms() {
