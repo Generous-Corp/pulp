@@ -845,8 +845,12 @@ bool MasterTransport::TempoSyncFrameAnchor::missed_callback(std::int64_t next_ho
 
 bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(std::int64_t next_host_time_micros,
                                                               double sample_rate) const noexcept {
-    const auto residual = static_cast<long double>(next_host_time_micros) - host_time_micros -
-                          sample_elapsed_micros(sample_rate);
+    if (next_host_time_micros < host_time_micros)
+        return false;
+    const auto elapsed_micros = static_cast<std::uint64_t>(next_host_time_micros) -
+                                static_cast<std::uint64_t>(host_time_micros);
+    const auto residual =
+        static_cast<long double>(elapsed_micros) - sample_elapsed_micros(sample_rate);
     // Two independently rounded endpoints have up to one microsecond of
     // relative error. Exclude even one omitted frame, the shortest possible
     // callback; an interval compatible with both cases proves neither.
