@@ -2257,6 +2257,18 @@ class MidiOutput(unittest.TestCase):
                 self.assertNotEqual(gate(refs, [observation], "midi-output"), "FAIL")
             self.assertEqual(gate(refs, [midi_run([x(3055), y], frames=3264)], "midi-output"), "FAIL")
 
+    def test_cutoff_preserves_anchor_when_a_reference_loses_a_late_duplicate(self):
+        def x(frame):
+            return [frame, 0xb0, 1, 90]
+
+        short = midi_run([x(3056), x(3199)], frames=3200)
+        long = midi_run([x(3120), x(3201)], frames=3264)
+        for refs in ([short, long], [long, short]):
+            for frame, expected in ((2992, "INCONCLUSIVE"), (2991, "FAIL")):
+                candidate = midi_run([x(frame), x(3199)], frames=3264)
+                with self.subTest(frame=frame, first=refs[0]["midi_frames"]):
+                    self.assertEqual(gate(refs, [candidate], "midi-output"), expected)
+
     def test_cutoff_uncertain_occurrences_have_separate_timing_capacity(self):
         def x(frame):
             return [frame, 0xb0, 1, 90]

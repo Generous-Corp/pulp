@@ -1771,7 +1771,7 @@ def midi_observed_problem(a_lists, got, start, end, tolerance):
     # Boundary events may still match definite events that jitter toward the edge. A
     # definite candidate matching an uncertain reference consumes that reference's capacity.
     optional = ([not complete(event) for event in candidate], uncertain)
-    repeatable, references, intervals, ranges = midi_reference_model(observed, tolerance, complete)
+    repeatable, references, intervals, ranges = midi_reference_model(a_lists, tolerance, complete)
     return midi_compare_events(repeatable, references, candidate, intervals, ranges, tolerance, optional)[0]
 
 
