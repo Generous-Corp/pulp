@@ -278,7 +278,6 @@ class MasterTransport {
 
   private:
     struct BlockProjection;
-    struct RangeProjection;
     struct DesiredState {
         MeterSignature meter{};
         LoopRegion loop{};
@@ -306,11 +305,11 @@ class MasterTransport {
                                             std::int64_t output_host_time_micros,
                                             bool confirmed_callback_gap,
                                             TransportSnapshot& snapshot) noexcept;
-    void begin_projected_block(const DesiredState& desired, const BlockProjection& projection,
-                               timebase::TickPosition anchor_tick,
+    void describe_projected_block(const DesiredState& desired, const BlockProjection& projection,
+                                  TransportSnapshot& snapshot) const noexcept;
+    void accept_projected_block(timebase::TickPosition anchor_tick,
                                TransportSnapshot& snapshot) noexcept;
-    void append_projected_range(const RangeProjection& projection,
-                                TransportSnapshot& snapshot) noexcept;
+    void advance_projected_range(TransportSnapshot& snapshot, std::uint8_t index) noexcept;
     void finish_projected_block(const DesiredState& desired, const BlockProjection& projection,
                                 TransportSnapshot& snapshot) noexcept;
     /// Stamps a reading with the next sequence number and publishes it. Every

@@ -303,42 +303,11 @@ struct MasterTransport::BlockProjection {
     bool reset_requested = false;
 };
 
-struct MasterTransport::RangeProjection {
-    std::uint32_t sample_offset = 0;
-    std::uint32_t frame_count = 0;
-    timebase::SamplePosition timeline_sample_start{};
-    timebase::TickPosition timeline_tick_start{};
-    timebase::TickPosition timeline_tick_end{};
-    double tempo_bpm = 120.0;
-    bool discontinuity = false;
-    bool host_beat_mapping = false;
-    double host_tick_start = 0.0;
-    double host_tick_end = 0.0;
-    bool has_precise_host_ticks = false;
-    std::uint64_t playback_epoch = 0;
-    std::uint64_t loop_pass_index = 0;
-};
-
-void MasterTransport::begin_projected_block(const DesiredState& desired,
-                                            const BlockProjection& projection,
-                                            timebase::TickPosition anchor_tick,
-                                            TransportSnapshot& snapshot) noexcept {
-    if (desired.meter != meter_anchor_signature_) {
-        if (first_block_) {
-            meter_anchor_tick_ = {};
-            meter_anchor_bar_ = {};
-        } else {
-            meter_anchor_bar_ = bar_at_tick(anchor_tick, meter_anchor_tick_, meter_anchor_bar_,
-                                            meter_anchor_signature_);
-            meter_anchor_tick_ = anchor_tick;
-        }
-        meter_anchor_signature_ = desired.meter;
-    }
-
-    snapshot = {};
+void MasterTransport::describe_projected_block(const DesiredState& desired,
+                                               const BlockProjection& projection,
+                                               TransportSnapshot& snapshot) const noexcept {
     snapshot.tempo_map = tempo_map_;
     snapshot.sample_rate = tempo_map_->sample_rate();
-    snapshot.block_index = block_index_++;
     snapshot.frame_count = projection.frame_count;
     snapshot.meter = desired.meter;
     snapshot.loop = desired.loop;
@@ -350,35 +319,34 @@ void MasterTransport::begin_projected_block(const DesiredState& desired,
     snapshot.time_sig_changed = !first_block_ && desired.meter != previous_meter_;
 }
 
-void MasterTransport::append_projected_range(const RangeProjection& projection,
-                                             TransportSnapshot& snapshot) noexcept {
-    const auto index = snapshot.range_count;
+void MasterTransport::accept_projected_block(timebase::TickPosition anchor_tick,
+                                            TransportSnapshot& snapshot) noexcept {
+    if (snapshot.meter != meter_anchor_signature_) {
+        if (first_block_) {
+            meter_anchor_tick_ = {};
+            meter_anchor_bar_ = {};
+        } else {
+            meter_anchor_bar_ = bar_at_tick(anchor_tick, meter_anchor_tick_, meter_anchor_bar_,
+                                            meter_anchor_signature_);
+            meter_anchor_tick_ = anchor_tick;
+        }
+        meter_anchor_signature_ = snapshot.meter;
+    }
+    snapshot.block_index = block_index_++;
+}
+
+void MasterTransport::advance_projected_range(TransportSnapshot& snapshot,
+                                              std::uint8_t index) noexcept {
     auto& range = snapshot.ranges[index];
-    range.sample_offset = projection.sample_offset;
-    range.frame_count = projection.frame_count;
-    range.timeline_sample_start = projection.timeline_sample_start;
-    range.timeline_tick_start = projection.timeline_tick_start;
-    range.timeline_tick_end = projection.timeline_tick_end;
     range.monotonic_start = monotonic_;
     range.monotonic_end = monotonic_ + (range.timeline_tick_end - range.timeline_tick_start);
     range.bar_start = bar_at_tick(range.timeline_tick_start, meter_anchor_tick_, meter_anchor_bar_,
                                   meter_anchor_signature_);
-    range.tempo_bpm = projection.tempo_bpm;
     range.tempo_changed = index == 0 ? !first_block_ && range.tempo_bpm != previous_tempo_bpm_
                                      : range.tempo_bpm != snapshot.ranges[index - 1].tempo_bpm;
-    range.discontinuity = projection.discontinuity;
-    range.host_beat_mapping = projection.host_beat_mapping;
-    range.host_tick_start = projection.host_tick_start;
-    range.host_tick_end = projection.host_tick_end;
-    range.has_precise_host_ticks = projection.has_precise_host_ticks;
-    range.host_sample_tick_start = 0.0;
-    range.host_ticks_per_frame = 0.0;
-    range.playback_epoch = projection.playback_epoch;
-    range.loop_pass_index = projection.loop_pass_index;
     monotonic_ = range.monotonic_end;
     timeline_tick_ = range.timeline_tick_end;
     timeline_sample_ = tempo_map_->ticks_to_samples(timeline_tick_);
-    ++snapshot.range_count;
 }
 
 void MasterTransport::finish_projected_block(const DesiredState& desired,
@@ -728,11 +696,13 @@ TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
         loop_changed ||
         !advancing || desired.scrubbing || !desired.loop.enabled)
         loop_pass_index_ = 0;
-    begin_projected_block(desired, projection, timeline_tick_, snapshot);
+    snapshot = {};
+    describe_projected_block(desired, projection, snapshot);
+    accept_projected_block(timeline_tick_, snapshot);
 
     auto make_range = [&](std::uint32_t offset, std::uint32_t count, bool discontinuity,
                           const timebase::TickPosition* forced_end_tick = nullptr) {
-        RangeProjection range;
+        auto& range = snapshot.ranges[snapshot.range_count];
         range.sample_offset = offset;
         range.frame_count = count;
         range.timeline_sample_start = timeline_sample_;
@@ -753,7 +723,8 @@ TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
         } else {
             range.timeline_tick_end = range.timeline_tick_start;
         }
-        append_projected_range(range, snapshot);
+        advance_projected_range(snapshot, snapshot.range_count);
+        ++snapshot.range_count;
         // The internal clock owns an exact sample cursor. Preserve it instead of
         // round-tripping the projected tick through the tempo map.
         timeline_sample_ = end_sample;
@@ -998,21 +969,21 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
     const bool transport_started = block_playing && (first_block_ || !previous_playing_);
     const bool playback_epoch_changed =
         explicit_seek || inferred_jump || transport_started || loop_changed;
+    auto next_epoch = playback_epoch_;
     if (playback_epoch_changed &&
-        detail::advance_playback_epoch(playback_epoch_) != TransportError::None) {
+        detail::advance_playback_epoch(next_epoch) != TransportError::None) {
         playback_epoch_exhausted_ = true;
         return TransportError::PlaybackEpochExhausted;
     }
-    if (!block_playing || explicit_seek || inferred_jump || transport_started || loop_changed)
-        loop_pass_index_ = 0;
+    auto next_loop_pass = block_playing && !playback_epoch_changed ? loop_pass_index_ : 0;
 
     const auto previous_source_end = tempo_sync_frame_anchor_.tick_end;
+    auto next_frame_anchor = tempo_sync_frame_anchor_;
     auto source_start = host_ticks(state.beat_start);
     auto source_end = block_playing ? host_ticks(state.beat_end) : source_start;
     if (block_playing)
-        tempo_sync_frame_anchor_.project(request, state,
-                                         playback_epoch_changed || confirmed_callback_gap,
-                                         source_start, source_end);
+        next_frame_anchor.project(request, state, playback_epoch_changed || confirmed_callback_gap,
+                                  source_start, source_end);
     const auto ticks_per_frame = (source_end - source_start) / frame_count;
     auto local_start = source_start;
     auto sample_tick_start = source_start;
@@ -1079,11 +1050,13 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         !first_block_ && (block_playing != previous_playing_ || loop_changed);
     projection.transport_started = transport_started;
     projection.reset_requested = explicit_seek || inferred_jump || loop_changed;
-    begin_projected_block(desired, projection, local_start_tick, snapshot);
+    TransportSnapshot candidate;
+    describe_projected_block(desired, projection, candidate);
+    candidate.playback_epoch = next_epoch;
 
     auto make_range = [&](std::uint32_t offset, std::uint32_t count, long double tick_start,
                           long double tick_end, long double sample_start, bool discontinuity) {
-        RangeProjection range;
+        auto& range = candidate.ranges[candidate.range_count++];
         range.sample_offset = offset;
         range.frame_count = count;
         round_ticks(tick_start, range.timeline_tick_start);
@@ -1095,24 +1068,22 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         range.host_tick_start = static_cast<double>(tick_start);
         range.host_tick_end = static_cast<double>(tick_end);
         range.has_precise_host_ticks = true;
-        range.playback_epoch = playback_epoch_;
-        range.loop_pass_index = block_playing && desired.loop.enabled ? loop_pass_index_ : 0;
-        append_projected_range(range, snapshot);
-        auto& appended = snapshot.ranges[snapshot.range_count - 1];
-        appended.host_sample_tick_start = static_cast<double>(sample_start);
-        appended.host_ticks_per_frame = static_cast<double>(ticks_per_frame);
+        range.playback_epoch = next_epoch;
+        range.loop_pass_index = block_playing && desired.loop.enabled ? next_loop_pass : 0;
+        range.host_sample_tick_start = static_cast<double>(sample_start);
+        range.host_ticks_per_frame = static_cast<double>(ticks_per_frame);
     };
 
     if (wraps_between_blocks)
-        ++loop_pass_index_;
+        ++next_loop_pass;
     const bool first_discontinuity =
         pending_discontinuity_ || explicit_seek || inferred_jump || wraps_between_blocks;
-    pending_discontinuity_ = false;
+    bool next_discontinuity = false;
     if (!crosses_loop) {
         make_range(0, frame_count, local_start, local_end, sample_tick_start, first_discontinuity);
         if (ends_at_loop) {
-            ++loop_pass_index_;
-            pending_discontinuity_ = true;
+            ++next_loop_pass;
+            next_discontinuity = true;
         }
     } else {
         const auto split_frame = ticks_to_wrap * frame_count / source_span;
@@ -1122,26 +1093,34 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         first_count = std::clamp(first_count, std::uint32_t{1}, frame_count);
         make_range(0, first_count, local_start, loop_end, sample_tick_start, first_discontinuity);
         const auto remaining = frame_count - first_count;
-        ++loop_pass_index_;
+        ++next_loop_pass;
         if (remaining > 0) {
             const auto after_wrap_sample =
                 loop_start + first_count * ticks_per_frame - ticks_to_wrap;
             make_range(first_count, remaining, loop_start, loop_start + ticks_after_wrap,
                        after_wrap_sample, true);
         } else {
-            pending_discontinuity_ = true;
+            next_discontinuity = true;
         }
     }
 
-    finish_projected_block(desired, projection, snapshot);
-    has_expected_tempo_sync_beat_ = block_playing;
+    // A refused range cannot consume commands or advance the accepted clocks.
+    if (!valid_transport_ranges(candidate))
+        return TransportError::InvalidTempoSyncState;
+
+    accept_projected_block(local_start_tick, candidate);
+    for (std::uint8_t index = 0; index < candidate.range_count; ++index)
+        advance_projected_range(candidate, index);
+    finish_projected_block(desired, projection, candidate);
+    snapshot = candidate;
+    playback_epoch_ = next_epoch;
+    loop_pass_index_ = next_loop_pass;
+    pending_discontinuity_ = next_discontinuity;
     applied_tempo_sync_playing_generation_ = desired.playing_generation;
     applied_tempo_sync_seek_generation_ = desired.seek_generation;
     applied_tempo_sync_tempo_generation_ = desired.tempo_sync_tempo_generation;
-    // A block whose ranges failed validation is one the caller is told not to
-    // render, so it must not become the position a view draws either.
-    if (!valid_transport_ranges(snapshot))
-        return TransportError::InvalidTempoSyncState;
+    tempo_sync_frame_anchor_ = next_frame_anchor;
+    has_expected_tempo_sync_beat_ = block_playing;
     publish_playhead(playhead_from_block(snapshot));
     return TransportError::None;
 }

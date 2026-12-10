@@ -42,6 +42,28 @@ class RoundedCallbackClock final : public TempoSyncSource {
     }
 };
 
+class LateRejectingLoopClock final : public TempoSyncSource {
+  public:
+    TempoSyncHostTime time(std::int64_t micros) const noexcept {
+        return make_host_time(micros);
+    }
+
+    TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                       TempoSyncBlockState& state) noexcept override {
+        constexpr std::array starts{0.0, 2.0e-6, 10.0e-6};
+        constexpr std::array ends{2.0e-6, 10.0e-6, 12.0e-6};
+        const auto step = static_cast<std::size_t>(request.output_host_time_micros);
+        if (step >= starts.size())
+            return TempoSyncError::InvalidRequest;
+        state = {.tempo_bpm = step == 1 ? 480.0 : 120.0,
+                 .beat_start = starts[step],
+                 .beat_end = ends[step],
+                 .is_playing_at_host_time_micros = 0,
+                 .is_playing = true};
+        return TempoSyncError::None;
+    }
+};
+
 enum class Refusal { None, Missing, Default, Foreign, Backend };
 
 void refuse(MasterTransport& transport, RoundedCallbackClock& source, Refusal refusal,
@@ -443,4 +465,30 @@ TEST_CASE("confirmed callback gaps reanchor rendered musical sample phase",
                 TransportError::None);
         CHECK_THAT(render(block), WithinAbs(expected(9.984 + frame), 2.0e-6));
     }
+}
+
+TEST_CASE("rejected host projections leave the last accepted clock endpoint",
+          "[playback][host-callback-boundary]") {
+    const auto map = require_compiled_tempo_map(std::array{TempoPoint{{0}, 120.0}},
+                                                RationalRate{kSampleRate, 1});
+    LateRejectingLoopClock source;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1,
+                                    .loop = {.enabled = true, .start = {0}, .end = {4}},
+                                    .tempo_sync_source = &source}) == TransportError::None);
+    TransportSnapshot block;
+    REQUIRE(transport.begin_block(1, source.time(0), block) == TransportError::None);
+    const auto accepted = transport.playhead();
+    REQUIRE(transport.begin_block(1, source.time(1), block) ==
+            TransportError::LoopTooShortForMaximumBlock);
+    CHECK(transport.playhead() == accepted);
+
+    REQUIRE(transport.begin_block(1, source.time(2), block) == TransportError::None);
+    REQUIRE(block.range_count == 1);
+    CHECK(block.block_index == 2);
+    CHECK(block.playback_epoch != accepted.playback_epoch);
+    CHECK(block.reset_requested);
+    CHECK(block.ranges[0].discontinuity);
+    // 10e-6 beats equals 7.056 ticks, or 3.056 in this four-tick loop.
+    CHECK_THAT(block.ranges[0].host_sample_tick_start, WithinAbs(3.056, 1.0e-8));
 }
