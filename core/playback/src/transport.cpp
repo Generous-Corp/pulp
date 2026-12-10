@@ -962,14 +962,20 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
     const auto source_error = tempo_sync_source_->capture_audio_block(request, state);
     if (source_error == TempoSyncError::BackendFailure || source_error == TempoSyncError::Disabled)
         return TransportError::TempoSyncUnavailable;
-    if (source_error != TempoSyncError::None || !valid_tempo_sync_state(state))
+    if (source_error != TempoSyncError::None)
+        return TransportError::InvalidTempoSyncState;
+    // The source has accepted the commands even if the local projection fails.
+    applied_tempo_sync_playing_generation_ = desired.playing_generation;
+    applied_tempo_sync_seek_generation_ = desired.seek_generation;
+    applied_tempo_sync_tempo_generation_ = desired.tempo_sync_tempo_generation;
+    if (!valid_tempo_sync_state(state))
         return TransportError::InvalidTempoSyncState;
     const bool block_playing =
         project_tempo_sync_playing(request, state, previous_playing_).playing_for_block;
     if (!beat_fits_tick_domain(state.beat_start) ||
         (block_playing && !beat_fits_tick_domain(state.beat_end)))
         return TransportError::InvalidTempoSyncState;
-    const bool explicit_seek = request.command.request_beat;
+    const bool explicit_seek = desired.seek_generation != applied_seek_generation_;
     const auto continuity_tolerance =
         std::max(1.0e-9, 2.0 * state.tempo_bpm / (60.0 * request.sample_rate));
     const bool inferred_jump =
@@ -1128,9 +1134,7 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
     playback_epoch_ = next_epoch;
     loop_pass_index_ = next_loop_pass;
     pending_discontinuity_ = next_discontinuity;
-    applied_tempo_sync_playing_generation_ = desired.playing_generation;
-    applied_tempo_sync_seek_generation_ = desired.seek_generation;
-    applied_tempo_sync_tempo_generation_ = desired.tempo_sync_tempo_generation;
+    applied_seek_generation_ = desired.seek_generation;
     tempo_sync_frame_anchor_ = next_frame_anchor;
     has_expected_tempo_sync_beat_ = block_playing;
     publish_playhead(playhead_from_block(snapshot));

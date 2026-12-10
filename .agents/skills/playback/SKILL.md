@@ -26,6 +26,13 @@ For this phase, only `ProviderKind::Arrangement` with the arrangement-only
 availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
+With a host tempo source, a capture take requires consecutive accepted
+callback identities. A projected loop pass completes the take only when its
+range endpoints agree with the recording session's loop. Tempo-source
+command acknowledgment happens at the source boundary. A rejected local
+projection preserves the last accepted position and carries a pending seek
+into the next accepted playback epoch.
+
 For playback click, compile a `CompiledMeterMap` off the audio thread and
 pass it in `ClickSchedule`. This map owns click timing irrespective of
 `MasterTransport::set_meter()`. Derive pre-roll bounds with `count_in_window()`
