@@ -2,8 +2,6 @@
 #include <pulp/playback/transport.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 
-#include "wide_unsigned.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -24,56 +22,21 @@ long double host_time_distance(std::int64_t lhs, std::int64_t rhs) noexcept {
                                      static_cast<std::uint64_t>(lhs));
 }
 
-detail::WideUnsigned frame_duration_numerator(std::uint64_t frames,
-                                              std::uint64_t rate_denominator) noexcept {
-    const auto product = detail::multiply_wide(frames, rate_denominator);
-    const auto low = detail::multiply_wide(product.low, 1'000'000);
-    const auto high = detail::multiply_wide(product.high, 1'000'000);
-    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-    // F*Q*1e6 can exceed 128 bits. Every timestamp comparison below is
-    // strictly below 2^128-1, so this sentinel preserves its exact ordering.
-    if (high.high != 0 || high.low > maximum - low.high)
-        return {maximum, maximum};
-    return {low.high + high.low, low.low};
+bool host_interval_proves_continuity(long double elapsed_micros, long double frame_count,
+                                     double sample_rate) noexcept {
+    const auto duration = frame_count * 1'000'000.0L / sample_rate;
+    const auto frame_micros = 1'000'000.0L / sample_rate;
+    const auto residual = elapsed_micros - duration;
+    // Independently rounded endpoints can differ by one microsecond. Reserve
+    // additional error for converting the rational rate to double and for the
+    // arithmetic on the full duration before subtracting it to get the residual.
+    const auto arithmetic_error =
+        8.0L * std::numeric_limits<double>::epsilon() *
+        std::max({std::abs(elapsed_micros), duration, frame_micros});
+    return std::abs(residual) <= kHostTimeRoundingToleranceMicros &&
+           residual + kHostTimeRoundingToleranceMicros + arithmetic_error < frame_micros;
 }
 
-struct HostInterval {
-    bool proves_continuity = false;
-    bool could_omit_frame = false;
-    bool confirmed_gap = false;
-    bool definitively_early = false;
-};
-
-HostInterval classify_host_interval(std::int64_t next, std::int64_t previous, std::uint64_t frames,
-                                    timebase::RationalRate rate) noexcept {
-    // With a nonzero accepted frame count and a rate below 1 MHz, equal or
-    // decreasing rounded timestamps cannot describe continuous callbacks.
-    if (next <= previous)
-        return {.definitively_early = true};
-    const auto elapsed = static_cast<std::uint64_t>(next) - static_cast<std::uint64_t>(previous);
-    const auto lower = detail::multiply_wide(elapsed - 1, rate.numerator);
-    auto upper = detail::multiply_wide(elapsed, rate.numerator);
-    const auto before_add = upper.low;
-    upper.low += rate.numerator;
-    upper.high += upper.low < before_add;
-    // E spans [1, UINT64_MAX]; even (E+1)*P <= 2^128-2^64.
-    // Compare (E-1)*P <= F*1e6*Q <= (E+1)*P for the one-us
-    // endpoint rounding window. Omission fits iff (F+1)*1e6*Q <= (E+1)*P.
-    // F is either uint32 callback frames or a nonnegative int64 accumulator,
-    // so its unsigned increment cannot overflow.
-    const auto duration = frame_duration_numerator(frames, rate.denominator);
-    const auto next_frame = frame_duration_numerator(frames + 1, rate.denominator);
-    const bool late = detail::wide_less(duration, lower);
-    const bool early = detail::wide_less(upper, duration);
-    const bool omission = !detail::wide_less(upper, next_frame);
-    // As with late input, retain small host jitter outside the rounding window
-    // unless it can account for a whole repeated frame. Tightening that policy
-    // to the rounding window alone would cancel existing continuous captures.
-    const bool overlap =
-        early && frames != 0 &&
-        !detail::wide_less(frame_duration_numerator(frames - 1, rate.denominator), lower);
-    return {!late && !early && !omission, omission, late && omission, early && overlap};
-}
 
 bool valid_meter(MeterSignature meter) noexcept {
     if (meter.numerator <= 0 || meter.denominator <= 0)
@@ -634,40 +597,31 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
     // Missing/foreign tokens cannot identify a callback. Rounded timestamps can
     // overlap the intervals for a retry and an omitted frame. Keep transport
     // retry semantics, but require affirmative continuity before sealing a take.
-    const auto rate = tempo_map_->sample_rate();
-    const bool has_accepted_boundary = last_tempo_sync_frame_count_ != 0;
+    const auto rate = static_cast<double>(tempo_map_->sample_rate().as_long_double());
     // Distinct continuous boundaries must have increasing rounded timestamps.
     static_assert(timebase::kMaximumCompiledSampleRate < 1'000'000);
-    const bool stale_boundary =
-        has_accepted_boundary && output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
+    const bool stale_boundary = has_expected_tempo_sync_beat_ &&
+                                output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
     // Adjacent boundaries can rule out an omission that still fits the
     // cumulative timestamp, including after an untrusted token refusal.
-    const auto adjacent =
-        has_accepted_boundary
-            ? classify_host_interval(output_host_time.micros_, last_tempo_sync_host_time_micros_,
-                                     last_tempo_sync_frame_count_, rate)
-            : HostInterval{};
-    const bool adjacent_continuity = has_accepted_boundary && adjacent.proves_continuity;
+    const bool adjacent_continuity =
+        has_expected_tempo_sync_beat_ && !stale_boundary &&
+        host_interval_proves_continuity(
+            host_time_distance(output_host_time.micros_, last_tempo_sync_host_time_micros_),
+            last_tempo_sync_frame_count_, rate);
     const bool confirmed_gap =
         has_expected_tempo_sync_beat_ && !adjacent_continuity &&
         tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
-    // The projection anchor advances only while playing. Stopped callbacks
-    // still supply input to a delayed capture tail, so use accepted boundaries
-    // independently of beat expectation once that anchor is no longer current.
-    const bool possible_gap =
-        has_accepted_boundary && !adjacent_continuity &&
-        (stale_boundary || adjacent.definitively_early || confirmed_gap ||
-         (has_expected_tempo_sync_beat_
-              ? tempo_sync_frame_anchor_.could_omit_frame(output_host_time.micros_, rate)
-              : adjacent.could_omit_frame));
+    const bool possible_gap = has_expected_tempo_sync_beat_ && !adjacent_continuity &&
+                              (confirmed_gap || tempo_sync_frame_anchor_.could_omit_frame(
+                                                    output_host_time.micros_, rate));
     // A failed backend call already consumed a block identity.
     const bool capture_gap =
         callback_state != HostCallbackState::CaptureFailed &&
         (stale_boundary || possible_gap ||
-         (callback_state == HostCallbackState::TokenRefused && has_accepted_boundary &&
+         (callback_state == HostCallbackState::TokenRefused && has_expected_tempo_sync_beat_ &&
           !adjacent_continuity &&
-          (!has_expected_tempo_sync_beat_ ||
-           !tempo_sync_frame_anchor_.proves_continuity(output_host_time.micros_, rate))));
+          !tempo_sync_frame_anchor_.proves_continuity(output_host_time.micros_, rate)));
 
     const auto next_block_index = block_index_;
     const auto error = begin_tempo_synced_block(frame_count, output_host_time.micros_,
@@ -900,30 +854,40 @@ MasterTransport::TempoSyncFrameAnchor::sample_elapsed_micros(double sample_rate)
     return frames * 1'000'000.0L / sample_rate;
 }
 
-bool MasterTransport::TempoSyncFrameAnchor::missed_callback(
-    std::int64_t next_host_time_micros, timebase::RationalRate sample_rate) const noexcept {
-    // Retain the producer-end reanchor policy, but compare its one-frame
-    // threshold exactly too. Zero frames here measures lateness past that end.
-    if (classify_host_interval(next_host_time_micros, source_end_host_time_micros, 0, sample_rate)
-            .confirmed_gap)
+bool MasterTransport::TempoSyncFrameAnchor::missed_callback(std::int64_t next_host_time_micros,
+                                                            double sample_rate) const noexcept {
+    const auto frame_micros = 1'000'000.0L / sample_rate;
+    const auto can_omit_frame = [frame_micros](long double late_micros) {
+        return late_micros > kHostTimeRoundingToleranceMicros &&
+               late_micros + kHostTimeRoundingToleranceMicros >= frame_micros;
+    };
+    if (can_omit_frame(host_time_distance(next_host_time_micros, source_end_host_time_micros)))
         return true;
-    return classify_host_interval(next_host_time_micros, host_time_micros,
-                                  static_cast<std::uint64_t>(frames), sample_rate)
-        .confirmed_gap;
+
+    // At high rates, rounding the previous duration can hide an omitted frame.
+    // A small clock reanchor still cannot account for an entire input frame.
+    if (next_host_time_micros <= host_time_micros)
+        return false;
+    const auto elapsed_micros = static_cast<std::uint64_t>(next_host_time_micros) -
+                                static_cast<std::uint64_t>(host_time_micros);
+    return can_omit_frame(static_cast<long double>(elapsed_micros) -
+                          sample_elapsed_micros(sample_rate));
 }
 
-bool MasterTransport::TempoSyncFrameAnchor::could_omit_frame(
-    std::int64_t next_host_time_micros, timebase::RationalRate sample_rate) const noexcept {
-    return classify_host_interval(next_host_time_micros, host_time_micros,
-                                  static_cast<std::uint64_t>(frames), sample_rate)
-        .could_omit_frame;
+bool MasterTransport::TempoSyncFrameAnchor::could_omit_frame(std::int64_t next_host_time_micros,
+                                                             double sample_rate) const noexcept {
+    const auto elapsed_micros = host_time_distance(next_host_time_micros, host_time_micros);
+    const auto late_micros = elapsed_micros - sample_elapsed_micros(sample_rate);
+    // Rounded endpoints can fit both a continuous clock and a missed frame.
+    return late_micros + kHostTimeRoundingToleranceMicros >= 1'000'000.0L / sample_rate;
 }
 
-bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(
-    std::int64_t next_host_time_micros, timebase::RationalRate sample_rate) const noexcept {
-    return classify_host_interval(next_host_time_micros, host_time_micros,
-                                  static_cast<std::uint64_t>(frames), sample_rate)
-        .proves_continuity;
+bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(std::int64_t next_host_time_micros,
+                                                              double sample_rate) const noexcept {
+    if (next_host_time_micros < host_time_micros)
+        return false;
+    return host_interval_proves_continuity(
+        host_time_distance(next_host_time_micros, host_time_micros), frames, sample_rate);
 }
 
 void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest& request,
