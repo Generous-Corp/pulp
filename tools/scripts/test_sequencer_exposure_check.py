@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from unittest import mock
 from pathlib import Path
 
@@ -335,6 +336,92 @@ def initialize_history(root: Path) -> tuple[str, str, str, str]:
     return accepted, merge, squash_source, git(root, "rev-parse", "HEAD")
 
 
+def commit_batch_controls(root: Path, document: dict) -> None:
+    release = document["rows"][0]["release"]
+    revisions = sorted({release["accepted_head"], release["merge_sha"]})
+    requests = "\n".join(revisions) + "\n"
+    original = sequencer_exposure_check._git(root, "cat-file", "--batch-check", input_text=requests)
+    rows = original.stdout.splitlines(keepends=True)
+    if original.returncode or len(rows) != 2:
+        raise AssertionError(f"could not capture two commit replies: {original}")
+    first, second = rows
+    for reply, diagnostic in (
+        (first, "incomplete commit object batch"),
+        (original.stdout.removesuffix("\n"), "incomplete commit object batch"),
+        (second + first, "invalid commit object batch row"),
+        (f"{revisions[0]} blob\n" + second, "invalid commit object batch row"),
+        (f"{revisions[0]} blob 1\n" + second, "invalid commit object batch row"),
+        (f"{revisions[0]} commit unknown\n" + second, "invalid commit object batch row"),
+        (f"{revisions[1]} missing\n" + second, "invalid commit object batch row"),
+    ):
+        def batch_only(_root, *arguments, **kwargs):
+            if arguments != ("cat-file", "--batch-check") or kwargs["input_text"] != requests:
+                raise AssertionError(f"invalid commit batch caused another Git command: {arguments}")
+            return subprocess.CompletedProcess(original.args, 0, stdout=reply, stderr="")
+
+        with mock.patch.object(sequencer_exposure_check, "_git", side_effect=batch_only):
+            errors = validate_git_provenance(document, root)
+        if not errors or diagnostic not in errors[0]:
+            raise AssertionError(f"invalid commit batch lost its diagnostic: {errors}")
+        _CHECK_TALLY["calibrated"] += 1
+
+    wrong_type = copy.deepcopy(document)
+    wrong_type["rows"][0]["release"]["accepted_head"] = git(root, "rev-parse", "HEAD:squash.txt")
+    real_git = sequencer_exposure_check._git
+
+    def no_fetch(repo, *arguments, **kwargs):
+        if arguments[0] == "fetch":
+            raise AssertionError("a present non-commit object triggered the missing-object fetch")
+        return real_git(repo, *arguments, **kwargs)
+
+    with mock.patch.object(sequencer_exposure_check, "_git", side_effect=no_fetch):
+        errors = validate_git_provenance(wrong_type, root)
+    if not errors or "invalid commit object batch row" not in errors[0]:
+        raise AssertionError(f"present non-commit object was not refused: {errors}")
+    _CHECK_TALLY["calibrated"] += 1
+
+    with mock.patch.object(sequencer_exposure_check, "git_batch_stdin",
+                           side_effect=OSError("fixture spool allocation failed")), \
+         mock.patch.object(subprocess, "run") as launched:
+        errors = validate_git_provenance(document, root)
+    if launched.called or not errors or "fixture spool allocation failed" not in errors[0]:
+        raise AssertionError(f"spool failure lost its diagnostic or launched Git: {errors}")
+    _CHECK_TALLY["calibrated"] += 1
+
+
+def spool_deadline_controls(root: Path) -> None:
+    for wrapper, kwargs, output in (
+        (sequencer_exposure_check._git, {"input_text": "HEAD\n"}, ""),
+        (sequencer_exposure_check._git_bytes, {"input_bytes": b"HEAD\n"}, b""),
+    ):
+        for limit, deadline in ((0.04, None), (1.0, 0.04), (0.08, None)):
+            clock = 0.0
+
+            @contextmanager
+            def spool(_requests):
+                nonlocal clock
+                clock += 0.06
+                yield None
+
+            with mock.patch.object(sequencer_exposure_check, "_GIT_DEADLINE", deadline), \
+                 mock.patch.object(sequencer_exposure_check.time, "monotonic", side_effect=lambda: clock), \
+                 mock.patch.object(sequencer_exposure_check, "git_batch_stdin", side_effect=spool), \
+                 mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                     ["git"], 0, stdout=output, stderr=output,
+                 )) as launched:
+                result = wrapper(root, "cat-file", "--batch-check", timeout_seconds=limit, **kwargs)
+            if limit < clock or (deadline is not None and deadline < clock):
+                if result.returncode != 124 or launched.called:
+                    raise AssertionError(f"{wrapper.__name__} launched Git after its spool deadline")
+                _CHECK_TALLY["calibrated"] += 1
+            elif result.returncode or not launched.called or not (
+                0.019 <= launched.call_args.kwargs["timeout"] <= 0.021
+            ):
+                raise AssertionError(f"{wrapper.__name__} did not pass the remaining timeout to Git")
+            else:
+                _CHECK_TALLY["clean"] += 1
+
+
 def main() -> int:
     mixed_paths = [".github/workflows/timeline-fuzz.yml", "core/timeline/x.cpp"]
     with mock.patch.object(
@@ -548,6 +635,8 @@ def main() -> int:
         provenance_errors = validate_git_provenance(squash_valid, root)
         if provenance_errors:
             raise AssertionError("valid squash provenance failed:\n" + "\n".join(provenance_errors))
+        commit_batch_controls(root, squash_valid)
+        spool_deadline_controls(root)
         frozen_provenance_errors = validate_git_provenance(
             squash_valid, root, merge_sha
         )
