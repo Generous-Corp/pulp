@@ -28,8 +28,14 @@ class ContinuousSampleClock final : public TempoSyncSource {
     }
 };
 
-const std::array<std::vector<std::uint32_t>, 6> kPartitions{
-    {{64}, {10, 54}, {11, 53}, {10, 1, 53}, {11, 1, 52}, std::vector<std::uint32_t>(64, 1)}};
+const std::array<std::vector<std::uint32_t>, 8> kPartitions{{{64},
+                                                             {10, 54},
+                                                             {11, 53},
+                                                             {10, 1, 53},
+                                                             {11, 1, 52},
+                                                             {10, 1, 1, 1, 51},
+                                                             {3, 7, 1, 2, 5, 13, 1, 32},
+                                                             std::vector<std::uint32_t>(64, 1)}};
 
 double expected_tick(std::size_t output_frame) {
     // Independent oracle: one sample is 29.4 ticks at 120 BPM / 48 kHz.
@@ -39,10 +45,10 @@ double expected_tick(std::size_t output_frame) {
 
 template <typename Render>
 void visit_blocks(const CompiledTempoMap& map, std::span<const std::uint32_t> partitions,
-                  Render&& render) {
+                  Render&& render, std::uint32_t maximum = 128) {
     ContinuousSampleClock source;
     MasterTransport transport;
-    REQUIRE(transport.prepare(map, {.max_buffer_size = 128,
+    REQUIRE(transport.prepare(map, {.max_buffer_size = maximum,
                                     .loop = {true, {0}, {kLoopTicks}},
                                     .tempo_sync_source = &source}) == TransportError::None);
     for (const auto size : partitions) {
@@ -52,9 +58,10 @@ void visit_blocks(const CompiledTempoMap& map, std::span<const std::uint32_t> pa
     }
 }
 
-AutomationLane gain_lane(std::int64_t start_tick = 0) {
+AutomationLane gain_lane(std::int64_t start_tick = 0, float curvature = 0.0f) {
     auto curve = take(AutomationCurve::create(
-        {AutomationPoint{{41}, {start_tick}, 0.2f}, AutomationPoint{{42}, {kLoopTicks}, 0.8f}}));
+        {AutomationPoint{{41}, {start_tick}, 0.2f, AutomationInterpolation::Continuous, curvature},
+         AutomationPoint{{42}, {kLoopTicks}, 0.8f}}));
     return take(AutomationLane::create({40}, TrackMixerTarget{TrackMixerParameter::Gain},
                                        std::move(curve)));
 }
@@ -198,40 +205,59 @@ TEST_CASE("fractional host loop automation values retain phase across callback p
           "[playback][continuous-host-automation]") {
     const auto map = map_120();
     for (const auto start_tick : {0, 100}) {
-        CAPTURE(start_tick);
-        const auto program = take(AutomationProgram::compile(gain_lane(start_tick), map, 1));
-        for (const auto& partition : kPartitions) {
-            CAPTURE(partition);
-            AutomationCursor cursor;
-            std::vector<float> samples;
-            visit_blocks(*map, partition, [&](const TransportSnapshot& block) {
-                std::array<AutomationBlockEvent, 128> events{};
-                AutomationCursorResult result;
-                std::size_t allocations;
-                {
-                    test::ScopedRtProcessProbe probe;
-                    result = cursor.process(*program, block, events);
-                    allocations = probe.allocation_count();
+        for (const auto curvature : {0.0f, -0.75f, 0.75f}) {
+            for (const auto maximum : {64u, 128u, 256u}) {
+                CAPTURE(start_tick);
+                CAPTURE(curvature, maximum);
+                const auto program =
+                    take(AutomationProgram::compile(gain_lane(start_tick, curvature), map, 1));
+                for (const auto& partition : kPartitions) {
+                    CAPTURE(partition);
+                    AutomationCursor cursor;
+                    std::vector<float> samples;
+                    visit_blocks(
+                        *map, partition,
+                        [&](const TransportSnapshot& block) {
+                            std::array<AutomationBlockEvent, 128> events{};
+                            AutomationCursorResult result;
+                            std::size_t allocations;
+                            {
+                                test::ScopedRtProcessProbe probe;
+                                result = cursor.process(*program, block, events);
+                                allocations = probe.allocation_count();
+                            }
+                            REQUIRE(result.code == AutomationCursorCode::Ok);
+                            REQUIRE(result.emitted_events > 0);
+                            REQUIRE(events[0].sample_offset == 0);
+                            REQUIRE(allocations == 0);
+                            for (std::uint8_t index = 0; index < block.range_count; ++index) {
+                                const auto end = events.begin() + result.emitted_events;
+                                const auto seed =
+                                    std::find_if(events.begin(), end, [&](const auto& e) {
+                                        return e.sample_offset == block.ranges[index].sample_offset;
+                                    });
+                                REQUIRE(seed != end);
+                                REQUIRE(seed->transition == AutomationTransition::Seed);
+                            }
+                            std::uint32_t event = 0;
+                            for (std::uint32_t frame = 0; frame < block.frame_count; ++frame) {
+                                while (event + 1u < result.emitted_events &&
+                                       events[event + 1u].sample_offset <= frame)
+                                    ++event;
+                                samples.push_back(events[event].value);
+                            }
+                        },
+                        maximum);
+                    std::vector<float> expected(samples.size());
+                    for (std::size_t frame = 0; frame < expected.size(); ++frame) {
+                        const auto phase = std::max(0.0, expected_tick(frame) - start_tick) /
+                                           (kLoopTicks - start_tick);
+                        const auto shaped = phase + curvature * phase * (phase - 1.0);
+                        expected[frame] = static_cast<float>(0.2 + 0.6 * shaped);
+                    }
+                    check_samples(samples, expected);
                 }
-                REQUIRE(result.code == AutomationCursorCode::Ok);
-                REQUIRE(result.emitted_events > 0);
-                REQUIRE(events[0].sample_offset == 0);
-                REQUIRE(allocations == 0);
-                std::uint32_t event = 0;
-                for (std::uint32_t frame = 0; frame < block.frame_count; ++frame) {
-                    while (event + 1u < result.emitted_events &&
-                           events[event + 1u].sample_offset <= frame)
-                        ++event;
-                    samples.push_back(events[event].value);
-                }
-            });
-            std::vector<float> expected(samples.size());
-            for (std::size_t frame = 0; frame < expected.size(); ++frame) {
-                const auto phase =
-                    std::max(0.0, expected_tick(frame) - start_tick) / (kLoopTicks - start_tick);
-                expected[frame] = static_cast<float>(0.2 + 0.6 * phase);
             }
-            check_samples(samples, expected);
         }
     }
 }

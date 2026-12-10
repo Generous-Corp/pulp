@@ -700,11 +700,17 @@ AutomationCursorResult AutomationCursor::process(const AutomationProgramView& pr
             EvaluatedPoint point;
             if (range.host_beat_mapping) {
                 auto document_tick_offset = host_mapped_tick_offset_at_output_offset(range, frame);
-                // Splitting at an affine knot's frame must seed the same value.
+                auto knot_tick_offset = document_tick_offset;
                 if (selected_point.transition == AutomationTransition::Immediate ||
-                    (frame == 0u && range.host_ticks_per_frame > 0.0))
+                    (frame == 0u && range.host_ticks_per_frame > 0.0)) {
                     (void)host_mapped_mandatory_tick_at_frame(host_segments, range, frame,
-                                                              document_tick_offset);
+                                                              knot_tick_offset);
+                    // A seed can admit a knot ahead of its sample, but a carried
+                    // event prefix must not rewind an ongoing continuous segment.
+                    document_tick_offset = frame == 0u
+                                               ? std::max(document_tick_offset, knot_tick_offset)
+                                               : knot_tick_offset;
+                }
                 point = evaluate_host_mapped(program, range.timeline_tick_start,
                                              document_tick_offset, segment_index);
             } else {

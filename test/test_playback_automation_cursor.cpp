@@ -606,6 +606,63 @@ TEST_CASE("affine host automation keeps Hold knots in their mapped frames",
     }
 }
 
+TEST_CASE("affine automation seeds retain sample phase around mapped knots",
+          "[affine-host-range-seed]") {
+    const auto map = constant_map(120.0);
+    for (const auto curvature : {0.0f, -0.75f, 0.75f}) {
+        for (const auto knot_tick : {0, 40}) {
+            for (const bool incoming_hold : {false, true}) {
+                CAPTURE(curvature, knot_tick, incoming_hold);
+                std::vector<AutomationPoint> points;
+                if (incoming_hold)
+                    points.push_back({{9}, {-1'000}, 0.9f, AutomationInterpolation::Hold});
+                points.push_back(
+                    {{10}, {knot_tick}, 0.2f, AutomationInterpolation::Continuous, curvature});
+                points.push_back({{11}, {knot_tick + 1'000}, 0.8f});
+                const auto compiled = program(lane({1}, std::move(points)), map);
+                TransportSnapshot snapshot;
+                snapshot.tempo_map = map.get();
+                snapshot.sample_rate = map->sample_rate();
+                snapshot.frame_count = 4;
+                snapshot.is_playing = true;
+                snapshot.range_count = 1;
+                auto& range = snapshot.ranges[0];
+                range.frame_count = snapshot.frame_count;
+                range.timeline_tick_end = {146};
+                range.host_beat_mapping = true;
+                range.has_precise_host_ticks = true;
+                range.host_tick_end = 146.0;
+                // Frame zero owns a carried knot at zero or a future knot at 40.
+                // Only the future knot can advance the continuous sample clock.
+                range.host_sample_tick_start = 28.4;
+                range.host_ticks_per_frame = 29.4;
+                std::array<AutomationBlockEvent, 4> events{};
+                ParityAutomationCursor cursor;
+                AutomationCursorResult result;
+                std::size_t allocations;
+                {
+                    test::ScopedRtProcessProbe probe;
+                    result = cursor.process(*compiled, snapshot, events);
+                    allocations = probe.allocation_count();
+                }
+                REQUIRE(allocations == 0);
+                REQUIRE(result.code == AutomationCursorCode::Ok);
+                REQUIRE(result.emitted_events == events.size());
+                for (std::uint32_t frame = 0; frame < events.size(); ++frame) {
+                    CAPTURE(frame);
+                    const auto phase = std::max(0.0, 28.4 + frame * 29.4 - knot_tick) / 1'000.0;
+                    const auto expected = 0.2 + 0.6 * (phase + curvature * phase * (phase - 1.0));
+                    REQUIRE(events[frame].sample_offset == frame);
+                    REQUIRE(std::abs(events[frame].value - expected) < 2.0e-6);
+                    REQUIRE(events[frame].transition == (frame == 0
+                                                             ? AutomationTransition::Seed
+                                                             : AutomationTransition::LinearRamp));
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("affine host automation only selects knots inside the half-open tick window",
           "[affine-host-hold-buckets]") {
     const auto map = constant_map(120.0);
