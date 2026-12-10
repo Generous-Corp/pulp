@@ -87,7 +87,9 @@ enum class CaptureCommandType : std::uint8_t {
     Stop, ///< Drain pending delayed input before reporting Stopped.
     Cancel,
     ReleaseTake,
-    SetTrackArm,         ///< At the next callback. Disarming seals the active take.
+    /// At the next callback; monitoring changes immediately, while capture and
+    /// take completion follow that boundary through the placement delay.
+    SetTrackArm,
     SetTrackMonitorMode, ///< At the next callback. Input/Auto require a prepared software route.
 };
 
@@ -209,6 +211,8 @@ class CaptureEngine {
         bool loop_wrap = false;
         bool punch_end_before = false;
         bool punch_end_after = false;
+        std::uint32_t armed_tracks = 0;
+        std::uint32_t disarm_after = 0;
     };
 
     struct CaptureWindow {
@@ -235,6 +239,15 @@ class CaptureEngine {
         std::uint32_t frames = 0;
         bool complete = false;
     };
+
+    struct MidiBlock {
+        const midi::MidiBuffer& input;
+        std::span<std::uint16_t> remaining{};
+        std::size_t visits = 0;
+        std::size_t comparisons = 0;
+        bool indexed = false;
+    };
+    static_assert(kMaximumMidiEventsPerBlock <= 65'536);
 
     static bool valid_config(const CaptureEngineConfig& config,
                              std::uint64_t storage_bytes) noexcept;
@@ -264,16 +277,23 @@ class CaptureEngine {
                         const TransportSnapshot& transport) noexcept;
     void render_metronome(audio::BufferView<float>& output,
                           const TransportSnapshot& transport) noexcept;
+    CaptureProcessResult process_block(const audio::BufferView<const float>& input,
+                                        audio::BufferView<float>& monitor_output,
+                                        MidiBlock& midi, const TransportSnapshot& transport) noexcept;
+    std::span<const std::uint16_t> midi_window(MidiBlock& midi, std::uint32_t offset,
+                                              std::uint32_t frames) noexcept;
     void process_range(const audio::BufferView<const float>& input,
-                       const midi::MidiBuffer& midi_input, const TransportRange& range,
+                       MidiBlock& midi, const TransportRange& range,
                        const timebase::CompiledTempoMap& tempo_map) noexcept;
     bool handle_range_boundary(const TransportRange& range) noexcept;
     void process_delayed(const audio::BufferView<const float>& input,
-                         const midi::MidiBuffer& midi_input, std::uint32_t source_offset,
+                         MidiBlock& midi, std::uint32_t source_offset,
                          std::uint32_t frames, const CaptureWindow& window) noexcept;
     void capture_range(const audio::BufferView<const float>& input,
-                       const midi::MidiBuffer& midi_input, std::uint32_t source_offset,
-                       std::uint32_t frames, timebase::SamplePosition timeline_start) noexcept;
+                       MidiBlock& midi, std::uint32_t source_offset,
+                       std::uint32_t frames, timebase::SamplePosition timeline_start,
+                       std::uint32_t armed_tracks) noexcept;
+    std::uint32_t armed_tracks() const noexcept;
     void finalize_track_take(std::size_t track_index) noexcept;
     void reset_placement_delay() noexcept;
     void finalize_active_takes() noexcept;
@@ -286,7 +306,7 @@ class CaptureEngine {
     // Returns input visits for deterministic work tests, without persistent counters.
     std::size_t append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
                             std::uint32_t source_offset, std::uint32_t frames,
-                            MidiAppendCache& cache) noexcept;
+                            MidiAppendCache& cache, std::span<const std::uint16_t> indices) noexcept;
     bool valid_handle(CaptureTakeHandle take) const noexcept;
 
     CaptureEngineConfig config_;
@@ -297,6 +317,7 @@ class CaptureEngine {
     std::optional<EventQueue> events_;
     CaptureSession session_;
     std::vector<CapturePosition> placement_history_;
+    std::vector<std::uint16_t> midi_index_;
     std::size_t history_cursor_ = 0;
     std::size_t history_fill_remaining_ = 0;
     std::size_t placement_tail_remaining_ = 0;

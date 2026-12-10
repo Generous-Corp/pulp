@@ -36,7 +36,23 @@ struct CaptureEngineTestAccess {
                          : &engine.slots_[static_cast<std::size_t>(runtime.active_slot)];
         REQUIRE(slot != nullptr);
         slot->frame_count = base + frames;
-        return engine.append_midi(*slot, input, offset, frames, cache);
+        std::vector<std::uint16_t> indices(input.size());
+        for (std::size_t index = 0; index < indices.size(); ++index)
+            indices[index] = static_cast<std::uint16_t>(index);
+        return engine.append_midi(*slot, input, offset, frames, cache, indices);
+    }
+
+    static CaptureProcessResult process(CaptureEngine& engine,
+                                         const audio::BufferView<const float>& input,
+                                         audio::BufferView<float>& output,
+                                         const midi::MidiBuffer& midi,
+                                         const TransportSnapshot& transport,
+                                         std::size_t& visits, std::size_t& comparisons) {
+        CaptureEngine::MidiBlock block{midi};
+        const auto result = engine.process_block(input, output, block, transport);
+        visits = block.visits;
+        comparisons = block.comparisons;
+        return result;
     }
 
     static void finish(CaptureEngine& engine) {
@@ -1844,6 +1860,103 @@ TEST_CASE("capture MIDI reuse preserves unsorted loop delivery at full capacity"
     CHECK(engine.stats().dropped_commands == 0);
 }
 
+TEST_CASE("capture indexes unsorted MIDI once across a delayed loop drain",
+          "[capture-midi-process-cost]") {
+    const auto stress = GENERATE(false, true);
+    const std::size_t passes = stress ? 64 : 2;
+    const std::size_t tracks = stress ? CaptureEngine::kMaximumTracks : 1;
+    const std::size_t count = stress ? CaptureEngine::kMaximumMidiEventsPerBlock : 8;
+    constexpr std::uint32_t pass_frames = 8;
+    const auto frames = static_cast<std::uint32_t>(passes * pass_frames);
+    const auto map = constant_map();
+    MasterTransport transport;
+    prepare_transport(transport, map, pass_frames,
+                      {true, {0}, map.samples_to_ticks({pass_frames})});
+    auto config = capture_config(frames, static_cast<std::uint32_t>(passes));
+    config.maximum_take_frames = pass_frames;
+    config.placement_delay_frames = frames;
+    config.midi_events_per_take = 1;
+    config.tracks.resize(tracks, config.tracks.front());
+    for (std::size_t track = 0; track < tracks; ++track)
+        config.tracks[track].track_id = {track + 1};
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command({.session = {.loop_enabled = true,
+                                               .loop_end = {pass_frames}}}));
+    audio::Buffer<float> input(1, frames), monitor(1, frames);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    for (std::size_t pass = 0; pass < passes; ++pass)
+        REQUIRE(engine.process(read_view(input), output, midi, next_block(transport, pass_frames)) ==
+                CaptureProcessResult::Ok);
+    REQUIRE(drain(engine).size() == 1);
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Stop}));
+    midi.reserve(count);
+    const auto add_note = [&](std::uint32_t offset) {
+        auto note = midi::MidiEvent::note_on(0, 60, 100);
+        note.sample_offset = static_cast<std::int32_t>(offset);
+        note.timestamp = static_cast<double>(midi.size());
+        midi.add(note);
+    };
+    const auto prefix = count - 2 * passes;
+    for (std::size_t index = 0; index < prefix; ++index)
+        add_note(frames - 1);
+    for (std::size_t pass = passes; pass-- != 0;) {
+        add_note(static_cast<std::uint32_t>(pass * pass_frames + 7));
+        add_note(static_cast<std::uint32_t>(pass * pass_frames + 1));
+    }
+    TransportSnapshot stopped;
+    stopped.tempo_map = &map;
+    stopped.sample_rate = map.sample_rate();
+    stopped.block_index = passes;
+    stopped.frame_count = frames;
+    stopped.range_count = 1;
+    stopped.ranges[0].frame_count = frames;
+    fill_absolute(input, 100);
+    CaptureProcessResult result;
+    std::size_t visits = 0, comparisons = 0, allocations = 0;
+    {
+        test::ScopedRtProcessProbe probe;
+        result = CaptureEngineTestAccess::process(engine, read_view(input), output, midi, stopped,
+                                                  visits, comparisons);
+        allocations = probe.allocation_count();
+    }
+    CAPTURE(stress, visits, comparisons);
+    REQUIRE(result == CaptureProcessResult::Ok);
+    CHECK(allocations == 0);
+    // One input index pass, then two candidates per overflowing track/take.
+    CHECK(visits == count + 2 * tracks * passes);
+    // Includes both sorts and window selection; allow implementation-specific
+    // sort constants while excluding a full rescan for every track and pass.
+    CHECK(comparisons < 64 * count);
+    CHECK_FALSE(engine.recording());
+    CHECK(engine.stats().completed_takes == tracks * passes);
+    CHECK(engine.stats().capacity_failures == tracks * passes);
+    const auto events = drain(engine);
+    std::size_t completed = 0;
+    for (const auto& event : events) {
+        if (event.type != CaptureEventType::TakeCompleted)
+            continue;
+        const auto pass = completed / tracks;
+        ++completed;
+        REQUIRE(event.frame_count == pass_frames);
+        REQUIRE(event.midi_event_count == 1);
+        std::array<CapturedMidiEvent, 1> notes;
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(event.take, notes, copied));
+        REQUIRE(copied == 1);
+        CHECK(notes[0].take_frame == 7);
+        CHECK(notes[0].event.sample_offset == 0);
+        CHECK(notes[0].event.timestamp ==
+              (pass == passes - 1 ? 0.0 : static_cast<double>(prefix + 2 * (passes - pass - 1))));
+        audio::Buffer<float> captured(1, pass_frames);
+        REQUIRE(engine.copy_audio(event.take, captured.view()));
+        for (std::size_t frame = 0; frame < pass_frames; ++frame)
+            CHECK(captured.channel(0)[frame] == 100.0f + pass * pass_frames + frame);
+    }
+    CHECK(completed == tracks * passes);
+}
+
 TEST_CASE("capture MIDI reuse respects differing take windows and overflow",
           "[capture-midi-cost][capture-midi-overflow]") {
     auto config = capture_config();
@@ -2367,6 +2480,86 @@ TEST_CASE("capture preserves delayed input when transport stops before capture",
     CHECK(engine.stats().completed_takes == 2);
 }
 
+TEST_CASE("capture cancels a delayed take when a stopped host skips a callback",
+          "[capture-stop-continuity][capture-delay][capture-host-omitted]") {
+    const auto omitted_callback = GENERATE(false, true);
+    const auto resumes_playing = GENERATE(false, true);
+    CAPTURE(omitted_callback, resumes_playing);
+    constexpr std::uint32_t live_frames = 5;
+    constexpr std::uint32_t delay = 3;
+    constexpr std::uint64_t sequence = 11;
+    const auto map = constant_map();
+    RoundedHostClock host;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = live_frames,
+                                    .initially_playing = true,
+                                    .tempo_sync_source = &host}) == TransportError::None);
+    auto config = capture_config(live_frames);
+    config.placement_delay_frames = delay;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    audio::Buffer<float> input(1, live_frames), monitor(1, live_frames);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    midi.reserve(live_frames);
+    const auto process = [&](std::uint32_t arrival, std::uint32_t frames, bool playing) {
+        host.playing = playing;
+        const auto micros = std::llround(arrival * 1'000'000.0 / 48'000.0);
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(frames, host.time(micros), snapshot) == TransportError::None);
+        REQUIRE(snapshot.is_playing == playing);
+        fill_absolute(input, 100 + arrival);
+        midi.clear();
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            auto note = midi::MidiEvent::note_on(0, 40 + arrival + frame, 100);
+            note.sample_offset = static_cast<std::int32_t>(frame);
+            midi.add(note);
+        }
+        REQUIRE(engine.process(read_view(input), output, midi, snapshot) == CaptureProcessResult::Ok);
+    };
+    REQUIRE(engine.enqueue_command({.sequence = sequence}));
+    process(0, live_frames, true);
+    const auto started = drain(engine);
+    REQUIRE(started.size() == 1);
+    CHECK(started[0].type == CaptureEventType::Started);
+    process(live_frames, 1, false);
+    REQUIRE(engine.recording());
+    REQUIRE(drain(engine).empty());
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Stop, .sequence = sequence}));
+    // The missing hardware callback never reaches begin_block or capture.
+    process(live_frames + (omitted_callback ? 2u : 1u), delay - 1, resumes_playing);
+    const auto events = drain(engine);
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].sequence == sequence);
+    CHECK(events[1].type == CaptureEventType::Stopped);
+    CHECK(events[1].sequence == sequence);
+    CHECK_FALSE(engine.recording());
+    const auto& take = events[0];
+    if (omitted_callback) {
+        REQUIRE(take.type == CaptureEventType::TakeCancelled);
+        CHECK(take.frame_count == live_frames - delay + 1);
+        CHECK(engine.stats().completed_takes == 0);
+        return;
+    }
+    REQUIRE(take.type == CaptureEventType::TakeCompleted);
+    CHECK(take.placement_start == SamplePosition{0});
+    REQUIRE(take.frame_count == live_frames);
+    CHECK(take.midi_event_count == live_frames);
+    CHECK(engine.stats().completed_takes == 1);
+    audio::Buffer<float> captured(1, live_frames);
+    REQUIRE(engine.copy_audio(take.take, captured.view()));
+    std::array<CapturedMidiEvent, live_frames> notes;
+    std::size_t copied = 0;
+    REQUIRE(engine.copy_midi(take.take, notes, copied));
+    REQUIRE(copied == live_frames);
+    for (std::uint32_t frame = 0; frame < live_frames; ++frame) {
+        CHECK(captured.channel(0)[frame] == static_cast<float>(100 + delay + frame));
+        CHECK(notes[frame].take_frame == frame);
+        CHECK(notes[frame].event.is_note_on());
+        CHECK(notes[frame].event.data()[1] == 40 + delay + frame);
+    }
+}
+
 TEST_CASE("capture cancels delayed Stop across a callback gap",
           "[capture-stop-continuity][capture-delay]") {
     enum class MiddleBlock { Contiguous, Omitted, Rejected };
@@ -2618,6 +2811,183 @@ TEST_CASE("capture preallocation counts the FIFO and delay history in one budget
     config.placement_delay_frames = delay;
     config.maximum_preallocated_bytes = fixed_delay_budget;
     REQUIRE(engine.prepare(config));
+}
+
+TEST_CASE("capture delays arm boundaries while monitoring observes commands immediately",
+          "[capture-arm-delay]") {
+    const auto same_callback_rearm = GENERATE(false, true);
+    const auto map = constant_map();
+    MasterTransport transport;
+    prepare_transport(transport, map, 5);
+    auto config = capture_config(5);
+    config.placement_delay_frames = 3;
+    config.tracks[0].monitor_mode = TrackMonitorMode::Auto;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command({.sequence = 41}));
+    audio::Buffer<float> input(1, 5), monitor(1, 5);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    std::uint32_t arrival = 0;
+    const auto process = [&](std::uint32_t frames) {
+        fill_absolute(input, 100 + arrival);
+        monitor.clear();
+        midi.clear();
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            auto note = midi::MidiEvent::note_on(0, 40 + arrival + frame, 100);
+            note.sample_offset = static_cast<std::int32_t>(frame);
+            midi.add(note);
+        }
+        REQUIRE(engine.process(read_view(input), output, midi, next_block(transport, frames)) ==
+                CaptureProcessResult::Ok);
+        arrival += frames;
+    };
+    process(5);
+    REQUIRE(drain(engine).size() == 1);
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
+                                    .track_id = {10}, .armed = false}));
+    if (same_callback_rearm)
+        REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
+                                        .track_id = {10}, .armed = true}));
+    process(1);
+    CHECK(monitor.channel(0)[0] == 105.0f * (same_callback_rearm ? 1.0f : 31.0f / 32.0f));
+    REQUIRE(drain(engine).empty());
+    if (!same_callback_rearm)
+        REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
+                                        .track_id = {10}, .armed = true}));
+    process(2);
+    const auto first = drain(engine);
+    REQUIRE(first.size() == 1);
+    CHECK(first[0].type == CaptureEventType::TakeCompleted);
+    CHECK(first[0].placement_start == SamplePosition{0});
+    CHECK(first[0].frame_count == 5);
+    process(3);
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Stop, .sequence = 41}));
+    process(3);
+    const auto second = drain(engine);
+    REQUIRE(second.size() == 2);
+    CHECK(second[0].type == CaptureEventType::TakeCompleted);
+    CHECK(second[0].placement_start == SamplePosition{same_callback_rearm ? 5 : 6});
+    CHECK(second[0].frame_count == (same_callback_rearm ? 6 : 5));
+    CHECK(second[1].type == CaptureEventType::Stopped);
+    for (const auto& take : {first[0], second[0]}) {
+        audio::Buffer<float> captured(1, take.frame_count);
+        REQUIRE(engine.copy_audio(take.take, captured.view()));
+        std::vector<CapturedMidiEvent> notes(take.frame_count);
+        std::size_t copied = 0;
+        REQUIRE(engine.copy_midi(take.take, notes, copied));
+        REQUIRE(copied == take.frame_count);
+        for (std::size_t frame = 0; frame < take.frame_count; ++frame) {
+            const auto source = take.placement_start.value + 3 + frame;
+            CHECK(captured.channel(0)[frame] == 100.0f + source);
+            CHECK(notes[frame].event.data()[1] == 40 + source);
+            CHECK(notes[frame].take_frame == frame);
+        }
+    }
+}
+
+TEST_CASE("capture disarm waits for the remaining stopped input",
+          "[capture-arm-delay]") {
+    const auto stop_pending = GENERATE(false, true);
+    const auto map = constant_map();
+    MasterTransport transport;
+    prepare_transport(transport, map, 5);
+    auto config = capture_config(5);
+    config.placement_delay_frames = 3;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command({.sequence = 61}));
+    audio::Buffer<float> input(1, 5), monitor(1, 5);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    std::uint32_t arrival = 0;
+    const auto process = [&](std::uint32_t frames) {
+        fill_absolute(input, 100 + arrival);
+        midi.clear();
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            auto note = midi::MidiEvent::note_on(0, 40 + arrival + frame, 100);
+            note.sample_offset = static_cast<std::int32_t>(frame);
+            midi.add(note);
+        }
+        REQUIRE(engine.process(read_view(input), output, midi, next_block(transport, frames)) ==
+                CaptureProcessResult::Ok);
+        arrival += frames;
+    };
+    process(5);
+    REQUIRE(drain(engine).size() == 1);
+    REQUIRE(transport.set_playing(false) == TransportError::None);
+    if (stop_pending)
+        REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Stop, .sequence = 61}));
+    process(1);
+    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
+                                    .track_id = {10}, .armed = false}));
+    process(1);
+    REQUIRE(drain(engine).empty());
+    process(1);
+    const auto events = drain(engine);
+    REQUIRE(events.size() == (stop_pending ? 2 : 1));
+    REQUIRE(events[0].type == CaptureEventType::TakeCompleted);
+    REQUIRE(events[0].frame_count == 5);
+    CHECK(engine.recording() == !stop_pending);
+    if (stop_pending)
+        CHECK(events[1].type == CaptureEventType::Stopped);
+    audio::Buffer<float> captured(1, 5);
+    REQUIRE(engine.copy_audio(events[0].take, captured.view()));
+    std::array<CapturedMidiEvent, 5> notes;
+    std::size_t copied = 0;
+    REQUIRE(engine.copy_midi(events[0].take, notes, copied));
+    REQUIRE(copied == 5);
+    for (std::size_t frame = 0; frame < 5; ++frame) {
+        CHECK(captured.channel(0)[frame] == 103.0f + frame);
+        CHECK(notes[frame].event.data()[1] == 43 + frame);
+        CHECK(notes[frame].take_frame == frame);
+    }
+}
+
+TEST_CASE("capture validates a wrap before Stop or Disarm can publish",
+          "[capture-command-wrap]") {
+    const auto loop_end = GENERATE(99, 100, 200);
+    const auto delay = GENERATE(0u, 3u);
+    const auto command = GENERATE(CaptureCommandType::Stop, CaptureCommandType::SetTrackArm);
+    const auto map = constant_map();
+    MasterTransport transport;
+    prepare_transport(transport, map, 50, {true, {0}, {2'940}});
+    auto config = capture_config(50);
+    config.maximum_take_frames = 250;
+    config.placement_delay_frames = delay;
+    CaptureEngine engine;
+    REQUIRE(engine.prepare(config));
+    REQUIRE(engine.enqueue_command({.sequence = 51,
+                                    .session = {.loop_enabled = true, .loop_end = {loop_end}}}));
+    audio::Buffer<float> input(1, 50), monitor(1, 50);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    for (int index = 0; index < 3; ++index) {
+        if (index == 2)
+            REQUIRE(engine.enqueue_command({.type = command, .sequence = 51,
+                                            .track_id = {10}, .armed = false}));
+        fill_absolute(input, 100 + index * 50);
+        midi.clear();
+        midi.add(midi::MidiEvent::note_on(0, 60 + index, 100));
+        REQUIRE(engine.process(read_view(input), output, midi, next_block(transport, 50)) ==
+                CaptureProcessResult::Ok);
+    }
+    const auto events = drain(engine);
+    REQUIRE(events.size() == (command == CaptureCommandType::Stop ? 3 : 2));
+    CHECK(events[0].type == CaptureEventType::Started);
+    CHECK(events[1].type == (loop_end == 100 ? CaptureEventType::TakeCompleted
+                                           : CaptureEventType::TakeCancelled));
+    CHECK(events[1].frame_count == (loop_end == 100 ? 100 : 100 - delay));
+    if (command == CaptureCommandType::Stop)
+        CHECK(events[2].type == CaptureEventType::Stopped);
+    if (loop_end == 100) {
+        audio::Buffer<float> captured(1, 100);
+        REQUIRE(engine.copy_audio(events[1].take, captured.view()));
+        for (std::size_t frame = 0; frame < 100; ++frame)
+            CHECK(captured.channel(0)[frame] == 100.0f + delay + frame);
+    } else {
+        CHECK(engine.stats().completed_takes == 0);
+    }
 }
 
 TEST_CASE("capture disarm publishes a take at the ordinary event threshold",
