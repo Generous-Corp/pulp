@@ -20,6 +20,7 @@ import copy
 import json
 import os
 import pathlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,7 @@ import agent_capability_fingerprints as fingerprints  # noqa: E402
 import agent_capability_history as history  # noqa: E402
 import agent_capability_store as store  # noqa: E402
 import agent_capability_surface as surface  # noqa: E402
+import gate_common  # noqa: E402
 
 GIT_ENV = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
            "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -78,6 +80,54 @@ def migration_commit() -> str | None:
                 store.HISTORY_LEGACY.as_posix(), check=False)
     commit = found.stdout.strip()
     return commit or None
+
+
+class RefFilesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.directory = pathlib.Path("records")
+        self.files = {"a.json": "α\n", "b.json": "β\n", "duplicate.json": "α\n"}
+        git(self.root, "init", "-q")
+        write_files(self.root, tree(self.directory, self.files))
+        git(self.root, "add", "--", self.directory.as_posix())
+        git(self.root, "-c", "commit.gpgsign=false", "commit", "-qm", "Add records")
+
+    def test_reads_unique_blob_requests_from_a_regular_file(self) -> None:
+        hashes = {
+            git(self.root, "rev-parse", f"HEAD:{self.directory}/{path}").stdout.strip()
+            for path in self.files
+        }
+        expected = ("\n".join(sorted(hashes)) + "\n").encode()
+        run = subprocess.run
+
+        def observe(command, **kwargs):
+            if command[-2:] == ["cat-file", "--batch"]:
+                self.assertNotIn("input", kwargs)
+                stream = kwargs["stdin"]
+                self.assertTrue(stat.S_ISREG(os.fstat(stream.fileno()).st_mode))
+                self.assertEqual(stream.read(), expected)
+                stream.seek(0)
+            return run(command, **kwargs)
+
+        with mock.patch.object(store.subprocess, "run", side_effect=observe) as observed:
+            self.assertEqual(store.ref_files(self.root, "HEAD", self.directory), self.files)
+        self.assertEqual(
+            sum(call.args[0][-2:] == ["cat-file", "--batch"] for call in observed.call_args_list),
+            1,
+        )
+
+    def test_spool_failure_raises_store_error_before_starting_batch(self) -> None:
+        with (
+            mock.patch.object(gate_common.tempfile, "TemporaryFile",
+                              side_effect=OSError("fixture spool failure")),
+            mock.patch.object(store.subprocess, "run", wraps=subprocess.run) as observed,
+        ):
+            with self.assertRaisesRegex(store.StoreError, "fixture spool failure"):
+                store.ref_files(self.root, "HEAD", self.directory)
+        observed.assert_called_once()
+        self.assertIn("ls-tree", observed.call_args.args[0])
 
 
 class LosslessTests(unittest.TestCase):

@@ -47,7 +47,9 @@ import pathlib
 import re
 import subprocess
 from dataclasses import replace
-from typing import Any
+from typing import Any, BinaryIO
+
+from gate_common import git_batch_stdin
 
 # Each directory and legacy file is spelled as one literal so
 # script_test_inputs.py records it as an input of every test whose scripts
@@ -61,8 +63,7 @@ FINGERPRINT_DIR = pathlib.Path("tools/agent-capabilities/fingerprints")
 SURFACE_LAYOUT = "pulp.agent-capability-surface-fragments.v1"
 HISTORY_ENTRY_SCHEMA = "pulp.agent-capability-history-entry.v1"
 FINGERPRINT_SCHEMA = "pulp.agent-capability-fingerprint.v1"
-# The combined history document every reader expands. Kept here (not imported
-# from agent_capability_history) so this module has no project imports.
+# The combined history schema is defined here to avoid a circular import.
 HISTORY_SCHEMA = "pulp.agent-capability-history.v2"
 
 META_FILE = "meta.json"
@@ -523,8 +524,8 @@ def generated_roots(root: pathlib.Path) -> tuple[list[pathlib.Path], list[pathli
 
 # ── A revision ──────────────────────────────────────────────────────────────
 
-def _git(root: pathlib.Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True)
+def _git(root: pathlib.Path, *args: str, stdin: BinaryIO | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args], stdin=stdin, capture_output=True)
 
 
 def ref_files(root: pathlib.Path, rev: str, directory: pathlib.Path) -> dict[str, str] | None:
@@ -545,7 +546,11 @@ def ref_files(root: pathlib.Path, rev: str, directory: pathlib.Path) -> dict[str
     if not blobs:
         return None
     unique = sorted(set(blobs.values()))
-    out = _git(root, "cat-file", "--batch", stdin=("\n".join(unique) + "\n").encode())
+    try:
+        with git_batch_stdin(("\n".join(unique) + "\n").encode()) as stream:
+            out = _git(root, "cat-file", "--batch", stdin=stream)
+    except OSError as exc:
+        raise StoreError(f"git cat-file failed reading {prefix} at {rev}: {exc}") from exc
     if out.returncode != 0:
         raise StoreError(f"git cat-file failed reading {prefix} at {rev}")
     texts: dict[str, str] = {}
