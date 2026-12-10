@@ -1019,10 +1019,12 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         self.base = _git(ROOT, "rev-parse", "HEAD")
         _git(self.clone, "config", "user.email", "fixture@example.invalid")
         _git(self.clone, "config", "user.name", "Fixture")
+        # Materialize the checkers and their worktree inputs. Receipt mode
+        # still reads the full committed trees and ancestry through Git.
+        _git(self.clone, "sparse-checkout", "set", "--cone",
+             "tools/scripts", ".github", ".agents/skills/pulp-vellum-change-routing",
+             "docs/contracts", *self.pf.SINGLE_UNIT_DIRS, "core/view")
         _git(self.clone, "checkout", "-q", "-b", "topic", self.base)
-        _git(self.clone, "checkout", "-q", self.base, "--", "tools/scripts", ".github",
-             ".agents/skills/pulp-vellum-change-routing", "docs/contracts")
-        _git(self.clone, "reset", "-q", "--soft", self.base)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
