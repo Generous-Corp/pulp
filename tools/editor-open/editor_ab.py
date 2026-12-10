@@ -1378,6 +1378,8 @@ def midi_closest_occurrences(frames, occurrences, tolerance):
 
 def midi_approximate_occurrences(occurrences, tolerance):
     """Match timed copies between exact anchors."""
+    if not occurrences or any(not sequence for sequence in occurrences):
+        return ()
     anchor = min(occurrences, key=lambda seq: (len(seq), [frame for frame, _ in seq]))
     frames = []
     starts = [0] * len(occurrences)
