@@ -839,6 +839,18 @@ join that list or every document carrying it fails to deserialize with
 gain the same spelling; the encoder's `switch` is exhaustive and will complain,
 but the decoder's `if`-chain silently returns a failure for the unknown name.
 
+### Timeline-agent test temp directories come from the shared helper
+
+The `TempDirectory` fixture in `test/test_timeline_agent.cpp` uses
+`pulp::test::make_unique_temp_dir` from `test/support/unique_temp_dir.hpp`.
+The shared allocator adds the process id and a per-process serial and skips
+existing directories, so equal clock readings cannot share a directory.
+The fixture accepts a clock callback; its regression tests supply a frozen
+reading to exercise repeated and concurrent allocations deterministically.
+This fixture no longer has an exception in
+`tools/scripts/clock_only_temp_key_guard.json`. Other timeline test fixtures
+have separate entries there.
+
 ## Editing contracts
 
 - The bounded mutation vocabulary is exactly the `Command`-domain verbs of
