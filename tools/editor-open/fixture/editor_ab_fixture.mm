@@ -517,8 +517,6 @@ bool ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_audio_port_
     info->flags = i == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
     info->channel_count =
         mode("midi_mono_audio_echo") || (i == 1 && mode("audio_aux_mono")) ? 1 : 2;
-    info->channel_count =
-        mode("midi_mono_audio_echo") || (i == 1 && mode("audio_aux_mono")) ? 1 : 2;
     info->port_type = info->channel_count == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
@@ -822,29 +820,26 @@ clap_process_status p_process(const clap_plugin_t* p, const clap_process_t* pr) 
         } else if (mode("midi_echo") || mode("midi_echo_no_audio_ports") || mode("midi_raw_echo") ||
                    mode("midi_raw_pref_echo") || mode("midi_ump_echo") || mode("midi_mpe_echo") ||
                    g_mode.rfind("midi_param_", 0) == 0 || mode("midi_drop") || mode("midi_changed"))
-    } else if (mode("midi_echo") || mode("midi_echo_no_audio_ports") || mode("midi_raw_echo") ||
-               mode("midi_raw_pref_echo") || mode("midi_ump_echo") || mode("midi_mpe_echo") ||
-               g_mode.rfind("midi_param_", 0) == 0 || mode("midi_drop") || mode("midi_changed"))
-        echo_midi(f, pr);
-    else if (mode("midi_sysex") || mode("midi_sysex_burst") || mode("midi_ump") ||
-             mode("midi_unsupported"))
-        emit_payload(pr, b);
-    else
+            echo_midi(f, pr);
+        else if (mode("midi_sysex") || mode("midi_sysex_burst") || mode("midi_ump") ||
+                 mode("midi_unsupported"))
+            emit_payload(pr, b);
+        else
+            emit_midi(pr, b);
+        return mode("midi_render_fail") && b % 50 == 0 ? CLAP_PROCESS_ERROR : CLAP_PROCESS_CONTINUE;
+    }
+    if (mode("audio_midi"))
         emit_midi(pr, b);
-    return mode("midi_render_fail") && b % 50 == 0 ? CLAP_PROCESS_ERROR : CLAP_PROCESS_CONTINUE;
-}
-if (mode("audio_midi"))
-    emit_midi(pr, b);
-if (pr->audio_outputs_count < 1 || pr->audio_inputs_count < 1)
-    return CLAP_PROCESS_ERROR;
-const bool fail = mode("render_fail") && b >= 50 && b % 4 == 0;
-const float g = (float)f->gain.load();
-for (uint32_t c = 0; c < 2; ++c) {
-    float* out = pr->audio_outputs[0].data32[c];
-    const float* in = pr->audio_inputs[0].data32[c];
-    for (uint32_t i = 0; i < pr->frames_count; ++i)
-        out[i] = fail ? 0.9f : in[i] * g;
-}
+    if (pr->audio_outputs_count < 1 || pr->audio_inputs_count < 1)
+        return CLAP_PROCESS_ERROR;
+    const bool fail = mode("render_fail") && b >= 50 && b % 4 == 0;
+    const float g = (float)f->gain.load();
+    for (uint32_t c = 0; c < 2; ++c) {
+        float* out = pr->audio_outputs[0].data32[c];
+        const float* in = pr->audio_inputs[0].data32[c];
+        for (uint32_t i = 0; i < pr->frames_count; ++i)
+            out[i] = fail ? 0.9f : in[i] * g;
+    }
     return fail ? CLAP_PROCESS_ERROR : CLAP_PROCESS_CONTINUE;
 }
 const void* p_ext(const clap_plugin_t*, const char* id) {
