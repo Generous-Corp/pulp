@@ -413,29 +413,19 @@ std::uint32_t populate_host_mapped_range_selection(
     return written;
 }
 
-bool host_mapped_mandatory_tick_at_frame(const AutomationProgramView& program,
+bool host_mapped_mandatory_tick_at_frame(AutomationSegmentView segments,
                                          const TransportRange& range, std::uint32_t frame,
                                          long double& document_tick_offset) noexcept {
-    const auto segments = program.segments();
-    const auto tick_span =
-        range.has_precise_host_ticks
-            ? static_cast<long double>(range.host_tick_end) -
-                  static_cast<long double>(range.host_tick_start)
-            : tick_offset_from(range.timeline_tick_start, range.timeline_tick_end);
-    auto host_offset_from_start = [&](timebase::TickPosition tick) noexcept {
-        return range.has_precise_host_ticks ? static_cast<long double>(tick.value) -
-                                                  static_cast<long double>(range.host_tick_start)
-                                            : tick_offset_from(range.timeline_tick_start, tick);
-    };
-    const auto upper_tick_offset =
-        range.host_ticks_per_frame > 0.0
-            ? detail::host_sample_tick(range, frame + 1u) - range.host_tick_start
-            : static_cast<long double>(frame + 1u) * tick_span / range.frame_count;
-    const auto upper =
-        std::lower_bound(segments.begin(), segments.end(), upper_tick_offset,
-                         [&](const AutomationProgramSegment& segment, long double value) {
-                             return host_offset_from_start(segment.end_tick) < value;
-                         });
+    if (segments.empty())
+        return false;
+    // The intersecting span starts at the first end tick at or after the
+    // window start. Search its ordered frame buckets using the admission mapper.
+    const auto upper = std::partition_point(
+        segments.begin(), segments.end(), [&](const AutomationProgramSegment& segment) {
+            std::uint32_t knot_frame = 0;
+            return host_mapped_output_offset_for_tick_exact(range, segment.end_tick, knot_frame) &&
+                   knot_frame <= frame;
+        });
     if (upper != segments.begin()) {
         const auto candidate = (*std::prev(upper)).end_tick;
         std::uint32_t candidate_frame = 0;
@@ -694,6 +684,10 @@ AutomationCursorResult AutomationCursor::process(const AutomationProgramView& pr
     std::uint32_t emitted = 0;
     for (std::uint8_t range_index = 0; range_index < active_ranges; ++range_index) {
         const auto& range = transport.ranges[range_index];
+        const auto host_segments =
+            range.host_beat_mapping
+                ? host_mapped_segments_intersecting(program, range, range.frame_count)
+                : AutomationSegmentView{};
         timebase::TempoCursor tempo(program.tempo_map());
         EvaluatedPoint previous;
         std::size_t segment_index = 0;
@@ -706,8 +700,10 @@ AutomationCursorResult AutomationCursor::process(const AutomationProgramView& pr
             EvaluatedPoint point;
             if (range.host_beat_mapping) {
                 auto document_tick_offset = host_mapped_tick_offset_at_output_offset(range, frame);
-                if (selected_point.transition == AutomationTransition::Immediate)
-                    (void)host_mapped_mandatory_tick_at_frame(program, range, frame,
+                // Splitting at an affine knot's frame must seed the same value.
+                if (selected_point.transition == AutomationTransition::Immediate ||
+                    (frame == 0u && range.host_ticks_per_frame > 0.0))
+                    (void)host_mapped_mandatory_tick_at_frame(host_segments, range, frame,
                                                               document_tick_offset);
                 point = evaluate_host_mapped(program, range.timeline_tick_start,
                                              document_tick_offset, segment_index);

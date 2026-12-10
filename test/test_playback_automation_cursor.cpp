@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -173,6 +175,26 @@ void prepare_transport(MasterTransport& value, const CompiledTempoMap& map, std:
     config.loop = loop;
     REQUIRE(value.prepare(map, config) == TransportError::None);
 }
+
+class ExactAutomationHostClock final : public TempoSyncSource {
+  public:
+    TempoSyncHostTime time() const noexcept {
+        return make_host_time(std::llround(frame_ * 1'000'000.0 / 48'000.0));
+    }
+
+    TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                       TempoSyncBlockState& state) noexcept override {
+        state.beat_start = frame_ / 24'000.0;
+        frame_ += request.frame_count;
+        state.beat_end = frame_ / 24'000.0;
+        state.tempo_bpm = 120.0;
+        state.is_playing = true;
+        return TempoSyncError::None;
+    }
+
+  private:
+    std::int64_t frame_ = 2;
+};
 
 } // namespace
 
@@ -513,6 +535,113 @@ TEST_CASE("precise fractional host starts evaluate mandatory Hold knots in docum
     REQUIRE(events[1].sample_offset == 1);
     REQUIRE(events[1].value == 1.0f);
     REQUIRE(events[1].transition == AutomationTransition::Immediate);
+}
+
+TEST_CASE("affine host automation keeps Hold knots in their mapped frames",
+          "[affine-host-hold-buckets]") {
+    const auto map = constant_map(120.0);
+    auto check = [&](TickPosition last_tick, float last_value,
+                     std::initializer_list<std::uint32_t> block_sizes) {
+        const auto source_lane = lane({1}, {{{10}, {0}, 0.0f, AutomationInterpolation::Hold},
+                                            {{11}, {430}, 1.0f, AutomationInterpolation::Hold},
+                                            {{12}, last_tick, last_value}});
+        const auto compiled = program(source_lane, map);
+        constexpr auto frames = 16u;
+        std::array<float, frames> expected{};
+        expected[12] = 1.0f;
+        std::fill(expected.begin() + 13, expected.end(), last_value);
+        for (const auto block_size : block_sizes) {
+            CAPTURE(last_tick.value, block_size);
+            ExactAutomationHostClock source;
+            MasterTransport clock;
+            REQUIRE(clock.prepare(*map, {.max_buffer_size = frames,
+                                         .tempo_sync_source = &source}) == TransportError::None);
+            ParityAutomationCursor cursor;
+            for (auto start = 0u; start < frames;) {
+                const auto count = std::min(block_size, frames - start);
+                TransportSnapshot snapshot;
+                REQUIRE(clock.begin_block(count, source.time(), snapshot) == TransportError::None);
+                REQUIRE(snapshot.range_count == 1);
+                REQUIRE(snapshot.ranges[0].host_ticks_per_frame > 0.0);
+                std::array<AutomationBlockEvent, 3> events{};
+                const auto result = cursor.process(*compiled, snapshot, events);
+                REQUIRE(result.code == AutomationCursorCode::Ok);
+                REQUIRE(result.emitted_events > 0);
+                REQUIRE(events[0].sample_offset == 0);
+                REQUIRE(events[0].transition == AutomationTransition::Seed);
+                if (block_size == frames) {
+                    const auto& range = snapshot.ranges[0];
+                    std::uint32_t frame = 0;
+                    REQUIRE(host_mapped_output_offset_for_tick(range, {430}, frame));
+                    REQUIRE(frame == 12);
+                    REQUIRE(host_mapped_output_offset_for_tick(range, last_tick, frame));
+                    REQUIRE(frame == 13);
+                    REQUIRE(result.emitted_events == events.size());
+                    REQUIRE(events[1] ==
+                            AutomationBlockEvent{12, 1.0f, AutomationTransition::Immediate});
+                    REQUIRE(events[2] ==
+                            AutomationBlockEvent{13, last_value, AutomationTransition::Immediate});
+                }
+                std::size_t event = 0;
+                for (auto frame = 0u; frame < count; ++frame) {
+                    CAPTURE(start, frame);
+                    if (event + 1u < result.emitted_events &&
+                        events[event + 1u].sample_offset == frame)
+                        ++event;
+                    REQUIRE(events[event].value == expected[start + frame]);
+                }
+                start += count;
+            }
+        }
+    };
+
+    SECTION("knot at the rounded boundary") {
+        check({441}, 1.0f, {16, 12, 13, 1});
+    }
+    SECTION("knot past the rounded boundary") {
+        check({442}, 1.0f, {16});
+    }
+    SECTION("distinct steps on both sides of the boundary") {
+        check({441}, 0.75f, {16, 12, 13, 1});
+    }
+}
+
+TEST_CASE("affine host automation only selects knots inside the half-open tick window",
+          "[affine-host-hold-buckets]") {
+    const auto map = constant_map(120.0);
+    const auto source_lane = lane({1}, {{{10}, {0}, 0.0f, AutomationInterpolation::Hold},
+                                        {{11}, {59}, 0.25f, AutomationInterpolation::Hold},
+                                        {{12}, {429}, 0.5f, AutomationInterpolation::Hold},
+                                        {{13}, {430}, 1.0f, AutomationInterpolation::Hold},
+                                        {{14}, {441}, 0.75f, AutomationInterpolation::Hold},
+                                        {{15}, {470}, 0.0f}});
+    const auto compiled = program(source_lane, map);
+    TransportSnapshot snapshot;
+    snapshot.tempo_map = map.get();
+    snapshot.sample_rate = map->sample_rate();
+    snapshot.frame_count = 14;
+    snapshot.is_playing = true;
+    snapshot.range_count = 1;
+    auto& range = snapshot.ranges[0];
+    range.frame_count = snapshot.frame_count;
+    range.timeline_tick_start = {60};
+    range.timeline_tick_end = {470};
+    range.host_beat_mapping = true;
+    range.host_tick_start = 60.0;
+    range.host_tick_end = 470.0;
+    range.has_precise_host_ticks = true;
+    range.host_sample_tick_start = 58.8;
+    // Keep the raw tick boundary above 441 even with fused multiply-add.
+    range.host_ticks_per_frame = std::nextafter(29.400000000000002, 30.0);
+
+    std::array<AutomationBlockEvent, 3> events{};
+    ParityAutomationCursor cursor;
+    const auto result = cursor.process(*compiled, snapshot, events);
+    REQUIRE(result.code == AutomationCursorCode::Ok);
+    REQUIRE(result.emitted_events == events.size());
+    REQUIRE(events[0] == AutomationBlockEvent{0, 0.0f, AutomationTransition::Seed});
+    REQUIRE(events[1] == AutomationBlockEvent{12, 1.0f, AutomationTransition::Immediate});
+    REQUIRE(events[2] == AutomationBlockEvent{13, 0.75f, AutomationTransition::Immediate});
 }
 
 TEST_CASE("host-beat-mapped automation remains safe at the positive tick edge") {
