@@ -1144,7 +1144,8 @@ class Archive:
             raise ContentError(f"{self.path.name}: missing member {name}")
         raw_name = self.members[name].raw_name
         if self._zip is not None:
-            return self._zip.open(raw_name)
+            open_zip_member = self._zip.open  # ZipFile members are binary streams.
+            return open_zip_member(raw_name)
         assert self._tar is not None
         handle = self._tar.extractfile(self._tar.getmember(raw_name))
         if handle is None:
