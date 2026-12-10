@@ -1007,12 +1007,12 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         loop_pass_index_ = 0;
 
     const auto previous_source_end = tempo_sync_frame_anchor_.tick_end;
+    auto next_frame_anchor = tempo_sync_frame_anchor_;
     auto source_start = host_ticks(state.beat_start);
     auto source_end = block_playing ? host_ticks(state.beat_end) : source_start;
     if (block_playing)
-        tempo_sync_frame_anchor_.project(request, state,
-                                         playback_epoch_changed || confirmed_callback_gap,
-                                         source_start, source_end);
+        next_frame_anchor.project(request, state, playback_epoch_changed || confirmed_callback_gap,
+                                  source_start, source_end);
     const auto ticks_per_frame = (source_end - source_start) / frame_count;
     auto local_start = source_start;
     auto sample_tick_start = source_start;
@@ -1134,7 +1134,6 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
     }
 
     finish_projected_block(desired, projection, snapshot);
-    has_expected_tempo_sync_beat_ = block_playing;
     applied_tempo_sync_playing_generation_ = desired.playing_generation;
     applied_tempo_sync_seek_generation_ = desired.seek_generation;
     applied_tempo_sync_tempo_generation_ = desired.tempo_sync_tempo_generation;
@@ -1142,6 +1141,9 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
     // render, so it must not become the position a view draws either.
     if (!valid_transport_ranges(snapshot))
         return TransportError::InvalidTempoSyncState;
+    // Only accepted callbacks can establish continuity for the next block.
+    tempo_sync_frame_anchor_ = next_frame_anchor;
+    has_expected_tempo_sync_beat_ = block_playing;
     publish_playhead(playhead_from_block(snapshot));
     return TransportError::None;
 }
