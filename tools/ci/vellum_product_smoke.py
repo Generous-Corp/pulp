@@ -66,11 +66,11 @@ def check_preflight(platform: str) -> int:
 
 
 def pinned_sdk_platforms(lock: dict) -> frozenset[str]:
-    """Return the platforms that pulp.lock pins a Vellum SDK archive for."""
+    """Return the platforms that pulp.lock pins a Vellum SDK archive for.
+
+    pulp.lock.v1 (the only schema tools/deps/pulp_lock.py accepts) pins one
+    archive, and its release asset name carries the platform."""
     vellum = lock["vellum"]
-    if isinstance(vellum.get("sdk"), dict):
-        return frozenset(platform for platform, entry in vellum["sdk"].items() if entry)
-    # pulp.lock.v1 pins one archive; its release asset name carries the platform.
     name = str(vellum.get("sdk_url", "")).rsplit("/", 1)[-1]
     prefix = f"vellum-sdk-{str(vellum.get('tag', '')).removeprefix('v')}-"
     suffix = ".tar.gz"

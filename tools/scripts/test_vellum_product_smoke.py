@@ -64,7 +64,7 @@ class VellumProductSmokeTests(unittest.TestCase):
                                     env=env, capture_output=True, encoding="utf-8")
             return result, output.read_text(encoding="utf-8").splitlines()
 
-    def test_pinned_sdk_platforms_reads_v1_and_per_platform_pins(self) -> None:
+    def test_pinned_sdk_platforms_reads_the_v1_pin_only(self) -> None:
         current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
         if current["schema"] == "pulp.lock.v1":
             (platform,) = product_smoke.pinned_sdk_platforms(current)
@@ -78,8 +78,9 @@ class VellumProductSmokeTests(unittest.TestCase):
             with self.subTest(url=url):
                 lock = {"vellum": {"tag": "v1.2.3", "sdk_url": url}}
                 self.assertEqual(product_smoke.pinned_sdk_platforms(lock), frozenset())
-        per_platform = {"vellum": {"sdk": {"linux-x64": {"url": "u"}, "windows-x64": {}}}}
-        self.assertEqual(product_smoke.pinned_sdk_platforms(per_platform), {"linux-x64"})
+        # A per-platform map is not a schema the lock validator accepts, so it pins nothing.
+        per_platform = {"vellum": {"sdk": {"linux-x64": {"url": "u"}}}}
+        self.assertEqual(product_smoke.pinned_sdk_platforms(per_platform), frozenset())
 
     def test_dispatch_refuses_unpinned_platforms_before_a_native_runner(self) -> None:
         current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
@@ -96,12 +97,15 @@ class VellumProductSmokeTests(unittest.TestCase):
 
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         expected = self.NATIVE_RUNNERS
-        lock = {"vellum": {"sdk": {platform: {"url": f"https://example.test/{platform}.tar.gz"}
-                                   for platform in expected}}}
+        def lock_for(platform: str | None) -> dict:
+            pinned = platform if platform in expected else "linux-x64"
+            return {"schema": "pulp.lock.v1", "vellum": {
+                "tag": "v1.2.3",
+                "sdk_url": f"https://example.test/vellum-sdk-1.2.3-{pinned}.tar.gz"}}
         for platform in (*expected, None, "", "all", "macos-arm64", "WINDOWS-X64",
                          "linux-x64 ", "linux-x64\nwindows-x64"):
             with self.subTest(platform=platform):
-                result, emitted = self.select_platform(platform, lock)
+                result, emitted = self.select_platform(platform, lock_for(platform))
                 if platform in expected:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(len(emitted), 1, emitted)
