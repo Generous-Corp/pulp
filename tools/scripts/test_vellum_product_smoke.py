@@ -42,22 +42,66 @@ class VellumProductSmokeTests(unittest.TestCase):
         "linux-arm64": {"runner": "ubuntu-24.04-arm"},
     }
 
+    @staticmethod
+    def select_platform(platform: str | None, lock: dict | None) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        """Run select-platform from a copy whose pulp.lock is `lock` (None: the real lock)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "tools/ci/vellum_product_smoke.py"
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(REPO_ROOT / "tools/ci/vellum_product_smoke.py", script)
+            if lock is None:
+                shutil.copyfile(REPO_ROOT / "pulp.lock", root / "pulp.lock")
+            else:
+                (root / "pulp.lock").write_text(json.dumps(lock), encoding="utf-8")
+            output = root / "output"
+            output.touch()
+            env = dict(os.environ, GITHUB_OUTPUT=str(output))
+            env.pop("PLATFORM", None)
+            if platform is not None:
+                env["PLATFORM"] = platform
+            result = subprocess.run([sys.executable, script, "select-platform"],
+                                    env=env, capture_output=True, encoding="utf-8")
+            return result, output.read_text(encoding="utf-8").splitlines()
+
+    def test_pinned_sdk_platforms_reads_v1_and_per_platform_pins(self) -> None:
+        current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        if current["schema"] == "pulp.lock.v1":
+            (platform,) = product_smoke.pinned_sdk_platforms(current)
+            self.assertTrue(current["vellum"]["sdk_url"].endswith(f"-{platform}.tar.gz"))
+        v1 = {"vellum": {"tag": "v1.2.3",
+                         "sdk_url": "https://example.test/vellum-sdk-1.2.3-darwin-arm64.tar.gz"}}
+        self.assertEqual(product_smoke.pinned_sdk_platforms(v1), {"darwin-arm64"})
+        for url in ("https://example.test/vellum-sdk-9.9.9-linux-x64.tar.gz",
+                    "https://example.test/vellum-sdk-1.2.3-.tar.gz",
+                    "https://example.test/vellum-sdk-1.2.3-linux-x64.zip", ""):
+            with self.subTest(url=url):
+                lock = {"vellum": {"tag": "v1.2.3", "sdk_url": url}}
+                self.assertEqual(product_smoke.pinned_sdk_platforms(lock), frozenset())
+        per_platform = {"vellum": {"sdk": {"linux-x64": {"url": "u"}, "windows-x64": {}}}}
+        self.assertEqual(product_smoke.pinned_sdk_platforms(per_platform), {"linux-x64"})
+
+    def test_dispatch_refuses_unpinned_platforms_before_a_native_runner(self) -> None:
+        current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        pinned = product_smoke.pinned_sdk_platforms(current)
+        for platform in self.NATIVE_RUNNERS:
+            with self.subTest(platform=platform):
+                result, emitted = self.select_platform(platform, None)
+                if platform in pinned:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{platform}: configure blocked.", result.stderr)
+                    self.assertEqual(emitted, [])
+
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         expected = self.NATIVE_RUNNERS
+        lock = {"vellum": {"sdk": {platform: {"url": f"https://example.test/{platform}.tar.gz"}
+                                   for platform in expected}}}
         for platform in (*expected, None, "", "all", "macos-arm64", "WINDOWS-X64",
                          "linux-x64 ", "linux-x64\nwindows-x64"):
-            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
-                output = Path(tmp) / "output"
-                output.touch()
-                env = dict(os.environ, GITHUB_OUTPUT=str(output))
-                env.pop("PLATFORM", None)
-                if platform is not None:
-                    env["PLATFORM"] = platform
-                result = subprocess.run(
-                    [sys.executable, REPO_ROOT / "tools/ci/vellum_product_smoke.py", "select-platform"],
-                    env=env, capture_output=True, encoding="utf-8",
-                )
-                emitted = output.read_text(encoding="utf-8").splitlines()
+            with self.subTest(platform=platform):
+                result, emitted = self.select_platform(platform, lock)
                 if platform in expected:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(len(emitted), 1, emitted)

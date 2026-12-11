@@ -49,6 +49,8 @@ def select_platform() -> None:
     platform = os.environ.get("PLATFORM", "")
     if platform not in NATIVE_RUNNERS:
         raise ValueError("Unsupported or missing smoke platform")
+    # Refuse an unpinned platform here, on the cheap selector, before a native runner starts.
+    require_sdk(load_json(ROOT / "pulp.lock"), platform)
     matrix = {"include": [{"platform": platform, **NATIVE_RUNNERS[platform]}]}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         print(f"matrix={json.dumps(matrix)}", file=output)
@@ -63,9 +65,22 @@ def check_preflight(platform: str) -> int:
     return 0
 
 
+def pinned_sdk_platforms(lock: dict) -> frozenset[str]:
+    """Return the platforms that pulp.lock pins a Vellum SDK archive for."""
+    vellum = lock["vellum"]
+    if isinstance(vellum.get("sdk"), dict):
+        return frozenset(platform for platform, entry in vellum["sdk"].items() if entry)
+    # pulp.lock.v1 pins one archive; its release asset name carries the platform.
+    name = str(vellum.get("sdk_url", "")).rsplit("/", 1)[-1]
+    prefix = f"vellum-sdk-{str(vellum.get('tag', '')).removeprefix('v')}-"
+    suffix = ".tar.gz"
+    if name.startswith(prefix) and name.endswith(suffix) and len(name) > len(prefix) + len(suffix):
+        return frozenset({name[len(prefix):-len(suffix)]})
+    return frozenset()
+
+
 def require_sdk(lock: dict, platform: str) -> None:
-    sdk = lock["vellum"].get("sdk", {}).get(platform)
-    if not sdk:
+    if platform not in pinned_sdk_platforms(lock):
         raise ValueError(
             f"{platform}: configure blocked. The Vellum platform closure and "
             f"renderer lock must produce a Vellum SDK pinned for {platform} in pulp.lock."
