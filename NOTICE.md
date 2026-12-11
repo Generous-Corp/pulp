@@ -1936,7 +1936,8 @@ modification, are permitted provided that the following conditions are met:
    may be used to endorse or promote products derived from this software
    without specific prior written permission.
 
-Skia's `chrome/m158` static libraries package the following third-party code,
+Skia's m158 static libraries from `chrome/m158` and `chrome/m158-attested.2`
+package the following third-party code,
 which a plug-in or app that links Skia redistributes. The inventory is the
 builder's content-addressed legal manifest for the macOS universal artifact
 (also recorded in Vellum's `NOTICE.md` and `provenance/third-party-lock.json`);
@@ -2570,7 +2571,7 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 gpu-runtime, the GPU device layer Pulp's macOS device targets forward to: a
 self-contained subproject of the Vellum repository (`gpu-runtime/`), pinned to
-commit `bb4fd53d450442e70c3f8e0b9f2b2e002baba16e`. It adds no third-party code to a Pulp build; its Dawn is
+commit `b6d1d4b25398e8c346c0e1354c8461a18c631229`. It adds no third-party code to a Pulp build; its Dawn is
 the Skia toolchain's, covered under Dawn and Skia above.
 
 MIT License

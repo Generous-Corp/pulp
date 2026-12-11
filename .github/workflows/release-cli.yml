@@ -320,6 +320,11 @@ jobs:
     # planted by any PR. Every object in a release is compiled here.
     env:
       CCACHE_DISABLE: "1"
+      # This leg's UI-mode policy (release_build_matrix.py), independent of any
+      # CMake cache value. The step "Read the source's release UI contract"
+      # combines it with the checked-out source's contract into
+      # PULP_RELEASE_UI_FROM_VELLUM and PULP_RELEASE_SOURCE_PRE_CUTOVER.
+      PULP_RELEASE_LEG_UI_POLICY: ${{ matrix.ui_from_vellum }}
 
     steps:
       - name: Container pre-setup (ubuntu:22.04 — build toolchain the bare image lacks)
@@ -410,6 +415,48 @@ jobs:
           # push-tag triggers, fall through to the default (the tag ref).
           # See pulp #1962 for the backfill safety rationale.
           ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.source_ref != '' && inputs.source_ref || inputs.version) || '' }}
+
+      - name: Read the source's release UI contract
+        shell: bash
+        env:
+          MATRIX_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          # The release recipe comes from the checked-out source's own release
+          # contract, not from this workflow. A source whose
+          # release_product_matrix.json lists this platform in
+          # ui_from_vellum_platforms is built in the Vellum UI mode. A source
+          # without the key is built with the recipe it was released with, so
+          # a backfill of an older tag is unchanged.
+          py="$(command -v python3 || command -v python)"
+          SOURCE_UI_FROM_VELLUM="$("$py" -I - "$MATRIX_PLATFORM" <<'PYCONTRACT'
+          import json, sys
+          data = json.load(open("tools/scripts/release_product_matrix.json", encoding="utf-8"))
+          platforms = data.get("ui_from_vellum_platforms")
+          if platforms is None:
+              print("ABSENT")
+          elif not isinstance(platforms, list) or not all(isinstance(p, str) for p in platforms):
+              raise SystemExit("ui_from_vellum_platforms must be a list of platform names")
+          else:
+              print("ON" if sys.argv[1] in platforms else "OFF")
+          PYCONTRACT
+          )"
+          case "$SOURCE_UI_FROM_VELLUM" in ON|OFF|ABSENT) ;; *) echo "::error::source release contract gave no UI mode"; exit 1 ;; esac
+          case "$PULP_RELEASE_LEG_UI_POLICY" in ON|OFF) ;; *) echo "::error::leg UI policy '$PULP_RELEASE_LEG_UI_POLICY' is not ON or OFF"; exit 1 ;; esac
+          SOURCE_PRE_CUTOVER=0
+          UI_FROM_VELLUM_EXPECTED=OFF
+          if [ "$SOURCE_UI_FROM_VELLUM" = ABSENT ]; then
+            SOURCE_PRE_CUTOVER=1
+          elif [ "$SOURCE_UI_FROM_VELLUM" != "$PULP_RELEASE_LEG_UI_POLICY" ]; then
+            echo "::error::the source's release contract says $SOURCE_UI_FROM_VELLUM for $MATRIX_PLATFORM but the leg's policy is $PULP_RELEASE_LEG_UI_POLICY"; exit 1
+          else
+            UI_FROM_VELLUM_EXPECTED="$SOURCE_UI_FROM_VELLUM"
+          fi
+          echo "Release UI contract for $MATRIX_PLATFORM: source=$SOURCE_UI_FROM_VELLUM policy=$PULP_RELEASE_LEG_UI_POLICY -> ui_from_vellum=$UI_FROM_VELLUM_EXPECTED pre_cutover=$SOURCE_PRE_CUTOVER"
+          {
+            echo "PULP_RELEASE_UI_FROM_VELLUM=$UI_FROM_VELLUM_EXPECTED"
+            echo "PULP_RELEASE_SOURCE_PRE_CUTOVER=$SOURCE_PRE_CUTOVER"
+          } >> "$GITHUB_ENV"
 
       # A workflow_dispatch backfill can check out a tag older than the local
       # dependency action referenced by this workflow. Materialize only that
@@ -1250,16 +1297,22 @@ jobs:
           fi
           # Compile explicit shared-audio opt-in only for the authenticated
           # Apple-Silicon SDK. Auto remains staged; this is not a runtime default.
+          SOURCE_PRE_CUTOVER="$PULP_RELEASE_SOURCE_PRE_CUTOVER"
           GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
             -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=OFF)
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON
-              -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
-              # The arm64 SDK is the authenticated Apple-Silicon GPU-audio
-              # consumer SDK. Export the opt-in host realization in its
-              # Forge catalog so downstreams can fail closed on the same
-              # capability they link.
-              -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
+            if [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
+              # The pre-cutover recipe, unchanged: the authenticated
+              # Apple-Silicon GPU-audio consumer SDK, exporting the opt-in host
+              # realization in its Forge catalog.
+              GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON
+                -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
+                -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
+            else
+              GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
+                -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=OFF
+                -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
+            fi
           fi
           INSPECTOR="-DPULP_ENABLE_INSPECTOR=OFF"
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
@@ -1281,7 +1334,6 @@ jobs:
             VELLUM_URL="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-url")"
             VELLUM_DIGEST="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-digest")"
             VELLUM_ARCHIVE="$RUNNER_TEMP/vellum-sdk.tar.gz"
-            VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
             python3 -I tools/deps/pulp_lock.py
             case "$VELLUM_DIGEST" in
               *[!0-9a-f]*|"") echo "::error::vellum sdk_digest is not lowercase hex"; exit 1 ;;
@@ -1294,6 +1346,11 @@ jobs:
             curl --fail --location --silent --show-error --proto '=https' --retry 3 --retry-all-errors \
               "$VELLUM_URL" --output "$VELLUM_ARCHIVE"
             printf '%s  %s\n' "$VELLUM_DIGEST" "$VELLUM_ARCHIVE" | shasum -a 256 -c -
+          fi
+          if [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
+            # The pre-cutover recipe, unchanged: the extracted pinned archive
+            # is the prefix for the Vellum bridge integrations.
+            VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
             rm -rf "$VELLUM_ROOT"
             mkdir -p "$VELLUM_ROOT"
             tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
@@ -1302,6 +1359,29 @@ jobs:
               -DPULP_ENABLE_PULP_VELLUM=ON
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
+            )
+          elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+            # The configure resolves pulp.lock's pinned Vellum itself and
+            # stages it with bundle_vellum_sdk.py into a fresh root, so
+            # `cmake --install` records it as the verified pinned release.
+            # A CMAKE_PREFIX_PATH at the extracted archive would be recorded
+            # as an unverified local SDK, which bundle_vellum_sdk.py refuses.
+            # The archive above stays the reference for --archive below.
+            export PULP_VELLUM=pinned
+            export PULP_VELLUM_SDK_ROOT="$RUNNER_TEMP/pulp-vellum-root"
+            export PULP_VELLUM_SDK_CACHE="$RUNNER_TEMP/pulp-vellum-cache"
+            rm -rf "$PULP_VELLUM_SDK_ROOT" "$PULP_VELLUM_SDK_CACHE"
+            VELLUM_FLAGS=(
+              -DPULP_ENABLE_PULP_VELLUM=ON
+              -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON
+              -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
+              # The macOS SDK's UI comes from the pinned Vellum: Pulp's own UI
+              # libraries are not built, `cmake --install` stages that Vellum
+              # with its provenance record, and bundle_vellum_sdk.py below then
+              # only adds the integrations and the merged NOTICE.
+              -DPULP_UI_FROM_VELLUM_IN_TREE=ON
             )
           fi
           cmake -S . -B build-sdk \
@@ -1331,7 +1411,20 @@ jobs:
           # build-sdk is a Scene3D=OFF SDK-only configuration. On Linux it also
           # turns WebView back ON without relinking the portable CLI.
           cmake --install build-sdk --prefix sdk-staging --config Release
-          if [ "$MATRIX_PLATFORM" = "darwin-arm64" ]; then
+          if [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 0 ]; then
+            # A source that declares its release UI contract: the cache holds
+            # exactly one mode record, and the cache and the installed config
+            # agree with the release policy. A pre-cutover source keeps the
+            # checks it was released with.
+            [ "$(grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=' build-sdk/CMakeCache.txt)" -eq 1 ] || { echo "::error::cache UI mode record is missing or duplicated"; exit 1; }
+            cache_mode="$(sed -n 's/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt)"
+            [ "$cache_mode" = "$PULP_RELEASE_UI_FROM_VELLUM" ] || { echo "::error::cache UI mode $cache_mode disagrees with release policy $PULP_RELEASE_UI_FROM_VELLUM"; exit 1; }
+            if [ "$PULP_RELEASE_UI_FROM_VELLUM" = "OFF" ]; then
+              python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --mode-only \
+                --expect-ui-from-vellum OFF
+            fi
+          fi
+          if [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
             python3 tools/scripts/bundle_vellum_sdk.py \
               --lock pulp.lock \
               --prefix sdk-staging \
@@ -1346,8 +1439,12 @@ jobs:
             # place and only adds the integrations and NOTICE.
             # The build states the UI mode it configured; the artifact's PulpConfig
             # must record the same, so missing mode metadata cannot skip the gate.
-            UI_FROM_VELLUM="$(sed -n 's/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt)"
-            [ -n "$UI_FROM_VELLUM" ] || { echo "::error::build-sdk records no PULP_UI_FROM_VELLUM_IN_TREE"; exit 1; }
+            if [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ]; then
+              UI_FROM_VELLUM="$(sed -n 's/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt)"
+              [ -n "$UI_FROM_VELLUM" ] || { echo "::error::build-sdk records no PULP_UI_FROM_VELLUM_IN_TREE"; exit 1; }
+            else
+              UI_FROM_VELLUM="$PULP_RELEASE_UI_FROM_VELLUM"
+            fi
             python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \
               --expect-ui-from-vellum "$UI_FROM_VELLUM" \
               --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"
@@ -1395,8 +1492,21 @@ jobs:
               --source-sha "$(git rev-parse HEAD)" \
               --platform "${{ matrix.platform }}"
           fi
-          test -f sdk-staging/lib/libpulp-view.a
-          test -f sdk-staging/lib/libpulp-view-core.a
+          # A Vellum-mode SDK serves Pulp::view from Vellum and ships none of
+          # Pulp's own UI archives; the checks on them apply to the others.
+          SDK_UI_FROM_VELLUM="$(sed -n 's/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt)"
+          export SDK_UI_FROM_VELLUM
+          if [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 0 ] && [ "$SDK_UI_FROM_VELLUM" != "$PULP_RELEASE_UI_FROM_VELLUM" ]; then
+            echo "::error::CMake cache UI mode $SDK_UI_FROM_VELLUM disagrees with release policy $PULP_RELEASE_UI_FROM_VELLUM"; exit 1
+          fi
+          if [ "$SDK_UI_FROM_VELLUM" = "ON" ]; then
+            if [ -e sdk-staging/lib/libpulp-view.a ] || [ -L sdk-staging/lib/libpulp-view.a ] || [ -e sdk-staging/lib/libpulp-view-core.a ] || [ -L sdk-staging/lib/libpulp-view-core.a ]; then
+              echo "::error::a Vellum-mode SDK must not ship Pulp's own view archives"; exit 1
+            fi
+          else
+            test -f sdk-staging/lib/libpulp-view.a
+            test -f sdk-staging/lib/libpulp-view-core.a
+          fi
           # The native component ships on every desktop platform (a backfill
           # of an older tag predates it).
           if [ -z "$SOURCE_REF" ]; then
@@ -1407,6 +1517,11 @@ jobs:
           import os
           from pathlib import Path
           platform = os.environ["MATRIX_PLATFORM"]
+          if os.environ.get("SDK_UI_FROM_VELLUM") == "ON":
+              # The WebView panel and the GPU window host ship from Vellum in
+              # this SDK; check_vellum_sdk_staging.py verified that tree above.
+              print("OK: Vellum-mode SDK; Pulp view-core symbol checks do not apply")
+              raise SystemExit(0)
           data = Path("sdk-staging/lib/libpulp-view-core.a").read_bytes()
           # WebView lane. The WebView bridge lives in its own
           # pulp-view-webview archive (split out of view-core so native-only
@@ -1459,6 +1574,14 @@ jobs:
           SOURCE_REF: ${{ inputs.source_ref || '' }}
         run: |
           cmake --install build --prefix sdk-staging --config Release
+          if ($env:PULP_RELEASE_SOURCE_PRE_CUTOVER -eq '0') {
+            $cacheLines = @(Select-String -Path build/CMakeCache.txt -Pattern '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=(ON|OFF)$')
+            if ($cacheLines.Count -ne 1 -or $cacheLines[0].Matches[0].Groups[1].Value -ne $env:PULP_RELEASE_UI_FROM_VELLUM) {
+              throw "CMake cache UI mode is missing, duplicated, or disagrees with release policy"
+            }
+            python tools/scripts/check_vellum_sdk_staging.py sdk-staging --mode-only --expect-ui-from-vellum $env:PULP_RELEASE_UI_FROM_VELLUM
+            if ($LASTEXITCODE -ne 0) { throw "staging UI mode check failed" }
+          }
           if ([string]::IsNullOrEmpty($env:SOURCE_REF)) {
             Copy-Item -Force $env:PULP_SDK_PROVENANCE_CMAKE `
               sdk-staging/lib/cmake/Pulp/PulpSdkProvenance.cmake

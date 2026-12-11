@@ -2654,12 +2654,13 @@ class SdkUiSourceDetection(unittest.TestCase):
         cli_capabilities: list[str],
         ui_from_vellum: str,
         cli_ui_from_vellum: bool | None,
+        matrix: "rac.ProductMatrix" = RULE_MATRIX,
     ) -> None:
         """A darwin-arm64 release: an SDK in `ui_from_vellum`'s mode, and a CLI
         whose host declares `cli_capabilities` and that records
         `cli_ui_from_vellum` as its own build's mode (None: no record)."""
         platform = "darwin-arm64"
-        cli = set(rac.cli_members(platform, RULE_MATRIX, VERSION))
+        cli = set(rac.cli_members(platform, matrix, VERSION))
         if cli_ui_from_vellum is None:
             cli.discard(rac.CLI_UI_MODE_MEMBER)
         write_archive(
@@ -2680,7 +2681,7 @@ class SdkUiSourceDetection(unittest.TestCase):
         write_archive(
             root / rac.sdk_asset_name(platform),
             set(rac.required_sdk_members(
-                platform, RULE_MATRIX, VERSION, ui_from_vellum == "ON")),
+                platform, matrix, VERSION, ui_from_vellum == "ON")),
             as_zip=False,
             platform=platform,
             payload_overrides={
@@ -2693,8 +2694,41 @@ class SdkUiSourceDetection(unittest.TestCase):
             },
         )
 
-    def verify(self, root: Path) -> None:
-        rac.verify_platform(root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False, matrix=RULE_MATRIX)
+    def verify(self, root: Path, matrix: "rac.ProductMatrix" = RULE_MATRIX) -> None:
+        rac.verify_platform(root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False, matrix=matrix)
+
+    # A release below cli_ui_mode_floor: its CLI archive carries no record of
+    # its own mode.
+    NO_RECORD_MATRIX = replace(RULE_MATRIX, cli_ui_mode_floor="999999.0.0")
+
+    def test_below_the_floor_a_pulp_ui_cli_beside_a_vellum_sdk_verifies(self) -> None:
+        # release-cli builds the CLI without the Vellum UI mode, so its host
+        # declares GPU health even where the SDK serves its UI from Vellum.
+        self.assertFalse(rac.cli_ui_mode_required("darwin-arm64", self.NO_RECORD_MATRIX, VERSION))
+        with tempfile.TemporaryDirectory() as td:
+            self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "ON", None, self.NO_RECORD_MATRIX)
+            self.verify(Path(td), self.NO_RECORD_MATRIX)
+
+    def test_above_the_floor_a_vellum_record_refuses_the_gpu_set(self) -> None:
+        # The CLI's own record rules above the floor: one that says Vellum may
+        # not declare GPU health, even beside an SDK with Pulp's own UI.
+        with tempfile.TemporaryDirectory() as td:
+            self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "OFF", True)
+            with self.assertRaisesRegex(rac.ContentError, "capabilities"):
+                self.verify(Path(td))
+        # Control: the same host with a Pulp-UI record verifies.
+        with tempfile.TemporaryDirectory() as td:
+            self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "OFF", False)
+            self.verify(Path(td))
+
+    def test_below_the_floor_the_sdk_mode_does_not_license_a_contract_cli(self) -> None:
+        contract = sorted(
+            STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+        )
+        with tempfile.TemporaryDirectory() as td:
+            self._platform(Path(td), contract, "ON", None, self.NO_RECORD_MATRIX)
+            with self.assertRaisesRegex(rac.ContentError, "capabilities"):
+                self.verify(Path(td), self.NO_RECORD_MATRIX)
 
     def test_vellum_mode_sdk_beside_a_pulp_ui_cli_verifies(self) -> None:
         # The release ships both: the SDK built in the Vellum UI mode, the CLI
@@ -2874,6 +2908,59 @@ class VellumModeSdkArchive(unittest.TestCase):
             rac.expected_pulp_libraries(self.PLATFORM, matrix, True),
             rac.expected_pulp_libraries(self.PLATFORM, matrix, False),
         )
+
+
+class ProductionVellumModeSdk(unittest.TestCase):
+    """The production matrix carries the Vellum-mode data: the Pulp UI archives
+    an SDK whose UI comes from Vellum does not build. Without it every such SDK
+    is refused for lacking them."""
+
+    PLATFORM = "darwin-arm64"
+    # The libraries PULP_UI_FROM_VELLUM_IN_TREE leaves out of the SDK.
+    STEMS = {
+        "pulp-bundled-fonts", "pulp-canvas", "pulp-design-import",
+        "pulp-design-import-audio-pack", "pulp-render", "pulp-standalone",
+        "pulp-standalone-native", "pulp-view", "pulp-view-audio", "pulp-view-core",
+        "pulp-view-graph-editor", "pulp-view-native", "pulp-view-platform",
+        "pulp-view-script", "pulp-view-tooling", "pulp-view-webview",
+        "pulp-view-webview-backend",
+    }
+
+    def members(self) -> set[str]:
+        return set(rac.required_sdk_members(self.PLATFORM, rac.DEFAULT_MATRIX, VERSION, True))
+
+    def verify(self, members: set[str]) -> None:
+        capabilities = sorted(
+            STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+        )
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / rac.sdk_asset_name(self.PLATFORM)
+            write_archive(
+                path, members, as_zip=False, platform=self.PLATFORM,
+                payload_overrides={
+                    **vellum_mode_sdk_overrides(self.PLATFORM),
+                    rac.CONTROL_STANDALONE_HOST_SDK_MANIFEST: standalone_manifest_payload(capabilities),
+                    rac.CONTROL_STANDALONE_HOST_SDK_MEMBER: standalone_host_payload(capabilities),
+                },
+            )
+            rac.verify_sdk_archive(path, self.PLATFORM, VERSION, SOURCE_SHA)
+
+    def test_production_matrix_lists_the_vellum_mode_absent_stems(self) -> None:
+        self.assertEqual(set(rac.DEFAULT_MATRIX.ui_from_vellum_absent_library_stems), self.STEMS)
+
+    def test_a_vellum_mode_sdk_without_exactly_those_archives_verifies(self) -> None:
+        members = self.members()
+        for stem in self.STEMS:
+            self.assertNotIn(rac.sdk_library_member(stem, self.PLATFORM), members)
+        self.verify(members)
+
+    def test_a_vellum_mode_sdk_missing_another_library_still_fails(self) -> None:
+        # Control: only the UI archives are excused.
+        members = self.members()
+        dropped = "pulp-sdk/lib/libpulp-format.a"
+        self.assertIn(dropped, members)
+        with self.assertRaisesRegex(rac.ContentError, "missing SDK product.*libpulp-format"):
+            self.verify(members - {dropped})
 
 
 class StandaloneHostCapabilityMarkers(unittest.TestCase):
