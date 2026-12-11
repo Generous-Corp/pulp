@@ -1012,7 +1012,8 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     if(Python3_Interpreter_FOUND)
         add_test(NAME editor-ab-gates
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
-        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+        # The suite is pure-Python signal maths: ~50 s on main, ~75 s with the steady-lag refinement on a loaded host.
+        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 120)
     endif()
     # The probe target is defined later (tools/editor-open); test on the same condition it uses.
     if(TARGET clap)
@@ -1037,6 +1038,41 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
             set_tests_properties(editor-ab-probe-fixture PROPERTIES
                 LABELS "view;editor-open;tools" TIMEOUT 120
                 ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
+            # Keep the native runs balanced across required tests: 7 input, 8 payload,
+            # and 7 bus/wildcard runs, plus the bus group's setup-error control.
+            add_test(NAME editor-ab-probe-midi-input-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case midi_input_drives_notes_in_each_supported_dialect
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            add_test(NAME editor-ab-probe-midi-payload-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case midi_payloads_ports_and_failed_blocks_are_observed
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            add_test(NAME editor-ab-probe-midi-bus-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case midi_only_plugins_report_their_buses_and_notes
+                    --case midi_note_on_needs_a_channel_and_key_but_note_off_can_use_wildcards
+                    --case audio_note_outputs_and_auxiliary_buses_keep_audio_gating
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            set_tests_properties(editor-ab-probe-midi-input-fixture
+                editor-ab-probe-midi-payload-fixture editor-ab-probe-midi-bus-fixture PROPERTIES
+                LABELS "view;editor-open;tools" TIMEOUT 120
+                ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/tools/editor-open;PULP_PROBE_UNATTENDED=1")
+            add_test(NAME editor-ab-probe-startup-overrun-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case startup_overrun_is_counted_outside_steps
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            set_tests_properties(editor-ab-probe-startup-overrun-fixture PROPERTIES
+                LABELS "view;editor-open;tools" TIMEOUT 60
+                ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
             add_test(NAME editor-ab-probe-fixture-windowed
                 COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
@@ -1049,6 +1085,22 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
                 LABELS "view;editor-open;tools;windowed;slow" TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
         endif()
+    endif()
+endif()
+
+if(WIN32 AND PROJECT_IS_TOP_LEVEL AND TARGET clap)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-ab-win-judge
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab_win.py)
+        set_tests_properties(editor-ab-win-judge PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 30)
+        add_test(NAME editor-ab-win-probe-fixture
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture_win.py
+                --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+        set_tests_properties(editor-ab-win-probe-fixture PROPERTIES
+            LABELS "view;editor-open;tools;windowed" TIMEOUT 120)
     endif()
 endif()
 

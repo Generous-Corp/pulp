@@ -1374,7 +1374,7 @@
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["skia::skia"],
-      "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. The fork tracks olilarkin/skia-builder's tag pattern and adds iOS device/simulator, visionOS, mac-x86_64, Windows ARM64, and Skia.xcframework slices the upstream does not ship. The chrome/m158 release ships all required platform slices including linux-arm64 and the native jsonreader/skresources archives. The three macOS selectors use the chrome/m158-attested.2 universal archive instead: the same Skia and Dawn revisions and toolchain, built by skia-builder a9c9f372 with a Dawn patch that selects the Metal shader language version from the running macOS rather than the host executable's linked SDK, so Graphite shaders compile in plug-in hosts built against old SDKs (REAPER: 10.12). gpu-runtime's renderer lock pins the same archive. Its two Linux archives were re-cut from the same Skia revision with skia_use_partition_alloc = false (skia-builder run 41466672481); the release notes' replacement ledger records both digests. Visual harness determinism locks Skia plus its bundled HarfBuzz and ICU DEPS revisions; regenerate raster goldens only when any pinned Skia asset, bundled text dependency, font file, or sampler/render configuration changes.",
+      "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. Linux, Windows, Android closure exports and all three macOS selectors use chrome/m158-attested.2, matching the assets in gpu-runtime's renderer lock. The universal macOS archive includes a Dawn patch that selects the Metal shader language version from the running macOS so Graphite shaders compile in plug-in hosts built against old SDKs. iOS and Wasm use the chrome/m158 release at the same Skia and Dawn source revisions. Visual harness determinism also pins the bundled HarfBuzz and ICU DEPS revisions.",
       "vellum_mirror_renderer": {
         "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip",
         "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
@@ -1385,7 +1385,7 @@
       "vellum_renderer_drift_check": {
         "note": "tools/deps/audit.py --strict reads gpu-runtime's renderer lock at this commit, which must equal vellum-gpu-runtime's upstream.commit, and fails unless its macos-arm64 sha256 equals release_assets.mac-universal.sha256, every other mac-* release asset carries that same digest (an x86_64-only or arm64-only macOS build forwards to gpu-runtime too, and its lock pins one macOS asset), and its milestone equals this entry's version. PULP_VELLUM_CHECKOUT=<vellum checkout> reads the same commit from a local clone instead of raw.githubusercontent.com.",
         "repository": "https://github.com/Generous-Corp/vellum",
-        "commit": "bb4fd53d450442e70c3f8e0b9f2b2e002baba16e",
+        "commit": "b6d1d4b25398e8c346c0e1354c8461a18c631229",
         "path": "gpu-runtime/renderer-lock.json",
         "lock_platform": "macos-arm64",
         "pulp_release_asset": "mac-universal"
@@ -1398,6 +1398,14 @@
         "skia_builder_fork": "https://github.com/danielraffel/skia-builder",
         "skia_python_smoke_version": "144.0.post2",
         "release_assets": {
+          "android-arm64-v8a": {
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-android-arm64-v8a-gpu-release.zip",
+            "sha256": "d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734"
+          },
+          "android-x86_64": {
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-android-x86_64-gpu-release.zip",
+            "sha256": "17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1"
+          },
           "ios-device-arm64": {
             "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-ios-device-arm64-gpu-release.zip",
             "sha256": "56a76f22b30a2a045e7dc72bf645221b403408a2d8aaf01081ffe05937e052ca"
@@ -1407,12 +1415,13 @@
             "sha256": "e446cbfa3302026ce055dd9eae980f466cac89f8f9ad50b07e5b2aa4989d1488"
           },
           "linux-arm64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-linux-arm64-gpu-release.zip",
-            "sha256": "053833562a4ec4eeb97d71515fdf437cad7b6e8d668ca7e7d8b486f65528aaf9"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-linux-arm64-gpu-release.zip",
+            "sha256": "368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349"
           },
           "linux-x64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-linux-x64-gpu-release.zip",
-            "sha256": "74c31d020cd18f1f9e544b1d8440bcc293e82982e50a9777a3940d84e2ccd666"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-linux-x64-gpu-release.zip",
+            "release_tag": "chrome/m158-attested.2",
+            "sha256": "ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc"
           },
           "mac-arm64": {
             "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip",
@@ -1431,12 +1440,12 @@
             "sha256": "a3382b3a53d13780667f7db9d9969c42d531451e55de35faaadf4e62f64ce357"
           },
           "win-arm64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-win-arm64-gpu-release.zip",
-            "sha256": "d2586d3ae1d3a1103aa87dda5afecfed2ced7be82d0276f6b9a15fd034d9a5c7"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-win-arm64-gpu-release.zip",
+            "sha256": "b66098dddaebf1185b7b6778709b02eccfeaad6774836f63bd36c7cf46b6d248"
           },
           "win-x64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-win-x64-gpu-release.zip",
-            "sha256": "a23b3fc4f75eda3420ec7de70cbc68307be6f4fed37d004f43e9bb1ea81e5854"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-win-x64-gpu-release.zip",
+            "sha256": "6ce4bc023a4d3254301598eb351e13c1f1cef82fd284daa7f7a9fb637aec50d0"
           }
         },
         "web_toolchain": {
@@ -1715,13 +1724,13 @@
       "name": "vellum-gpu-runtime",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.5 (bb4fd53d)",
+      "version": "0.2.6 (b6d1d4b2)",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {
         "kind": "git-commit",
-        "ref": "bb4fd53d450442e70c3f8e0b9f2b2e002baba16e",
-        "commit": "bb4fd53d450442e70c3f8e0b9f2b2e002baba16e"
+        "ref": "b6d1d4b25398e8c346c0e1354c8461a18c631229",
+        "commit": "b6d1d4b25398e8c346c0e1354c8461a18c631229"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -1756,7 +1765,7 @@
       "name": "vellum-sdk",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {

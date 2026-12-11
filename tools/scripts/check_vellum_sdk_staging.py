@@ -329,8 +329,21 @@ def main() -> int:
     parser.add_argument("--archive", type=Path,
                         help="pulp.lock's pinned Vellum archive; with --lock, required for a "
                              "Vellum-mode SDK, whose bundled Vellum must match it file by file")
+    parser.add_argument("--mode-only", action="store_true",
+                        help="check only the installed PulpConfig UI mode (for non-Vellum SDK legs)")
     args = parser.parse_args()
-    errors = check(args.prefix)
+    errors = [] if args.mode_only else check(args.prefix)
+    if args.mode_only and args.lock is not None:
+        errors.append("--mode-only cannot be combined with --lock")
+    if args.mode_only and args.expect_ui_from_vellum is None:
+        errors.append("--mode-only requires --expect-ui-from-vellum")
+    if args.mode_only:
+        expected = cmake_bool(args.expect_ui_from_vellum or "")
+        if expected is None:
+            errors.append(f"--expect-ui-from-vellum {args.expect_ui_from_vellum!r} is not a CMake boolean")
+        else:
+            _gate, problems = mode_errors(args.prefix, expected)
+            errors += problems
     if args.lock is not None:
         expected = None
         if args.expect_ui_from_vellum is not None:

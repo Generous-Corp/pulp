@@ -21,7 +21,8 @@ behaviour gates are absolute; each names the failure it is built to catch:
   audio-unchanged       editor-closed output RMS within 0.05 dB of A, and no more computing
                         overruns than A (blocks over budget that were on the CPU; waiting ones,
                         preemption or a block, are reported); --rt-audio gives the DAW policy,
-                        and a run that asked for it without getting it makes the gate inconclusive
+                        and mismatched or denied scheduling makes the gate inconclusive
+  midi-processing-timing  the same realtime policy and worst-run overrun checks for MIDI-only runs
   audio-with-editor     (coarse) with the editor in use, B nulls against A within 3 dB of A against A,
                         after lining the outputs up on the first input event (an editor that
                         opens later shifts the whole script; that is open time, not audio)
@@ -69,12 +70,14 @@ Open time is create to the first presented frame with content (the first drawRec
 CPU-drawn editor): attach time alone flatters a stack that attaches before it can draw.
 
 The script must hold at least one `watch` step for the idle and animation gates; without one
-they report INCONCLUSIVE. Exit: 0 every gate passed, 1 a gate failed, 3 inconclusive only,
+they report INCONCLUSIVE. Exit: 0 every gate passed, 1 a gate failed (FAIL, or FLAG: an editor never
+reached content), 3 inconclusive only (INCONCLUSIVE, INSENSITIVE, or VOID: the null cannot be trusted),
 2 setup error (probe missing, a run failed, the wrong binary was measured).
 """
 from __future__ import annotations
 
 import argparse
+import cmath
 import json
 import os
 import math
@@ -83,6 +86,9 @@ import struct
 import subprocess
 import sys
 import time
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
+from fractions import Fraction
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -158,13 +164,23 @@ def smax_present(run, pred, key):
     return max(v) if v else None
 
 
-def rt_policy_problem(runs):
-    """Why --rt-audio timings from these runs do not reflect a real-time audio thread, or None."""
-    bad = [r.get("rt_audio", {}) for r in runs if r.get("rt_audio", {}).get("requested")]
-    failed = [x for x in bad if not x.get("applied")]
+def rt_policy_problem(runs, require_record=False):
+    """Why the processing runs cannot be compared under one scheduling policy."""
+    # Saved audio runs predating this receipt retain their legacy comparison.
+    if not require_record and all("rt_audio" not in r for r in runs):
+        return None
+    policies = [r.get("rt_audio") for r in runs]
+    if any(not isinstance(p, dict) or type(p.get("requested")) is not bool
+           or type(p.get("applied")) is not bool or (p["applied"] and not p["requested"])
+           for p in policies):
+        return "audio thread scheduling evidence is missing or invalid"
+    requested = [p for p in policies if p["requested"]]
+    failed = [p for p in requested if not p["applied"]]
     if failed:
-        return (f"{len(failed)} of {len(bad)} runs asked for the real-time thread policy and did not get it "
-                f"(kern_return {sorted({x.get('kr') for x in failed})})")
+        return (f"{len(failed)} of {len(requested)} runs asked for the real-time thread policy and did not get it "
+                f"(kern_return {', '.join(sorted({str(p.get('kr')) for p in failed}))})")
+    if requested and len(requested) != len(runs):
+        return "runs used both real-time and default-priority audio thread scheduling"
     return None
 
 
@@ -187,33 +203,50 @@ SAMPLE_COUNT = {"frame_interval_ms_p50": ("frame_count", 2), "frame_interval_ms_
 
 def sampled(step, key):
     """step[key] when the step observed it over a large enough sample, else None."""
-    if key not in step or step[key] is None or step[key] < 0:
+    value = step.get(key)
+    if type(value) not in (int, float) or not value >= 0:
         return None
     need = SAMPLE_COUNT.get(key)
-    if need and need[0] in step and step[need[0]] < need[1]:
-        return None
-    return step[key]
+    if need is not None:
+        field, minimum = need
+        count = step.get(field, minimum)
+        if type(count) is not int or count < minimum:
+            return None
+    return value
 
 
-def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95"):
-    """Per-run worst frame interval over the interaction steps every A run measured.
+def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_starved=False):
+    """Per-run worst frame interval over the interaction steps where the reference shows cadence.
 
-    A step is compared only where the reference showed cadence in it, and there B must show it
-    too: a B run whose step got fewer than two screen updates is MISSING for the row, never dropped
-    (dropping it would let a starved candidate pass on its other steps). With interaction steps but
-    no step A measured, frame time was requested and not delivered, so every run is MISSING. With
-    no interaction step at all the row does not apply (None)."""
+    A cadence step is an interaction step in which at least half of A's runs got at least two
+    screen updates. In a cadence step, a run (A or B alike) that got fewer than two updates showed
+    the user one frame for the whole step, so its interval there is the step's duration, never less
+    than A's median duration for that step: starvation reads as slow and can fail the row, never
+    drop out of it. Same-named steps in one run are all judged, worst counting. A run missing a
+    cadence step, or a starved step's duration, is MISSING. With interaction steps but no cadence
+    step, frame time was requested and not delivered, so every run is MISSING. With no interaction
+    step at all the row does not apply (None).
+
+    with_starved=True also returns, per run, the set of cadence steps it starved in, and the
+    interaction steps left out because A itself starved in most runs.
+
+    Known limits: the rules compare medians, so a B regression in a minority of runs is not seen
+    and there is no tail check; a step A never paints is not judged (B cannot show the user fewer
+    frames there than A's one); and INCONCLUSIVE is easy to reach, by design, whenever a step
+    cannot be judged."""
     def inter_names(r):
         return {s["name"] for s in steps(r, interaction)}
 
+    def result(va, vb, sa, sb, dropped):
+        return (va, vb, sa, sb, dropped) if with_starved else (va, vb)
+
+    na, nb = len(a_runs), len(b_runs)
     names = set().union(*(inter_names(r) for r in a_runs + b_runs)) if a_runs + b_runs else set()
     if not names:
-        return [None] * len(a_runs), [None] * len(b_runs)
+        return result([None] * na, [None] * nb, [None] * na, [None] * nb, [])
 
-    def worst(r, n):
-        v = [sampled(s, key) for s in r["steps"] if s["name"] == n]
-        v = [x for x in v if x is not None]
-        return max(v) if v else None
+    def missing(dropped=()):
+        return result([MISSING] * na, [MISSING] * nb, [None] * na, [None] * nb, list(dropped))
 
     # A and B must be timed the same way. Off-screen the compositor reports no presentation time
     # and Metal updates are timed by their presented handler; a run that timed its updates by
@@ -223,18 +256,156 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95"):
         ht = sum(s.get("metal_updates_handler_time", 0) for s in r["steps"])
         return "presented" if pt and not ht else "handler" if ht and not pt else "mixed" if pt else None
 
-    paths = {timing_path(r) for r in a_runs + b_runs} - {None}
-    if len(paths) > 1:
-        return [MISSING] * len(a_runs), [MISSING] * len(b_runs)
-    measured = sorted(n for n in names if all(worst(r, n) is not None for r in a_runs))
-    if not measured:
-        return [MISSING] * len(a_runs), [MISSING] * len(b_runs)
+    if len({timing_path(r) for r in a_runs + b_runs} - {None}) > 1:
+        return missing()
 
-    def value(r):
-        v = [worst(r, n) for n in measured]
-        return MISSING if any(x is None for x in v) else max(v)
+    def steps_named(r, n):
+        return [s for s in r["steps"] if s["name"] == n]
 
-    return [value(r) for r in a_runs], [value(r) for r in b_runs]
+    def painted(r, n):
+        """True when every same-named step of this run got at least two updates; None if absent."""
+        v = steps_named(r, n)
+        if not v or any(not isinstance(s.get("frame_count"), int) for s in v):
+            return None
+        return all(s["frame_count"] >= 2 for s in v)
+
+    cadence, dropped = [], []
+    for n in sorted(names):
+        ok = [painted(r, n) for r in a_runs]
+        if sum(1 for x in ok if x) * 2 >= na:
+            cadence.append(n)
+        elif any(x for x in ok):
+            dropped.append(n)
+    if not cadence:
+        return missing(dropped)
+
+    def a_duration(n):
+        d = [s.get("duration_ms") for r in a_runs for s in steps_named(r, n)]
+        d = [x for x in d if isinstance(x, (int, float)) and x > 0]
+        return statistics.median(d) if d else 0.0
+
+    floor_d = {n: a_duration(n) for n in cadence}
+    if any(v <= 0 for v in floor_d.values()):
+        return missing(dropped)  # a cadence step A gives no duration for cannot be judged
+
+    def per_run(r):
+        worst, starved = None, set()
+        for n in cadence:
+            v = steps_named(r, n)
+            if not v:
+                return MISSING, None
+            for st in v:
+                if not isinstance(st.get("frame_count"), int):
+                    return MISSING, None
+                x = sampled(st, key)
+                if st["frame_count"] < 2 or x is None:
+                    d = st.get("duration_ms")
+                    if not isinstance(d, (int, float)) or d <= 0:
+                        return MISSING, None
+                    if floor_d[n] <= 0:
+                        return MISSING, None  # no A duration to read the starved step against
+                    x = max(float(d), floor_d[n])
+                    starved.add(n)
+                worst = x if worst is None else max(worst, x)
+        return worst, starved
+
+    pa, pb = [per_run(r) for r in a_runs], [per_run(r) for r in b_runs]
+    return result([x[0] for x in pa], [x[0] for x in pb], [x[1] for x in pa], [x[1] for x in pb], dropped)
+
+
+def sparse_step_problems(a_runs, b_runs, dropped, key="frame_interval_ms_p95"):
+    """Judge B in the steps the cadence set leaves out, so none of them exempts B.
+
+    A step A paints in some runs but starves in most: B is judged against the A runs that did paint
+    it (rule (1) with an interquartile floor), and by the starvation fraction rule. With fewer than
+    three painting A runs the step cannot be judged. A step that exists only in B cannot be judged
+    either. Returns (problems, unjudgeable), each a list of step descriptions."""
+    problems, unjudgeable = [], []
+    a_inter = {s["name"] for r in a_runs for s in steps(r, interaction)}
+    b_only = sorted({s["name"] for r in b_runs for s in steps(r, interaction)} - a_inter)
+    unjudgeable += [f"{n} (an interaction in B only)" for n in b_only]
+    for n in dropped:
+        painted = []  # per A run that painted every same-named step: its worst interval there
+        for r in a_runs:
+            v = [st for st in r["steps"] if st["name"] == n]
+            xs = [sampled(st, key) if isinstance(st.get("frame_count"), int) and st["frame_count"] >= 2 else None
+                  for st in v]
+            if v and all(x is not None for x in xs):
+                painted.append(max(xs))
+        d = [s.get("duration_ms") for r in a_runs for s in r["steps"] if s["name"] == n]
+        d = [x for x in d if isinstance(x, (int, float)) and x > 0]
+        if len(painted) < 3 or not d:
+            unjudgeable.append(f"{n} (A paints it in {len(painted)} runs)")
+            continue
+        floor_d = statistics.median(d)
+
+        def val(r):
+            v = [s for s in r["steps"] if s["name"] == n]
+            if not v:
+                return None, False
+            out, starved = None, False
+            for st in v:
+                fc = st.get("frame_count")
+                if not isinstance(fc, int):
+                    return None, False
+                x = sampled(st, key) if fc >= 2 else None
+                if x is None:
+                    dd = st.get("duration_ms")
+                    if not isinstance(dd, (int, float)) or dd <= 0:
+                        return None, False
+                    x, starved = max(float(dd), floor_d), True
+                out = x if out is None else max(out, x)
+            return out, starved
+
+        vb = [val(r) for r in b_runs]
+        if any(x is None for x, _ in vb):
+            unjudgeable.append(f"{n} (missing in a B run)")
+            continue
+        ma, mb, fl = median(painted), median([x for x, _ in vb]), robust_spread(painted)
+        fa = 1 - len(painted) / max(1, len(a_runs))
+        cb = sum(1 for _, st in vb if st)
+        if mb > ma + fl + 2.0:
+            problems.append(f"{n} (A paints it in {len(painted)} runs): B {mb:.1f} ms vs A {ma:.1f} + floor {fl:.1f}")
+        elif cb >= 2 and cb / len(vb) >= fa + 0.3:
+            problems.append(f"{n}: B starved in {cb}/{len(vb)} runs, A in {fa * len(a_runs):.0f}/{len(a_runs)}")
+    return problems, unjudgeable
+
+
+def robust_spread(v):
+    """The interquartile range of v (four values or more; the full range below that): a single long
+    outlier must not open rule (1)'s floor for the frame-time row."""
+    v = sorted(x for x in v if x is not None)
+    if len(v) < 4:
+        return (v[-1] - v[0]) if len(v) > 1 else 0.0
+    q = statistics.quantiles(v, n=4, method="inclusive")
+    return q[2] - q[0]
+
+
+def reference_values(va, sa):
+    """A's values for rule (1): only the A runs that starved in no cadence step, because one starved
+    A run would put a whole step's duration into A's range and widen the floor to it. MISSING when
+    fewer than half of A's runs (and fewer than three) are unstarved."""
+    keep = [v for v, s in zip(va, sa) if s is not None and not s and v is not MISSING and v is not None]
+    if len(keep) < max(3, (len(va) + 1) // 2):
+        return [MISSING]
+    return keep
+
+
+def starvation_problem(sa, sb, cadence_names):
+    """Why B starves a cadence step clearly more often than A, or None. Judged per step on the
+    fraction of runs: B fails a step when it starved in at least two runs and in a fraction of its
+    runs at least 0.3 above A's (the same build starves now and then; a regression starves often).
+    A single starved B run is never enough on its own (one-run tolerance, by design); its interval
+    still counts in the row."""
+    if any(x is None for x in sa + sb) or not sa or not sb:
+        return None
+    bad = []
+    for n in cadence_names:
+        fa = sum(1 for s in sa if n in s) / len(sa)
+        cb = sum(1 for s in sb if n in s)
+        if cb >= 2 and cb / len(sb) >= fa + 0.3:
+            bad.append(f"{n}: B starved in {cb}/{len(sb)} runs, A in {fa * len(sa):.0f}/{len(sa)}")
+    return "; ".join(bad) or None
 
 
 def step_value(run, name, key):
@@ -308,6 +479,77 @@ def resize_frames(run):
     return [f for s in run["steps"] for f in s.get("resize_step_frames", [])]
 
 
+OVERRUN_FIELDS = ("blocks_over_budget", "blocks_over_budget_waiting")
+
+
+def valid_overrun_counts(total, waiting):
+    return type(total) is int and type(waiting) is int and 0 <= waiting <= total
+
+
+def overrun_count_fits(receipt, total, fields=("block_count",)):
+    counts = [receipt[field] for field in fields if field in receipt]
+    return all(type(count) is int and total <= count for count in counts) and len(set(counts)) <= 1
+
+
+def overrun_counts(run):
+    run_wide = any(field in run for field in OVERRUN_FIELDS)
+    step_total = step_waiting = step_blocks = 0
+    for step in run["steps"]:
+        total = step.get(OVERRUN_FIELDS[0])
+        waiting = step.get(OVERRUN_FIELDS[1], None if run_wide else 0)
+        if (not valid_overrun_counts(total, waiting)
+                or not overrun_count_fits(step, total, ("block_count", "audio_blocks"))):
+            return None, None
+        step_total += total
+        step_waiting += waiting
+        step_blocks += step.get("block_count", step.get("audio_blocks", total))
+
+    if not run_wide:
+        return step_total, step_waiting
+    total, waiting = (run.get(field) for field in OVERRUN_FIELDS)
+    if not valid_overrun_counts(total, waiting) or not overrun_count_fits(run, total):
+        return None, None
+    unnamed_total = total - step_total
+    unnamed_waiting = waiting - step_waiting
+    if not valid_overrun_counts(unnamed_total, unnamed_waiting):
+        return None, None
+    if "block_count" in run and unnamed_total > run["block_count"] - step_blocks:
+        return None, None
+    return total, waiting
+
+
+def overrun_receipt_problem(runs):
+    if any(overrun_counts(run)[0] is None for run in runs):
+        return "overrun counts are missing, invalid, or inconsistent with the step counts"
+    if len({OVERRUN_FIELDS[0] in run for run in runs}) > 1:
+        return "run-wide and per-step overrun evidence cover different intervals"
+    return None
+
+
+def computing_overruns(run):
+    total, waiting = overrun_counts(run)
+    return total - waiting if total is not None else None
+
+
+def processing_timing_problem(runs, require_record=False):
+    problem = rt_policy_problem(runs, require_record=require_record)
+    if problem:
+        return problem
+    if not require_record and all(not any(field in r for field in ("block", "rate", *OVERRUN_FIELDS)) for r in runs):
+        return None  # Saved audio runs without block geometry retain the legacy comparison.
+
+    deadlines = set()
+    for run in runs:
+        block, rate = run.get("block"), run.get("rate")
+        if (type(block) is not int or block <= 0 or type(rate) not in (int, float)
+                or rate <= 0 or (type(rate) is float and not math.isfinite(rate))):
+            return "block deadline evidence is missing or invalid"
+        deadlines.add(block / Fraction(str(rate) if type(rate) is float else rate))
+    if len(deadlines) > 1:
+        return "runs used different block deadlines"
+    return None
+
+
 # (metric, reader, epsilon, gated). Gated metrics are lower-is-better and judged against A.
 METRICS = [
     # Open = create to the first presented frame with content (or the first drawRect of a CPU
@@ -344,10 +586,9 @@ METRICS = [
     # overruns that waited are reported beside it.
     ("block_cpu_ms_p99_editor_in_use", lambda r: smax_present(r, interaction, "block_cpu_ms_p99"), 0.5, True),
     ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, False),
-    ("blocks_over_budget_computing", lambda r: ssum(r, any_step, "blocks_over_budget")
-     - ssum(r, any_step, "blocks_over_budget_waiting"), 0.0, True),
-    ("blocks_over_budget", lambda r: ssum(r, any_step, "blocks_over_budget"), 0.0, False),
-    ("blocks_over_budget_waiting", lambda r: ssum(r, any_step, "blocks_over_budget_waiting"), 0.0, False),
+    ("blocks_over_budget_computing", computing_overruns, 0.0, True),
+    ("blocks_over_budget", lambda r: overrun_counts(r)[0], 0.0, False),
+    ("blocks_over_budget_waiting", lambda r: overrun_counts(r)[1], 0.0, False),
     # Informational: not comparable across UI stacks or not lower-is-better.
     ("interaction_inval_full", lambda r: ssum(r, interaction, "inval_full"), 0.0, False),
     ("editor_create_to_attached_ms", lambda r: r["editor_open_ms"], 0.0, False),
@@ -395,15 +636,33 @@ OPTIONAL_ROWS = {"audio_cpu_ms_p50_editor_in_use", "audio_cpu_ms_p50_editor_clos
                  "layers_alive_after_final_close", "interaction_presents_per_s", "close_ms", "reopen_to_content_ms", "gfx_alloc_after_open_mb", "gfx_alloc_after_interaction_mb"}
 
 
+PROCESSING_TIMING_ROWS = frozenset({"blocks_over_budget_computing", "block_cpu_ms_p99_editor_in_use",
+                                   "audio_cpu_ms_p50_editor_in_use", "audio_cpu_ms_p50_editor_closed",
+                                   "audio_cpu_ms_p99_editor_closed"})
+
+
 def summarize(a_runs, b_runs):
     """Metric rows: medians, A/A floor, verdict for gated metrics."""
     rows = []
+    starve, frame_dropped, frame_unjudged = None, [], []
+    runs = a_runs + b_runs
+    processing_bad = processing_timing_problem(runs, require_record=all(map(is_midi_only, runs)))
+    overrun_bad = processing_bad or overrun_receipt_problem(runs)
     for name, get, eps, gated in METRICS:
         if name == "load_ms_warm":
             va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
             vb = [r["load_ms"] for r in b_runs[1:]] or [r["load_ms"] for r in b_runs]
         elif name == "frame_interval_ms_p95":
-            va, vb = frame_interval_values(a_runs, b_runs)
+            va, vb, sa, sb, frame_dropped = frame_interval_values(a_runs, b_runs, with_starved=True)
+            cad = sorted(set().union(*[x for x in sa + sb if x])) if any(sa + sb) else []
+            starve = starvation_problem(sa, sb, cad)
+            sparse, sparse_unj = sparse_step_problems(a_runs, b_runs, frame_dropped)
+            if sparse:
+                starve = "; ".join(x for x in (starve, *sparse) if x)
+            if sparse_unj:
+                va = [MISSING]
+                frame_unjudged = sparse_unj
+            va = reference_values(va, sa) if all(x is not None for x in sa) else va
         else:
             va, vb = [get(r) for r in a_runs], [get(r) for r in b_runs]
         missing = any(x is MISSING for x in va + vb)
@@ -413,9 +672,19 @@ def summarize(a_runs, b_runs):
             missing = missing or bool(problems)
         va = [None if x is MISSING else x for x in va]
         vb = [None if x is MISSING else x for x in vb]
-        ma, mb, floor = median(va), median(vb), spread(va)
+        ma, mb = median(va), median(vb)
+        floor = robust_spread(va) if name == "frame_interval_ms_p95" else spread(va)
         verdict = "info"
-        if gated:
+        timing_problem = processing_bad if name in PROCESSING_TIMING_ROWS else None
+        if name == "blocks_over_budget_computing":
+            timing_problem = overrun_bad
+        if timing_problem:
+            verdict = "INCONCLUSIVE"
+        elif gated and name == "frame_interval_ms_p95" and starve:
+            # A definite failure (starvation, or a step judged on its own) stands even when another
+            # step cannot be judged; every problem stays in the note.
+            verdict = "FAIL"
+        elif gated:
             if missing:
                 # Requested and not delivered on some run: neither a value nor not-applicable.
                 verdict = "INCONCLUSIVE"
@@ -427,7 +696,21 @@ def summarize(a_runs, b_runs):
                 verdict = "INCONCLUSIVE"
             else:
                 verdict = "pass" if mb <= ma + floor + eps else "FAIL"
-        rows.append({"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict})
+                # A floor wider than A's median interval cannot see a regression under it: that is
+                # not a pass.
+                if name == "frame_interval_ms_p95" and verdict == "pass" and ma and floor > ma:
+                    verdict = "INSENSITIVE"
+        row = {"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict}
+        if timing_problem:
+            row["note"] = timing_problem
+        if name == "frame_interval_ms_p95" and (starve or frame_dropped or frame_unjudged or verdict == "INSENSITIVE"):
+            row["note"] = "; ".join(x for x in (
+                starve,
+                frame_dropped and f"judged per step (A paints them in few runs): {', '.join(frame_dropped)}",
+                frame_unjudged and f"cannot be judged: {', '.join(frame_unjudged)}",
+                verdict == "INSENSITIVE" and f"floor {floor:.1f} ms is over A's median {ma:.1f} ms",
+            ) if x)
+        rows.append(row)
     cold = {"metric": "load_ms_cold (run 0)", "a": a_runs[0]["load_ms"], "b": b_runs[0]["load_ms"],
             "floor": 0.0, "eps": 0.0, "verdict": "info"}
     rows.append(cold)
@@ -439,11 +722,12 @@ def watch_steps(run):
 
 
 def gates(a_runs, b_runs):
-    """Behaviour gates. Each: name, verdict (pass/FAIL/INCONCLUSIVE/n/a), evidence."""
+    """Behaviour gates. Each: name, verdict (pass/FAIL/INCONCLUSIVE/VOID/FLAG/n/a), evidence."""
     out = []
+    midi_only = all(is_midi_only(r) for r in a_runs + b_runs)
 
-    def g(name, verdict, evidence):
-        out.append({"gate": name, "verdict": verdict, "evidence": evidence})
+    def g(name, verdict, evidence, **extra):
+        out.append({"gate": name, "verdict": verdict, "evidence": evidence, **extra})
 
     def handler_frames(r):
         return sum(s.get("drawables_in_handler", 0) + s.get("presents_in_handler", 0)
@@ -542,22 +826,28 @@ def gates(a_runs, b_runs):
     # blocked); on a busy host a default-priority probe thread produces those in either build.
     # The gate counts computing overruns against A's; waiting ones are reported. Run with
     # --rt-audio (a DAW's thread policy) for a verdict that host load cannot move.
-    def computing(r):
-        return ssum(r, any_step, "blocks_over_budget") - ssum(r, any_step, "blocks_over_budget_waiting")
-    over = max(ssum(r, any_step, "blocks_over_budget") for r in b_runs)
-    comp_b, comp_a = max(computing(r) for r in b_runs), max(computing(r) for r in a_runs)
-    rt_bad = rt_policy_problem(a_runs + b_runs)
-    if ra is None or rb is None:
+    timing_problem = (processing_timing_problem(a_runs + b_runs, require_record=midi_only)
+                      or overrun_receipt_problem(a_runs + b_runs))
+    over = max((total for total, _ in map(overrun_counts, b_runs) if total is not None), default=0)
+    comp_b = max((n for n in map(computing_overruns, b_runs) if n is not None), default=0)
+    comp_a = max((n for n in map(computing_overruns, a_runs) if n is not None), default=0)
+    overrun_verdict = "pass" if comp_b <= comp_a else "FAIL"
+    overrun_evidence = (f"Worst-run computing overruns were {comp_b} for B and {comp_a} for A. "
+                        f"B's worst run had {over} total overruns including waits.")
+    if midi_only:
+        g("audio-unchanged", "n/a", "MIDI-only plug-in: no audio output on either side (recorded bus layout)")
+        g("midi-processing-timing", "INCONCLUSIVE" if timing_problem else overrun_verdict,
+          timing_problem or overrun_evidence)
+    elif ra is None or rb is None:
         g("audio-unchanged", "INCONCLUSIVE", "no editor-closed RMS")
     elif render_errors(a_runs + b_runs):
         g("audio-unchanged", "INCONCLUSIVE", f"render calls failed (A {render_errors(a_runs)}, B "
                                              f"{render_errors(b_runs)} blocks); their output was not recorded")
-    elif rt_bad:
-        g("audio-unchanged", "INCONCLUSIVE", f"{rt_bad}, so overrun counts may be scheduling, not the plug-in")
+    elif timing_problem:
+        g("audio-unchanged", "INCONCLUSIVE", timing_problem)
     else:
         g("audio-unchanged", "pass" if abs(ra - rb) <= 0.05 and comp_b <= comp_a else "FAIL",
-          f"editor-closed RMS A {ra:.2f} dB, B {rb:.2f} dB; computing overruns (worst run) B {comp_b}, "
-          f"A {comp_a}; all overruns B {over} (the rest waited: preemption or a block)")
+          f"Editor-closed RMS was {ra:.2f} dB for A and {rb:.2f} dB for B. {overrun_evidence}")
 
     ra_ = [r.get("reopens", []) for r in a_runs]
     rb_ = [r.get("reopens", []) for r in b_runs]
@@ -592,23 +882,95 @@ def gates(a_runs, b_runs):
           f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB; layers alive 400 ms after close ({layer_note}) "
           f"growth B {lb_:.1f} vs A {la_:.1f}")
 
-    # Audio with the editor in use, aligned on the first input event: B against A must null as
-    # deeply as A's own runs null against each other (within 3 dB).
-    if all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
-        aa = [aligned_null_db(a_runs[0], r)[0] for r in a_runs[1:]]
-        ab = [aligned_null_db(a_runs[0], r) for r in b_runs]
+    # The bus layout the probe negotiated. A MIDI-only plug-in (no audio output, note ports) is
+    # known from this record, never from measured silence: a synth that goes silent must still
+    # fail the audio gates. A and B must negotiate the same layout.
+    layouts = [bus_layout(r) for r in a_runs + b_runs]
+    if any(layouts):
+        same = all(lay == layouts[0] for lay in layouts)
+        g("bus-layout", "pass" if same else "FAIL",
+          f"A {bus_layout(a_runs[0])}, B {bus_layout(b_runs[0])}"
+          + ("" if same else "; the runs did not all negotiate the same buses"))
+    if midi_only:
+        for name in ("audio-with-editor", "audio-level-spectrum"):
+            g(name, "n/a", "MIDI-only plug-in: no audio output on either side (recorded bus layout)")
+
+    # Audio with the editor in use, aligned on the first input event and judged on steady audio
+    # only (no parameter change in that step or the one before, on either side): B against A must
+    # null as deeply as A's own runs null against each other (within 3 dB).
+    if not midi_only and all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
+        scripted = scripted_audio_steps(a_runs)
+        aa_full = [steady_null_db(a_runs[0], r, scripted) for r in a_runs[1:]]
+        ab = [steady_null_db(a_runs[0], r, scripted) for r in b_runs]
+        aa = [x[0] for x in aa_full]
         lags = [round(x[1], 1) for x in ab if x[1] is not None]
         aa_m, ab_m = median(aa), median([x[0] for x in ab])
+
+        def lag_rows(rows):
+            return [{"event_lag_ms": x[3], "refined_lag_ms": x[1],
+                     "shift_samples": (None if x[1] is None or x[3] is None
+                                       else int(round((x[1] - x[3]) * 48000 / 1000)))} for x in rows]
+
+        def shifted(rows):
+            return sum(1 for r in rows if r["shift_samples"])
+
+        lag_detail = {"a_vs_a": lag_rows(aa_full), "b_vs_a": lag_rows(ab)}
+        unjudged = [f"{side} run {i + (1 if side == 'A/A' else 0)}"
+                    for side, rows in (("A/A", aa_full), ("B", ab)) for i, x in enumerate(rows) if x[0] is None]
+        far = [f"{side} run {i + (1 if side == 'A/A' else 0)}: {x[3]:.0f} ms"
+               for side, rows in (("A/A", aa_full), ("B", ab))
+               for i, x in enumerate(rows) if x[3] is not None and abs(x[3]) > EVENT_LAG_BOUND_MS]
         if render_errors(a_runs + b_runs):
             g("audio-with-editor", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
         elif aa_m is None or ab_m is None:
             g("audio-with-editor", "INCONCLUSIVE", "runs lack the event or audio-start timing to align")
+        elif unjudged:
+            g("audio-with-editor", "INCONCLUSIVE",
+              f"runs that could not be aligned or had too little steady audio ({', '.join(unjudged)}); "
+              f"a median over the rest would hide them", lags=lag_detail)
+        elif far:
+            g("audio-with-editor", "VOID",
+              f"first input event more than {EVENT_LAG_BOUND_MS:.0f} ms from A's on the output timeline "
+              f"({'; '.join(far)}): the alignment rests on that event alone, and steady audio that "
+              f"repeats can null at a wrong lag, so the null cannot be trusted", lags=lag_detail)
         else:
             g("audio-with-editor", "pass" if ab_m <= aa_m + 3.0 else "FAIL",
-              f"null after aligning on the first input event: B vs A {ab_m:.1f} dB, A vs A {aa_m:.1f} dB; "
-              f"lags applied to B (ms): {lags}. Coarse: real-time jitter limits A's own null, so this "
+              f"null over steady audio, per steady step at the better of the audio-start and first-event "
+              f"alignments (each refined within +-{STEADY_LAG_REFINE_SAMPLES} samples), pooled over steps: "
+              f"B vs A {ab_m:.1f} dB, "
+              f"A vs A {aa_m:.1f} dB; "
+              f"lags applied to B (ms): {lags}; runs whose refined lag moved off the event lag: "
+              f"B {shifted(lag_detail['b_vs_a'])}/{len(ab)}, A/A {shifted(lag_detail['a_vs_a'])}/{len(aa_full)}. "
+              f"Coarse: real-time jitter limits A's own null, so this "
               f"catches gross changes only; audio identity needs an offline replay of the same "
-              f"parameter changes")
+              f"parameter changes", lags=lag_detail)
+
+    # Every open must reach content. The timing rows compare medians, so one open in ten that never
+    # shows content would pass them; this gate names it instead.
+    if any("editor_first_content_ms" in r for r in a_runs + b_runs):
+        miss_a, miss_b = first_content_misses(a_runs), first_content_misses(b_runs)
+        g("first-content", "FLAG" if miss_a or miss_b else "pass",
+          f"runs whose editor never reported first content: A {len(miss_a)} of {len(a_runs)}, "
+          f"B {len(miss_b)} of {len(b_runs)}")
+
+    # Only a negotiated MIDI-only layout opts into the functional MIDI gate.
+    if midi_only:
+        verdict, evidence = midi_output_verdict(a_runs, b_runs)
+        g("midi-output", verdict, evidence)
+
+    # Audio level and spectrum per step, which judges what a null cannot (a synth that does not null
+    # against itself still has a stable level and spectrum): B inside A's run-to-run range.
+    if not midi_only and all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
+        probs, judged, floor, unstable = level_spectrum_problems(a_runs, b_runs)
+        if render_errors(a_runs + b_runs):
+            g("audio-level-spectrum", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
+        elif not judged:
+            g("audio-level-spectrum", "INCONCLUSIVE", "no step has timed audio to judge")
+        else:
+            g("audio-level-spectrum", "FAIL" if probs else "pass",
+              f"{judged} steps judged ({unstable} left out: A does not reproduce their level); level "
+              f"floor (median width of A's run range) {floor:.2f} dB"
+              + ("; " + "; ".join(probs[:6]) if probs else ""))
 
     def after_close(r):
         return sum(s.get("drawables_no_window", 0) for s in r["steps"]
@@ -770,10 +1132,12 @@ def frame_gates(a_check, b_check):
 
 
 def verdict_of(rows, gate_rows):
-    vs = [r["verdict"] for r in rows if r["verdict"] in ("pass", "FAIL", "INCONCLUSIVE")] + [g["verdict"] for g in gate_rows]
-    if "FAIL" in vs:
+    vs = [r["verdict"] for r in rows if r["verdict"] in ("pass", "FAIL", "INCONCLUSIVE", "INSENSITIVE")] + [g["verdict"] for g in gate_rows]
+    # FLAG (an editor never reached content) is a failure; VOID (the null cannot be trusted) is
+    # inconclusive. Neither may fall through to exit 0, which means every gate passed.
+    if "FAIL" in vs or "FLAG" in vs:
         return 1
-    if "INCONCLUSIVE" in vs:
+    if "INCONCLUSIVE" in vs or "INSENSITIVE" in vs or "VOID" in vs:
         return 3
     return 0
 
@@ -840,6 +1204,984 @@ def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0, min_ove
     # Below -100 dB both sides are identical for any purpose here; clamp so float noise between
     # two bit-identical renders cannot decide the comparison.
     return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate
+
+
+def scripted_audio_steps(a_runs, rate=48000, channels=2, threshold_db=-20.0, null_check=True):
+    """Names of the steps in which the script itself changes the audio: a recorded parameter change,
+    or audio that A's own runs do not reproduce (A run 1.. against A run 0 nulls worse than
+    threshold_db in the step: a state change such as a mode or mix that is not a host parameter),
+    plus the steps on either side of each, where the change's start or tail lands. A's runs are
+    the reference, so a disturbance only B has cannot hide here."""
+    a0 = a_runs[0]
+    names = [s["name"] for s in a0["steps"]]
+    hit = {s["name"] for r in a_runs for s in r["steps"] if s.get("changed") or s.get("params_changed")}
+    timed = all("start_ms" in s and "end_ms" in s for s in a0["steps"])
+    if null_check and timed and len(a_runs) > 1 and "_wav" in a0:
+        wa = read_wav(a0["_wav"])
+        fa = len(wa) // channels
+        per = {}
+        for r in a_runs[1:]:
+            _, lag_ms = aligned_null_db(a0, r, rate, channels)
+            if lag_ms is None:
+                continue
+            lag = int(round(lag_ms * rate / 1000))
+            w = read_wav(r["_wav"])
+            fb = len(w) // channels
+            for s in a0["steps"]:
+                lo = max(0, -lag, int((s["start_ms"] - a0["audio_start_ms"]) * rate / 1000))
+                hi = min(fa, fb - lag, int((s["end_ms"] - a0["audio_start_ms"]) * rate / 1000))
+                sig = res = 0.0
+                for k in range(lo, hi, 4):
+                    for c in range(channels):
+                        x = wa[k * channels + c]
+                        d = x - w[(k + lag) * channels + c]
+                        sig += x * x
+                        res += d * d
+                if sig > 0:
+                    per.setdefault(s["name"], []).append(10 * math.log10(res / sig + 1e-30))
+        hit |= {n for n, v in per.items() if statistics.median(v) > threshold_db}
+    out = set()
+    for i, n in enumerate(names):
+        if n in hit:
+            out.update(names[max(0, i - 1):i + 2])
+    return out | hit
+
+
+def unsteady_spans(run, scripted):
+    """Probe-clock spans, on this run's own timeline, of the steps named in scripted."""
+    return [(s["start_ms"], s["end_ms"]) for s in run["steps"]
+            if s["name"] in scripted and "start_ms" in s and "end_ms" in s]
+
+
+STEADY_LAG_REFINE_SAMPLES = 2
+
+
+def bus_layout(run):
+    """The buses the probe negotiated ({audio_in, audio_out, note_in, note_out} channel and port
+    counts), or None for a run that did not record them."""
+    lay = run.get("bus_layout")
+    return dict(lay) if isinstance(lay, dict) else None
+
+
+def is_midi_only(run):
+    lay = bus_layout(run)
+    return (lay is not None and lay.get("audio_out") == 0 and lay.get("note_out", 0) > 0
+            and not lay.get("audio_outputs"))
+
+
+def midi_events(run):
+    """Validate a complete continuous observation before using any of its events."""
+    frames, block = run.get("midi_frames"), run.get("block")
+    if not is_midi_only(run):
+        raise ValueError("not a MIDI-only layout")
+    if run.get("midi_complete") is not True or render_errors([run]):
+        raise ValueError("MIDI observation is incomplete (output capture, render or stimulus)")
+    if type(frames) is not int or type(block) is not int or block <= 0 or frames <= 0 or frames % block:
+        raise ValueError("missing or invalid continuous sample extent")
+    layout = bus_layout(run)
+    dialects = run.get("midi_input_dialects")
+    if (not isinstance(dialects, list) or len(dialects) != layout["note_in"]
+            or any(d not in ("clap", "midi1", "mpe", "midi2") for d in dialects)):
+        raise ValueError("missing or invalid MIDI input dialects")
+    changes = run.get("midi_param_changes")
+    change_steps = [step for step in run["steps"] for op in step.get("ops", []) if op == "set_param"]
+    if not isinstance(changes, list) or len(changes) != len(change_steps):
+        raise ValueError("missing or incomplete MIDI parameter schedule")
+    previous = -1
+    for change in changes:
+        if not isinstance(change, list) or len(change) != 3:
+            raise ValueError("invalid MIDI parameter change")
+        frame, param, value = change
+        if (type(frame) is not int or not previous < frame < frames or frame % block
+                or type(param) is not int or not 0 <= param <= 0xffffffff
+                or type(value) not in (int, float) or not math.isfinite(value)):
+            raise ValueError("invalid MIDI parameter change")
+        previous = frame
+    events = run.get("midi_out")
+    if not isinstance(events, list):
+        raise ValueError("missing continuous midi_out array")
+    out, previous = [], -1
+    for ev in events:
+        if not isinstance(ev, list) or len(ev) < 4:
+            raise ValueError("invalid MIDI event")
+        frame, port, kind, *data = ev
+        if (type(frame) is not int or not previous <= frame < frames or frame < 0
+                or type(port) is not int or not 0 <= port < layout["note_out"]):
+            raise ValueError("invalid event frame or port")
+        if any(type(x) not in (int, float) or not math.isfinite(x) for x in data):
+            raise ValueError("invalid event payload")
+        if kind in ("note-on", "note-off"):
+            # CLAP permits a wildcard note ID on Note On, but requires a channel and key.
+            minimum_address = 0 if kind == "note-on" else -1
+            valid = (len(data) == 4 and all(x == int(x) for x in data[:3])
+                     and -1 <= data[0] <= 2147483647 and minimum_address <= data[1] <= 15
+                     and minimum_address <= data[2] <= 127 and 0 <= data[3] <= 1)
+        elif kind in ("midi", "midi2", "sysex"):
+            size = {"midi": 3, "midi2": 4}.get(kind)
+            limit = 0xffffffff if kind == "midi2" else 255
+            valid = (bool(data) and (size is None or len(data) == size)
+                     and all(x == int(x) and 0 <= x <= limit for x in data))
+        else:
+            valid = False
+        if not valid:
+            raise ValueError("unsupported or malformed MIDI payload")
+        previous = frame
+        out.append(tuple(ev))
+    for step in run["steps"]:
+        lo, hi = step.get("midi_begin_frame"), step.get("midi_end_frame")
+        if (type(lo) is not int or type(hi) is not int or not 0 <= lo <= hi <= frames
+                or lo % block or hi % block or not isinstance(step.get("midi_out"), list)):
+            raise ValueError("missing or invalid step MIDI observation")
+        if step["midi_out"] != [e for e in events if lo <= e[0] < hi]:
+            raise ValueError("step MIDI observation differs from the continuous stream")
+    for (frame, _, _), step in zip(changes, change_steps):
+        if not step["midi_begin_frame"] <= frame < step["midi_end_frame"]:
+            raise ValueError(f"MIDI parameter change at sample {frame} is outside its set_param step")
+    return out
+
+
+def midi_positions(events):
+    positions = defaultdict(list)
+    for i, event in enumerate(events):
+        positions[event[1:]].append((event[0], i))
+    return positions
+
+
+def next_midi_match(event, positions, after, tolerance):
+    """Find the first unused occurrence of this payload within the timing tolerance."""
+    frame = event[0]
+    occurrences = positions.get(event[1:], ())
+    lower = (frame - tolerance, 0)
+    if after is not None:
+        lower = max(lower, (after[0], after[1] + 1))
+    pos = bisect_left(occurrences, lower)
+    if pos < len(occurrences) and occurrences[pos][0] <= frame + tolerance:
+        return occurrences[pos]
+    return None
+
+
+def midi_closest_occurrences(frames, occurrences, tolerance):
+    """Choose the closest reference copies while reserving a match for each later frame."""
+    latest, end = [], len(occurrences)
+    for frame in reversed(frames):
+        end = bisect_left(occurrences, (frame + tolerance + 1, 0), hi=end) - 1
+        latest.append(end)
+    chosen, start = [], 0
+    for frame, end in zip(frames, reversed(latest)):
+        right = bisect_left(occurrences, (frame, 0), lo=start, hi=end + 1)
+        if right > start and (right > end or frame - occurrences[right - 1][0] <= occurrences[right][0] - frame):
+            right = bisect_left(occurrences, (occurrences[right - 1][0], 0), lo=start, hi=right)
+        chosen.append(occurrences[right][1])
+        start = right + 1
+    return chosen
+
+
+def midi_approximate_occurrences(occurrences, tolerance):
+    """Match timed copies between exact anchors."""
+    if not occurrences or any(not sequence for sequence in occurrences):
+        return ()
+    anchor = min(occurrences, key=lambda seq: (len(seq), [frame for frame, _ in seq]))
+    frames = []
+    starts = [0] * len(occurrences)
+    for frame, _ in anchor:
+        matches = [bisect_left(seq, (frame - tolerance, 0), lo=start)
+                   for seq, start in zip(occurrences, starts)]
+        if all(index < len(seq) and seq[index][0] <= frame + tolerance
+               for seq, index in zip(occurrences, matches)):
+            starts = [index + 1 for index in matches]
+            frames.append(frame)
+    # Closest copies can leave early optional events in their own timing windows.
+    indices = [midi_closest_occurrences(frames, seq, tolerance) for seq in occurrences]
+    return zip(frames, zip(*indices))
+
+
+def midi_repeatable_events(a_lists, tolerance):
+    """Reserve exact occurrences before matching the remaining time windows."""
+    positions = [midi_positions(events) for events in a_lists]
+    slots = []
+    for payload in set.intersection(*(set(p) for p in positions)):
+        occurrences = [position[payload] for position in positions]
+        exact = Counter(frame for frame, _ in occurrences[0])
+        for seq in occurrences[1:]:
+            exact &= Counter(frame for frame, _ in seq)
+        starts = [0] * len(occurrences)
+        for frame, count in [*sorted(exact.items()), (None, 0)]:
+            ends = [len(seq) if frame is None else bisect_left(seq, (frame, 0), lo=start)
+                    for seq, start in zip(occurrences, starts)]
+            gaps = [seq[start:end] for seq, start, end in zip(occurrences, starts, ends)]
+            slots.extend(((time, *payload), indices)
+                         for time, indices in midi_approximate_occurrences(gaps, tolerance))
+            for offset in range(count):
+                slots.append(((frame, *payload),
+                              tuple(seq[end + offset][1] for seq, end in zip(occurrences, ends))))
+            starts = [end + count for end in ends]
+    slots.sort()
+    if not slots:
+        return [], [()] * len(a_lists)
+    events, indices = zip(*slots)
+    return list(events), list(zip(*indices))
+
+
+def midi_variable_intervals(residuals, tolerance):
+    """Bound variability for each payload independently of other output in the same interval."""
+    frames = defaultdict(set)
+    for events in residuals:
+        for event in events:
+            frames[None].add(event[0])
+            frames[event[1:]].add(event[0])
+    intervals = {}
+    for payload, positions in frames.items():
+        starts, ends = [], []
+        for frame in sorted(positions):
+            start, end = frame - tolerance, frame + tolerance
+            if ends and start <= ends[-1]:
+                ends[-1] = end
+            else:
+                starts.append(start)
+                ends.append(end)
+        intervals[payload] = starts, ends
+    return intervals
+
+
+def midi_interval_keys(event, intervals):
+    keys = []
+    for payload in (None, event[1:]):
+        starts, ends = intervals.get(payload, ((), ()))
+        i = bisect_right(starts, event[0]) - 1
+        keys.append((payload, i if i >= 0 and event[0] <= ends[i] else -1))
+    return keys
+
+
+def midi_count_ranges(counts):
+    return {key: (min(c[key] for c in counts), max(c[key] for c in counts))
+            for key in set().union(*counts)}
+
+
+def midi_match_bounds(repeatable, events, tolerance):
+    """Earliest and latest timed assignments that leave room for all occurrences of a payload."""
+    positions = midi_positions(events)
+    earliest, last = [], {}
+    for event in repeatable:
+        payload = event[1:]
+        match = next_midi_match(event, positions, last.get(payload), tolerance)
+        if match is None:
+            return None
+        last[payload] = match
+        earliest.append(match[1])
+    latest, following = [], {}
+    for event in reversed(repeatable):
+        frame, payload = event[0], event[1:]
+        occurrences = positions[payload]
+        end = (frame + tolerance + 1, 0)
+        bound = min(end, following.get(payload, end))
+        match = occurrences[bisect_left(occurrences, bound) - 1]
+        following[payload] = match
+        latest.append(match[1])
+    return earliest, latest[::-1]
+
+
+def midi_count_keys(event, intervals):
+    """Apply interval, total and payload counts to the same occurrence assignment."""
+    return [*midi_interval_keys(event, intervals), (None, None), (event[1:], None)]
+
+
+class MidiUncertainOccurrences:
+    """Reversible, one-to-one timing matches into at least one uncertain reference stream."""
+
+    def __init__(self, references, tolerance):
+        self.positions = [midi_positions(events) for events in references]
+        self.tolerance = tolerance
+        self.last = [{} for _ in references]
+        self.possible = [True] * len(references)
+        self.history = []
+
+    def take(self, event):
+        if event is None:  # The candidate's own timing window crosses the observation boundary.
+            self.history.append(None)
+            return True
+        payload = event[1:]
+        previous = [last.get(payload) for last in self.last]
+        matches = [next_midi_match(event, positions, after, self.tolerance) if possible else None
+                   for positions, after, possible in zip(self.positions, previous, self.possible)]
+        if not any(match is not None for match in matches):
+            return False
+        # All windows have the same width and events arrive in sample order. The earliest
+        # available occurrence leaves the most room for later events; no matching search is needed.
+        self.history.append((payload, previous, self.possible))
+        self.possible = [match is not None for match in matches]
+        for last, match in zip(self.last, matches):
+            last[payload] = match
+        return True
+
+    def release(self):
+        saved = self.history.pop()
+        if saved is not None:
+            payload, previous, self.possible = saved
+            for last, after in zip(self.last, previous):
+                last[payload] = after
+
+
+def midi_assignment(repeatable, events, bounds, intervals, ranges, tolerance, predecessors=None, spend=None,
+                    optional=None):
+    """Return matched indices, False if impossible, or None if the search runs out.
+
+    Optional output must cross its own observation boundary or consume one uncertain
+    reference occurrence within tolerance, without satisfying a minimum count.
+    """
+    keys = [midi_count_keys(event, intervals) for event in events]
+    totals = Counter(key for pair in keys for key in pair)
+    residual_room = Counter({key: hi for key, (_, hi) in ranges.items()})
+    match_room = Counter({key: count - ranges.get(key, (0, 0))[0] for key, count in totals.items()})
+    if any(totals[key] < lo for key, (lo, _) in ranges.items()):
+        return False
+
+    slots = defaultdict(list)
+    for j, event in enumerate(repeatable):
+        slots[event[1:]].append(j)
+    payloads = [event[1:] for event in events]
+    used = Counter()
+    lo, hi = bounds
+    history, matched = [], [-1] * len(repeatable)
+    predecessors = predecessors or {}
+    boundary, uncertain = optional if optional is not None else ([False] * len(events), [])
+    optional_matches = MidiUncertainOccurrences(uncertain, tolerance)
+
+    def leave_unmatched(i, allow_residual=True):
+        payload = payloads[i]
+        slot = slots[payload][used[payload]] if used[payload] < len(slots[payload]) else None
+        if slot is not None and i >= hi[slot]:
+            return False
+        if allow_residual and all(residual_room[k] > 0 for k in keys[i]):
+            residual_room.subtract(keys[i])
+            history.append(None)
+            return True
+        if (optional is not None and all(match_room[k] > 0 for k in keys[i])
+                and optional_matches.take(None if boundary[i] else events[i])):
+            # A censored occurrence may be ignored, but cannot satisfy a minimum count.
+            match_room.subtract(keys[i])
+            history.append(-1)
+            return True
+        return False
+
+    # Prefer an early match, then reconsider it only if a later occurrence can take its place.
+    # Bound ambiguous searches on dense captures without treating exhausted searches as parity.
+    budget = max(4096, 8 * len(events))
+    while len(history) < len(events):
+        i = len(history)
+        payload = payloads[i]
+        slot = slots[payload][used[payload]] if used[payload] < len(slots[payload]) else None
+        before = predecessors.get(slot)
+        if spend is not None and not spend(1 + (len(before) if before else 0)):
+            return None
+        if (slot is not None and lo[slot] <= i <= hi[slot] and all(match_room[k] > 0 for k in keys[i])
+                and (not before or all(matched[j] >= 0 for j in before))):
+            used[payload] += 1
+            match_room.subtract(keys[i])
+            history.append(slot)
+            matched[slot] = i
+            continue
+        if leave_unmatched(i):
+            continue
+        while history:
+            budget -= 1
+            if not budget or (spend is not None and not spend()):
+                return None
+            slot = history.pop()
+            i = len(history)
+            if slot == -1:
+                match_room.update(keys[i])
+                optional_matches.release()
+                continue
+            if slot is None:
+                residual_room.update(keys[i])
+            else:
+                used[payloads[i]] -= 1
+                match_room.update(keys[i])
+                matched[slot] = -1
+            if leave_unmatched(i, allow_residual=slot is not None):
+                break
+        else:
+            return False
+    return matched
+
+
+def midi_order_matches(repeatable, references, candidate, intervals, ranges, tolerance, optional=None):
+    # Require an order if every reference can assign its occurrences that way and at least one
+    # cannot assign them in reverse. A duplicate counts as a witness only if the entire stream
+    # still fits the timing and residual counts. Indices retain emission order at one frame.
+    def emission_order(selected):
+        return sorted(range(len(selected)), key=selected.__getitem__)
+
+    _, (lo, hi), selected = candidate
+    sequence = emission_order(selected)
+    reference_order = emission_order(references[0][2])
+    if all(emission_order(indices) == reference_order for _, _, indices in references[1:]):
+        if reference_order == sequence:
+            return True
+        if lo == hi and any(earliest == latest for _, (earliest, latest), _ in references):
+            # A fixed inversion stays within the pair window because both assignments fit timing.
+            return False
+
+    # Pair enumeration and witness searches share the same budget.
+    probe_budget = max(65536, 32 * len(candidate[0]))
+
+    def spend(work=1):
+        nonlocal probe_budget
+        probe_budget -= work
+        return probe_budget >= 0
+
+    def assign(observation, predecessors):
+        events, bounds, chosen = observation
+        work = sum(map(len, predecessors.values()))
+        if not spend(work):
+            return None
+        if all(chosen[i] < chosen[j] for j, before in predecessors.items() for i in before):
+            return chosen
+        earliest, latest = bounds
+        if not spend(work):
+            return None
+        if any(earliest[i] >= latest[j] for j, before in predecessors.items() for i in before):
+            return False
+        if not spend(len(events)):
+            return None
+        return midi_assignment(repeatable, events, bounds, intervals, ranges, tolerance, predecessors, spend,
+                               optional if observation is candidate else None)
+
+    def common_order(predecessors):
+        uncertain = False
+        for ref in references:
+            witness = assign(ref, predecessors)
+            if witness is False:
+                return False
+            uncertain |= witness is None
+        return None if uncertain else True
+
+    required, possible = defaultdict(list), defaultdict(list)
+    start = 0
+    for right, event in enumerate(repeatable):
+        while repeatable[start][0] + 2 * tolerance < event[0]:
+            start += 1
+        for left in range(start, right):
+            if not spend():
+                return None
+            if repeatable[left][1:] == event[1:]:
+                continue  # Occurrences of one payload have already matched in order.
+            first, second = (left, right) if selected[left] < selected[right] else (right, left)
+            reversible = lo[second] < hi[first]
+            forward = common_order({second: [first]})
+            if not reversible and forward is True:
+                # The candidate is already in this order under every assignment.
+                continue
+            reverse = common_order({first: [second]})
+            if reversible and forward is not False and reverse is not True:
+                edges = required if forward is True and reverse is False else possible
+                edges[second].append(first)
+            if reverse is not False and forward is not True:
+                if reverse is True and forward is False:
+                    if assign(candidate, {first: [second]}) is False:
+                        return False
+                    required[first].append(second)
+                else:
+                    possible[first].append(second)
+
+    joined = assign(candidate, required)
+    if joined is False:
+        # Each pair can be witnessed separately in every reference. Require a joint witness
+        # only when every reference can preserve the same orders in one assignment.
+        return False if common_order(required) is True else None
+    if joined is None:
+        return None
+    if not spend(sum(map(len, possible.values()))):
+        return None
+    if all(joined[i] < joined[j] for j, before in possible.items() for i in before):
+        return True
+    return None
+
+
+def midi_run_count_problem(events, total_range, payload_ranges, complete):
+    lo, hi = total_range
+    if len(events) > hi or (complete and len(events) < lo):
+        return f"emitted {len(events)} events (A {lo}-{hi})"
+    counts = Counter(e[1:] for e in events)
+    for payload in payload_ranges.keys() | counts.keys():
+        lo, hi = payload_ranges.get(payload, (0, 0))
+        if counts[payload] > hi or (complete and counts[payload] < lo):
+            return f"emitted port {payload[0]} {payload[1]} payload {counts[payload]} times (A {lo}-{hi})"
+    return None
+
+
+def midi_compare_events(repeatable, references, got, intervals, ranges, tolerance, optional=None):
+    bounds = midi_match_bounds(repeatable, got, tolerance)
+    if bounds is None:
+        return f"misses a repeatable event within {tolerance} frames", ""
+    assignment = midi_assignment(repeatable, got, bounds, intervals, ranges, tolerance, optional=optional)
+    if assignment is False:
+        return "differs outside the allowed variable event counts or intervals", ""
+    if assignment is None:
+        return "", "has too many ambiguous repeatable event assignments"
+    order = midi_order_matches(repeatable, references, (got, bounds, assignment), intervals, ranges,
+                               tolerance, optional)
+    if order is False:
+        return "changes repeatable event order", ""
+    return "", "has no conclusive joint event order" if order is None else ""
+
+
+def midi_reference_model(a_lists, tolerance, complete=None):
+    repeatable, matched = midi_repeatable_events(a_lists, tolerance)
+    if complete is not None:
+        # Select anchors before censoring: removing a duplicate must not move a repeatable
+        # event to a different reference's clock. Only fully observed matches stay required.
+        keep = [j for j in range(len(repeatable))
+                if all(complete(events[indices[j]]) for events, indices in zip(a_lists, matched))]
+        definite = [[i for i, event in enumerate(events) if complete(event)] for events in a_lists]
+        remaps = [{i: j for j, i in enumerate(indices)} for indices in definite]
+        repeatable = [repeatable[j] for j in keep]
+        matched = [[remap[indices[j]] for j in keep] for remap, indices in zip(remaps, matched)]
+        a_lists = [[events[i] for i in indices] for events, indices in zip(a_lists, definite)]
+    residuals = [[e for i, e in enumerate(events) if i not in used]
+                 for events, used in zip(a_lists, map(set, matched))]
+    intervals = midi_variable_intervals(residuals, tolerance)
+    ranges = midi_count_ranges([Counter(k for e in events for k in midi_count_keys(e, intervals))
+                                for events in residuals])
+    references = [(events, midi_match_bounds(repeatable, events, tolerance), indices)
+                  for events, indices in zip(a_lists, matched)]
+    return repeatable, references, intervals, ranges
+
+
+def midi_run_count_bounds(a_lists):
+    total_range = min(map(len, a_lists)), max(map(len, a_lists))
+    payload_ranges = midi_count_ranges([Counter(e[1:] for e in events) for events in a_lists])
+    return total_range, payload_ranges
+
+
+def midi_timing_components(streams, tolerance):
+    """Find gaps that no event match, variable interval or order pair can cross."""
+    start, last = None, None
+    for frame in sorted({event[0] for events in streams for event in events}):
+        if start is None:
+            start = frame
+        elif frame - last > 2 * tolerance:
+            yield start, last
+            start = frame
+        last = frame
+    if start is not None:
+        yield start, last
+
+
+def midi_slice(events, start, stop):
+    if not start and stop is None:
+        return events
+    lo = bisect_left(events, (start,))
+    hi = bisect_left(events, (stop,)) if stop is not None else len(events)
+    return events[lo:hi]
+
+
+def midi_observed_problem(a_lists, got, start, end, tolerance):
+    """Keep complete counts and order inside an observation, censoring only boundary events."""
+    def complete(event):
+        return (start is None or event[0] - tolerance >= start) and event[0] + tolerance < end
+
+    observed = [midi_slice(events, start or 0, end) for events in a_lists]
+    uncertain = [[event for event in events if not complete(event)] for events in observed]
+    candidate = midi_slice(got, start or 0, end)
+    problem = midi_run_count_problem([event for event in candidate if complete(event)],
+                                     *midi_run_count_bounds(observed), False)
+    if problem:
+        return problem
+    # Boundary events may still match definite events that jitter toward the edge. A
+    # definite candidate matching an uncertain reference consumes that reference's capacity.
+    optional = ([not complete(event) for event in candidate], uncertain)
+    repeatable, references, intervals, ranges = midi_reference_model(a_lists, tolerance, complete)
+    return midi_compare_events(repeatable, references, candidate, intervals, ranges, tolerance, optional)[0]
+
+
+def midi_compare_group(a_lists, candidates, extents, cutoff, tolerance):
+    """Compare candidates over the same interval and set of reference observations."""
+    reference_end = extents[0]
+    last_reference_event = max((events[-1][0] for events in a_lists if events), default=-1)
+    repeatable, references, intervals, ranges = midi_reference_model(a_lists, tolerance)
+    total_range, payload_ranges = midi_run_count_bounds(a_lists)
+    variable_intervals = len(intervals.get(None, ((), ()))[0])
+    evidence = (f"Order for {len(repeatable)} repeatable events, event totals, and count ranges "
+                f"in {variable_intervals} variable intervals.")
+    problems, incomplete = [], []
+    for i, end, got in candidates:
+        complete = last_reference_event < min(reference_end, end) and end + tolerance >= reference_end
+        boundary_material = cutoff is not None and (
+            max(last_reference_event, got[-1][0] if got else -1) + tolerance >= cutoff)
+        problem, partial = "", ""
+        if complete:
+            problem = midi_run_count_problem(got, total_range, payload_ranges, True)
+            if not problem and got not in a_lists:
+                problem, partial = midi_compare_events(repeatable, references, got, intervals, ranges, tolerance)
+        if not complete or (boundary_material and (problem or partial)):
+            # Each observation boundary applies to an event's own timing window, never
+            # transitively to its neighbors. Reuse the full count and order assignment.
+            problem = midi_observed_problem(a_lists, got, None, min(reference_end, end), tolerance)
+            for j, (previous, current) in enumerate(zip(extents, extents[1:]), 1):
+                if problem or previous >= min(current, end):
+                    continue
+                problem = midi_observed_problem(a_lists[j:], got, previous, min(current, end), tolerance)
+            if complete:
+                partial = f"has an event timing window crossing unshared MIDI stimulus at sample {cutoff}"
+            elif last_reference_event >= reference_end:
+                partial = "has a shorter reference MIDI observation that removes reference evidence"
+            else:
+                partial = f"ends at {end}, removing reference evidence"
+        if problem:
+            problems.append(f"B run {i} {problem}")
+        elif partial:
+            incomplete.append(f"B run {i} {partial}")
+    return problems, incomplete, evidence
+
+
+def midi_reference_spans(a_lists, got, expiries, first_longest, cutoff, tolerance):
+    """Use all references that can still inform each separated timing neighborhood."""
+    if not first_longest:
+        yield 0, cutoff, 0
+        return
+    start, first_reference = 0, None
+    for first, _ in midi_timing_components([*a_lists, got], tolerance):
+        active = min(bisect_right(expiries, first), first_longest)
+        if first_reference is None:
+            first_reference = active
+        elif active != first_reference:
+            yield start, first, first_reference
+            start, first_reference = first, active
+    yield start, cutoff, first_reference or 0
+
+
+def midi_output_verdict(a_runs, b_runs):
+    """Compare ordered, repeatable output and local reference variability on the sample clock."""
+    try:
+        a_lists = [midi_events(r) for r in a_runs]
+        b_lists = [midi_events(r) for r in b_runs]
+    except (KeyError, OverflowError, TypeError, ValueError) as e:
+        return "INCONCLUSIVE", str(e)
+    records = a_runs + b_runs
+    if len({(r.get("rate"), r["block"]) for r in records}) != 1:
+        return "INCONCLUSIVE", "sample rate or block size differs between runs"
+    for key, label in (("midi_input_dialects", "selected MIDI stimulus dialects"),
+                       ("midi_param_changes", "applied MIDI parameter schedules")):
+        if any(r[key] != records[0][key] for r in records[1:]):
+            return "INCONCLUSIVE", f"{label} differ between runs"
+
+    common_end = min(r["midi_frames"] for r in records)
+    tolerance = a_runs[0]["block"]
+    # The probe sends Note On every 100 blocks and Note Off halfway between. Material from
+    # the first stimulus block exclusive to a longer run has no same-input comparator.
+    stimulus_period = 50 * tolerance
+
+    def stimulus_horizon(end):
+        return ((end + stimulus_period - 1) // stimulus_period) * stimulus_period
+
+    reference_extents, a_lists = zip(*sorted((r["midi_frames"], events) for r, events in zip(a_runs, a_lists)))
+    longest_horizon = stimulus_horizon(reference_extents[-1])
+    first_longest = bisect_left(reference_extents, reference_extents[-1])
+    has_note_input = bool(a_runs[0]["midi_input_dialects"])
+    # An event after the next stimulus cannot match evidence from a reference that never sent it.
+    expiries = [min(end + tolerance, stimulus_horizon(end)) if has_note_input else end + tolerance
+                for end in reference_extents]
+    groups = defaultdict(list)
+    evidence = [f"Common sample coverage was [0, {common_end}). Comparison includes startup and transition "
+                f"events and timing within {tolerance} frames."]
+    problems, incomplete = [], []
+    for i, (run, events) in enumerate(zip(b_runs, b_lists)):
+        end = run["midi_frames"]
+        horizon = stimulus_horizon(end)
+        cutoff = min(horizon, longest_horizon) if has_note_input and horizon != longest_horizon else None
+        shared_refs = a_lists
+        if cutoff is not None:
+            end = min(end, cutoff)
+            events = midi_slice(events, 0, cutoff)
+            shared_refs = [midi_slice(ref, 0, cutoff) for ref in a_lists]
+            evidence.append(f"Stopped before the first unshared MIDI stimulus at sample {cutoff} for B run {i}.")
+        spans = list(midi_reference_spans(shared_refs, events, expiries, first_longest, cutoff, tolerance))
+        for start, stop, first_reference in spans:
+            observed_end = end if stop is None else min(end, stop)
+            groups[start, stop, first_reference, cutoff].append((i, observed_end, midi_slice(events, start, stop)))
+        if len(spans) > 1:
+            # Local count ranges can fit even when no receipt spanning those ranges supports the total.
+            totals = midi_run_count_bounds(shared_refs[spans[-1][2]:])
+            if midi_run_count_problem(events, *totals, True):
+                incomplete.append(f"B run {i} has counts unsupported by the references spanning its comparison")
+
+    for (start, stop, first_reference, cutoff), candidates in groups.items():
+        reference = [midi_slice(events, start, stop) for events in a_lists[first_reference:]]
+        extents = reference_extents[first_reference:]
+        if stop is not None:
+            extents = [min(end, stop) for end in extents]
+        bad, partial, detail = midi_compare_group(reference, candidates, extents, cutoff, tolerance)
+        problems.extend(bad)
+        incomplete.extend(partial)
+        if start or stop != cutoff:
+            where = f"samples [{start}, {stop})" if stop is not None else f"sample {start} onward"
+            detail = f"Compared {where} using {len(reference)} reference runs. {detail}"
+        evidence.append(detail)
+    evidence.extend(f"{message}." for message in (problems + incomplete)[:6])
+    return ("FAIL" if problems else "INCONCLUSIVE" if incomplete else "pass"), " ".join(evidence)
+
+
+# A first input event further than this from A's, on the output timeline, means the probe stalled
+# or recorded the wrong event; either way the alignment is not evidence.
+EVENT_LAG_BOUND_MS = 500.0
+
+
+def first_content_misses(runs):
+    """Indices of the runs whose editor never reported first content (editor_first_content_ms
+    negative, or first_content_via recorded empty)."""
+    return [i for i, r in enumerate(runs)
+            if (r.get("editor_first_content_ms", 0) or 0) < 0
+            or ("first_content_via" in r and not r["first_content_via"])]
+
+
+def run_host_quiet(start_s, end_s, samples, min_samples=2, min_idle_pct=70.0):
+    """Whether the host was quiet over one run, from host CPU-idle samples [(epoch_s, idle_pct)].
+
+    Quiet needs at least min_samples samples inside [start_s, end_s] and none below min_idle_pct:
+    a run the sampler did not see is not quiet, since a blind spot is never a clean result. The
+    1-minute load is not used, because it counts threads blocked on I/O and stays high on a host
+    with many idle sessions. Returns (quiet, reason)."""
+    inside = [v for t, v in samples if start_s <= t <= end_s]
+    if len(inside) < min_samples:
+        return False, f"{len(inside)} host sample(s) during the run, need {min_samples}"
+    if min(inside) < min_idle_pct:
+        return False, f"CPU idle fell to {min(inside):.1f}% during the run (limit {min_idle_pct:.0f}%)"
+    return True, f"{len(inside)} host samples, CPU idle at least {min(inside):.1f}%"
+
+
+def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, min_steady_s=0.5,
+                   refine=STEADY_LAG_REFINE_SAMPLES, min_step_s=0.1):
+    """Null residual of B against A (dB) over steady audio only.
+
+    Steady audio is the steps in which the script changes nothing (not in scripted_audio_steps).
+    Each steady step of A is judged on its own, on A's step bounds, against the frames of B that
+    fall inside one of B's own steady steps: a candidate whose interface runs the script faster
+    applies the same changes earlier, and the tail of a change between two steps must not be read
+    as a difference.
+
+    Two alignments are scored per step, each refined within +-refine samples: the audio start
+    (both renders begin at their first audio block, and audio that nothing scripted touches stays
+    locked to it) and the first input event (aligned_null_db), which a run whose audio follows its
+    interface's timing needs. The better one counts. A real level or timing change does not null
+    at either, so it is not hidden.
+
+    Returns (residual_db, refined_lag_ms, steady_seconds, event_lag_ms): the residual pooled over
+    the steady steps (each at the lag it chose), the median lag they chose, the steady audio judged,
+    and the event lag. Or
+    (None, None, 0, None) when it cannot be judged. A per-step difference in when audio changes is
+    not seen here; overruns and render errors are separate gates."""
+    import bisect
+
+    _, event_lag_ms = aligned_null_db(a_run, b_run, rate, channels)
+    if event_lag_ms is None:
+        return None, None, 0.0, None
+    event_lag = int(round(event_lag_ms * rate / 1000))
+    a, b = read_wav(a_run["_wav"]), read_wav(b_run["_wav"])
+    fa, fb = len(a) // channels, len(b) // channels
+
+    def frames_of(run, step):
+        return (int((step["start_ms"] - run["audio_start_ms"]) * rate / 1000),
+                int((step["end_ms"] - run["audio_start_ms"]) * rate / 1000))
+
+    def steady(run):
+        return [frames_of(run, st) for st in run["steps"]
+                if st["name"] not in scripted and "start_ms" in st and "end_ms" in st]
+
+    def timed(run):
+        return any("start_ms" in st and "end_ms" in st for st in run["steps"])
+
+    # Runs recorded without step times are judged as one span from A's first input event on.
+    a_spans = steady(a_run) if timed(a_run) else [
+        (max(0, int((first_event_ms(a_run) - a_run["audio_start_ms"]) * rate / 1000)), fa)]
+    b_spans = sorted(steady(b_run))
+    b_starts = [lo for lo, _ in b_spans]
+
+    b_timed = timed(b_run)
+
+    def in_b_steady(j):
+        if not b_timed:
+            return True
+        i = bisect.bisect_right(b_starts, j) - 1
+        return i >= 0 and b_spans[i][0] <= j < b_spans[i][1]
+
+    min_frames = int(min_step_s * rate)
+    lags = sorted({lg for base in (0, event_lag) for lg in range(base - refine, base + refine + 1)})
+
+    def energies(frames, lg, stride=1):
+        sig = res = 0.0
+        for k in frames[::stride]:
+            ia, ib = k * channels, (k + lg) * channels
+            for c in range(channels):
+                x = a[ia + c]
+                d = x - b[ib + c]
+                sig += x * x
+                res += d * d
+        return sig, res
+
+    def ratio(frames, lg, stride=1):
+        sig, res = energies(frames, lg, stride)
+        return res / sig if sig > 0 else None
+
+    results, total, sig_all, res_all = [], 0, 0.0, 0.0
+    for lo, hi in a_spans:
+        lo, hi = max(lo, 0), min(hi, fa)
+        best = None
+        for lg in lags:
+            frames = [k for k in range(lo, hi) if 0 <= k + lg < fb and in_b_steady(k + lg)]
+            if len(frames) < min_frames:
+                continue
+            r = ratio(frames, lg, 3)
+            if r is None:
+                continue
+            key = (r, min(abs(lg), abs(lg - event_lag)))
+            if best is None or key < best[0]:
+                best = (key, lg, frames)
+        if best is None:
+            continue
+        _, lg, frames = best
+        sig, res = energies(frames, lg)
+        if sig <= 0:
+            continue
+        results.append(lg)
+        sig_all += sig
+        res_all += res
+        total += len(frames)
+    if not results or total < min_steady_s * rate or sig_all <= 0:
+        return None, None, total / rate, event_lag_ms
+    # Pooled over the steps, each at its own lag: a dropout in one step must still count, which a
+    # median over steps would hide.
+    return (max(-100.0, 10 * math.log10(res_all / sig_all + 1e-30)),
+            statistics.median(results) * 1000.0 / rate, total / rate, event_lag_ms)
+
+
+OCTAVE_BANDS_HZ = (63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+
+
+def _fft(x):
+    """Radix-2 FFT magnitudes squared of a real block (len a power of two); stdlib only."""
+    n = len(x)
+    a = [complex(v, 0.0) for v in x]
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    size = 2
+    while size <= n:
+        w = cmath.exp(-2j * math.pi / size)
+        half = size // 2
+        for start in range(0, n, size):
+            wk = 1.0
+            for k in range(half):
+                u, v = a[start + k], a[start + k + half] * wk
+                a[start + k], a[start + k + half] = u + v, u - v
+                wk *= w
+        size *= 2
+    return [abs(c) ** 2 for c in a[:n // 2]]
+
+
+_wav_cache = {}
+
+
+def step_level_spectrum(run, step, rate=48000, channels=2, block=2048, frames_per_step=4, short_ms=20.0,
+                        tail_only=False):
+    """A step's audio, judged without nulling: its RMS level (dB), the level of its quietest 20 ms
+    block (dB; a dropout reads very low), and its octave-band long-term spectrum (dB per band, a
+    Hann window over up to frames_per_step blocks spread across the step). None when the step has
+    less than one block of audio. A synth that does not null against itself still has a stable
+    level and spectrum, so this judges audio a null cannot."""
+    w = _wav_cache.get(run["_wav"])
+    if w is None:
+        _wav_cache.clear()  # one run at a time: a judge walks a run's steps before the next run
+        w = _wav_cache[run["_wav"]] = read_wav(run["_wav"])
+    n = len(w) // channels
+    lo = max(0, int((step["start_ms"] - run["audio_start_ms"]) * rate / 1000))
+    hi = min(n, int((step["end_ms"] - run["audio_start_ms"]) * rate / 1000))
+    if tail_only:
+        # A step in which the script changes the audio is judged once the change has landed: its
+        # second half, on this run's own timeline.
+        lo = (lo + hi) // 2
+    if hi - lo < block:
+        return None
+    mono = [sum(w[k * channels:(k + 1) * channels]) / channels for k in range(lo, hi)]
+    ms = sum(v * v for v in mono) / max(1, len(mono))
+    level = 10 * math.log10(ms + 1e-20)
+    sb = max(1, int(short_ms * rate / 1000))
+    shorts = [sum(v * v for v in mono[i:i + sb]) / sb for i in range(0, len(mono) - sb + 1, sb)]
+    quietest = 10 * math.log10(min(shorts) + 1e-20) if shorts else level
+    win = [0.5 - 0.5 * math.cos(2 * math.pi * i / (block - 1)) for i in range(block)]
+    count = min(frames_per_step, (len(mono) - block) // block + 1)
+    starts = [round(i * (len(mono) - block) / max(1, count - 1)) for i in range(count)] if count > 1 else [0]
+    power = [0.0] * (block // 2)
+    for st in starts:
+        spec = _fft([mono[st + i] * win[i] for i in range(block)])
+        power = [p + q for p, q in zip(power, spec)]
+    bands = []
+    for f in OCTAVE_BANDS_HZ:
+        b0, b1 = int(f / math.sqrt(2) * block / rate), int(f * math.sqrt(2) * block / rate) + 1
+        e = sum(power[max(1, b0):min(len(power), b1)])
+        bands.append(10 * math.log10(e / len(starts) + 1e-20))
+    return {"level": level, "quietest": quietest, "bands": bands}
+
+
+def level_spectrum_problems(a_runs, b_runs, level_tol_db=0.5, band_tol_db=1.5, quiet_tol_db=6.0,
+                            silent_db=-80.0, unstable_db=1.0):
+    """Per step, B's median level, quietest block and octave bands must sit inside A's own range of
+    runs widened by a tolerance (0.5 dB level, 6 dB quietest block, 1.5 dB per band). Returns
+    (problems, judged_steps, floor), floor being the median width of A's level range: the smallest
+    level change this can see on this editor."""
+    a0 = a_runs[0]
+    names = [st["name"] for st in a0["steps"] if "start_ms" in st and "end_ms" in st]
+
+    # Steps where the script changes the audio (a recorded change and the steps either side) are
+    # not judged: a faster editor reaches them earlier, and anything that evolves with time since
+    # the change (a ramp, an envelope) then differs without the audio path differing.
+    scripted = scripted_audio_steps(a_runs, null_check=False)
+
+    def run_feats(r):  # one run at a time, so its audio is read once
+        by = {x["name"]: x for x in r["steps"] if "start_ms" in x and "end_ms" in x}
+        return {n: (step_level_spectrum(r, by[n]) if n in by and n not in scripted else None) for n in names}
+
+    fa_all, fb_all = [run_feats(r) for r in a_runs], [run_feats(r) for r in b_runs]
+    problems, judged, widths, unstable = [], 0, [], 0
+    for name in names:
+        st = {"name": name}
+        fa, fb = [f[name] for f in fa_all], [f[name] for f in fb_all]
+        if any(x is None for x in fa + fb):
+            continue
+        la = [x["level"] for x in fa]
+        # A step A itself does not reproduce (level range over 1 dB) cannot say B differs.
+        if max(la) - min(la) > unstable_db:
+            unstable += 1
+            continue
+        judged += 1
+        widths.append(max(la) - min(la))
+        lb = median([x["level"] for x in fb])
+        if not min(la) - level_tol_db <= lb <= max(la) + level_tol_db:
+            problems.append(f"{st['name']}: level B {lb:.1f} dB outside A {min(la):.1f}..{max(la):.1f}")
+            continue
+        qa = [x["quietest"] for x in fa]
+        qb = median([x["quietest"] for x in fb])
+        if qb < min(qa) - quiet_tol_db:
+            problems.append(f"{st['name']}: quietest block B {qb:.1f} dB below A {min(qa):.1f} (a dropout)")
+            continue
+        if median(la) < silent_db:
+            continue
+        for i, f in enumerate(OCTAVE_BANDS_HZ):
+            ba = [x["bands"][i] for x in fa]
+            bb = median([x["bands"][i] for x in fb])
+            if max(ba) < silent_db + 20 or max(ba) - min(ba) > 3 * unstable_db:
+                continue
+            if not min(ba) - band_tol_db <= bb <= max(ba) + band_tol_db:
+                problems.append(f"{st['name']}: {f} Hz band B {bb:.1f} dB outside A {min(ba):.1f}..{max(ba):.1f}")
+                break
+    floor = statistics.median(widths) if widths else None
+    return problems, judged, floor, unstable
 
 
 def run_in_own_group(cmd, timeout, env=None):
@@ -1044,7 +2386,9 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
         cmd += ["--rt-audio"]
     for lib in intended:
         cmd += ["--preload", lib]
+    load_before, t_start = os.getloadavg(), time.monotonic()
     r = run_in_own_group(cmd, timeout=600)
+    load_after, wall_s = os.getloadavg(), time.monotonic() - t_start
     if pinned is not None:
         check_same_build(bundle, pinned)
     if r.returncode != 0 or not Path(out_json).exists():
@@ -1060,6 +2404,12 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     if problem:
         raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; {problem}")
     data["_wav"] = str(Path(out_wav).resolve())
+    # The host's 1-minute load when the probe started and ended, and the run's wall time: a run that
+    # started on a busy host is reported as such (the verdict marks its timing rows provisional).
+    data["_load1_start"], data["_load1_end"] = round(load_before[0], 2), round(load_after[0], 2)
+    data["_load1"] = max(data["_load1_start"], data["_load1_end"])
+    data["_load5"] = round(max(load_before[1], load_after[1]), 2)
+    data["_wall_s"] = round(wall_s, 2)
     data["_preload_intended"] = intended
     return data
 
@@ -1140,6 +2490,11 @@ def evaluate(saved):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["win32"]:
+        import editor_ab_win
+        return editor_ab_win.main(argv[1:])
+
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--a")
     ap.add_argument("--b")
@@ -1193,10 +2548,15 @@ def main(argv=None):
     try:
         for scale in scales:
             runs = {"a": [], "b": []}
+            midi_replay = ()
             for i in range(args.runs):
                 for side, bundle in (("a", args.a), ("b", args.b)):
                     base = out / f"{args.label}-{scale}x-{side}-{i}"
-                    runs[side].append(run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav"))
+                    run = run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav", extra=midi_replay)
+                    runs[side].append(run)
+                    if i == 0 and side == "a":
+                        midi_replay = tuple(arg for frame, _, _ in run.get("midi_param_changes", [])
+                                            for arg in ("--midi-param-frame", str(frame)))
                     print(f"editor_ab: {args.label} {scale}x {side} {i + 1}/{args.runs}", file=sys.stderr)
             saved["runs"][scale] = runs
             if not args.no_frame_check:

@@ -10,6 +10,7 @@
    "tools/cmake/PulpGpuRuntime.cmake",
    "tools/cmake/PulpGpuRuntimeRecord.cmake",
    "tools/cmake/PulpVellumLock.cmake",
+   "tools/cmake/PulpWgpuNative.cmake",
    "tools/deps/audit.py",
    "tools/deps/cmake_commands.py",
    "tools/deps/gpu_runtime_driver.cmake",

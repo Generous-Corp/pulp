@@ -259,6 +259,7 @@ class GpuRuntimePinTests(unittest.TestCase):
     GPU = "tools/cmake/PulpGpuRuntime.cmake"
     LOCK = "tools/cmake/PulpVellumLock.cmake"
     RECORD = "tools/cmake/PulpGpuRuntimeRecord.cmake"
+    HELPERS = "tools/cmake/PulpFetchContent.cmake"
     URL = "https://github.com/Generous-Corp/vellum.git"
 
     def setUp(self) -> None:
@@ -266,7 +267,9 @@ class GpuRuntimePinTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         (self.root / "tools/cmake").mkdir(parents=True)
-        for rel in (self.GPU, self.LOCK, self.RECORD):
+        # Every file the driver evaluates, so the copy stands for the real tree
+        # (test_the_copied_tree_holds_every_file_the_driver_evaluates).
+        for rel in audit.GPU_RUNTIME_EVALUATED_FILES:
             (self.root / rel).write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
         (self.root / "pulp.lock").write_text(LOCK_FILE.read_text(encoding="utf-8"), encoding="utf-8")
         self.original = (ROOT / self.GPU).read_text(encoding="utf-8")
@@ -287,6 +290,11 @@ class GpuRuntimePinTests(unittest.TestCase):
 
     def assertFlags(self, fragment: str) -> None:
         found = self.problems()
+        self.assertTrue(any(fragment in problem for problem in found), found)
+
+    def assertTreeFlags(self, fragment: str) -> None:
+        # For what only the tree scan reads: no CMake runs, so many cases stay fast.
+        found = audit.gpu_runtime_tree_problems(self.root)
         self.assertTrue(any(fragment in problem for problem in found), found)
 
     def assertFails(self) -> None:
@@ -422,7 +430,9 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.setUp()
                 self.edit(self.GPU, "    include(FetchContent)",
                           f"    include(FetchContent)\n    {override}")
-                self.assertFlags("FetchContent takes vellum_gpu_runtime from")
+                # In CI the source guard stops before the driver can record FetchContent.
+                with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                    self.assertFlags("FetchContent takes vellum_gpu_runtime from")
 
     def test_an_include_the_driver_cannot_evaluate_fails(self) -> None:
         (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")
@@ -548,6 +558,365 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.setUp()
                 self.edit(self.GPU, old, new)
                 self.assertFlags(fragment)
+
+    def test_only_the_lock_keyed_shared_registration_is_accepted(self) -> None:
+        reg = "pulp_register_fetchcontent_source(vellum_gpu_runtime REF ${PULP_GPU_RUNTIME_COMMIT})"
+        for new, fragment in (
+                ("pulp_register_fetchcontent_source(vellum_gpu_runtime DIR x REF ${PULP_GPU_RUNTIME_COMMIT})",
+                 "registers a FetchContent source for vellum_gpu_runtime"),
+                ("pulp_register_fetchcontent_source(vellum_gpu_runtime REF main)",
+                 "registers a FetchContent source for vellum_gpu_runtime")):
+            with self.subTest(new=new):
+                self.setUp()
+                self.edit(self.GPU, reg, new)
+                self.assertFlags(fragment)
+
+    CALL = ('pulp_check_shared_gpu_runtime_source(\n'
+            '        "${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}" "${PULP_GPU_RUNTIME_COMMIT}"\n'
+            '        "${PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME}")')
+    REFUSAL = "must stop configure with a FATAL_ERROR naming the lock's commit"
+
+    def test_a_stale_shared_source_must_stop_configure(self) -> None:
+        # Each of these leaves the check text in place but dead, or gone.
+        for label, rel, old, new in (
+                ("call removed", self.GPU, self.CALL, ""),
+                ("call under if(FALSE)", self.GPU, self.CALL, "if(FALSE)\n" + self.CALL + "\nendif()"),
+                ("wrong commit", self.GPU, '"${PULP_GPU_RUNTIME_COMMIT}"\n        "${PULP_FETCHCONTENT_SOURCE_IS_SHARED',
+                 '"0123456789abcdef0123456789abcdef01234567"\n        "${PULP_FETCHCONTENT_SOURCE_IS_SHARED'),
+                ("marker argument dropped", self.GPU,
+                 '"${PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME}")', '"OFF")'),
+                ("body emptied", self.RECORD,
+                 "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)",
+                 "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)\n    return()")):
+            with self.subTest(label=label):
+                self.setUp()
+                self.edit(rel, old, new)
+                self.assertFlags(self.REFUSAL if label != "wrong commit"
+                                 else "clean pinned checkout")
+
+    def test_an_untracked_file_in_a_shared_source_must_stop_configure(self) -> None:
+        # The dirty fixture carries a gpu-runtime/cmake/renderer-lock.json git does
+        # not track. The status check and the on-disk file-set check each refuse it;
+        # with both gone it is accepted, and the audit must see that.
+        self.edit(self.RECORD, 'if(NOT _result EQUAL 0 OR NOT _status STREQUAL "")', "if(FALSE)")
+        self.edit(self.RECORD, 'if(NOT _disk STREQUAL "${_tree_paths}")', "if(FALSE)")
+        self.assertFlags("dirty shared source) must stop configure with a FATAL_ERROR")
+
+    def test_a_nonfatal_refusal_is_not_a_refusal(self) -> None:
+        # SEND_ERROR lets a real configure go on to FetchContent with the stale source.
+        path = self.root / self.RECORD
+        path.write_text(path.read_text(encoding="utf-8").replace("message(FATAL_ERROR",
+                                                                  "message(SEND_ERROR"),
+                        encoding="utf-8")
+        self.assertFlags("stale shared source) must stop configure with a FATAL_ERROR")
+
+    def test_a_clean_pinned_shared_source_must_be_selected(self) -> None:
+        # A registration that selects nothing (or a missing helper file) leaves the
+        # pinned checkout in the cache unused; the production selector must pick it.
+        path = self.root / self.HELPERS
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("function(pulp_register_fetchcontent_source name)",
+                                     "function(pulp_register_fetchcontent_source name)\n    return()", 1),
+                        encoding="utf-8")
+        self.assertFlags("must build gpu-runtime from the clean pinned checkout")
+
+    def test_missing_or_emptied_helpers_fail(self) -> None:
+        for text in (None, ""):
+            with self.subTest(text=text):
+                self.setUp()
+                path = self.root / self.HELPERS
+                if text is None:
+                    path.unlink()
+                else:
+                    path.write_text(text, encoding="utf-8")
+                self.assertFlags("must define pulp_register_fetchcontent_source() exactly once")
+                if text is None:
+                    self.assertFlags("PulpFetchContent.cmake is missing, so the shared-cache "
+                                     "selection")
+
+    def test_the_audit_ignores_the_developers_environment(self) -> None:
+        env = {"PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME": "/elsewhere",
+               "PULP_SHARED_FETCHCONTENT_SOURCE_DIR": "/elsewhere",
+               "GIT_DIR": "/nonexistent", "GIT_WORK_TREE": "/nonexistent",
+               "GIT_INDEX_FILE": "/nonexistent/index"}
+        # The audit builds its git fixtures once per process; build them here, under
+        # this environment, so a GIT_DIR left in place would break them.
+        with mock.patch.dict(os.environ, env), mock.patch.dict(audit._FIXTURES, clear=True):
+            self.assertEqual(self.problems(), [])
+
+    def test_a_second_empty_definition_of_the_check_fails(self) -> None:
+        path = self.root / self.RECORD
+        path.write_text(path.read_text(encoding="utf-8")
+                        + "\nfunction(pulp_check_shared_gpu_runtime_source)\nendfunction()\n",
+                        encoding="utf-8")
+        self.assertFlags("defines pulp_check_shared_gpu_runtime_source()")
+        self.assertFlags(self.REFUSAL)
+
+    def test_the_relied_helpers_cannot_be_defined_elsewhere(self) -> None:
+        other = self.root / "tools/cmake/Other.cmake"
+        for name in ("pulp_check_shared_gpu_runtime_source", "pulp_register_fetchcontent_source",
+                     "pulp_materialize_mutable_fetchcontent_source",
+                     "pulp_default_fetchcontent_cache_root"):
+            for keyword, end in (("function", "endfunction"), ("macro", "endmacro")):
+                with self.subTest(name=name, keyword=keyword):
+                    other.write_text(f"{keyword}({name})\n{end}()\n", encoding="utf-8")
+                    self.assertFlags(f"defines {name}()")
+
+    def test_the_pin_and_record_files_cannot_detect_the_audit_driver(self) -> None:
+        # Every file the driver evaluates, the lock reader and helper includes too.
+        for rel in audit.GPU_RUNTIME_EVALUATED_FILES:
+            for probe in ("if(CMAKE_SCRIPT_MODE_FILE)\nendif()",
+                          "if(NOT COMMAND _message)\nendif()",
+                          "if(COMMAND ${_c})\nendif()",
+                          "get_cmake_property(_c COMMANDS)",
+                          "if(NOT DEFINED CMAKE_ARGC)\nendif()",
+                          'if("${CMAKE_ARGV0}")\nendif()',
+                          "get_property(_r GLOBAL PROPERTY CMAKE_ROLE)",
+                          'cmake_language(EVAL CODE "if(COMMAND _include)\\nendif()")',
+                          'set(_pulp_tell "PULP_DRI")\nstring(APPEND _pulp_tell "VER_ROOT")\n'
+                          "if(NOT DEFINED ${_pulp_tell})\nendif()",
+                          'set(_pulp_tell "PULP_DRI")\nstring(APPEND _pulp_tell "VER_ROOT")\n'
+                          'if("${${_pulp_tell}}")\nendif()',
+                          'set(_pulp_a "_pulp_dri")\nset(_pulp_b "ver_module")\n'
+                          "if(NOT DEFINED ${_pulp_a}${_pulp_b})\nendif()",
+                          "if(NOT DEFINED ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR})\nendif()",
+                          "get_cmake_property(_c CACHE_VARIABLES)",
+                          "get_cmake_property(_c VARIABLES)",
+                          "get_directory_property(_c VARIABLES)",
+                          'if(DEFINED PULP_DRIVER_SHARED_SOURCE)\nendif()',
+                          'if("${PULP_DRIVER_ROOT}")\nendif()'):
+                if rel == self.HELPERS and "PULP_SHARED_FETCHCONTENT_SOURCE_DIR" in probe:
+                    continue  # the cache-root resolver lives there and reads it
+                with self.subTest(rel=rel, probe=probe):
+                    self.setUp()
+                    path = self.root / rel
+                    path.write_text(path.read_text(encoding="utf-8") + "\n" + probe + "\n",
+                                    encoding="utf-8")
+                    self.assertTreeFlags("lets the file behave differently under the audit's driver")
+
+    def test_the_environment_override_and_markers_are_protected(self) -> None:
+        other = self.root / "tools/cmake/Other.cmake"
+        for text in ("set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME} /x)",
+                     "set(PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME /x)",
+                     "set(PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME ON CACHE INTERNAL \"\")",
+                     "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)"):
+            with self.subTest(text=text):
+                other.write_text(text + "\n", encoding="utf-8")
+                self.assertTreeFlags("writes the environment variable" if "ENV{" in text else "sets ")
+
+    OVERRIDE_ENV = "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME"
+    UNRESOLVED_ENV = "writes an environment variable whose name the audit cannot resolve"
+    COMPUTED_ENV = f"writes the environment variable {OVERRIDE_ENV} with"
+
+    def test_every_computed_environment_write_fails_closed(self) -> None:
+        # An environment write is never a function's out-parameter: a name the
+        # audit cannot resolve may be the gpu-runtime source override.
+        other = self.root / "tools/cmake/Other.cmake"
+        nine = "".join(f"set(_pulp_env_name A{i})\n" for i in range(8))
+        out_param = "function(f out)\n  set(${out} /x PARENT_SCOPE)\nendfunction()\n"
+        for label, text, fragment in (
+                ("wholly unresolved", "set(ENV{${_pulp_env_name}} /x)", self.UNRESOLVED_ENV),
+                ("unset, wholly unresolved", "unset(ENV{${_pulp_env_name}})", self.UNRESOLVED_ENV),
+                ("PARENT_SCOPE does not scope the environment",
+                 "set(ENV{${_pulp_env_name}} /x PARENT_SCOPE)", self.UNRESOLVED_ENV),
+                ("resolved", f"set(_pulp_env_name {self.OVERRIDE_ENV})\nset(ENV{{${{_pulp_env_name}}}} /x)", self.COMPUTED_ENV),
+                ("resolved, PARENT_SCOPE",
+                 f"set(_pulp_env_name {self.OVERRIDE_ENV})\nset(ENV{{${{_pulp_env_name}}}} /x PARENT_SCOPE)", self.COMPUTED_ENV),
+                ("literal prefix", "set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_${_suffix}} /x)",
+                 self.COMPUTED_ENV),
+                ("ENV kind carried by a variable", 'set(_d "ENV{${_m}}")\nset(${_d} /x)',
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("ENV spelled by a variable",
+                 f"set(_pulp_env_e ENV)\nset(${{_pulp_env_e}}{{{self.OVERRIDE_ENV}}} /x)",
+                 "Other.cmake:2 " + self.COMPUTED_ENV),
+                ("E spelled by a variable",
+                 f"set(_pulp_env_e E)\nset(${{_pulp_env_e}}NV{{{self.OVERRIDE_ENV}}} /x)",
+                 "Other.cmake:2 " + self.COMPUTED_ENV),
+                ("ENV spelled by a variable, passed to a macro's out-parameter",
+                 "macro(_w out)\n  set(${out} /x)\nendmacro()\nset(_pulp_env_k ENV)\n"
+                 f"_w(${{_pulp_env_k}}{{{self.OVERRIDE_ENV}}})", "Other.cmake:5 " + self.COMPUTED_ENV),
+                ("ENV from a foreach variable",
+                 f"foreach(_pulp_env_e IN ITEMS ENV)\n  set(${{_pulp_env_e}}{{{self.OVERRIDE_ENV}}} /x)\n"
+                 "endforeach()", "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("ENV from list(GET)",
+                 "set(_pulp_env_l ENV X)\nlist(GET _pulp_env_l 0 _pulp_env_e)\n"
+                 f"set(${{_pulp_env_e}}{{{self.OVERRIDE_ENV}}} /x)", "Other.cmake:3 " + self.UNRESOLVED_ENV),
+                ("ENV and the name from function arguments",
+                 "function(_w a b c)\n  set(${a}{${b}_${c}} /x)\nendfunction()",
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("the brace from a foreach variable",
+                 f'foreach(_pulp_env_b IN ITEMS "{{")\n  set(ENV${{_pulp_env_b}}{self.OVERRIDE_ENV}}} /x)\n'
+                 "endforeach()", "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("the brace from list(GET)",
+                 'set(_pulp_env_l "{" x)\nlist(GET _pulp_env_l 0 _pulp_env_b)\n'
+                 f"set(ENV${{_pulp_env_b}}{self.OVERRIDE_ENV}}} /x)", "Other.cmake:3 " + self.UNRESOLVED_ENV),
+                ("the CI names with the brace from a variable",
+                 'foreach(_pulp_env_b IN ITEMS "{")\n  set(ENV${_pulp_env_b}CI} 0)\nendforeach()',
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("NV{ from a variable",
+                 f"function(_w n)\n  set(E${{n}}{self.OVERRIDE_ENV}}} /x)\nendfunction()",
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("the CI refusal turned off", "set(ENV{CI} 0)",
+                 "writes the environment variable CI with"),
+                ("the GitHub Actions refusal turned off", "set(ENV{GITHUB_ACTIONS} false)",
+                 "writes the environment variable GITHUB_ACTIONS with"),
+                ("ENV passed to an out-parameter", out_param + 'f("ENV{${_m}}")', self.UNRESOLVED_ENV),
+                ("ENV with a prefix passed to an out-parameter",
+                 out_param + 'f("ENV{PULP_FETCHCONTENT_${_m}}")', self.COMPUTED_ENV),
+                ("more literals than the audit enumerates",
+                 nine + f"set(_pulp_env_name {self.OVERRIDE_ENV})\nset(ENV{{${{_pulp_env_name}}}} /x)", self.UNRESOLVED_ENV),
+                ("a literal rewritten by string()",
+                 'set(_pulp_env_name SAFE)\nstring(TOUPPER "${_lower}" _pulp_env_name)\nset(ENV{${_pulp_env_name}} /x)',
+                 self.UNRESOLVED_ENV),
+                ("a literal rewritten in cmake_language(EVAL)",
+                 'set(_pulp_env_name SAFE)\ncmake_language(EVAL CODE "string(TOUPPER \\"${_lower}\\" _pulp_env_name)")\n'
+                 'set(ENV{${_pulp_env_name}} /x)', self.UNRESOLVED_ENV),
+                ("a foreach variable", "set(_pulp_env_name SAFE)\nforeach(_pulp_env_name IN LISTS _names)\n"
+                 "  set(ENV{${_pulp_env_name}} /x)\nendforeach()", self.UNRESOLVED_ENV),
+                ("a function parameter", "set(_pulp_env_name SAFE)\nfunction(g _pulp_env_name)\n  set(ENV{${_pulp_env_name}} /x)\n"
+                 "endfunction()", self.UNRESOLVED_ENV),
+                ("a cmake_parse_arguments() result",
+                 'function(g)\n  set(A_N SAFE)\n  cmake_parse_arguments(A "" "N" "" ${ARGN})\n'
+                 "  set(ENV{${A_N}} /x)\nendfunction()", self.UNRESOLVED_ENV),
+                ("a function argument", "function(g)\n  set(ENV{${ARGV0}} /x)\nendfunction()",
+                 self.UNRESOLVED_ENV),
+                ("a name built in pieces",
+                 f'set(_d "ENV{{")\nstring(APPEND _d "{self.OVERRIDE_ENV}}}")\nset(${{_d}} /x)',
+                 "Other.cmake:3 " + self.UNRESOLVED_ENV)):
+            with self.subTest(label=label):
+                other.write_text(text + "\n", encoding="utf-8")
+                self.assertTreeFlags(fragment)
+        # A literal rewritten in another file: include() runs in the includer's scope.
+        other.write_text("set(_pulp_env_name SAFE)\nset(ENV{${_pulp_env_name}} /x)\n", encoding="utf-8")
+        (self.root / "tools/cmake/Other2.cmake").write_text('string(TOUPPER "${_lower}" _pulp_env_name)\n',
+                                                            encoding="utf-8")
+        self.assertTreeFlags(self.UNRESOLVED_ENV)
+
+    def test_environment_writes_the_audit_can_resolve_stay_clean(self) -> None:
+        # PulpCatchAddTests.cmake's shape, environment reads and a generated script.
+        other = self.root / "tools/cmake/Other.cmake"
+        for text in ("set(_pulp_env_name PATH)\nset(ENV{${_pulp_env_name}} /x)",
+                     "if(WIN32)\n  set(_pulp_env_name PATH)\nelse()\n  set(_pulp_env_name LD_LIBRARY_PATH)\nendif()\n"
+                     "set(ENV{${_pulp_env_name}} /x PARENT_SCOPE)",
+                     'if(DEFINED ENV{${_m}})\nendif()\nset(_v "$ENV{${_m}}")\n'
+                     'cmake_path(CONVERT "$ENV{${_m}}" TO_NATIVE_PATH_LIST _p)',
+                     'file(WRITE x.cmake "set(ENV{PULP_TEST_OFFSCREEN} 1)")'):
+            with self.subTest(text=text):
+                other.write_text(text + "\n", encoding="utf-8")
+                self.assertEqual(audit.gpu_runtime_tree_problems(self.root), [])
+
+    def test_a_variable_destination_past_the_enumeration_limit_fails_closed(self) -> None:
+        # The ninth literal used to be dropped; the protected one sorts last.
+        other = self.root / "tools/cmake/Other.cmake"
+        other.write_text("".join(f"set(_pulp_env_name A{i})\n" for i in range(8))
+                         + "set(_pulp_env_name PULP_VELLUM_LOCK_FILE)\nset(${_pulp_env_name} /x)\n", encoding="utf-8")
+        self.assertTreeFlags("too computed for the audit to enumerate")
+
+    def test_a_file_that_checks_only_outside_a_configure_fails(self) -> None:
+        # Script mode and a project differ in what they define. The driver runs
+        # in a configure, so code that checks only outside one is seen not
+        # checking. Each check the pin file makes is covered.
+        record = '    pulp_check_gpu_runtime_record("${PULP_GPU_RUNTIME_PREFIX}" "${PULP_GPU_RUNTIME_COMMIT}")'
+        version = "    if(NOT _pulp_gpu_runtime_version STREQUAL PULP_GPU_RUNTIME_VERSION)"
+        for label, old, new, fragment in (
+                ("prefix record", record, f"if(NOT PROJECT_NAME)\n{record}\nendif()",
+                 "(prefix) must check the prefix record"),
+                ("version check", version,
+                 "    if(NOT PROJECT_NAME AND NOT _pulp_gpu_runtime_version STREQUAL "
+                 "PULP_GPU_RUNTIME_VERSION)",
+                 "does not stop configure with FATAL_ERROR when, and only when")):
+            with self.subTest(label=label):
+                self.setUp()
+                self.edit(self.GPU, old, new)
+                self.assertFlags(fragment)
+        self.assertEqual(audit.run_gpu_runtime_driver(self.root, self.GPU, "0.2.0").calls[-1][0]
+                         in ("message", "end"), True)
+
+    def test_a_file_that_selects_differently_in_a_configure_fails(self) -> None:
+        # The same for the shared-cache selection.
+        check = "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)"
+        register = "function(pulp_register_fetchcontent_source name)"
+        for tell in ("PROJECT_NAME", "CMAKE_GENERATOR"):
+            for label, rel, old, new, fragment in (
+                    ("the check returns early", self.RECORD, check,
+                     f"{check}\n    if({tell})\n        return()\n    endif()",
+                     "stale shared source) must stop configure with a FATAL_ERROR"),
+                    ("the check is not called", self.GPU, self.CALL,
+                     f"if(NOT {tell})\n{self.CALL}\nendif()",
+                     "stale shared source) must stop configure with a FATAL_ERROR"),
+                    ("the registration selects nothing", self.HELPERS, register,
+                     f"{register}\n    if({tell})\n        return()\n    endif()",
+                     "pinned shared source) must build gpu-runtime from the clean "
+                     "pinned checkout")):
+                with self.subTest(tell=tell, label=label):
+                    self.setUp()
+                    self.edit(rel, old, new)
+                    self.assertFlags(fragment)
+
+    def test_the_driver_leaves_no_input_in_the_cache(self) -> None:
+        probe = "tools/cmake/Probe.cmake"
+        (self.root / probe).write_text(
+            'get_cmake_property(_c CACHE_VARIABLES)\nget_cmake_property(_v VARIABLES)\n'
+            'message(FATAL_ERROR "${_c};${_v}")\n', encoding="utf-8")
+        run = audit.run_gpu_runtime_driver(self.root, probe, "0.2.0")
+        stop = run.calls[-1]
+        self.assertEqual(stop[0], "message", run.output)
+        self.assertNotIn("PULP_DRIVER_", "".join(stop[1]))
+
+    def test_the_driver_leaves_the_binary_directory_alone(self) -> None:
+        probe = "tools/cmake/Probe.cmake"
+        (self.root / probe).write_text(
+            'message(FATAL_ERROR "${CMAKE_BINARY_DIR}|${PROJECT_BINARY_DIR}")\n', encoding="utf-8")
+        stop = audit.run_gpu_runtime_driver(self.root, probe, "0.2.0").calls[-1]
+        binary, project = "".join(stop[1][1:]).split("|")
+        self.assertEqual(binary, project)
+
+    def test_the_developers_cmake_environment_does_not_reach_the_probe(self) -> None:
+        env = {"CMAKE_GENERATOR": "Ninja-Does-Not-Exist", "CMAKE_TOOLCHAIN_FILE": "/nonexistent.cmake",
+               "CMAKE_MAKE_PROGRAM": "/nonexistent"}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(self.problems(), [])
+
+    def test_an_include_the_helpers_make_that_the_audit_does_not_model_fails(self) -> None:
+        (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")
+        for include in ('include("${CMAKE_CURRENT_LIST_DIR}/Other.cmake")', "include(Other)",
+                        'include("${CMAKE_CURRENT_LIST_DIR}/PulpWgpuNative.cmake" OPTIONAL)'):
+            for rel in (self.HELPERS, "tools/cmake/PulpWgpuNative.cmake"):
+                with self.subTest(include=include, rel=rel):
+                    self.setUp()
+                    (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n",
+                                                                     encoding="utf-8")
+                    path = self.root / rel
+                    path.write_text(path.read_text(encoding="utf-8") + "\n" + include + "\n",
+                                    encoding="utf-8")
+                    self.assertFlags("which the audit does not model")
+
+    def test_a_missing_helper_include_fails(self) -> None:
+        (self.root / "tools/cmake/PulpWgpuNative.cmake").unlink()
+        self.assertFlags("PulpWgpuNative.cmake, which is missing")
+
+    def test_what_the_helpers_include_is_evaluated(self) -> None:
+        # A skipped include would leave this unseen: the pinned checkout would
+        # still be selected.
+        path = self.root / "tools/cmake/PulpWgpuNative.cmake"
+        path.write_text(path.read_text(encoding="utf-8")
+                        + "\nset(PULP_USE_SHARED_FETCHCONTENT_SOURCES OFF)\n", encoding="utf-8")
+        self.assertFlags("must build gpu-runtime from the clean pinned checkout")
+
+    def test_the_copied_tree_holds_every_file_the_driver_evaluates(self) -> None:
+        # The real tree's evaluation: the pin file, the helper entry and every
+        # file either includes are exactly GPU_RUNTIME_EVALUATED_FILES, which
+        # setUp copies.
+        run = audit.run_gpu_runtime_driver(ROOT, self.GPU, "0.2.0")
+        self.assertTrue(run.stopped, run.output)
+        included = {Path(args[0]).resolve().relative_to(ROOT.resolve()).as_posix()
+                    for name in ("include", "helper_include") for _, args in run.named(name)
+                    if len(args) == 1 and Path(args[0]).is_absolute()}
+        self.assertEqual(included | {self.GPU, audit.GPU_RUNTIME_HELPER_ENTRY},
+                         set(audit.GPU_RUNTIME_EVALUATED_FILES))
+        self.assertTrue(run.named("helper_include"), run.calls)
+        for rel in audit.GPU_RUNTIME_EVALUATED_FILES:
+            self.assertTrue((self.root / rel).is_file(), rel)
 
     def test_source_overrides_elsewhere_in_the_tree_fail(self) -> None:
         other = self.root / "tools/cmake/Other.cmake"

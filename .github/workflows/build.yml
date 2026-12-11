@@ -2958,13 +2958,32 @@ jobs:
           # (tools/cmake/PulpLinkMaps.cmake). The map is a side output, the
           # linked bytes are unchanged, and it does nothing off Apple linkers.
           cmake_args=(-DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF -DPULP_RECORD_LINK_MAPS=ON)
-          # Compile, never run, the GPU-audio hardware-evidence targets: the
-          # arm64 gate has the GPU, tests and the pinned Skia/Dawn, so exact
-          # provider proof configures here, and the `gpu-proof` label keeps the
-          # tests out of every ctest selection (tools/ci/ctest_gate_args.py).
-          # Their receipts stay owner-run on a physical GPU.
+          # The GPU-audio hardware-evidence targets (exact provider proof) are
+          # compiled, never run, in a default (non-Vellum-UI) build;
+          # the `gpu-proof` label keeps them out of every ctest selection
+          # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
+          # a physical GPU.
+          #
+          # The required gate builds Pulp the way the macOS SDK ships: its UI
+          # target names come from the pulp.lock-pinned Vellum SDK, which
+          # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
+          # own UI directories are left out. Vellum ships a darwin-arm64 SDK
+          # only, so the mode is Apple Silicon's. The exact-provider proof
+          # binds GPU audio to Pulp's own Skia/Dawn, which this mode does not
+          # link (Dawn is Vellum's provider library), so it is off here and
+          # runs in a default build (PulpGpuAudioProviderIdentity.cmake).
           if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
-            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON)
+            # Verified pinned resolution, keeping the shared staged SDK: in
+            # pinned mode the resolver re-hashes an already-staged tree against
+            # pulp.lock's manifest digest before configure loads it, so reuse
+            # costs no download and proves the same thing a fresh stage would.
+            # What is forbidden is a runner-local SDK winning instead.
+            export PULP_VELLUM=pinned
+            unset Vellum_DIR
+            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
+              -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON)
           fi
           # Ask CMake for its codemodel: the pull-request step that runs the
           # tests a diff reaches maps changed files to targets through it.
@@ -2980,19 +2999,44 @@ jobs:
         shell: bash
 
       - name: Verify GPU-audio proof targets are configured and never run
-        # The configure registers exactly the reviewed gpu-proof set
-        # (tools/ci/gpu_proof_tests.txt): a dropped proof target cannot pass by
-        # absence, and a new one is a reviewed allowlist diff. ctest adds a
-        # required fixture's setup even under -LE, so the selection this gate
-        # runs is checked too: it must contain no gpu-proof test.
+        # This arm64 gate builds in the Vellum UI mode, which refuses the
+        # exact-provider proof: the cache must say so exactly once each, the
+        # SDK must be the pinned one the resolver verified, and no gpu-proof
+        # test may be configured. The full reviewed roster
+        # (tools/ci/gpu_proof_tests.txt) is checked by the default-mode builds
+        # that still configure the proof. ctest adds a required fixture's setup
+        # even under -LE, so the selection this gate runs is checked too: it
+        # must contain no gpu-proof test.
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         shell: bash
         run: |
           set -euo pipefail
           names() { sed -n 's/^ *Test *#[0-9]*: //p' | LC_ALL=C sort; }
           labelled="$(ctest --test-dir "$PULP_BUILD_DIR" -N -L '^gpu-proof$' | names)"
-          if ! diff -u tools/ci/gpu_proof_tests.txt <(printf '%s\n' "$labelled"); then
-            echo "::error title=gpu-audio-proof::the configured gpu-proof tests differ from tools/ci/gpu_proof_tests.txt"
+          cache="$PULP_BUILD_DIR/CMakeCache.txt"
+          ui_on="$(grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON$' "$cache" || true)"
+          ui_off="$(grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF$' "$cache" || true)"
+          proof_on="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON$' "$cache" || true)"
+          proof_off="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF$' "$cache" || true)"
+          if [ "$ui_on" -ne 1 ] || [ "$ui_off" -ne 0 ] || [ "$proof_on" -ne 0 ] || [ "$proof_off" -ne 1 ]; then
+            echo "::error title=gpu-audio-proof::arm64 gate requires exactly one UI=ON and proof=OFF cache record"; exit 1
+          fi
+          # The SDK this gate tested is the pinned one the resolver staged and
+          # verified, not one a runner supplied.
+          resolved="$(sed -n 's/^_PULP_VELLUM_RESOLVED_DIR:INTERNAL=//p' "$cache")"
+          vellum_dir="$(sed -n 's/^Vellum_DIR:[A-Z]*=//p' "$cache")"
+          if [ -z "$resolved" ] || [ "$vellum_dir" != "$resolved" ]; then
+            echo "::error title=gpu-audio-proof::Vellum_DIR '$vellum_dir' is not the pinned SDK the resolver verified ('$resolved')"; exit 1
+          fi
+          # A cached selection outlives the exported one, so a reused build dir
+          # configured for latest or a tag would test a different SDK.
+          selection="$(sed -n 's/^PULP_VELLUM:[A-Z]*=//p' "$cache")"
+          if [ -n "$selection" ] && [ "$selection" != pinned ]; then
+            echo "::error title=gpu-audio-proof::the build dir selects Vellum '$selection', not the pinned release"; exit 1
+          fi
+          # Vellum mode refuses the exact-provider proof, so its roster must be empty.
+          if ! diff -u /dev/null <([ -z "$labelled" ] || printf '%s\n' "$labelled"); then
+            echo "::error title=gpu-audio-proof::the Vellum-mode gate configured gpu-proof tests; it must configure none"
             exit 1
           fi
           eval "$(python3 tools/ci/ctest_gate_args.py \
