@@ -128,9 +128,8 @@ if(APPLE)
 elseif(WIN32)
     set(_skia_platform "win")
 elseif(ANDROID)
-    # Per-ABI staging directory produced by build-skia-android.sh.
-    # arm64-v8a uses the canonical "android" (→ android-gpu/) so existing
-    # workflows and bundled prebuilts keep working.
+    # arm64-v8a uses android-gpu. For x86_64, keep the older
+    # android-x86_64-gpu lookup alongside android-gpu-x86_64 below.
     if(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
         set(_skia_platform "android-x86_64")
     else()
@@ -161,12 +160,20 @@ if(EXISTS "${SKIA_DIR}/build/${_skia_platform}-gpu/lib/Release")
     if(_skia_ios_arch AND EXISTS "${_skia_lib_dir}/${_skia_ios_arch}")
         set(_skia_lib_dir "${_skia_lib_dir}/${_skia_ios_arch}")
     endif()
+elseif(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64"
+        AND EXISTS "${SKIA_DIR}/build/android-gpu-x86_64/lib/Release")
+    set(_skia_lib_dir "${SKIA_DIR}/build/android-gpu-x86_64/lib/Release")
+    set(_skia_include_dir "${SKIA_DIR}/build/include")
 elseif(EXISTS "${SKIA_DIR}/${_skia_platform}-gpu/lib/Release")
     set(_skia_lib_dir "${SKIA_DIR}/${_skia_platform}-gpu/lib/Release")
     set(_skia_include_dir "${SKIA_DIR}/include")
     if(_skia_ios_arch AND EXISTS "${_skia_lib_dir}/${_skia_ios_arch}")
         set(_skia_lib_dir "${_skia_lib_dir}/${_skia_ios_arch}")
     endif()
+elseif(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64"
+        AND EXISTS "${SKIA_DIR}/android-gpu-x86_64/lib/Release")
+    set(_skia_lib_dir "${SKIA_DIR}/android-gpu-x86_64/lib/Release")
+    set(_skia_include_dir "${SKIA_DIR}/include")
 elseif(EXISTS "${SKIA_DIR}/${_skia_platform}/lib")
     set(_skia_lib_dir "${SKIA_DIR}/${_skia_platform}/lib")
     set(_skia_include_dir "${SKIA_DIR}/include")

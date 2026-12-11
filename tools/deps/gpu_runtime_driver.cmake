@@ -1,21 +1,30 @@
 # Evaluate tools/cmake/PulpGpuRuntime.cmake with real CMake and record what it does.
 #
-# tools/deps/audit.py runs this with `cmake -P` and asserts on the record, so
+# tools/deps/audit.py runs this from a stub project(Pulp NONE) in a real
+# configure (a CMakeLists.txt that include()s this file; it also runs under
+# cmake -P) and asserts on the record, so
 # comments, quoting, escapes, constant conditions, return() and variable
 # expansion all mean exactly what CMake makes them mean.
 #
 #   cmake -DPULP_DRIVER_ROOT=<repo> [-DPULP_DRIVER_MODULE=<pin file>] -DPULP_DRIVER_RECORD=<file>
-#         -DPULP_DRIVER_FETCHED_VERSION=<x.y.z>
+#         -DPULP_DRIVER_FETCHED_VERSION=<x.y.z> [-DPULP_DRIVER_CACHE_ROOT=<dir>]
 #         [-DPULP_DRIVER_PREFIX_MODE=ON] [-DPULP_VELLUM_LOCK_FILE=<lock>]
+#         [-DPULP_DRIVER_HELPER_INCLUDES=<file;...>]
 #         -P gpu_runtime_driver.cmake
 #
 # The module runs with the macOS gpu-runtime conditions it gates on. These
 # commands are replaced by recorders:
-#   include()                    PulpVellumLock.cmake and PulpGpuRuntimeRecord.cmake
-#                                under <repo>/tools/cmake are really included;
-#                                every other include is recorded and skipped.
+#   include()                    From the pin file: PulpVellumLock.cmake and
+#                                PulpGpuRuntimeRecord.cmake under <repo>/tools/cmake
+#                                are really included; every other include is
+#                                recorded and skipped, and the audit refuses it.
 #                                After the lock reader, a `lock` line records the
 #                                PULP_VELLUM_LOCK_FILE it read.
+#                                While the shared-cache helpers load: recorded as
+#                                helper_include, and really included when it is
+#                                one of PULP_DRIVER_HELPER_INCLUDES (absolute
+#                                paths); anything else stops the run, so no code
+#                                the helpers run in a configure is skipped.
 #   FetchContent_Declare()       recorded.
 #   FetchContent_MakeAvailable() recorded, with any FetchContent source override
 #                                in effect; sets <name>_SOURCE_DIR to a fixed
@@ -27,8 +36,13 @@
 #                                recorded (the prefix integrity checks have their
 #                                own tests).
 #   message(FATAL_ERROR|SEND_ERROR)
-#                                recorded, then stops as CMake would. (Where it
+#                                recorded; FATAL_ERROR then stops as CMake would
+#                                and SEND_ERROR carries on, as CMake does. The
+#                                mode is the first recorded argument. (Where it
 #                                was called from comes from CMake's own trace.)
+#   pulp_register_fetchcontent_source(), pulp_check_shared_gpu_runtime_source()
+#                                NOT replaced: the tree's own helpers run against
+#                                the shared cache root PULP_DRIVER_CACHE_ROOT.
 #
 # Each record line is the command name and its arguments, tab-separated, each
 # argument hex-encoded so empty arguments, semicolons and newlines survive.
@@ -43,8 +57,18 @@ set(_pulp_driver_cmake_dir "${PULP_DRIVER_ROOT}/tools/cmake")
 if(NOT DEFINED PULP_DRIVER_MODULE)
     set(PULP_DRIVER_MODULE "${_pulp_driver_cmake_dir}/PulpGpuRuntime.cmake")
 endif()
+# The inputs move to the driver's own variables and leave the cache, so the
+# files evaluated below find no PULP_DRIVER_* entry to tell the driver by.
+foreach(_pulp_driver_input ROOT MODULE RECORD FETCHED_VERSION CACHE_ROOT PREFIX_MODE HELPER_INCLUDES)
+    string(TOLOWER "_pulp_driver_${_pulp_driver_input}" _pulp_driver_own)
+    if(DEFINED PULP_DRIVER_${_pulp_driver_input})
+        set(${_pulp_driver_own} "${PULP_DRIVER_${_pulp_driver_input}}")
+    endif()
+    unset(PULP_DRIVER_${_pulp_driver_input} CACHE)
+    unset(PULP_DRIVER_${_pulp_driver_input})
+endforeach()
 set(_pulp_driver_fetched_dir "/pulp-driver/vellum_gpu_runtime")
-file(WRITE "${PULP_DRIVER_RECORD}" "")
+file(WRITE "${_pulp_driver_record}" "")
 
 # Records the calling command. A macro, so it reads the caller's ARGV<n>
 # variables through ${ARGV${_i}}; the caller sets _pulp_driver_argc first.
@@ -57,7 +81,7 @@ macro(_pulp_driver_capture name)
             string(APPEND _pulp_driver_line "\t${_pulp_driver_hex}")
         endforeach()
     endif()
-    file(APPEND "${PULP_DRIVER_RECORD}" "${_pulp_driver_line}\n")
+    file(APPEND "${_pulp_driver_record}" "${_pulp_driver_line}\n")
 endmacro()
 
 function(FetchContent_Declare)
@@ -86,7 +110,7 @@ function(get_directory_property out)
     if(ARGC EQUAL 5 AND ARGV1 STREQUAL "DIRECTORY"
        AND ARGV2 STREQUAL "${_pulp_driver_fetched_dir}/gpu-runtime"
        AND ARGV3 STREQUAL "DEFINITION" AND ARGV4 STREQUAL "PROJECT_VERSION")
-        set(_pulp_driver_value "${PULP_DRIVER_FETCHED_VERSION}")
+        set(_pulp_driver_value "${_pulp_driver_fetched_version}")
     endif()
     set(${out} "${_pulp_driver_value}" PARENT_SCOPE)
 endfunction()
@@ -102,7 +126,11 @@ function(message)
         set(_pulp_driver_mode "${ARGV0}")
         set(_pulp_driver_argc ${ARGC})
         _pulp_driver_capture(message)
-        _message(FATAL_ERROR "gpu_runtime_driver: stopped by message(${_pulp_driver_mode})")
+        # As CMake does: FATAL_ERROR stops processing at once; SEND_ERROR marks
+        # the configure as failed but lets it go on to the next command.
+        if(_pulp_driver_mode STREQUAL "FATAL_ERROR")
+            _message(FATAL_ERROR "gpu_runtime_driver: stopped by message(FATAL_ERROR)")
+        endif()
     endif()
 endfunction()
 
@@ -131,21 +159,33 @@ endfunction()
 # would leave it.
 function(include)
     set(_pulp_driver_argc ${ARGC})
-    _pulp_driver_capture(include)
     set(_pulp_driver_target "")
     if(ARGC EQUAL 1)
         get_filename_component(_pulp_driver_target "${ARGV0}" REALPATH)
     endif()
-    if(NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake"
-       AND NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpGpuRuntimeRecord.cmake")
-        return()
+    if(_pulp_driver_loading_helpers)
+        # What the shared-cache helpers include runs in a real configure too:
+        # it is evaluated here, or the run stops. Never skipped.
+        _pulp_driver_capture(helper_include)
+        if(NOT ARGC EQUAL 1 OR NOT IS_ABSOLUTE "${ARGV0}"
+           OR NOT _pulp_driver_target IN_LIST _pulp_driver_helper_includes)
+            _message(FATAL_ERROR "gpu_runtime_driver: the shared-cache helpers include "
+                "'${ARGV}', which the audit does not model")
+        endif()
+    else()
+        _pulp_driver_capture(include)
+        if(NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake"
+           AND NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpGpuRuntimeRecord.cmake")
+            return()
+        endif()
     endif()
     get_cmake_property(_pulp_driver_before VARIABLES)
     foreach(_pulp_driver_var IN LISTS _pulp_driver_before)
         set("_pulp_driver_old_${_pulp_driver_var}" "${${_pulp_driver_var}}")
     endforeach()
     _include("${_pulp_driver_target}")
-    if(_pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake")
+    if(_pulp_driver_loading_helpers)
+    elseif(_pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake")
         _pulp_driver_record_lock("${PULP_VELLUM_LOCK_FILE}")
     else()
         cmake_language(EVAL CODE "${_pulp_driver_prefix_stubs}")
@@ -174,10 +214,47 @@ set(PULP_SKIA_PROVIDES_DAWN TRUE)
 set(SKIA_DIR "/pulp-driver/skia")
 set(PULP_BENCHMARK OFF)
 set(PULP_DAWN_PROCS_HOST_OWNED OFF)
-if(PULP_DRIVER_PREFIX_MODE)
+if(_pulp_driver_prefix_mode)
     set(PULP_GPU_RUNTIME_PREFIX "/pulp-driver/prefix" CACHE PATH "" FORCE)
     set(PULP_GPU_RUNTIME_ARCHIVE "/pulp-driver/archive.tar.gz" CACHE FILEPATH "" FORCE)
 endif()
 
-_include("${PULP_DRIVER_MODULE}")
-file(APPEND "${PULP_DRIVER_RECORD}" "end\n")
+# The shared source cache is the tree's own: the real helpers (registration and
+# cache root) are loaded exactly as the top-level configure loads them, with
+# every file they include (PULP_DRIVER_HELPER_INCLUDES), and the cache root is
+# a directory the audit controls, so the selection the pin file makes is the
+# production selection. A missing PulpFetchContent.cmake is recorded and stops
+# the run.
+# Script mode leaves these set and a configure does not; the audit also
+# refuses a file that reads them (GPU_RUNTIME_AUDIT_AWARE).
+if(DEFINED CMAKE_ARGC)
+    math(EXPR _pulp_driver_last_arg "${CMAKE_ARGC} - 1")
+    foreach(_pulp_driver_arg RANGE 0 ${_pulp_driver_last_arg})
+        unset(CMAKE_ARGV${_pulp_driver_arg})
+    endforeach()
+endif()
+unset(CMAKE_ARGC)
+unset(CMAKE_SCRIPT_MODE_FILE)
+set(_pulp_driver_helper_inputs "${_pulp_driver_helper_includes}")
+set(_pulp_driver_helper_includes "")
+foreach(_pulp_driver_helper IN LISTS _pulp_driver_helper_inputs)
+    get_filename_component(_pulp_driver_helper "${_pulp_driver_helper}" REALPATH)
+    list(APPEND _pulp_driver_helper_includes "${_pulp_driver_helper}")
+endforeach()
+set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
+unset(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME})
+if(DEFINED _pulp_driver_cache_root)
+    set(ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR} "${_pulp_driver_cache_root}")
+endif()
+if(NOT EXISTS "${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+    set(_pulp_driver_argc 1)
+    set(ARGV0 "${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+    _pulp_driver_capture(helper_missing)
+    _message(FATAL_ERROR "gpu_runtime_driver: ${ARGV0} is missing")
+endif()
+set(_pulp_driver_loading_helpers TRUE)
+_include("${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+set(_pulp_driver_loading_helpers FALSE)
+
+_include("${_pulp_driver_module}")
+file(APPEND "${_pulp_driver_record}" "end\n")

@@ -263,6 +263,15 @@ class EmptyView final : public ::vellum::view::View {
     explicit EmptyView(pulp::vellum::EditorEnv&) {}
 };
 
+// A root drawn only in 2D, which asks to be painted on the CPU.
+class CpuPaintView final : public ::vellum::view::View {
+  public:
+    explicit CpuPaintView(pulp::vellum::EditorEnv&) {}
+    static bool editor_paints_on_cpu() {
+        return true;
+    }
+};
+
 // Counts the editor's idle ticks and records the bounds it was laid out to.
 int g_idle_ticks = 0;
 float g_idle_width = 0.0f;
@@ -418,6 +427,45 @@ TEST_CASE("Vellum editor reports a Dawn bootstrap failure on attach",
     const auto errors = capture.records_at_least(pulp::runtime::LogLevel::Error);
     REQUIRE(errors.size() == 1);
     CHECK(errors.front().message.find(reason) != std::string::npos);
+
+    // A root painted on the CPU needs no Dawn proc table, so the same refused
+    // bootstrap does not stop it from opening.
+    pulp::vellum::EditorFactory<CpuPaintView> cpu_factory;
+    auto cpu_editor = cpu_factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(cpu_editor);
+    CHECK(hosts_created == 1);
+}
+
+TEST_CASE("A Vellum root that paints on the CPU gets a host with no GPU", "[pulp-vellum][editor]") {
+    FactoryReset reset;
+    std::optional<bool> use_gpu;
+    std::optional<bool> root_requires_gpu;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View& root, const ::vellum::view::PluginViewHost::Options& options) {
+            use_gpu = options.use_gpu;
+            root_requires_gpu = root.requires_gpu_host();
+            return std::make_unique<StubHost>();
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+
+    SECTION("the CPU root") {
+        pulp::vellum::EditorFactory<CpuPaintView> factory;
+        auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+        REQUIRE(editor);
+        REQUIRE(use_gpu.has_value());
+        CHECK_FALSE(*use_gpu);
+        CHECK_FALSE(*root_requires_gpu);
+    }
+    SECTION("a root without the opt-in keeps the GPU host") {
+        pulp::vellum::EditorFactory<EmptyView> factory;
+        auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+        REQUIRE(editor);
+        REQUIRE(use_gpu.has_value());
+        CHECK(*use_gpu);
+        CHECK(*root_requires_gpu);
+    }
 }
 
 TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-vellum][editor]") {
