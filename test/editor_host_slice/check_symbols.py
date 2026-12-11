@@ -648,14 +648,19 @@ def file_identity(path: Path) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
+# Install names that identify a Vellum mirror provider even when the file cannot be resolved:
+# the legacy per-module mirrors and the combined provider (libvellum-skia-dawn-provider).
+PROVIDER_NAME = re.compile(r"vellum-mirror|vellum-[\w-]*provider")
+
+
 def direct_provider_check(executable_libraries: dict[str, Path | None],
-                          providers: dict[Path, str], weak_loads: set[str] | frozenset[str] = frozenset()
+                          providers: dict[Path, str] | set[Path], weak_loads: set[str] | frozenset[str] = frozenset()
                           ) -> tuple[bool, str]:
     identities = {file_identity(path) for path in providers}
-    install_names = set(providers.values())
+    install_names = set(providers.values()) if isinstance(providers, dict) else set()
     for lib, path in executable_libraries.items():
         name = Path(lib).name
-        if ("vellum-mirror" in lib or VELLUM_PROVIDER_INSTALL_NAME.fullmatch(name)
+        if (PROVIDER_NAME.search(lib) or VELLUM_PROVIDER_INSTALL_NAME.fullmatch(name)
                 or lib in install_names
                 or (path is not None and is_disk_file(path) and file_identity(path) in identities)):
             return False, f"vellum: loads no mirror provider directly (first: {lib})"
@@ -765,7 +770,7 @@ def direct_trie_exports(data: bytes) -> set[str]:
 
 def strong_exports(binary: Path, arch: str) -> set[str]:
     magic = image_magic(binary)
-    if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+    if magic in FAT_ARCH_RECORDS:
         with tempfile.TemporaryDirectory() as directory:
             thin = Path(directory) / binary.name
             run("xcrun", "lipo", "-thin", arch, str(binary), "-output", str(thin))

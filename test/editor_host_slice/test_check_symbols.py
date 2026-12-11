@@ -34,6 +34,9 @@ BOUNDARY = ["slice_vellum_ui::KnobPanel::create(unsigned int, unsigned int, floa
             "slice_vellum_ui::PanelCallbacks)"]
 
 
+FAT_MAGICS = (b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca")
+
+
 class ReferencesTheSdksMirror(unittest.TestCase):
     def test_a_vellum_sdk_library_that_references_vellum_view_passes(self):
         got = results("vellum", ["vellum::view::View::layout_children()",
@@ -205,6 +208,38 @@ class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
             optional = "@rpath/liboptional-helper.dylib"
             ok, what = cs.direct_provider_check({optional: None}, providers, {optional})
             self.assertTrue(ok, what)
+
+
+    def test_an_unresolved_weak_load_of_the_combined_provider_fails(self):
+        lib = "@rpath/libvellum-skia-dawn-provider.dylib"
+        ok, what = cs.direct_provider_check({lib: None}, set(), weak_loads={lib})
+        self.assertFalse(ok, what)
+
+    def test_an_unresolved_weak_load_of_an_unrelated_library_passes(self):
+        lib = "@rpath/libsomething-optional.dylib"
+        ok, what = cs.direct_provider_check({lib: None}, set(), weak_loads={lib})
+        self.assertTrue(ok, what)
+
+
+class UniversalExportInspection(unittest.TestCase):
+    def test_every_fat_magic_is_thinned_before_reading_exports(self):
+        for magic in FAT_MAGICS:
+            with self.subTest(magic=magic.hex()), tempfile.TemporaryDirectory() as directory:
+                fat = Path(directory) / "libfat.dylib"
+                fat.write_bytes(magic + bytes(28))
+                thinned = []
+
+                def fake_run(*args):
+                    if "-output" not in args:
+                        return ""
+                    thinned.append(args)
+                    Path(args[args.index("-output") + 1]).write_bytes(b"\xcf\xfa\xed\xfe")
+                    return ""
+
+                with patch.object(cs, "run", fake_run):
+                    with self.assertRaisesRegex(ValueError, "export trie|load command|range"):
+                        cs.strong_exports(fat, "arm64")
+                self.assertTrue(thinned, "fat image was not thinned")
 
 
 class SharedCacheInspection(unittest.TestCase):
