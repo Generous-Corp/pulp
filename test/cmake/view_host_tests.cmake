@@ -1024,6 +1024,40 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
                     --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
             set_tests_properties(editor-ab-probe-fixture PROPERTIES
                 LABELS "view;editor-open;tools" TIMEOUT 120)
+            # Keep the native runs balanced across required tests: 7 input, 8 payload,
+            # and 7 bus/wildcard runs, plus the bus group's setup-error control.
+            add_test(NAME editor-ab-probe-midi-input-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case midi_input_drives_notes_in_each_supported_dialect
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            add_test(NAME editor-ab-probe-midi-payload-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case midi_payloads_ports_and_failed_blocks_are_observed
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            add_test(NAME editor-ab-probe-midi-bus-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case midi_only_plugins_report_their_buses_and_notes
+                    --case midi_note_on_needs_a_channel_and_key_but_note_off_can_use_wildcards
+                    --case audio_note_outputs_and_auxiliary_buses_keep_audio_gating
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            set_tests_properties(editor-ab-probe-midi-input-fixture
+                editor-ab-probe-midi-payload-fixture editor-ab-probe-midi-bus-fixture PROPERTIES
+                LABELS "view;editor-open;tools" TIMEOUT 120
+                ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/tools/editor-open")
+            add_test(NAME editor-ab-probe-startup-overrun-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --case startup_overrun_is_counted_outside_steps
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            set_tests_properties(editor-ab-probe-startup-overrun-fixture PROPERTIES
+                LABELS "view;editor-open;tools" TIMEOUT 60)
             add_test(NAME editor-ab-probe-fixture-windowed
                 COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
