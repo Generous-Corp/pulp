@@ -21,6 +21,8 @@ clap_host_t g_host{CLAP_VERSION, nullptr,   "pulp-editor-ab-probe", "pulp", "", 
 
 struct ClapEvents {
     std::vector<clap_event_note_t> notes;
+    std::vector<clap_event_midi_t> midi;
+    std::vector<clap_event_midi2_t> midi2;
     std::vector<clap_event_param_value_t> params;
     std::vector<const clap_event_header_t*> list;
 };
@@ -30,7 +32,101 @@ uint32_t in_size(const clap_input_events_t* l) {
 const clap_event_header_t* in_get(const clap_input_events_t* l, uint32_t i) {
     return ((ClapEvents*)l->ctx)->list[i];
 }
-bool out_push(const clap_output_events_t*, const clap_event_header_t*) {
+// A bounded copy of the supported output. Unrepresentable events invalidate the observation
+// instead of making an unknown stream look like an empty one.
+struct ClapOutput {
+    static constexpr size_t kCaptureBytes = 4 * 1024 * 1024;
+    std::vector<MidiOutEvent> events;
+    size_t remaining_bytes = kCaptureBytes;
+    bool complete = true;
+    uint32_t frames = 0;
+    int ports = 0;
+};
+bool out_push(const clap_output_events_t* l, const clap_event_header_t* h) {
+    auto* out = (ClapOutput*)l->ctx;
+    if (!out)
+        return true;
+    auto unsupported = [&]() {
+        out->complete = false;
+        return false;
+    };
+    if (!h || h->size < sizeof(*h) || h->space_id != CLAP_CORE_EVENT_SPACE_ID)
+        return unsupported();
+    if (h->type == CLAP_EVENT_PARAM_VALUE || h->type == CLAP_EVENT_PARAM_MOD ||
+        h->type == CLAP_EVENT_PARAM_GESTURE_BEGIN || h->type == CLAP_EVENT_PARAM_GESTURE_END)
+        return true;
+    if (h->time >= out->frames || out->events.size() >= 4096)
+        return unsupported();
+    auto reserve_capture = [&](size_t elements) {
+        const size_t bytes = sizeof(MidiRec) + elements * sizeof(double);
+        if (bytes > out->remaining_bytes) {
+            out->remaining_bytes = 0;
+            return unsupported();
+        }
+        out->remaining_bytes -= bytes;
+        return true;
+    };
+    MidiOutEvent event{h->time, -1, "", {}};
+    switch (h->type) {
+    case CLAP_EVENT_NOTE_ON:
+    case CLAP_EVENT_NOTE_OFF: {
+        if (h->size < sizeof(clap_event_note_t))
+            return unsupported();
+        const auto* e = (const clap_event_note_t*)h;
+        const bool note_on = h->type == CLAP_EVENT_NOTE_ON;
+        const int address_min = note_on ? 0 : -1;
+        if (e->note_id < -1 || e->channel < address_min || e->channel > 15 ||
+            e->key < address_min || e->key > 127 || !std::isfinite(e->velocity) ||
+            e->velocity < 0 || e->velocity > 1)
+            return unsupported();
+        if (!reserve_capture(4))
+            return false;
+        event.port = e->port_index;
+        event.kind = note_on ? "note-on" : "note-off";
+        event.data = {(double)e->note_id, (double)e->channel, (double)e->key, e->velocity};
+        break;
+    }
+    case CLAP_EVENT_MIDI: {
+        if (h->size < sizeof(clap_event_midi_t))
+            return unsupported();
+        const auto* e = (const clap_event_midi_t*)h;
+        if (!reserve_capture(3))
+            return false;
+        event.port = e->port_index;
+        event.kind = "midi";
+        event.data.assign(e->data, e->data + 3);
+        break;
+    }
+    case CLAP_EVENT_MIDI_SYSEX: {
+        if (h->size < sizeof(clap_event_midi_sysex_t))
+            return unsupported();
+        const auto* e = (const clap_event_midi_sysex_t*)h;
+        if (!e->buffer || e->size == 0 || e->size > 65536)
+            return unsupported();
+        if (!reserve_capture(e->size))
+            return false;
+        event.port = e->port_index;
+        event.kind = "sysex";
+        event.data.assign(e->buffer, e->buffer + e->size);
+        break;
+    }
+    case CLAP_EVENT_MIDI2: {
+        if (h->size < sizeof(clap_event_midi2_t))
+            return unsupported();
+        const auto* e = (const clap_event_midi2_t*)h;
+        if (!reserve_capture(4))
+            return false;
+        event.port = e->port_index;
+        event.kind = "midi2";
+        event.data.assign(e->data, e->data + 4);
+        break;
+    }
+    default:
+        return unsupported();
+    }
+    if (event.port < 0 || event.port >= out->ports)
+        return unsupported();
+    out->events.push_back(std::move(event));
     return true;
 }
 
@@ -84,18 +180,58 @@ struct ClapPlugin : Plugin {
         return lat ? (double)lat->get(p) : -1;
     }
     // Audio ports: the main input (if any) and the main output must be stereo; other ports get
-    // silent inputs and scratch outputs of their own channel counts.
+    // silent inputs and scratch outputs of their own channel counts. A plug-in with no audio
+    // output is measured only when it has note output ports (a MIDI-only plug-in); its audio is
+    // silence and its output is the MIDI it emits.
     std::vector<uint32_t> in_ch, out_ch;
     std::vector<float> scratch;
-    bool prepare(double rate, uint32_t block, std::string* err) override {
-        auto* ap = (const clap_plugin_audio_ports_t*)p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
-        if (!ap) {
-            *err = "no audio-ports extension";
-            return false;
+    ClapOutput midi_out;
+    std::vector<uint32_t> input_dialects;
+    bool mpe_configured = false;
+    int note_in = 0, note_out = 0;
+    bool take_midi_out(std::vector<MidiOutEvent>* out) override {
+        out->swap(midi_out.events);
+        midi_out.events.clear();
+        return midi_out.complete;
+    }
+    std::vector<std::string> midi_input_dialects() const override {
+        std::vector<std::string> dialects;
+        for (uint32_t dialect : input_dialects) {
+            switch (dialect) {
+            case CLAP_NOTE_DIALECT_CLAP:
+                dialects.push_back("clap");
+                break;
+            case CLAP_NOTE_DIALECT_MIDI:
+                dialects.push_back("midi1");
+                break;
+            case CLAP_NOTE_DIALECT_MIDI_MPE:
+                dialects.push_back("mpe");
+                break;
+            case CLAP_NOTE_DIALECT_MIDI2:
+                dialects.push_back("midi2");
+                break;
+            }
         }
+        return dialects;
+    }
+    BusLayout bus_layout() override {
+        return {in_ch.empty() ? 0 : (int)in_ch[0],
+                out_ch.empty() ? 0 : (int)out_ch[0],
+                note_in,
+                note_out,
+                in_ch,
+                out_ch};
+    }
+    bool prepare(double rate, uint32_t block, std::string* err) override {
+        if (auto* np = (const clap_plugin_note_ports_t*)p->get_extension(p, CLAP_EXT_NOTE_PORTS)) {
+            note_in = (int)np->count(p, true);
+            note_out = (int)np->count(p, false);
+        }
+        // No audio-ports extension means no audio ports.
+        auto* ap = (const clap_plugin_audio_ports_t*)p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
         for (bool is_in : {true, false}) {
             auto& ch = is_in ? in_ch : out_ch;
-            for (uint32_t i = 0, n = ap->count(p, is_in); i < n; ++i) {
+            for (uint32_t i = 0, n = ap ? ap->count(p, is_in) : 0; i < n; ++i) {
                 clap_audio_port_info_t info{};
                 if (!ap->get(p, i, is_in, &info)) {
                     *err = std::string("audio port ") + (is_in ? "in " : "out ") +
@@ -105,15 +241,35 @@ struct ClapPlugin : Plugin {
                 ch.push_back(info.channel_count);
             }
         }
-        if (out_ch.empty() || out_ch[0] != 2) {
-            *err = out_ch.empty() ? "no audio output port"
+        if (out_ch.empty() && note_out > 0) {
+            auto* np = (const clap_plugin_note_ports_t*)p->get_extension(p, CLAP_EXT_NOTE_PORTS);
+            for (int i = 0; i < note_in; ++i) {
+                clap_note_port_info_t info{};
+                if (!np->get(p, (uint32_t)i, true, &info)) {
+                    *err = "note input port has no info";
+                    return false;
+                }
+                const uint32_t supported = info.supported_dialects &
+                                           (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI |
+                                            CLAP_NOTE_DIALECT_MIDI_MPE | CLAP_NOTE_DIALECT_MIDI2);
+                uint32_t dialect = info.preferred_dialect & supported;
+                if (!dialect || (dialect & (dialect - 1)))
+                    dialect = supported & (~supported + 1);
+                if (!dialect) {
+                    *err = "note input port has no supported probe dialect";
+                    return false;
+                }
+                input_dialects.push_back(dialect);
+            }
+        } else if (out_ch.empty() || out_ch[0] != 2) {
+            *err = out_ch.empty() ? "no audio output port and no note output port"
                                   : "main output has " + std::to_string(out_ch[0]) +
                                         " channels; the probe renders stereo";
             return false;
         }
-        if (!in_ch.empty() && in_ch[0] != 2) {
-            *err =
-                "main input has " + std::to_string(in_ch[0]) + " channels; the probe feeds stereo";
+        if (!in_ch.empty() && in_ch[0] != 1 && in_ch[0] != 2) {
+            *err = "main input has " + std::to_string(in_ch[0]) +
+                   " channels; the probe supports mono or stereo";
             return false;
         }
         uint32_t extra = 0;
@@ -135,15 +291,57 @@ struct ClapPlugin : Plugin {
     bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) override {
         ClapEvents ev;
         if (note_on || note_off) {
-            clap_event_note_t e{};
-            e.header = {sizeof(e), 0, CLAP_CORE_EVENT_SPACE_ID,
-                        (uint16_t)(note_on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0};
-            e.note_id = -1;
-            e.port_index = 0;
-            e.channel = 0;
-            e.key = 60;
-            e.velocity = 0.8;
-            ev.notes.push_back(e);
+            if (!out_ch.empty()) {
+                clap_event_note_t e{};
+                e.header = {sizeof(e), 0, CLAP_CORE_EVENT_SPACE_ID,
+                            (uint16_t)(note_on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0};
+                e.note_id = -1;
+                e.port_index = 0;
+                e.channel = 0;
+                e.key = 60;
+                e.velocity = 0.8;
+                ev.notes.push_back(e);
+            }
+            for (size_t port = 0; port < input_dialects.size(); ++port) {
+                const uint32_t dialect = input_dialects[port];
+                if (dialect == CLAP_NOTE_DIALECT_MIDI || dialect == CLAP_NOTE_DIALECT_MIDI_MPE) {
+                    auto push = [&](uint8_t status, uint8_t data1, uint8_t data2) {
+                        clap_event_midi_t e{};
+                        e.header = {sizeof(e), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
+                        e.port_index = (uint16_t)port;
+                        e.data[0] = status;
+                        e.data[1] = data1;
+                        e.data[2] = data2;
+                        ev.midi.push_back(e);
+                    };
+                    const bool mpe = dialect == CLAP_NOTE_DIALECT_MIDI_MPE;
+                    if (mpe && !mpe_configured) {
+                        // RPN 6 configures a lower MPE zone with one member on channel 2.
+                        push(0xb0, 101, 0);
+                        push(0xb0, 100, 6);
+                        push(0xb0, 6, 1);
+                    }
+                    push((note_on ? 0x90 : 0x80) | (mpe ? 1 : 0), 60, note_on ? 100 : 0);
+                } else if (dialect == CLAP_NOTE_DIALECT_MIDI2) {
+                    clap_event_midi2_t e{};
+                    e.header = {sizeof(e), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI2, 0};
+                    e.port_index = (uint16_t)port;
+                    e.data[0] = note_on ? 0x40903c00u : 0x40803c00u;
+                    e.data[1] = note_on ? 0xc9920000u : 0;
+                    ev.midi2.push_back(e);
+                } else {
+                    clap_event_note_t e{};
+                    e.header = {sizeof(e), 0, CLAP_CORE_EVENT_SPACE_ID,
+                                (uint16_t)(note_on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0};
+                    e.note_id = -1;
+                    e.port_index = (int16_t)port;
+                    e.channel = 0;
+                    e.key = 60;
+                    e.velocity = note_on ? 100.0 / 127.0 : 0.0;
+                    ev.notes.push_back(e);
+                }
+            }
+            mpe_configured = true;
         }
         {
             std::lock_guard<std::mutex> lk(param_mu);
@@ -161,12 +359,28 @@ struct ClapPlugin : Plugin {
             }
             pending.clear();
         }
+        if (out_ch.empty())
+            for (auto& e : ev.params)
+                ev.list.push_back(&e.header);
         for (auto& e : ev.notes)
             ev.list.push_back(&e.header);
-        for (auto& e : ev.params)
+        for (auto& e : ev.midi)
             ev.list.push_back(&e.header);
+        for (auto& e : ev.midi2)
+            ev.list.push_back(&e.header);
+        if (!out_ch.empty())
+            for (auto& e : ev.params)
+                ev.list.push_back(&e.header);
         clap_input_events_t ie{&ev, in_size, in_get};
-        clap_output_events_t oe{nullptr, out_push};
+        midi_out.events.clear();
+        midi_out.complete = true;
+        midi_out.frames = n;
+        midi_out.ports = note_out;
+        clap_output_events_t oe{out_ch.empty() && note_out > 0 ? &midi_out : nullptr, out_push};
+        if (out_ch.empty()) {
+            std::fill(out[0], out[0] + n, 0.f);
+            std::fill(out[1], out[1] + n, 0.f);
+        }
         std::vector<clap_audio_buffer_t> ib(in_ch.size()), ob(out_ch.size());
         std::vector<std::vector<float*>> chans(in_ch.size() + out_ch.size());
         size_t off = 0;
@@ -175,9 +389,12 @@ struct ClapPlugin : Plugin {
             const size_t port = is_in ? i : i - in_ch.size();
             const uint32_t nc = is_in ? in_ch[port] : out_ch[port];
             auto& c = chans[i];
-            if (port == 0)
-                c = {is_in ? in[0] : out[0], is_in ? in[1] : out[1]};
-            else
+            if (port == 0) {
+                if (is_in && nc == 1)
+                    c = {in[0]};
+                else
+                    c = {is_in ? in[0] : out[0], is_in ? in[1] : out[1]};
+            } else
                 for (uint32_t k = 0; k < nc; ++k, off += n) {
                     c.push_back(scratch.data() + off);
                     if (is_in)
@@ -190,7 +407,7 @@ struct ClapPlugin : Plugin {
         pr.frames_count = n;
         pr.transport = nullptr;
         pr.audio_inputs = ib.empty() ? nullptr : ib.data();
-        pr.audio_outputs = ob.data();
+        pr.audio_outputs = ob.empty() ? nullptr : ob.data();
         pr.audio_inputs_count = (uint32_t)ib.size();
         pr.audio_outputs_count = (uint32_t)ob.size();
         pr.in_events = &ie;

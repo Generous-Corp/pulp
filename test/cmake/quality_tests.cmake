@@ -183,6 +183,11 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 120)
 
+    add_test(NAME pulp-ui-deletion-inventory-selftest
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
     # elsewhere a line naming one may only guard on it or comment on it.

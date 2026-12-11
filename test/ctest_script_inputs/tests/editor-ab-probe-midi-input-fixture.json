@@ -1,0 +1,13 @@
+{
+ "name": "editor-ab-probe-midi-input-fixture",
+ "record": {
+  "entry": "tools/editor-open/fixture/test_probe_fixture.py",
+  "inputs": [
+   "tools/editor-open/editor_ab.py",
+   "tools/editor-open/editor_ab_win.py",
+   "tools/editor-open/fixture/test_probe_fixture.py",
+   "tools/editor-open/quiet_window.py"
+  ],
+  "kind": "python"
+ }
+}

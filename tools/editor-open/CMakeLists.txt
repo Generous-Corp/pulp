@@ -56,3 +56,23 @@ if(APPLE AND NOT IOS AND TARGET clap)
         MACOSX_BUNDLE_BUNDLE_NAME EditorAbFixture
         MACOSX_BUNDLE_GUI_IDENTIFIER org.pulp.editor-ab-fixture)
 endif()
+
+if(WIN32 AND TARGET clap)
+    add_executable(pulp-editor-ab-probe editor_ab_probe_win.cpp)
+    target_compile_features(pulp-editor-ab-probe PRIVATE cxx_std_20)
+    target_compile_definitions(pulp-editor-ab-probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(pulp-editor-ab-probe PRIVATE clap user32 psapi)
+    if(MINGW)
+        target_link_options(pulp-editor-ab-probe PRIVATE -municode)
+    endif()
+
+    if(PULP_BUILD_TESTS)
+        add_library(pulp-editor-ab-fixture MODULE fixture/editor_ab_fixture_win.cpp)
+        target_compile_features(pulp-editor-ab-fixture PRIVATE cxx_std_20)
+        target_compile_definitions(pulp-editor-ab-fixture PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        target_link_libraries(pulp-editor-ab-fixture PRIVATE clap user32 gdi32)
+        set_target_properties(pulp-editor-ab-fixture PROPERTIES
+            PREFIX "" SUFFIX ".clap" OUTPUT_NAME EditorAbFixture)
+
+    endif()
+endif()

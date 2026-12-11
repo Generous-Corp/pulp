@@ -1,0 +1,20 @@
+{
+ "name": "pulp-test-clap-slot-isolation",
+ "record": {
+  "data": "none",
+  "inputs": [],
+  "kind": "compiled",
+  "runtime_targets": [
+   "PulpIsolationA_CLAP",
+   "PulpIsolationB_CLAP"
+  ],
+  "sources": [],
+  "spawning_sources": [
+   "test/fixtures/linux_plugin_isolation/clap_slot_isolation.cpp",
+   "test/fixtures/linux_plugin_isolation/windows_provider.hpp"
+  ],
+  "spawns": "declared",
+  "undeclared_sources": []
+ },
+ "scanned": true
+}
