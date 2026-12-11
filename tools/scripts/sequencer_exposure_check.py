@@ -1015,6 +1015,8 @@ def validate_release_evidence(
                         f"{path} at released snapshot {merge}"
                     )
         return errors
+    except _CommitBatchError as error:
+        return [f"release evidence validation failed: {error}"]
     except _ProvenanceTimeout as timeout:
         return [
             "release evidence validation timed out: " + str(timeout)
