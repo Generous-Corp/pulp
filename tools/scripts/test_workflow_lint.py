@@ -16,12 +16,19 @@ Run:
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import subprocess
 import tempfile
+import sys
+import shlex
 import unittest
 from pathlib import Path
 
 import yaml
+from vellum_closure_test_support import PULP_APPLE_FLAGS, make_sdk
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
@@ -848,6 +855,377 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
         self.assertRegex(step, r"(?m)^\s{10}shellcheck:\s*false\s*$")
         self.assertRegex(step, r"(?m)^\s{10}pyflakes:\s*false\s*$")
         self.assertRegex(step, r"(?m)^\s{10}flags:\s*''\s*$")
+
+
+class VellumPlatformClosureWorkflowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
+        self.steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
+
+    def test_reusable_skia_platform_input_is_optional_like_dispatch(self) -> None:
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml").read_text(encoding="utf-8"))
+        triggers = workflow.get("on", workflow.get(True))
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            with self.subTest(trigger=trigger):
+                self.assertFalse(triggers[trigger]["inputs"]["skia_platform"].get("required", False))
+
+    def test_closure_codemodel_query_exists_before_configure(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        commands = step["run"].splitlines()
+        query_directory = "build-closure/.cmake/api/v1/query"
+        create_directory = f"mkdir -p {query_directory}"
+        create_query = f"touch {query_directory}/codemodel-v2"
+        configure = next(line for line in commands if line.startswith("cmake -S . -B build-closure "))
+        self.assertIn(create_directory, commands)
+        self.assertIn(create_query, commands)
+        self.assertLess(commands.index(create_directory), commands.index(create_query))
+        self.assertLess(commands.index(create_query), commands.index(configure))
+
+    def test_closure_configures_only_release_even_with_multi_config(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        configure = step["run"].split("cmake -S . -B build-closure", 1)[1]
+        release_args = configure.split('"${args[@]}"', 1)[1]
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release", release_args)
+        self.assertIn("-DCMAKE_CONFIGURATION_TYPES=Release", release_args)
+
+    def test_closure_configures_with_the_published_skia_generation(self) -> None:
+        fetch = next(step for step in self.steps if step.get("name") == "Fetch the locked Skia and Dawn")
+        configure = next(step for step in self.steps if step.get("name") == "Configure")
+        self.assertLess(self.steps.index(fetch), self.steps.index(configure))
+        self.assertNotIn("--dest", fetch["run"])
+        self.assertEqual(fetch["run"].count('--cache-root "$cache_root"'), 2)
+        self.assertIn("--print-cache-dest", fetch["run"])
+        self.assertIn('"SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"', fetch["run"])
+        self.assertIn('-DSKIA_DIR:PATH="$SKIA_DIR"', configure["run"].split('"${args[@]}"', 1)[1])
+
+    def test_closure_passes_the_ios_platform_architecture_to_cmake(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        self.assertEqual(step["env"]["PLATFORM"], "${{ inputs.platform }}")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmake = root / "cmake"
+            cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            cmake.chmod(0o755)
+            for platform, architectures in [
+                ("ios-device-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("ios-simulator-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("linux-x64", []),
+                ("wasm32", []),
+            ]:
+                with self.subTest(platform=platform):
+                    result = subprocess.run(
+                        ["bash", "-c", step["run"]], cwd=root, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30,
+                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                             "PLATFORM": platform, "CONFIGURE_ARGS": "-G\nNinja",
+                             "SKIA_DIR": str(root / "Skia generation")},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    args = result.stdout.splitlines()
+                    self.assertEqual([arg for arg in args if arg.startswith("-DCMAKE_OSX_ARCHITECTURES")],
+                                     architectures)
+                    self.assertEqual(args[args.index("-G") + 1], "Ninja")
+
+    def test_export_uses_the_platform_pin_for_fetch_and_metadata(self) -> None:
+        from fetch_skia_for_release import manifest_asset
+
+        check = next(step for step in self.steps if step.get("id") == "inputs")
+        fetch = next(step for step in self.steps if step.get("name") == "Fetch the locked Skia and Dawn")
+        export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
+        describe = next(step for step in self.steps if step.get("name") == "Describe the export")
+        self.assertEqual(fetch["env"]["SKIA_PLATFORM"], "${{ steps.inputs.outputs.skia_platform }}")
+        self.assertEqual(export["env"]["SKIA_ASSET_SHA256"], "${{ steps.inputs.outputs.renderer_sha256 }}")
+        self.assertEqual(describe["env"]["RENDERER_ASSET"], "${{ steps.inputs.outputs.renderer_asset }}")
+        triggers = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml")
+                                  .read_text(encoding="utf-8"))[True]
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            legacy = triggers[trigger]["inputs"]["renderer_asset"]
+            self.assertFalse(legacy.get("required", False))
+            self.assertFalse(legacy.get("default"))
+
+        platforms = {
+            "linux-x64": ("linux-x64", "linux-x64"),
+            "linux-arm64": ("linux-arm64", "linux-arm64"),
+            "windows-x64": ("windows-x64", "win-x64"),
+            "windows-arm64": ("windows-arm64", "win-arm64"),
+            "ios-device-arm64": ("ios-device-arm64", "ios-device-arm64"),
+            "ios-simulator-arm64": ("ios-simulator-arm64-x86_64", "ios-simulator-arm64-x86_64"),
+            "android-arm64-v8a": ("android-arm64-v8a", "android-arm64-v8a"),
+            "android-x86_64": ("android-x86_64", "android-x86_64"),
+            "wasm32": ("wasm", "wasm-wasm32"),
+        }
+
+        def check_inputs(platform: str, selector: str, legacy: str, output: Path) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["bash", "-c", check["run"]], cwd=REPO_ROOT, capture_output=True,
+                text=True, encoding="utf-8", timeout=30,
+                env={**os.environ, "PLATFORM": platform, "SKIA_PLATFORM": selector,
+                     "RENDERER_ASSET": legacy, "UNITS": "foundation",
+                     "GITHUB_OUTPUT": str(output)},
+            )
+
+        for platform, (selector, key) in platforms.items():
+            pin_key, asset = manifest_asset(selector, REPO_ROOT)
+            self.assertEqual(pin_key, key)
+            filename = asset["url"].rsplit("/", 1)[-1]
+            for selector_input, legacy in [("", ""), (selector, ""), (selector, filename)]:
+                with self.subTest(platform=platform, selector=selector_input, renderer_asset=legacy), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    output = Path(tmp) / "outputs"
+                    result = check_inputs(platform, selector_input, legacy, output)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    resolved = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+                    self.assertEqual(resolved, {
+                        "artifact": f"vellum-closure-{platform}",
+                        "skia_platform": selector,
+                        "renderer_asset": filename,
+                        "renderer_sha256": asset["sha256"],
+                    })
+                    closure = Path(tmp) / "closure"
+                    closure.mkdir()
+                    result = subprocess.run(
+                        ["bash", "-c", describe["run"]], cwd=REPO_ROOT, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30,
+                        env={**os.environ, "PLATFORM": platform, "RENDERER_ASSET": resolved["renderer_asset"],
+                             "IMAGE_NAME_INPUT": "fixture", "ImageVersion": "20261208.1",
+                             "GITHUB_SHA": "a" * 40, "RUNNER_TEMP": tmp},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    metadata = json.loads((closure / "export.json").read_text(encoding="utf-8"))
+                    self.assertEqual(metadata["renderer_asset_name"], filename)
+
+        for selector, legacy, error in [
+            ("ios-simulator-arm64-x86_64", "skia-build-linux-x64-gpu-release.zip", "renderer_asset"),
+            ("ios-device-arm64", "", "skia_platform"),
+        ]:
+            with self.subTest(selector=selector, renderer_asset=legacy), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "outputs"
+                result = check_inputs("ios-simulator-arm64", selector, legacy, output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(output.exists())
+
+    def test_official_export_requires_release_targets_and_skia_links(self) -> None:
+        from fetch_skia_for_release import keyed_cache_dest, manifest_asset
+        from vellum_closure import fetchcontent_pins
+
+        export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
+        upload = next(step for step in self.steps if step.get("name") == "Upload the manifests")
+        self.assertLess(self.steps.index(export), self.steps.index(upload))
+        self.assertNotIn("if", export)
+        self.assertNotIn("if", upload)
+        self.assertFalse(export.get("continue-on-error", False))
+
+        required = "pulp-gpu-device"
+        optional = "pulp-skia-chromium-raw-ptr-compat"
+        canvas = ["pulp-canvas", "pulp-bundled-fonts"]
+        simulator_selector = "ios-simulator-arm64-x86_64"
+        _, asset = manifest_asset(simulator_selector, REPO_ROOT)
+        _, other_asset = manifest_asset("ios-device-arm64", REPO_ROOT)
+        asset_sha = asset["sha256"]
+        cases = [
+            ("gpu-device", ["Release"], [required, optional], False, None, ""),
+            ("gpu-device", ["Release"], [required], False, None, ""),
+            ("gpu-device", ["Release"], [], False, None, f"missing required targets: {required}"),
+            ("gpu-device", ["Debug", "Release"], [required], False, None, "expected Release codemodel, got 'Debug'"),
+            ("canvas", ["Release"], canvas, True, asset_sha, ""),
+            ("canvas", ["Release"], canvas, True, None, "pulp-canvas compiles against Skia but records no Skia link input"),
+            ("canvas", ["Release"], canvas, False, None, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
+            ("canvas", ["Release"], canvas, True, other_asset["sha256"], "Skia link input does not match the platform asset"),
+        ]
+        sdk_cases = [
+            ("ios-device-arm64", "STRING=iphoneos", "iphoneos", ""),
+            ("ios-device-arm64", "PATH=/Applications/Xcode.app/Contents/Developer/Platforms/"
+             "iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk", "iphoneos27.2", ""),
+            ("ios-simulator-arm64", "PATH=/Applications/Xcode.app/Contents/Developer/Platforms/"
+             "iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk", "iphonesimulator27.2", ""),
+            # A versioned identifier the Apple toolchain cannot resolve is not an SDK the build used.
+            ("ios-simulator-arm64", "STRING=iphonesimulator99.0", "iphonesimulator99.0", "does not resolve to an installed"),
+            ("ios-device-arm64", "", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-device-arm64", "STRING=iphonesimulator", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "STRING=iphoneos", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "PATH=/private/tmp/Unknown.sdk", None, "CMAKE_OSX_SYSROOT"),
+        ]
+        export_cases = [
+            (*case, "ios-simulator-arm64", "STRING=iphonesimulator", "iphonesimulator", "arm64", "") for case in cases
+        ] + [
+            ("gpu-device", ["Release"], [required], False, None, error, platform, sdk, expected, "arm64", "")
+            for platform, sdk, expected, error in sdk_cases
+        ] + [
+            ("gpu-device", ["Release"], [required], False, None, error, "ios-simulator-arm64",
+             "STRING=iphonesimulator", "iphonesimulator", arch, processor)
+            for arch, processor, error in [
+                ("arm64", "arm64", ""),
+                ("arm64", "x86_64", "CMAKE_SYSTEM_PROCESSOR"),
+                ("x86_64", "", "CMAKE_OSX_ARCHITECTURES"),
+                ("arm64;x86_64", "arm64", "CMAKE_OSX_ARCHITECTURES"),
+                ("", "arm64", "CMAKE_OSX_ARCHITECTURES"),
+                (None, "arm64", "CMAKE_OSX_ARCHITECTURES"),
+            ]
+        ]
+        export_cases = [(*case, {}) for case in export_cases]
+        # Correct headers and asset digest, but the generation names no Skia archive.
+        export_cases.append(
+            ("canvas", ["Release"], canvas, True, asset_sha,
+             "pulp-canvas compiles against Skia but records no Skia link input", "ios-simulator-arm64",
+             "STRING=iphonesimulator", "iphonesimulator", "arm64", "", {"no_archive": True}))
+        foundation = ["pulp-events", "pulp-platform", "pulp-runtime", "pulp-simd"]
+        for options, error in [
+            ({}, ""),
+            ({"gpu": "OFF"}, "iOS closure requires PULP_ENABLE_GPU"),
+            ({"skia": "0"}, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
+            ({"release": "Debug"}, "configure identity build_type disagrees with the codemodel"),
+            ({"flags": "-arch x86_64 -arch arm64 -isysroot /SDKs/iPhoneSimulator27.2.sdk"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": "-arch arm64 --target=x86_64-apple-ios16.0-simulator -isysroot /SDKs/iPhoneSimulator27.2.sdk"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": "-arch arm64 -isysroot /SDKs/iPhoneOS27.2.sdk"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": ""}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"xcode_arch": "arm64"}, ""),
+            ({"xcode_arch": "x86_64"}, "Xcode ARCHS='x86_64'"),
+            ({"xcode_arch": "arm64", "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "arm64"}, "Xcode EXCLUDED_ARCHS"),
+            ({"xcode_arch": "arm64", "OTHER_CPLUSPLUSFLAGS": "-target x86_64-apple-ios16.0-simulator"},
+             "Xcode OTHER_CPLUSPLUSFLAGS"),
+        ]:
+            export_cases.append(
+                ("foundation", ["Release"], foundation, True, None, error, "ios-simulator-arm64",
+                 "STRING=iphonesimulator", "iphonesimulator", "arm64", "", options)
+            )
+        for (unit, configurations, names, skia_enabled, link_sha, error,
+             platform, sdk, expected, arch, processor, settings) in export_cases:
+            with self.subTest(unit=unit, configurations=configurations, targets=names, skia=skia_enabled,
+                              link_sha=link_sha, platform=platform, sdk=sdk, arch=arch, settings=settings,
+                              processor=processor), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
+                # Patch only the trusted driver subprocess in the fixture interpreter.
+                wrapper = root / "python3"
+                support = REPO_ROOT / "tools/scripts/vellum_closure_test_support.py"
+                wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                                   f'{shlex.quote(str(support))} "$@"\n', encoding="utf-8")
+                wrapper.chmod(0o755)
+                build = root / "build-closure"
+                reply = build / ".cmake/api/v1/reply"
+                reply.mkdir(parents=True)
+                xcode_arch = settings.get("xcode_arch")
+                no_archive = settings.get("no_archive", False)
+                generator = "Xcode" if xcode_arch else "Ninja"
+                # The Apple toolchain resolves an SDK identifier to the SDK directory; this host has none.
+                device_sdk = make_sdk(root / "iPhoneOS27.2.sdk")
+                simulator_sdk = make_sdk(root / "iPhoneSimulator27.2.sdk")
+                xcrun = root / "xcrun"
+                xcrun.write_text(
+                    '#!/bin/bash\ncase "$2" in\n'
+                    f'  iphonesimulator|iphonesimulator27.2) echo {shlex.quote(str(simulator_sdk))};;\n'
+                    f'  iphoneos|iphoneos27.2) echo {shlex.quote(str(device_sdk))};;\n'
+                    '  *) exit 1;;\nesac\n', encoding="utf-8")
+                xcrun.chmod(0o755)
+                if sdk.startswith("PATH=/Applications/"):
+                    # An installed Xcode SDK path, standing in for the fixture's own SDK directory.
+                    sdk = "PATH=" + str(device_sdk if "iPhoneOS" in sdk else simulator_sdk)
+                cache = f"CMAKE_BUILD_TYPE:STRING={settings.get('release', 'Release')}\n"
+                cache += f"CMAKE_GENERATOR:INTERNAL={generator}\n"
+                if arch is not None:
+                    cache += f"CMAKE_OSX_ARCHITECTURES:STRING={arch}\n"
+                if sdk:
+                    cache += f"CMAKE_OSX_SYSROOT:{sdk}\n"
+                cache += "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/clang++\n"
+                gpu = settings.get("gpu", "ON")
+                skia = settings.get("skia", str(int(skia_enabled or unit != "canvas")))
+                cache += f"PULP_ENABLE_GPU:BOOL={gpu}\nPULP_HAS_SKIA:INTERNAL={skia}\n"
+                if xcode_arch:
+                    cache += f"CMAKE_XCODE_ATTRIBUTE_ARCHS:UNINITIALIZED={xcode_arch}\n"
+                    # The plutil transport is stubbed so Linux can exercise the generated project checks.
+                    plutil = root / "plutil"
+                    plutil.write_text('#!/bin/bash\ncat "${@: -1}"\n', encoding="utf-8")
+                    plutil.chmod(0o755)
+                    project = build / "Fixture.xcodeproj/project.pbxproj"
+                    project.parent.mkdir()
+                    objects = {
+                        "project": {"buildConfigurationList": "configs", "targets": names},
+                        "configs": {"buildConfigurations": ["release"]},
+                        "release": {"name": "Release", "buildSettings": {
+                            "ARCHS": xcode_arch, "SDKROOT": "iphonesimulator",
+                            **{key: value for key, value in settings.items() if key != "xcode_arch"},
+                        }},
+                    }
+                    objects.update({name: {"name": name, "buildConfigurationList": "configs"} for name in names})
+                    project.write_text(json.dumps({"rootObject": "project", "objects": objects}), encoding="utf-8")
+                system = build / "CMakeFiles/4.4.3/CMakeSystem.cmake"
+                system.parent.mkdir(parents=True)
+                system.write_text(
+                    'set(CMAKE_HOST_SYSTEM_NAME "Darwin")\nset(CMAKE_HOST_SYSTEM_PROCESSOR "arm64")\n'
+                    f'set(CMAKE_SYSTEM_NAME "iOS")\nset(CMAKE_SYSTEM_PROCESSOR "{processor}")\n'
+                    'set(CMAKE_CROSSCOMPILING "TRUE")\nset(CMAKE_SYSTEM_LOADED 1)\n', encoding="utf-8")
+                (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
+                (build / "vellum-unit-headers.txt").touch()
+                (reply / "index-fixture.json").write_text(json.dumps({"reply": {
+                    "codemodel-v2": {"kind": "codemodel", "jsonFile": "codemodel.json"},
+                }}), encoding="utf-8")
+                refs = []
+                for name in names:
+                    filename = f"{name}.json"
+                    target = {"id": name, "name": name, "type": "STATIC_LIBRARY"}
+                    if name == "pulp-canvas" and skia_enabled:
+                        skia = (keyed_cache_dest(str(root / "skia-cache"), simulator_selector, link_sha)
+                                if link_sha else root / "external/skia-build")
+                        include = skia / "build/include"
+                        include.mkdir(parents=True)
+                        if link_sha:
+                            (skia / ".skia-asset-sha256").write_text(link_sha, encoding="utf-8")
+                            archive = skia / "build/ios-gpu/lib/Release/simulator-arm64/libskia.a"
+                            if not no_archive:
+                                archive.parent.mkdir(parents=True)
+                                archive.write_bytes(b"skia archive")
+                            files = [] if no_archive else [{
+                                "path": archive.relative_to(skia).as_posix(),
+                                "sha256": hashlib.sha256(b"skia archive").hexdigest(), "size": 12}]
+                            (skia / ".skia-generation-manifest.json").write_text(
+                                json.dumps({"asset_sha256": link_sha, "files": files}), encoding="utf-8")
+                        target["compileGroups"] = [{
+                            "includes": [{"path": include.as_posix()}],
+                            "defines": [{"define": "PULP_HAS_SKIA=1"}],
+                        }]
+                    if not xcode_arch:
+                        group = target.setdefault("compileGroups", [{}])[0]
+                        sdk_path = ("/SDKs/iPhoneOS27.2.sdk" if platform == "ios-device-arm64"
+                                    else "/SDKs/iPhoneSimulator27.2.sdk")
+                        local_sdk = make_sdk(root / Path(sdk_path).name)
+                        flags = settings.get("flags", f"-arch arm64 -isysroot {sdk_path} {PULP_APPLE_FLAGS}")
+                        group["compileCommandFragments"] = [{
+                            "fragment": flags.replace(sdk_path, str(local_sdk))
+                        }]
+                    (reply / filename).write_text(json.dumps(target), encoding="utf-8")
+                    refs.append({"jsonFile": filename})
+                (reply / "codemodel.json").write_text(json.dumps({"configurations": [
+                    {"name": configuration, "targets": refs} for configuration in configurations
+                ]}), encoding="utf-8")
+                result = subprocess.run(["bash", "-c", export["run"]], cwd=root,
+                                        capture_output=True, text=True, encoding="utf-8",
+                                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                                             "RUNNER_TEMP": tmp, "UNITS": unit, "PLATFORM": platform,
+                                             "SKIA_ASSET_SHA256": asset_sha}, timeout=30)
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    manifest = json.loads((root / f"closure/{unit}.json").read_text(encoding="utf-8"))
+                    self.assertEqual([target["name"] for target in manifest["targets"]], names)
+                    options = manifest["configure"]["options"]
+                    identity = manifest["configure"]["identity"]
+                    # Vellum checks the target identity before it compares the SDK family.
+                    self.assertEqual((identity["system"], identity["processor"]), ("iOS", "arm64"))
+                    self.assertEqual(options["CMAKE_SYSTEM_PROCESSOR"], "arm64")
+                    self.assertEqual(options["CMAKE_OSX_SYSROOT"], expected)
+                    self.assertEqual(options["CMAKE_OSX_ARCHITECTURES"], "arm64")
+                    if link_sha:
+                        pin = fetchcontent_pins(REPO_ROOT)["skia"]
+                        self.assertEqual(manifest["targets"][0]["external_link_inputs"], [{
+                            "dependency": "skia", "source": pin["source"], "pin": pin["pin"],
+                            "asset_sha256": asset_sha,
+                            "archive": {"path": f"@external/skia/{pin['pin']}/build/ios-gpu/lib/Release/simulator-arm64/libskia.a",
+                                        "sha256": hashlib.sha256(b"skia archive").hexdigest()},
+                        }])
 
 
 class ActionMajorPinTests(unittest.TestCase):

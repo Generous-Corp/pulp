@@ -55,6 +55,7 @@
    "tools/scripts/test_vellum_closure.py",
    "tools/scripts/vellum_closure.py",
    "tools/scripts/vellum_closure_allowlist.json",
+   "tools/scripts/vellum_closure_test_support.py",
    "tools/scripts/vellum_d3_units.json",
    "tools/scripts/vellum_mirror_edge_patterns.json",
    "tools/scripts/vellum_mirror_edge_table.py",

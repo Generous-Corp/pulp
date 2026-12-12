@@ -9,6 +9,27 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12884"></a>
+## [1.288.4] - 2026-12-12
+
+- release/version bump ([#13548](https://github.com/Generous-Corp/pulp/pull/13548))
+- fix/modular module identity repair ([#13546](https://github.com/Generous-Corp/pulp/pull/13546))
+- allplat/lane census weak provider recovery ([#13540](https://github.com/Generous-Corp/pulp/pull/13540))
+- release/version bump ([#13542](https://github.com/Generous-Corp/pulp/pull/13542))
+- feature/editor ab midi only ([#13502](https://github.com/Generous-Corp/pulp/pull/13502))
+- allplat/deletion inv compact ([#13522](https://github.com/Generous-Corp/pulp/pull/13522))
+- fix/slice symbols provider dylib ([#13514](https://github.com/Generous-Corp/pulp/pull/13514))
+- allplat/mobile closure inputs ([#13528](https://github.com/Generous-Corp/pulp/pull/13528))
+- allplat/pr a2 windows probes ([#13517](https://github.com/Generous-Corp/pulp/pull/13517))
+- release/version bump ([#13539](https://github.com/Generous-Corp/pulp/pull/13539))
+- codex/gpui traced wgsl review 20261210 ([#13537](https://github.com/Generous-Corp/pulp/pull/13537))
+- codex/gpui editor drawable trace 20261210 ([#13535](https://github.com/Generous-Corp/pulp/pull/13535))
+- fix/timeline agent unique tmp ([#13501](https://github.com/Generous-Corp/pulp/pull/13501))
+- allplat/editor ab fixture speed ([#13529](https://github.com/Generous-Corp/pulp/pull/13529))
+- allplat/watchdog clock control ([#13527](https://github.com/Generous-Corp/pulp/pull/13527))
+- release/version bump ([#13523](https://github.com/Generous-Corp/pulp/pull/13523))
+- allplat/skia pins match vellum lock ([#13511](https://github.com/Generous-Corp/pulp/pull/13511))
+
 <a id="v12883"></a>
 ## [1.288.3] - 2026-12-08
 
@@ -14551,6 +14572,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.288.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.288.4
 [1.288.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.288.3
 [1.288.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.288.2
 [1.288.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.288.1
