@@ -12,12 +12,15 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from gate_common import (
     GitComparisonProvenance,
+    git_batch_stdin,
     git_comparison_receipt,
+    parse_git_batch_blobs,
     read_git_path,
     resolve_git_comparison,
     set_git_probe_deadline,
@@ -1012,6 +1015,8 @@ def validate_release_evidence(
                         f"{path} at released snapshot {merge}"
                     )
         return errors
+    except _CommitBatchError as error:
+        return [f"release evidence validation failed: {error}"]
     except _ProvenanceTimeout as timeout:
         return [
             "release evidence validation timed out: " + str(timeout)
@@ -1067,6 +1072,10 @@ class _ProvenanceTimeout(RuntimeError):
     pass
 
 
+class _CommitBatchError(RuntimeError):
+    pass
+
+
 @dataclasses.dataclass
 class _GitProvenanceFacts:
     """Immutable facts shared by every released row in one validation run."""
@@ -1111,24 +1120,39 @@ class _GitProvenanceFacts:
         return result
 
     def clear_object_batch(self) -> None:
-        for key in tuple(self._cache):
-            if key and key[0] == "cat-file" and "--batch-check" in key:
-                del self._cache[key]
+        for key in tuple(self._binary_cache):
+            if key[:2] == ("cat-file", "--batch-check"):
+                del self._binary_cache[key]
 
     def commit_objects(self, revisions: set[str]) -> dict[str, bool]:
         if not revisions:
             return {}
-        expressions = [f"{revision}^{{commit}}" for revision in sorted(revisions)]
-        result = self.run(
-            "cat-file", "--batch-check", input_text="\n".join(expressions) + "\n"
+        ordered = sorted(revisions)
+        if not all(SHA_RE.fullmatch(revision) for revision in ordered):
+            raise _CommitBatchError("invalid commit object request")
+        # Resolving an object as a commit would also report existing blobs as missing.
+        result = self.run_binary(
+            "cat-file", "--batch-check", input_bytes=("\n".join(ordered) + "\n").encode("ascii")
         )
-        lines = result.stdout.splitlines() if result.returncode == 0 else []
-        found = {
-            expression.removesuffix("^{commit}"): len(parts) > 1 and parts[1] != "missing"
-            for expression, line in zip(expressions, lines)
-            for parts in [line.split()]
-        }
-        return {revision: found.get(revision, False) for revision in revisions}
+        if result.returncode or result.stderr:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
+            raise _CommitBatchError(
+                f"commit object batch failed (git exit {result.returncode}): {detail}"
+            )
+        lines = result.stdout.split(b"\n")
+        if len(lines) != len(ordered) + 1 or lines[-1]:
+            raise _CommitBatchError("incomplete commit object batch")
+        found = {}
+        for revision, line in zip(ordered, lines[:-1]):
+            oid = revision.encode("ascii")
+            if line == oid + b" missing":
+                found[revision] = False
+                continue
+            fields = line.split(b" ")
+            if len(fields) != 3 or fields[:2] != [oid, b"commit"] or not fields[2].isdigit():
+                raise _CommitBatchError(f"invalid commit object batch row for {revision}")
+            found[revision] = True
+        return found
 
     def commit_metadata(self, revisions: set[str]) -> dict[str, tuple[list[str], str] | None]:
         if not revisions:
@@ -1157,32 +1181,16 @@ class _GitProvenanceFacts:
         if not claims:
             return {}
         requests = sorted(claims)
-        input_bytes = "".join(f"{merge}:{path}\n" for merge, path in requests).encode()
-        result = self.run_binary("cat-file", "--batch", input_bytes=input_bytes)
+        queries = [f"{merge}:{path}".encode() for merge, path in requests]
+        result = self.run_binary("cat-file", "--batch", input_bytes=b"\n".join(queries) + b"\n")
         if result.returncode != 0:
             return {}
-        payload = result.stdout
-        offset = 0
-        blobs: dict[tuple[str, str], str] = {}
-        for claim in requests:
-            end = payload.find(b"\n", offset)
-            if end < 0:
-                break
-            header = payload[offset:end].split()
-            offset = end + 1
-            if len(header) < 3 or header[1] == b"missing":
-                continue
-            try:
-                size = int(header[2])
-            except ValueError:
-                break
-            content = payload[offset : offset + size]
-            offset += size
-            if offset < len(payload) and payload[offset : offset + 1] == b"\n":
-                offset += 1
-            if header[1] == b"blob":
-                blobs[claim] = content.decode("utf-8", errors="replace")
-        return blobs
+        try:
+            blobs = parse_git_batch_blobs(result.stdout, queries)
+        except ValueError:
+            return {}
+        return {claim: blobs[query].decode("utf-8", errors="replace")
+                for claim, query in zip(requests, queries) if query in blobs}
 
     def run_binary(
         self, *arguments: str, input_bytes: bytes = b""
@@ -1238,7 +1246,7 @@ def validate_git_provenance(
         # A shallow/fresh checkout may not carry a squash PR head. Preserve the
         # exact fetch proof, then invalidate the immutable object batch once.
         for index, _row, _release, accepted, _merge, mode, pr in rows:
-            if mode != "squash" or objects.get(accepted, False):
+            if mode != "squash" or objects[accepted]:
                 continue
             fetched = facts.run(
                 "fetch", "--no-tags", "--quiet", "origin", f"refs/pull/{pr}/head"
@@ -1307,6 +1315,8 @@ def validate_git_provenance(
                 if problem:
                     errors.append(problem)
         return errors
+    except _CommitBatchError as error:
+        return [f"git provenance validation failed: {error}"]
     except _ProvenanceTimeout as timeout:
         return [
             "git provenance validation timed out: " + str(timeout)
@@ -1660,39 +1670,48 @@ def validate_transition(
     return errors
 
 
+def _git_deadline(timeout_seconds: float | None) -> float:
+    timeout = PROVENANCE_COMMAND_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    deadline = time.monotonic() + timeout
+    return deadline if _GIT_DEADLINE is None else min(deadline, _GIT_DEADLINE)
+
+
+def _remaining_git_timeout(command: list[str], deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired(command, 0)
+    return remaining
+
+
+def _git_timeout_message(expired: subprocess.TimeoutExpired) -> str:
+    if expired.timeout == 0:
+        return "git validation timed out at the run deadline"
+    return f"git command timed out after {expired.timeout:g}s"
+
+
 def _git(
     repo_root: Path,
     *arguments: str,
     input_text: str | None = None,
     timeout_seconds: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    timeout = timeout_seconds or PROVENANCE_COMMAND_TIMEOUT_SECONDS
-    if _GIT_DEADLINE is not None:
-        remaining = _GIT_DEADLINE - time.monotonic()
-        if remaining <= 0:
-            return subprocess.CompletedProcess(
-                ["git", "-C", str(repo_root), *arguments], 124,
-                stdout="", stderr="git validation timed out at the run deadline",
-            )
-        timeout = min(timeout, remaining)
+    deadline = _git_deadline(timeout_seconds)
+    command = ["git", "-C", str(repo_root), *arguments]
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            text=True,
-            encoding="utf-8",
-            input=input_text,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
+        _remaining_git_timeout(command, deadline)
+        spool = nullcontext() if input_text is None else git_batch_stdin(input_text.encode("utf-8"))
+        with spool as stream:
+            return subprocess.run(
+                command, check=False, encoding="utf-8", stdin=stream, capture_output=True,
+                timeout=_remaining_git_timeout(command, deadline),
+            )
+    except (OSError, UnicodeError) as exc:
+        if input_text is None:
+            raise
+        return subprocess.CompletedProcess(command, 2, stdout="", stderr=str(exc))
     except subprocess.TimeoutExpired as expired:
-        elapsed = timeout_seconds if timeout_seconds is not None else "configured"
         return subprocess.CompletedProcess(
-            ["git", "-C", str(repo_root), *arguments],
-            124,
-            stdout=expired.stdout or "",
-            stderr=f"git command timed out after {elapsed}s",
+            command, 124, stdout=expired.stdout or "", stderr=_git_timeout_message(expired),
         )
 
 
@@ -1702,31 +1721,22 @@ def _git_bytes(
     input_bytes: bytes = b"",
     timeout_seconds: float | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    timeout = timeout_seconds or PROVENANCE_COMMAND_TIMEOUT_SECONDS
-    if _GIT_DEADLINE is not None:
-        remaining = _GIT_DEADLINE - time.monotonic()
-        if remaining <= 0:
-            return subprocess.CompletedProcess(
-                ["git", "-C", str(repo_root), *arguments], 124,
-                stdout=b"", stderr=b"git validation timed out at the run deadline",
-            )
-        timeout = min(timeout, remaining)
+    deadline = _git_deadline(timeout_seconds)
+    command = ["git", "-C", str(repo_root), *arguments]
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            input=input_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
+        _remaining_git_timeout(command, deadline)
+        with git_batch_stdin(input_bytes) as stream:
+            return subprocess.run(
+                command, check=False, stdin=stream, capture_output=True,
+                timeout=_remaining_git_timeout(command, deadline),
+            )
+    except OSError as exc:
+        return subprocess.CompletedProcess(
+            command, 2, stdout=b"", stderr=str(exc).encode("utf-8", errors="replace")
         )
     except subprocess.TimeoutExpired as expired:
-        elapsed = timeout_seconds if timeout_seconds is not None else "configured"
         return subprocess.CompletedProcess(
-            ["git", "-C", str(repo_root), *arguments],
-            124,
-            stdout=expired.stdout or b"",
-            stderr=f"git command timed out after {elapsed}s".encode(),
+            command, 124, stdout=expired.stdout or b"", stderr=_git_timeout_message(expired).encode("utf-8"),
         )
 
 

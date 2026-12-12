@@ -172,6 +172,164 @@ int forge_width_param() { return -1; }
 int forge_reset_input() { return -1; }
 '''
 
+BASELINE_INTERMEDIATE_GATE_FIXTURE = r'''
+#include <rack.hpp>
+
+// Emits an intermediate 5 V on the sine baseline stimulus but exact 0/10 V
+// for the held +/-5 V transition stimulus. Every probe must satisfy the
+// declared Gate contract, not just one of them.
+struct IntermediateGate final : rack::engine::Module {
+    enum { AUDIO_INPUT, INPUTS };
+    enum { GATE_OUTPUT, OUTPUTS };
+    IntermediateGate() { config(0, INPUTS, OUTPUTS, 0); }
+    void process(const ProcessArgs&) override {
+        const float v = inputs[AUDIO_INPUT].getVoltage();
+        outputs[GATE_OUTPUT].setVoltage(v >= 4.99f ? 10.f : (v <= -4.99f ? 0.f : 5.f));
+    }
+};
+
+rack::engine::Module* forge_make_module() { return new IntermediateGate; }
+const char* forge_module_slug() { return "INTERMEDIATEGATE"; }
+bool forge_module_is_generator() { return false; }
+const char* forge_input_role(int) { return "Audio"; }
+const char* forge_output_role(int) { return "Gate"; }
+const char* forge_output_name(int) { return "Gate"; }
+bool forge_require_clock_contract() { return false; }
+int forge_clock_output() { return -1; }
+int forge_phase_output() { return -1; }
+int forge_rate_param() { return -1; }
+int forge_width_param() { return -1; }
+int forge_reset_input() { return -1; }
+'''
+
+CV_PHASE_FIXTURE = r"""
+#include <rack.hpp>
+
+// Input 0 only matters unless input 2 is its inverse: out = in0 * (in0 + in2).
+// If the stimulus gives inputs 0 and 2 opposite phase (the per-input offset
+// is half a CV period apart), input 0 is indistinguishable from muted and
+// the gate falsely reports it inert.
+struct CvPhaseFixture final : rack::engine::Module {
+    enum { CV0, CV1, CV2, INPUTS };
+    enum { OUT, OUTPUTS };
+    CvPhaseFixture() { config(0, INPUTS, OUTPUTS, 0); }
+    void process(const ProcessArgs&) override {
+        const float a = inputs[CV0].getVoltage();
+        const float c = inputs[CV2].getVoltage();
+        outputs[OUT].setVoltage(a * (a + c) + 0.5f * inputs[CV1].getVoltage());
+    }
+};
+
+rack::engine::Module* forge_make_module() { return new CvPhaseFixture; }
+const char* forge_module_slug() { return "CVPHASE"; }
+bool forge_module_is_generator() { return false; }
+const char* forge_input_role(int) { return "Cv"; }
+const char* forge_output_role(int) { return "Cv"; }
+const char* forge_output_name(int) { return "Out"; }
+bool forge_require_clock_contract() { return false; }
+int forge_clock_output() { return -1; }
+int forge_phase_output() { return -1; }
+int forge_rate_param() { return -1; }
+int forge_width_param() { return -1; }
+int forge_reset_input() { return -1; }
+"""
+
+STATEFUL_GATE_FIXTURE = r"""
+#include <rack.hpp>
+
+// A valid 0/10 V gate for the first 60000 samples this instance ever
+// processes, then a stuck 5 V. A transition probe that reuses the baseline
+// module (instead of constructing a fresh one) sees the stuck state.
+struct StatefulGate final : rack::engine::Module {
+    enum { AUDIO_INPUT, INPUTS };
+    enum { GATE_OUTPUT, OUTPUTS };
+    unsigned long processed = 0;
+    StatefulGate() { config(0, INPUTS, OUTPUTS, 0); }
+    void process(const ProcessArgs&) override {
+        const bool alive = processed++ < 60000;
+        const float v = inputs[AUDIO_INPUT].getVoltage();
+        outputs[GATE_OUTPUT].setVoltage(!alive ? 5.f : (v >= 0.f ? 10.f : 0.f));
+    }
+};
+
+rack::engine::Module* forge_make_module() { return new StatefulGate; }
+const char* forge_module_slug() { return "STATEFULGATE"; }
+bool forge_module_is_generator() { return false; }
+const char* forge_input_role(int) { return "Audio"; }
+const char* forge_output_role(int) { return "Gate"; }
+const char* forge_output_name(int) { return "Gate"; }
+bool forge_require_clock_contract() { return false; }
+int forge_clock_output() { return -1; }
+int forge_phase_output() { return -1; }
+int forge_rate_param() { return -1; }
+int forge_width_param() { return -1; }
+int forge_reset_input() { return -1; }
+"""
+
+TRANSITION_PHASE_FIXTURE = r"""
+#include <rack.hpp>
+
+// A Phase output that is a valid moving 0..10 V signal for the moving sine
+// baseline, but jumps to 15 V (inside the broad +/-20 V range) once the input
+// holds a stable plateau, as the transition stimulus does.
+struct TransitionPhase final : rack::engine::Module {
+    enum { AUDIO_INPUT, INPUTS };
+    enum { PHASE_OUTPUT, OUTPUTS };
+    float previous = 1e9f;
+    TransitionPhase() { config(0, INPUTS, OUTPUTS, 0); }
+    void process(const ProcessArgs&) override {
+        const float v = inputs[AUDIO_INPUT].getVoltage();
+        const bool plateau = v == previous;
+        previous = v;
+        outputs[PHASE_OUTPUT].setVoltage(plateau ? 15.f : 5.f + 0.9f * v);
+    }
+};
+
+rack::engine::Module* forge_make_module() { return new TransitionPhase; }
+const char* forge_module_slug() { return "TRANSITIONPHASE"; }
+bool forge_module_is_generator() { return false; }
+const char* forge_input_role(int) { return "Audio"; }
+const char* forge_output_role(int) { return "Cv"; }
+const char* forge_output_name(int) { return "Phase"; }
+bool forge_require_clock_contract() { return false; }
+int forge_clock_output() { return -1; }
+int forge_phase_output() { return -1; }
+int forge_rate_param() { return -1; }
+int forge_width_param() { return -1; }
+int forge_reset_input() { return -1; }
+"""
+
+
+TRANSITION_RANGE_FIXTURE = r"""
+#include <rack.hpp>
+
+// In range for the sine baseline, 30 V on a held plateau (transition probe).
+struct TransitionRange final : rack::engine::Module {
+    enum { AUDIO_INPUT, INPUTS };
+    enum { OUT, OUTPUTS };
+    float previous = 1e9f;
+    TransitionRange() { config(0, INPUTS, OUTPUTS, 0); }
+    void process(const ProcessArgs&) override {
+        const float v = inputs[AUDIO_INPUT].getVoltage();
+        const bool plateau = v == previous;
+        previous = v;
+        outputs[OUT].setVoltage(plateau ? 30.f : v);
+    }
+};
+
+rack::engine::Module* forge_make_module() { return new TransitionRange; }
+const char* forge_module_slug() { return "TRANSITIONRANGE"; }
+bool forge_module_is_generator() { return false; }
+const char* forge_input_role(int) { return "Audio"; }
+const char* forge_output_role(int) { return "Audio"; }
+const char* forge_output_name(int) { return "Out"; }
+bool forge_require_clock_contract() { return false; }
+int forge_clock_output() { return -1; }
+int forge_phase_output() { return -1; }
+int forge_rate_param() { return -1; }
+int forge_width_param() { return -1; }
+int forge_reset_input() { return -1; }
+"""
 
 class ClockBehaviourGate(unittest.TestCase):
     @classmethod
@@ -199,6 +357,33 @@ class ClockBehaviourGate(unittest.TestCase):
             return subprocess.run(
                 [str(executable)], capture_output=True, text=True, timeout=30,
                 env=dict(os.environ, DYLD_LIBRARY_PATH=str(SDK)))
+
+    def test_gate_must_obey_contract_on_every_probe(self) -> None:
+        result = self.run_fixture(fixture_source=BASELINE_INTERMEDIATE_GATE_FIXTURE)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("did not produce repeated low/high events", result.stdout + result.stderr)
+
+    def test_cv_inputs_keep_distinct_phases(self) -> None:
+        result = self.run_fixture(fixture_source=CV_PHASE_FIXTURE)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("input 0 affects the output", result.stdout)
+        self.assertIn("input 2 affects the output", result.stdout)
+        self.assertNotIn("input 0 changes no output", result.stdout)
+
+    def test_transition_probe_uses_a_fresh_module(self) -> None:
+        result = self.run_fixture(fixture_source=STATEFUL_GATE_FIXTURE)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_phase_contract_applies_to_the_transition_probe(self) -> None:
+        result = self.run_fixture(fixture_source=TRANSITION_PHASE_FIXTURE)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("named Phase must move", result.stdout)
+
+    def test_range_failure_reports_the_transition_trace(self) -> None:
+        result = self.run_fixture(fixture_source=TRANSITION_RANGE_FIXTURE)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("V transition)", result.stdout)
+        self.assertIn("30.0", result.stdout)
 
     def test_complete_clock_passes(self) -> None:
         result = self.run_fixture()
