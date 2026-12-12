@@ -1685,6 +1685,13 @@ if [ "$PULP_UI" = "vellum" ]; then
     if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
         VELLUM_PLATFORM="darwin-arm64"
     fi
+    # A lock that lists this platform's SDK but gives it no readable url is
+    # invalid, not "not yet available": fail rather than continue audio-only.
+    if [ -n "$VELLUM_PLATFORM" ] \
+        && vellum_lock_value sdk "$VELLUM_PLATFORM" >/dev/null 2>&1 \
+        && ! vellum_lock_value sdk "$VELLUM_PLATFORM" url >/dev/null 2>&1; then
+        fail "pulp.lock lists a $VELLUM_PLATFORM Vellum SDK without a url; cannot set up PULP_UI=vellum"
+    fi
     if [ -n "$VELLUM_PLATFORM" ] \
         && VELLUM_SDK_URL="$(vellum_lock_value sdk "$VELLUM_PLATFORM" url 2>/dev/null)"; then
         # The same helper and cache configure uses when it fetches Vellum on

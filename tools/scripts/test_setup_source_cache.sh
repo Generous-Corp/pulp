@@ -1822,6 +1822,11 @@ echo "== vellum_lock_value refuses an ambiguous or unreadable pulp.lock"
     check "$(vellum_lock_value tag)" "v1.0.0" "a valid lock still reads"
     rc=0; vellum_lock_value sdk url >/dev/null 2>&1 || rc=$?
     check "$rc" "1" "a missing key exits 1"
+    printf '{"vellum": {"tag": "v1.0.0", "sdk": {"darwin-arm64": {"digest": "x"}}}}' > "$tmp/pulp.lock"
+    rc=0; vellum_lock_value sdk darwin-arm64 >/dev/null 2>&1 || rc=$?
+    check "$rc" "0" "a listed platform SDK entry is found"
+    rc=0; vellum_lock_value sdk darwin-arm64 url >/dev/null 2>&1 || rc=$?
+    check "$rc" "1" "a listed SDK entry without a url is distinguishable from an absent one"
     printf '{not json' > "$tmp/pulp.lock"
     rc=0; vellum_lock_value tag >/dev/null 2>&1 || rc=$?
     check "$rc" "2" "malformed pulp.lock exits 2"
