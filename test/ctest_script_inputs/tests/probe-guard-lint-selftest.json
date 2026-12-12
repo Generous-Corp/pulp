@@ -1,0 +1,21 @@
+{
+ "name": "probe-guard-lint-selftest",
+ "record": {
+  "entry": "tools/scripts/test_probe_guard_lint.py",
+  "inputs": [
+   "tools",
+   "tools/clap_param_probe.c",
+   "tools/cli",
+   "tools/cli/gpu_probe/src/native_acceptance.cpp",
+   "tools/editor-open",
+   "tools/probe-guard",
+   "tools/probe-guard/pulp_probe_guard.h",
+   "tools/probe-guard/test_probe_guard.c",
+   "tools/scripts/probe_guard_lint.py",
+   "tools/scripts/test_probe_guard_lint.py",
+   "tools/validation/sdk-smoke",
+   "tools/validation/sdk-smoke/unit_delay_probe.cpp"
+  ],
+  "kind": "python"
+ }
+}

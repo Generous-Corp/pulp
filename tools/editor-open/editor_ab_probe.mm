@@ -47,6 +47,7 @@
 // script error; 3 load or setup failed (no stereo I/O, a refused format, a failed activate or
 // start); 5 an output file could not be written.
 
+#include "pulp_probe_guard.h"
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioUnit/AUCocoaUIView.h>
@@ -137,6 +138,7 @@ double g_scale = 0; // --scale: backing scale the editor sees (0 = the screen's 
 @end
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     if ([NSScreen mainScreen].maximumFramesPerSecond > 0)
         g_refresh_ms = 1000.0 / [NSScreen mainScreen].maximumFramesPerSecond;
     g_footprint_detail = getenv("EDITOR_AB_FOOTPRINT_DETAIL") &&

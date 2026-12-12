@@ -9,6 +9,8 @@
 .github/actionlint.yaml
 .github/workflows/**
 tools/scripts/test_release_cache_isolation.py
+tools/ci/vellum_product_smoke.py
+test/fixtures/create_templates_in_tree/png_colors.py
 tools/scripts/test_release_package_step.py
 tools/ci/release_package_cli.sh
 tools/ci/release_path_changed.py
@@ -141,6 +143,7 @@ tools/scripts/verify_control_shipping_native_evidence.py
 tools/scripts/test_verify_control_shipping_native_evidence.py
 tools/scripts/test_control_shipping_native_workflow.py
 tools/scripts/test_workflow_lint.py
+tools/scripts/test_vellum_product_smoke.py
 tools/scripts/vellum_closure.py
 tools/scripts/vellum_closure_test_support.py
 tools/scripts/vellum_d3_units.json

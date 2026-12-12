@@ -164,7 +164,7 @@ class BuildGovernancePathTests(unittest.TestCase):
             for line in source.splitlines()
             if "governed-build.sh cmake --build" in line
         ]
-        self.assertEqual(len(build_lines), 3)
+        self.assertEqual(len(build_lines), 4)
         for line in build_lines:
             self.assertNotRegex(
                 line, r"cmake --build[^\n]*(?:-j\S*|--parallel(?:=|\s))"

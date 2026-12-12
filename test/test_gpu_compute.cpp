@@ -61,6 +61,7 @@ TEST_CASE("software adapter classification names CPU rasterizers and spares hard
     CHECK(pulp::test::is_software_adapter(warp));
     CHECK(pulp::test::is_software_adapter(caps("cpu", "anything", "", "")));
     CHECK(pulp::test::is_software_adapter(caps("unknown", "llvmpipe (LLVM 15)", "mesa", "")));
+    CHECK(pulp::test::is_software_adapter(caps("unknown", "lavapipe", "mesa", "")));
     CHECK(pulp::test::is_software_adapter(caps("unknown", "SwiftShader Device", "google", "")));
     CHECK_FALSE(
         pulp::test::is_software_adapter(caps("integrated-gpu", "Apple M3 Max", "apple", "metal3")));

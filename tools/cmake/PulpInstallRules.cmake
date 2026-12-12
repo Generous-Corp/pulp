@@ -254,6 +254,7 @@ if(PULP_SDK_UI_FROM_VELLUM)
         set(PULP_VELLUM_SDK_ROOT \"${_pulp_vellum_sdk_root}\")
         set(PULP_VELLUM_SDK_VERSION \"${PULP_SDK_VELLUM_VERSION}\")
         set(PULP_VELLUM_SDK_DEST \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_pulp_vellum_installed}\")
+        set(PULP_VELLUM_LOCK_PLATFORM \"${PULP_VELLUM_LOCK_PLATFORM}\")
         set(PULP_VELLUM_LOCK_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock\")")
     install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallCheck.cmake")
     # Directories are created 0755 whatever the installing user's umask, so a

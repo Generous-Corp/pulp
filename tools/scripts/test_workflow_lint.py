@@ -16,25 +16,36 @@ Run:
 
 from __future__ import annotations
 
+import ast
+import copy
+import contextlib
 import hashlib
+import io
 import json
+import math
 import os
 import re
-import subprocess
-import tempfile
-import sys
 import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 from vellum_closure_test_support import PULP_APPLE_FLAGS, make_sdk
+import x11_diagnosis
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "workflow-lint.yml"
+
 ACTIONLINT_CONFIG = REPO_ROOT / ".github" / "actionlint.yaml"
 STEWARD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "shipyard-merge-steward.yml"
 
@@ -647,7 +658,158 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
         )
 
 
+class VellumProductSmokeWiringTests(unittest.TestCase):
+    """Static workflow wiring only. Never import or run the smoke driver here."""
+
+    NATIVE_RUNNERS = {
+        "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
+        "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
+        "linux-x64": {"runner": "ubuntu-24.04"},
+        "linux-arm64": {"runner": "ubuntu-24.04-arm"},
+    }
+
+    def test_lint_suite_never_imports_the_smoke_driver(self) -> None:
+        source = Path(__file__).read_text(encoding="utf-8")
+        imported = [
+            node for node in ast.walk(ast.parse(source))
+            if (isinstance(node, ast.Import)
+                and any(alias.name.split(".")[0] == "vellum_product_smoke" for alias in node.names))
+            or (isinstance(node, ast.ImportFrom)
+                and (node.module or "").split(".")[0] == "vellum_product_smoke")
+        ]
+        self.assertEqual(imported, [])
+        self.assertNotIn('REPO_ROOT / "tools/ci"', "\n".join(
+            line for line in source.splitlines() if "sys.path" in line))
+
+    def test_driver_behaviour_tests_run_as_a_separate_lint_step(self) -> None:
+        text = _workflow_text()
+        self.assertIn("python3 tools/scripts/test_vellum_product_smoke.py", text)
+        self.assertIn("tools/scripts/test_vellum_product_smoke.py", _scope_paths())
+        self.assertLess(text.index("python3 tools/scripts/test_workflow_lint.py"),
+                        text.index("python3 tools/scripts/test_vellum_product_smoke.py"))
+
+    def read_smoke_workflow(self) -> dict:
+        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
+        return _load(path.read_text(encoding="utf-8"))
+
+    def assert_smoke_workflow_wiring(self, workflow: dict) -> None:
+        self.assertEqual(workflow["concurrency"], {
+            "group": "vellum-product-smoke-${{ github.ref }}-${{ inputs.platform }}",
+            "cancel-in-progress": "false",
+        })
+        smoke = workflow["jobs"]["smoke"]
+        self.assertEqual(smoke["strategy"]["matrix"],
+                         "${{ fromJSON(needs.select-platform.outputs.matrix) }}")
+        self.assertEqual(smoke["needs"], "select-platform")
+        self.assertEqual(smoke["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual(smoke["env"]["SMOKE_PLATFORM"], "${{ matrix.platform }}")
+        self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke"})
+        self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
+        inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"platform"})
+        choice = inputs["platform"]
+        self.assertEqual(choice["type"], "choice")
+        self.assertEqual(choice["required"], "true")
+        self.assertNotIn("default", choice)
+        self.assertEqual(choice["options"], ["darwin-arm64"])
+
+        selector = workflow["jobs"]["select-platform"]
+        self.assertEqual(selector["runs-on"], "ubuntu-24.04")
+        self.assertNotIn("continue-on-error", selector)
+        self.assertNotIn("if", selector)
+        self.assertNotIn("if", smoke)
+        self.assertNotIn("continue-on-error", smoke)
+        self.assertEqual(selector["outputs"], {"matrix": "${{ steps.matrix.outputs.matrix }}"})
+        checkout = {
+            "uses": "actions/checkout@v7.0.1",
+            "with": {"persist-credentials": "false"},
+        }
+        self.assertEqual(selector["steps"], [checkout, {
+            "name": "Resolve the selected smoke platform",
+            "id": "matrix",
+            "shell": "bash",
+            "env": {"PLATFORM": "${{ inputs.platform }}"},
+            "run": "python3 tools/ci/vellum_product_smoke.py select-platform",
+        }])
+        self.assertEqual(smoke["steps"][0], checkout)
+        self.assertEqual(smoke["steps"][1], {
+            "uses": "actions/setup-python@v7.1.0",
+            "with": {"python-version": "3.13"},
+        })
+        self.assertEqual(smoke["steps"][2], {
+            "name": "Check Vellum configure prerequisites",
+            "shell": "bash",
+            "run": 'python3 tools/ci/vellum_product_smoke.py preflight "$SMOKE_PLATFORM"',
+        })
+        self.assertEqual([step["name"] for step in smoke["steps"][3:]], [
+            "Install Linux build and capture dependencies",
+            "Bootstrap dependencies",
+            "Fetch pinned Skia and Dawn",
+            "Configure Pulp with Vellum UI",
+            "Build PulpTone CLAP and its probes",
+            "Check PulpTone CLAP audio and editor",
+            "Check GPU audio when hardware is available",
+            "Upload smoke evidence",
+        ])
+
+    def test_workflow_selector_and_preflight_wiring(self) -> None:
+        self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+
+    def test_inert_yaml_command_changes_are_rejected_as_data(self) -> None:
+        with mock.patch.object(subprocess, "Popen") as spawn:
+            self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+            for job, step_index in (("select-platform", 1), ("smoke", 2)):
+                with self.subTest(job=job):
+                    workflow = self.read_smoke_workflow()
+                    step = workflow["jobs"][job]["steps"][step_index]
+                    step["run"] += " extra-argument"
+                    with self.assertRaisesRegex(AssertionError, "extra-argument"):
+                        self.assert_smoke_workflow_wiring(workflow)
+            workflow = self.read_smoke_workflow()
+            steps = workflow["jobs"]["smoke"]["steps"]
+            steps[2], steps[3] = steps[3], steps[2]
+            with self.assertRaises(AssertionError):
+                self.assert_smoke_workflow_wiring(workflow)
+            spawn.assert_not_called()
+
+    def test_workflow_keeps_product_and_hardware_checks_separate(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
+        job = _load(path.read_text(encoding="utf-8"))["jobs"]["smoke"]
+        steps = {step["name"]: step for step in job["steps"] if "name" in step}
+        configure_step = steps["Configure Pulp with Vellum UI"]
+        self.assertEqual(configure_step["env"]["VS_ARCH"], "${{ matrix.vs-arch }}")
+        configure = configure_step["run"]
+        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", configure)
+        self.assertIn("-DPULP_EDITOR_AUTOMATION_EXTENSION=ON", configure)
+        self.assertIn("-DPULP_ENABLE_GPU=ON", configure)
+        self.assertIn("-DPULP_BUILD_VELLUM_PRODUCT_SMOKE=ON", configure)
+        build = steps["Build PulpTone CLAP and its probes"]
+        self.assertEqual(build["id"], "build")
+        self.assertIn("--target PulpTone_CLAP pulp-tone-editor-probe pulp-tone-clap-render-probe pulp-cli", build["run"])
+        product = steps["Check PulpTone CLAP audio and editor"]
+        self.assertEqual(product["run"],
+                         'python3 tools/ci/vellum_product_smoke.py product "$SMOKE_BUILD" "$SMOKE_EVIDENCE"')
+        self.assertNotIn("if", product)
+        gpu = steps["Check GPU audio when hardware is available"]
+        self.assertEqual(gpu["if"], "${{ !cancelled() && steps.build.outcome == 'success' }}")
+        self.assertEqual(gpu["run"],
+                         'python3 tools/ci/vellum_product_smoke.py gpu "$SMOKE_BUILD" "$SMOKE_EVIDENCE"')
+        upload = steps["Upload smoke evidence"]
+        self.assertEqual(upload["if"], "${{ !cancelled() }}")
+        self.assertEqual(upload["with"]["name"], "vellum-product-smoke-${{ matrix.platform }}")
+        self.assertEqual(upload["with"]["path"], "vellum-product-smoke-evidence/")
+        self.assertEqual(job["env"]["SMOKE_EVIDENCE"], "vellum-product-smoke-evidence")
+        self.assertEqual(job["env"]["SMOKE_BUILD"], "build-vellum-product-smoke")
+        self.assertFalse(any("continue-on-error" in step for step in job["steps"]))
+
+
+
 class WorkflowLintWorkflowTests(unittest.TestCase):
+    def test_vellum_platform_closure_uploads_portable_manifests(self) -> None:
+        workflow = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
+        export = _find_step(workflow.read_text(encoding="utf-8"), "Export one closure manifest per unit")
+        self.assertIn("tools/scripts/vellum_closure.py manifest --portable", export)
+
     def setUp(self) -> None:
         self.assertTrue(WORKFLOW.exists(), f"missing workflow: {WORKFLOW}")
         self.text = _workflow_text()
@@ -1294,6 +1456,98 @@ class ActionMajorPinTests(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", text)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", text)
         self.assertEqual(text.count("run_steward_with_retry()"), 1)
+
+
+class X11DiagnosisTests(unittest.TestCase):
+    def test_ctest_run_with_failure_child_counts_as_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "attempt.xml"
+            report.write_text(
+                '<testsuite><testcase name="mapping and unmapping updates the on-screen state" '
+                'status="run"><failure /></testcase></testsuite>',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                x11_diagnosis.read_attempt(
+                    report, ["mapping and unmapping updates the on-screen state"]
+                ),
+                {"mapping and unmapping updates the on-screen state": "fail"},
+            )
+
+
+CROSS_PLATFORM_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "cross-platform-check.yml"
+
+
+class X11DispatchGuardTests(unittest.TestCase):
+    """Pin the X11 diagnosis isolation in cross-platform-check.yml (r1-f1..f3)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = CROSS_PLATFORM_WORKFLOW.read_text(encoding="utf-8")
+        cls.document = yaml.load(cls.text, Loader=yaml.BaseLoader)
+        cls.jobs = cls.document["jobs"]
+
+    def test_x11_dispatch_only_runs_the_advisory_matrix(self) -> None:
+        for name in ("linux", "linux-arm64", "windows-runner", "windows", "android", "tracking-issues"):
+            condition = self.jobs[name]["if"]
+            self.assertIn("!inputs.x11_ref_a", condition, name)
+            self.assertIn("!inputs.x11_ref_b", condition, name)
+        # Ordinary dispatches and schedules still reach the x11 job's absence:
+        # it needs a dispatch AND a ref, so neither can start it.
+        condition = self.jobs["x11-diagnosis"]["if"]
+        self.assertIn("github.event_name == 'workflow_dispatch'", condition)
+        self.assertIn("inputs.x11_ref_a != ''", condition)
+        self.assertIn("inputs.x11_ref_b != ''", condition)
+        # Primary-repository schedules keep running the nightly jobs.
+        self.assertIn(
+            "(github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)",
+            self.jobs["linux"]["if"],
+        )
+        # X11 dispatches get their own concurrency group per run id.
+        self.assertIn("inputs.x11_ref_a || inputs.x11_ref_b", self.document["concurrency"]["group"])
+        self.assertIn("github.run_id", self.document["concurrency"]["group"])
+
+    def test_tracking_baseline_excludes_x11_diagnostic_runs(self) -> None:
+        self.assertIn("X11 diagnosis (diagnostic, not a nightly)", self.document["run-name"])
+        steps = self.jobs["tracking-issues"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "range")
+        match = re.search(r'--jq "(.+)" \\', script)
+        self.assertIsNotNone(match)
+        jq_filter = match.group(1).replace('\\"', '"').replace("${run_id}", "9")
+        runs = {
+            "workflow_runs": [
+                {"id": 8, "display_title": "X11 diagnosis (diagnostic, not a nightly)", "head_sha": "x11sha"},
+                {"id": 7, "display_title": "Cross-platform check", "head_sha": "nightlysha"},
+            ]
+        }
+        import shutil
+
+        jq = shutil.which("jq")
+        if jq is None:
+            self.skipTest("jq not installed")
+        result = subprocess.run(
+            [jq, "-r", jq_filter], input=json.dumps(runs), text=True, encoding="utf-8", capture_output=True, check=True
+        )
+        self.assertEqual(result.stdout.strip(), "nightlysha")
+
+    def test_x11_dispatch_guard_is_primary_repository_only(self) -> None:
+        condition = self.jobs["x11-diagnosis"]["if"]
+        self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", condition)
+        # A fork (repository != primary) must evaluate the whole guard false.
+        for event, repository, refs, expected in (
+            ("workflow_dispatch", "fork/pulp", True, False),
+            ("workflow_dispatch", "primary/pulp", True, True),
+            ("workflow_dispatch", "primary/pulp", False, False),
+            ("schedule", "primary/pulp", True, False),
+        ):
+            expr = condition
+            expr = expr.replace("github.event_name", repr(event))
+            expr = expr.replace("github.repository", repr(repository))
+            expr = expr.replace("vars.PULP_PRIMARY_REPO", repr("primary/pulp"))
+            expr = re.sub(r"inputs\.x11_ref_[ab] != ''", "True" if refs else "False", expr)
+            expr = expr.replace("&&", " and ").replace("||", " or ")
+            self.assertEqual(eval(expr), expected, (event, repository, refs))  # noqa: S307
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

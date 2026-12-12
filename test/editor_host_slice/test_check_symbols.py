@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from pathlib import Path
 import contextlib
+import errno
 import io
 import platform
 import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,6 +84,105 @@ class ExportsNoMirroredSymbol(unittest.TestCase):
     def test_the_librarys_own_boundary_is_not_a_mirrored_export(self):
         got = results("vellum", ["vellum::view::View::layout_children()"], BOUNDARY)
         self.assertTrue(got[self.EXPORT_CHECK])
+
+
+class MirrorBinding(unittest.TestCase):
+    VIEW = "vellum::view::View::layout_children()"
+    LEGACY = "libvellum-mirror-view-core-19a58d542efa"
+    COMBINED = "libvellum-skia-dawn-provider-477808669dd1"
+
+    def test_view_binding_passes_with_legacy_and_combined_sdk(self):
+        for source in (self.LEGACY, self.COMBINED):
+            with self.subTest(source=source):
+                listing = (
+                    f"                 (undefined) external __ZN6vellum4view4View15layout_childrenEv (from {source})\n"
+                    "                 (undefined) external __ZN6vellum6canvas6Canvas9fill_rectEv "
+                    "(from libvellum-mirror-canvas)\n"
+                )
+                demangled = f"{self.VIEW}\nvellum::canvas::Canvas::fill_rect()\n"
+                with mock.patch.object(cs, "run", side_effect=[listing, demangled]) as run:
+                    imports = cs.import_sources(Path("libpulp-slice-vellum-ui.dylib"))
+                run.assert_called_with("c++filt", "-n",
+                                       input="_ZN6vellum4view4View15layout_childrenEv\n"
+                                             "_ZN6vellum6canvas6Canvas9fill_rectEv\n")
+                checks = cs.mirror_image_checks(["@rpath/libpulp-slice-vellum-ui.dylib"],
+                                                imports, "vellum")
+                self.assertTrue(all(ok for ok, _ in checks), checks)
+
+    def test_view_binding_from_an_unexpected_image_fails_with_the_symbol_and_source(self):
+        imports = [(self.VIEW, "libunrelated")]
+        direct, binding = cs.mirror_image_checks([], imports, "vellum")
+        self.assertTrue(direct[0])
+        self.assertFalse(binding[0])
+        self.assertIn(f"{self.VIEW} from libunrelated", binding[1])
+
+    def test_no_view_binding_fails(self):
+        _, binding = cs.mirror_image_checks([], [], "vellum")
+        self.assertFalse(binding[0])
+
+    def test_executable_cannot_load_either_sdk_image_directly(self):
+        for image in (self.LEGACY, self.COMBINED):
+            with self.subTest(image=image):
+                library = f"@rpath/{image}.dylib"
+                direct, binding = cs.mirror_image_checks([library], [(self.VIEW, image)], "vellum")
+                self.assertFalse(direct[0])
+                self.assertIn(library, direct[1])
+                self.assertTrue(binding[0])
+
+
+class HeadlessCensus(unittest.TestCase):
+    def test_clean_link_passes_and_the_same_probe_reports_static_and_dynamic_leaks(self):
+        base_nm = (
+            "0000000100000000 T pulp::format::Processor::hook(pulp::view::View*)\n"
+            "0000000100000004 T pulp::slice::render()\n"
+        )
+        leak = "0000000100000008 T SkCanvas::drawRect()\n"
+        archive = "../libskia.a(SkCanvas.cpp.o)"
+        import_symbol = "_wgpuDeviceCreateBuffer"
+        image = "libdawn"
+        with tempfile.TemporaryDirectory() as tmp:
+            link_map = Path(tmp) / "pulp-slice-headless.map"
+            link_map.write_text(
+                "# Object files:\n"
+                "[  1] ../libpulp-format-core.a(format.cpp.o)\n"
+                f"[  2] {archive}\n"
+                "# Symbols:\n"
+                "0x100000008  0x10  [  2] __ZN8SkCanvas8drawRectEv\n"
+                "# Dead Stripped Symbols:\n"
+                "<<dead>>    0x10  [  1] __ZN8SkCanvas8drawRectEv\n",
+                encoding="utf-8",
+            )
+            for contaminated in (False, True):
+                with self.subTest(contaminated=contaminated):
+                    def tool_output(tool, *args, input=None):
+                        if tool == "c++filt":
+                            return input
+                        if tool == "otool":
+                            return "pulp-slice-headless:\n\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0)\n"
+                        if "-j" in args:
+                            if "-u" in args:
+                                return import_symbol if contaminated else ""
+                            names = ["pulp::format::Processor::hook(pulp::view::View*)",
+                                     "pulp::slice::render()"]
+                            return "\n".join(names + (["SkCanvas::drawRect()"] if contaminated else []))
+                        if "-U" in args:
+                            return base_nm + leak if contaminated else base_nm
+                        if contaminated and "-m" in args:
+                            return f"                 (undefined) external {import_symbol} (from {image})\n"
+                        return import_symbol if contaminated else ""
+
+                    with (mock.patch.object(cs, "run", side_effect=tool_output),
+                          mock.patch.object(cs, "failures", []) as failures,
+                          contextlib.redirect_stdout(io.StringIO())):
+                        cs.census_executable("headless", Path("pulp-slice-headless"), link_map)
+                        if contaminated:
+                            self.assertEqual(len(failures), 2, failures)
+                            self.assertIn(f"SkCanvas::drawRect() from {archive}", failures[0])
+                            self.assertIn(f"{import_symbol} from {image}", failures[1])
+                        else:
+                            self.assertEqual(failures, [])
+
+
 
 
 class MirrorSpelling(unittest.TestCase):
@@ -174,19 +275,39 @@ class ExecutableReachesMirrorOnlyThroughTheUiLibrary(unittest.TestCase):
             ui = Path(directory) / "libpulp-slice-vellum-ui.dylib"
             provider.touch()
             ui.touch()
-            ok, _ = cs.direct_provider_check({f"@rpath/{ui.name}": ui}, {provider})
+            ok, _ = cs.direct_provider_check(
+                {f"@rpath/{ui.name}": ui}, {provider: f"@rpath/{provider.name}"})
             self.assertTrue(ok)
 
     def test_a_direct_dependency_on_the_combined_provider_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             provider = Path(directory) / self.PROVIDER.name
             provider.touch()
-            ok, what = cs.direct_provider_check({f"@rpath/{provider.name}": provider}, {provider})
+            alias = Path(directory) / "alias.dylib"
+            alias.hardlink_to(provider)
+            ok, what = cs.direct_provider_check(
+                {f"@rpath/{alias.name}": alias}, {provider: f"@rpath/{provider.name}"})
             self.assertFalse(ok, what)
 
     def test_a_direct_dependency_on_a_mirror_library_fails(self):
-        ok, _ = cs.direct_provider_check({"@rpath/libvellum-mirror-view-core.dylib": None}, set())
+        ok, _ = cs.direct_provider_check({"@rpath/libvellum-mirror-view-core.dylib": None}, {})
         self.assertFalse(ok)
+
+    def test_unresolved_provider_loads_fail_but_unrelated_weak_load_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = Path(directory) / "libvellum-skia-dawn-provider-58490c5d53ce.dylib"
+            provider.touch()
+            providers = {provider: f"@rpath/{provider.name}"}
+            for name in ("libvellum-skia-dawn-provider.dylib", provider.name, "libvellum-mirror-view-core.dylib"):
+                with self.subTest(name=name):
+                    install_name = f"@rpath/{name}"
+                    ok, what = cs.direct_provider_check(
+                        {install_name: None}, providers, {install_name})
+                    self.assertFalse(ok, what)
+
+            optional = "@rpath/liboptional-helper.dylib"
+            ok, what = cs.direct_provider_check({optional: None}, providers, {optional})
+            self.assertTrue(ok, what)
 
 
     def test_an_unresolved_weak_load_of_the_combined_provider_fails(self):
@@ -227,7 +348,7 @@ class SharedCacheInspection(unittest.TestCase):
         canonical = alias.parent / "Versions/C/Foundation"
         with (
             patch.object(cs.sys, "platform", "darwin"),
-            patch.object(Path, "is_file", return_value=False),
+            patch.object(cs, "is_disk_file", return_value=False),
             patch("platform.machine", return_value="arm64"),
             patch.object(cs.ctypes, "CDLL") as cdll,
         ):
@@ -248,10 +369,10 @@ class SharedCacheInspection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fallback = Path(directory) / candidate.name
             fallback.touch()
-            is_file = Path.is_file
+            is_disk_file = cs.is_disk_file
             with (
-                patch.object(Path, "is_file",
-                             lambda path: has_disk_file if path == candidate else is_file(path)),
+                patch.object(cs, "is_disk_file",
+                             lambda path: has_disk_file if path == candidate else is_disk_file(path)),
                 patch.object(cs, "image_supports_macos",
                              side_effect=lambda path, arch, *, dylib: path == fallback),
                 patch.object(cs.sys, "platform", "darwin"),
@@ -570,7 +691,8 @@ class MachOBindingCensus(unittest.TestCase):
         harmless = self.root / "ordinary.dylib"
         self.plant(harmless)
         self.exe_rpaths = [str(self.root), str(self.sdk)]
-        for kind in ("LC_LOAD_DYLIB", "LC_LAZY_LOAD_DYLIB"):
+        for kind in ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB",
+                     "LC_LOAD_UPWARD_DYLIB", "LC_LAZY_LOAD_DYLIB"):
             with self.subTest(kind=kind):
                 self.exe_libs = [str(self.ui), str(harmless)]
                 self.load_kinds[str(harmless)] = kind
@@ -586,6 +708,33 @@ class MachOBindingCensus(unittest.TestCase):
         self.exe_libs[-1] = str(unused_mirror)
         self.load_kinds[str(unused_mirror)] = "LC_LAZY_LOAD_DYLIB"
         self.assert_census_fails(self.DIRECT_FAILURE)
+
+    def test_unresolved_weak_provider_is_rejected_by_the_census(self):
+        self.exe_rpaths = [str(self.root)]
+        for name, allowed in (("liboptional-helper.dylib", True), (self.provider.name, False)):
+            with self.subTest(name=name):
+                load = f"@rpath/{name}"
+                self.load_kinds[load] = "LC_LOAD_WEAK_DYLIB"
+                self.exe_libs = [str(self.ui), load]
+                if allowed:
+                    self.assert_census_passes()
+                else:
+                    self.assert_census_fails(self.DIRECT_FAILURE)
+
+    def test_unresolved_weak_load_uses_provider_install_name(self):
+        self.provider = self.sdk / "libgraphics.dylib"
+        self.ui_libs = [str(self.provider)]
+        install_name = "@rpath/libregistered-graphics.dylib"
+        self.extra_images[self.provider] = (install_name, [], [])
+        optional = str(self.root / "optional" / self.provider.name)
+        for load, allowed in ((install_name, False), (optional, True), (f"@rpath/{self.provider.name}", True)):
+            with self.subTest(load=load):
+                self.exe_libs = [str(self.ui), load]
+                self.load_kinds[load] = "LC_LOAD_WEAK_DYLIB"
+                if allowed:
+                    self.assert_census_passes()
+                else:
+                    self.assert_census_fails(self.DIRECT_FAILURE)
 
     def test_unmodeled_lazy_linkedit_dependencies_are_rejected(self):
         self.assert_census_passes()
@@ -679,12 +828,12 @@ class MachOBindingCensus(unittest.TestCase):
         cryptex = Path("/System/Volumes/Preboot/Cryptexes/OS")
         resolved = cryptex / webkit.relative_to("/")
         self.extra_images[self.provider] = (f"@rpath/{self.provider.name}", [str(webkit)], [])
-        is_file = Path.is_file
+        is_disk_file = cs.is_disk_file
         resolve = Path.resolve
         outside = self.root / "unverified" / webkit.name
         with (
-            patch.object(Path, "is_file", lambda path: path != webkit and is_file(path)),
-            patch.object(Path, "resolve", lambda path: resolved if path == webkit else resolve(path)),
+            patch.object(cs, "is_disk_file", lambda path: path != webkit and is_disk_file(path)),
+            patch.object(Path, "resolve", lambda path, **kwargs: resolved if path == webkit else resolve(path, **kwargs)),
         ):
             self.assert_census_passes()
             self.extra_images[self.provider] = (str(self.provider),
@@ -1319,6 +1468,26 @@ class MachOBindingCensus(unittest.TestCase):
         self.assert_census_passes()
         self.platforms[wrong] = 1
         self.assert_census_fails("outside the installed SDK")
+
+    def test_unreadable_early_runpath_cannot_credit_later_provider(self):
+        early = self.root / "early" / self.provider.name
+        self.ui_libs = [f"@rpath/{self.provider.name}"]
+        self.ui_rpaths = [str(early.parent), str(self.sdk)]
+        self.assert_census_passes()
+        early.parent.touch()
+        self.assert_census_passes()
+        early.parent.unlink()
+        original_stat = Path.stat
+
+        for code in (errno.EACCES, errno.EIO, errno.ELOOP):
+            with self.subTest(code=code):
+                def stat(path, **kwargs):
+                    if path == early:
+                        raise OSError(code, "cannot inspect early candidate", str(path))
+                    return original_stat(path, **kwargs)
+
+                with patch.object(Path, "stat", stat):
+                    self.assert_census_fails("cannot inspect early candidate")
 
     def test_cache_aliases_share_one_image_identity(self):
         canonical = Path("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")

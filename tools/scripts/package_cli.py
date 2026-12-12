@@ -66,6 +66,7 @@ extends it again to exercise pulp-mcp.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -295,6 +296,29 @@ def write_zip(out: Path, files: list[Path], inner_names: list[str]) -> None:
             z.write(src, arcname=name)
 
 
+def cli_ui_mode_record(build_dir: Path) -> str | None:
+    """Read the UI mode from the cache of the build being packaged."""
+    cache_key = "PULP_UI_FROM_VELLUM_IN_TREE"
+    try:
+        cache = (build_dir / "CMakeCache.txt").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    entries = re.findall(rf"(?m)^{cache_key}:(.*)$", cache)
+    if not entries:
+        return None
+    if len(entries) != 1 or not entries[0].startswith("BOOL="):
+        raise ValueError(f"expected one {cache_key}:BOOL entry")
+    value = entries[0].removeprefix("BOOL=").strip().upper()
+    true_values = {"ON", "TRUE", "1", "YES"}
+    false_values = {"OFF", "FALSE", "0", "NO"}
+    if value not in true_values | false_values:
+        raise ValueError(f"{cache_key} has non-boolean value {value!r}")
+    return json.dumps({
+        "schema": "pulp.cli-ui-mode.v1",
+        "ui_from_vellum": value in true_values,
+    }) + "\n"
+
+
 def stage_binary(src: Path, stage: Path, out_name: str, is_windows: bool) -> Path:
     """Copy `src` into `stage/<out_name>`, restore exec bit on Unix."""
     staged = stage / out_name
@@ -459,6 +483,18 @@ def main() -> int:
 
         files = [staged_bin]
         names = [bin_name]
+
+        try:
+            mode_record = cli_ui_mode_record(args.build_dir)
+        except (OSError, ValueError) as exc:
+            print(f"FAIL: cannot record the CLI build's UI mode: {exc}", file=sys.stderr)
+            return 2
+        if mode_record is not None:
+            staged_mode = stage / "pulp-cli-ui-mode.json"
+            staged_mode.write_text(mode_record, encoding="utf-8")
+            staged_mode.chmod(0o644)
+            files.append(staged_mode)
+            names.append(staged_mode.name)
 
         # When caller passes --cpp-binary, bundle it as
         # pulp-cpp[.exe]. The Rust pulp's `upgrade --install` looks

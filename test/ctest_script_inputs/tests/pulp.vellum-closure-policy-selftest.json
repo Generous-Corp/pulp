@@ -35,6 +35,7 @@
    "core/view/include/pulp/view/widgets.hpp",
    "core/view/js",
    "core/view/js/embed_js.py",
+   "core/view/platform/mac/window_host_mac.mm",
    "core/view/src/design_adherence.cpp",
    "core/view/src/design_import_legacy_registry.cpp",
    "core/view/src/inspector.cpp",

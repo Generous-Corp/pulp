@@ -4,7 +4,7 @@
 # Resolve a merge conflict in this file by regenerating, never by hand.
 
 [[families]]
-name = "script-readers-a51ed2b9dc1a"
+name = "script-readers-908f824ab8cf"
 paths = [
   "tools/scripts/action_pin_lint.py",
   "tools/scripts/archive_sdk.py",
@@ -56,6 +56,7 @@ paths = [
   "tools/scripts/merge_cobertura.py",
   "tools/scripts/pending_intent_liveness.py",
   "tools/scripts/prepare_logic_hostbench_au.py",
+  "tools/scripts/probe_guard_lint.py",
   "tools/scripts/queue_age_watchdog.py",
   "tools/scripts/reap_stranded_tracker.py",
   "tools/scripts/release_checksum_manifest.py",
@@ -190,6 +191,7 @@ paths = [
   "tools/scripts/test_prepare_logic_hostbench_au.py",
   "tools/scripts/test_prepare_node_runtime.py",
   "tools/scripts/test_prepush_receipt.py",
+  "tools/scripts/test_probe_guard_lint.py",
   "tools/scripts/test_process_liveness.py",
   "tools/scripts/test_promote_quirk_tiers.py",
   "tools/scripts/test_pulp_lldb.py",
@@ -250,6 +252,7 @@ paths = [
   "tools/scripts/test_vellum_borrowed_coverage_check.py",
   "tools/scripts/test_vellum_expansion_watch_check.py",
   "tools/scripts/test_vellum_freeze_check.py",
+  "tools/scripts/test_vellum_product_smoke.py",
   "tools/scripts/test_vellum_receipt_drift.py",
   "tools/scripts/test_vellum_watch_preflight.py",
   "tools/scripts/test_verify_cobertura_xml.py",
@@ -287,6 +290,7 @@ paths = [
   "tools/scripts/windows_cli_compile_scope.py",
   "tools/scripts/windows_cli_release_precheck.py",
   "tools/scripts/windows_runner_selector.py",
+  "tools/scripts/x11_diagnosis.py",
 ]
 tests = [
   "build-parallelism-guard",
@@ -313,6 +317,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -326,7 +332,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5eac7e31a0eb"
+name = "script-readers-1c98e13ae1f5"
 paths = ["tools/scripts/check_bundled_font_lists.py"]
 tests = [
   "build-parallelism-guard",
@@ -354,6 +360,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -367,7 +375,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c35add1dd4ac"
+name = "script-readers-b438495c9f7e"
 paths = ["tools/scripts/check_host_adapter_tracing_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -395,6 +403,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -408,7 +418,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f84965501c9c"
+name = "script-readers-35b967b1851b"
 paths = ["tools/scripts/check_inspector_protocol_registry.py"]
 tests = [
   "build-parallelism-guard",
@@ -437,6 +447,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -450,7 +462,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-597069b0bcf8"
+name = "script-readers-d82df5220a9c"
 paths = ["tools/scripts/check_visual_python_deps.py"]
 tests = [
   "build-parallelism-guard",
@@ -477,6 +489,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -492,7 +506,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1c799fc0f329"
+name = "script-readers-733eaab0281d"
 paths = ["tools/scripts/ci_routing_digest.py"]
 tests = [
   "build-parallelism-guard",
@@ -521,6 +535,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -534,7 +550,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-853057ac3a7a"
+name = "script-readers-78d799adf8b1"
 paths = ["tools/scripts/convolver_crossover_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -562,6 +578,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -575,7 +593,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1d0f3235651f"
+name = "script-readers-61497883dc4a"
 paths = ["tools/scripts/ctest_inventory_parity.py"]
 tests = [
   "build-parallelism-guard",
@@ -603,6 +621,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -616,7 +636,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3517f7c6d23a"
+name = "script-readers-2803900d09eb"
 paths = ["tools/scripts/ctest_unique_names_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -645,6 +665,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -658,7 +680,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b1cb18373c66"
+name = "script-readers-b27b9eecdd37"
 paths = [
   "tools/scripts/cutover_trial.py",
   "tools/scripts/test_cutover_trial.py",
@@ -689,6 +711,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "script-inputs-offline-selftest",
@@ -703,7 +727,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-91333216c654"
+name = "script-readers-aa7bcb2c0cbd"
 paths = ["tools/scripts/date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "build-parallelism-guard",
@@ -732,6 +756,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -745,7 +771,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7cc215c38ee5"
+name = "script-readers-329505a4aaad"
 paths = ["tools/scripts/design_unit_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -774,6 +800,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -787,7 +815,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8a9325cbddc3"
+name = "script-readers-7cf0a3ef91bf"
 paths = ["tools/scripts/dsp_provenance_audit.py"]
 tests = [
   "build-parallelism-guard",
@@ -815,6 +843,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -828,7 +858,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dd7be6bd9a9a"
+name = "script-readers-38d8ff3a0879"
 paths = ["tools/scripts/examples_manifest_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -857,6 +887,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -870,7 +902,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8634bfbb3b36"
+name = "script-readers-e867a73e962c"
 paths = ["tools/scripts/gate_python_imports_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -900,6 +932,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "source-selftest-lane-contract",
@@ -915,7 +949,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2f1e0ac02bd5"
+name = "script-readers-1c5ebeff82d3"
 paths = ["tools/scripts/gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -943,6 +977,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -956,7 +992,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-65f238db66d0"
+name = "script-readers-6af48c9b4b0d"
 paths = ["tools/scripts/gpu_fault_hooks_release_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -984,6 +1020,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -997,7 +1035,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cd9ee31bf286"
+name = "script-readers-e0adc73474ca"
 paths = ["tools/scripts/inspect_control_include_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1026,6 +1064,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1039,7 +1079,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-59dcc3f828b2"
+name = "script-readers-873871e32cb0"
 paths = ["tools/scripts/integrations_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1067,6 +1107,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1080,7 +1122,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f3251883e0de"
+name = "script-readers-e39523a122cd"
 paths = ["tools/scripts/link_floor_selftest.py"]
 tests = [
   "build-parallelism-guard",
@@ -1108,6 +1150,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1121,7 +1165,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-75ad96d3c12a"
+name = "script-readers-a98973682af2"
 paths = ["tools/scripts/mac_objc_source_list_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1150,6 +1194,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1163,7 +1209,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-75049e237904"
+name = "script-readers-385472c1226b"
 paths = ["tools/scripts/msvc_string_literal_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1191,6 +1237,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1204,7 +1252,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3de8d545a8c1"
+name = "script-readers-927069700315"
 paths = ["tools/scripts/nonuniform_head_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1232,6 +1280,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1245,7 +1295,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-deaf5d899c0b"
+name = "script-readers-9ce2038c771a"
 paths = ["tools/scripts/pch_wiring_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1273,6 +1323,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "test-pch-wiring",
@@ -1288,7 +1340,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7d9938b94835"
+name = "script-readers-bf5f0cc5ccb6"
 paths = ["tools/scripts/plugin_footprint_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1317,6 +1369,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1333,7 +1387,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-795ef129375a"
+name = "script-readers-1a78428c1d2a"
 paths = ["tools/scripts/pr_fast_tier_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1361,6 +1415,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1374,7 +1430,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bf895c4606c6"
+name = "script-readers-2ba65afb6b98"
 paths = [
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/test_queue_batch_attribute.py",
@@ -1404,6 +1460,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "queue-batch-attribute-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -1418,7 +1476,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2c6970302f9c"
+name = "script-readers-0a2b83d25021"
 paths = ["tools/scripts/raw_this_async_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1445,6 +1503,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "raw-this-async-check",
   "raw-this-async-selftest",
   "reuse-policy-replay-selftest",
@@ -1460,7 +1520,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-39766206d553"
+name = "script-readers-a97182f628e2"
 paths = [
   "tools/scripts/regen_agent_capability_after_merge.py",
   "tools/scripts/test_regen_agent_capability_after_merge.py",
@@ -1490,6 +1550,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "regen-agent-capability-after-merge-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -1504,7 +1566,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-320333cd46bf"
+name = "script-readers-70fb1151e48f"
 paths = ["tools/scripts/relay_contract_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1531,6 +1593,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "relay-contract-hosts",
   "relay-contract-hosts-selftest",
   "reuse-policy-replay-selftest",
@@ -1546,7 +1610,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-09087289fb58"
+name = "script-readers-de861bcf831b"
 paths = ["tools/scripts/render_upward_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1573,6 +1637,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "render-upward-edge-check",
   "render-upward-edge-check-rules",
   "reuse-policy-replay-selftest",
@@ -1588,7 +1654,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e064013d9744"
+name = "script-readers-d3f667745d2a"
 paths = ["tools/scripts/rust_cli_build_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1615,6 +1681,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "rust-cli-build-edge",
   "rust-cli-build-edge-selftest",
@@ -1630,7 +1698,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-17975fbd1b77"
+name = "script-readers-252c93fc79c3"
 paths = ["tools/scripts/sample_region_compat_baseline.py"]
 tests = [
   "build-parallelism-guard",
@@ -1657,6 +1725,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline",
   "sample-region-compat-baseline-selftest",
@@ -1671,7 +1741,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f03c9f86bf55"
+name = "script-readers-08725a22c896"
 paths = ["tools/scripts/sequencer_control_skill_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1698,6 +1768,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "sequencer-control-skill-coverage",
@@ -1713,7 +1785,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ae5c66b10d59"
+name = "script-readers-3aed058427fa"
 paths = ["tools/scripts/setup_bootstrap_plan_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1740,6 +1812,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "setup-bootstrap-plan-guard",
@@ -1754,7 +1828,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-06270c6af54d"
+name = "script-readers-180795ccc20b"
 paths = ["tools/scripts/shared_test_objects_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1781,6 +1855,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "test-shared-objects",
@@ -1796,7 +1872,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b3106c6b98b9"
+name = "script-readers-14ccc0b51be8"
 paths = ["tools/scripts/shipping_macro_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1823,6 +1899,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "shipping-macro-guard",
@@ -1837,7 +1915,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5d541e73a979"
+name = "script-readers-1f454d4fac98"
 paths = ["tools/scripts/status_tone_signal_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -1864,6 +1942,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "status-tone-signal-lint",
@@ -1878,7 +1958,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6068f3650912"
+name = "script-readers-1d8174397153"
 paths = ["tools/scripts/swift_bridge_split_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1905,6 +1985,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "swift-bridge-split-guard",
@@ -1919,7 +2001,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0f66225f54ad"
+name = "script-readers-2a50a0180b9d"
 paths = ["tools/scripts/test_advisory_macos_runner_policy.py"]
 tests = [
   "advisory-macos-runner-policy",
@@ -1947,6 +2029,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -1960,7 +2044,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-128ace080e38"
+name = "script-readers-f9b38b4f1a96"
 paths = ["tools/scripts/test_affected_targets.py"]
 tests = [
   "affected-targets-selftest",
@@ -1988,6 +2072,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2001,7 +2087,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2547d29f361d"
+name = "script-readers-4129361479ec"
 paths = ["tools/scripts/test_agent_capability_store.py"]
 tests = [
   "agent-capability-store-selftest",
@@ -2029,6 +2115,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2042,7 +2130,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-63c2fcff5b19"
+name = "script-readers-95f6077010cf"
 paths = ["tools/scripts/test_agent_hook_paths.py"]
 tests = [
   "agent-hook-paths",
@@ -2070,6 +2158,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2083,7 +2173,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-29207a9d1294"
+name = "script-readers-bfa7773ceafb"
 paths = ["tools/scripts/test_android_surface_runtime_contract.py"]
 tests = [
   "android-surface-runtime-contract",
@@ -2111,6 +2201,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2124,7 +2216,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9568f2b73061"
+name = "script-readers-221e4b308655"
 paths = ["tools/scripts/test_archive_symbol_closure_check.py"]
 tests = [
   "archive-symbol-closure-selftest",
@@ -2152,6 +2244,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2165,7 +2259,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-463ce6d2988e"
+name = "script-readers-d589ca20f003"
 paths = ["tools/scripts/test_build_combined_installer.py"]
 tests = [
   "build-parallelism-guard",
@@ -2193,6 +2287,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2206,7 +2302,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cd6903204e1d"
+name = "script-readers-6f5d7cb84c2f"
 paths = ["tools/scripts/test_build_parallelism_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2234,6 +2330,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2247,7 +2345,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-92a97750fc78"
+name = "script-readers-cec5a5f74705"
 paths = ["tools/scripts/test_build_speed_proxies.py"]
 tests = [
   "build-parallelism-guard",
@@ -2275,6 +2373,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2288,7 +2388,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e9cacff96ca5"
+name = "script-readers-479dfebe9e78"
 paths = ["tools/scripts/test_build_speed_scorecard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2316,6 +2416,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2329,7 +2431,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0811ec6929b7"
+name = "script-readers-ddf1b9f4caaa"
 paths = ["tools/scripts/test_build_time_report.py"]
 tests = [
   "build-parallelism-guard",
@@ -2357,6 +2459,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2370,7 +2474,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e1b128acc6e5"
+name = "script-readers-d2816f8b2ae0"
 paths = ["tools/scripts/test_bump_fastpath.py"]
 tests = [
   "build-parallelism-guard",
@@ -2398,6 +2502,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2411,7 +2517,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-95fafb042097"
+name = "script-readers-908b0f510025"
 paths = ["tools/scripts/test_bundle_vellum_sdk.py"]
 tests = [
   "build-parallelism-guard",
@@ -2438,6 +2544,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-sdk-bundle-selftest",
@@ -2452,7 +2560,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ae630c96de59"
+name = "script-readers-53dd23844154"
 paths = ["tools/scripts/test_capability_contract_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -2480,6 +2588,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2493,7 +2603,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6c8c2c3c0d61"
+name = "script-readers-bafd204de77b"
 paths = ["tools/scripts/test_catch_discover_timeout_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2521,6 +2631,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2534,7 +2646,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bad31a8ca70d"
+name = "script-readers-b9d573a6abb0"
 paths = ["tools/scripts/test_catch_multilabel_properties.py"]
 tests = [
   "build-parallelism-guard",
@@ -2562,6 +2674,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2575,7 +2689,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-952df04af051"
+name = "script-readers-4f493156bb1b"
 paths = ["tools/scripts/test_catch_test_name_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2603,6 +2717,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2616,7 +2732,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7d4701b23724"
+name = "script-readers-c19ccfca0794"
 paths = ["tools/scripts/test_changed_surface_registration_projection.py"]
 tests = [
   "build-parallelism-guard",
@@ -2644,6 +2760,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2657,7 +2775,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f224c685d37c"
+name = "script-readers-bc61588730d0"
 paths = ["tools/scripts/test_check_android_jni_exports.py"]
 tests = [
   "android-jni-exports-selftest",
@@ -2685,6 +2803,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2698,7 +2818,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ab04bd4686ca"
+name = "script-readers-14bb4b1fbd02"
 paths = ["tools/scripts/test_check_apple_bundle_signing.py"]
 tests = [
   "apple-bundle-signing-check",
@@ -2726,6 +2846,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2739,7 +2861,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-308e1473411d"
+name = "script-readers-67aeba45ce53"
 paths = ["tools/scripts/test_check_au_component_preflight.py"]
 tests = [
   "au-component-preflight-selftest",
@@ -2767,6 +2889,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2780,7 +2904,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c90be6e5dc19"
+name = "script-readers-318b3f2e080f"
 paths = ["tools/scripts/test_check_bundle_architectures.py"]
 tests = [
   "build-parallelism-guard",
@@ -2808,6 +2932,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2821,7 +2947,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-84aa477a0d8c"
+name = "script-readers-7a5b1e0e08c2"
 paths = ["tools/scripts/test_check_canvas_path_flush.py"]
 tests = [
   "build-parallelism-guard",
@@ -2849,6 +2975,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2862,7 +2990,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-eecabf799122"
+name = "script-readers-81803e54bbb1"
 paths = ["tools/scripts/test_check_host_adapter_tracing_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -2890,6 +3018,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2903,7 +3033,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dad8c04416b0"
+name = "script-readers-12c86e5b94e7"
 paths = ["tools/scripts/test_check_installed_rpaths.py"]
 tests = [
   "build-parallelism-guard",
@@ -2931,6 +3061,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "source-selftest-lane-selftest",
@@ -2945,7 +3077,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-58a6c239f48f"
+name = "script-readers-46124578a2ce"
 paths = ["tools/scripts/test_check_perfetto_consumer.py"]
 tests = [
   "build-parallelism-guard",
@@ -2973,6 +3105,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -2986,7 +3120,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-92fd7c9a1b98"
+name = "script-readers-e86b1597ecd7"
 paths = ["tools/scripts/test_check_skip_not_pass.py"]
 tests = [
   "build-parallelism-guard",
@@ -3013,6 +3147,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "skip-not-pass-lint-selftest",
@@ -3027,7 +3163,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cf9871e37976"
+name = "script-readers-a846aa59e9ad"
 paths = ["tools/scripts/test_check_test_file_paths.py"]
 tests = [
   "build-parallelism-guard",
@@ -3054,6 +3190,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "test-file-paths-lint-selftest",
@@ -3068,7 +3206,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ac146f65c207"
+name = "script-readers-ef53eced88a3"
 paths = ["tools/scripts/test_check_transient_interaction_trace.py"]
 tests = [
   "build-parallelism-guard",
@@ -3095,6 +3233,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "transient-interaction-trace-budget-selftest",
@@ -3109,7 +3249,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4cc262cb8eb8"
+name = "script-readers-c8081bc9a6ad"
 paths = ["tools/scripts/test_check_vellum_sdk_staging.py"]
 tests = [
   "build-parallelism-guard",
@@ -3136,6 +3276,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-sdk-staging-selftest",
@@ -3150,7 +3292,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-90f627b2dba7"
+name = "script-readers-20841f5a730b"
 paths = ["tools/scripts/test_check_visual_python_deps.py"]
 tests = [
   "build-parallelism-guard",
@@ -3177,6 +3319,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3191,7 +3335,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-73f2a14ff08a"
+name = "script-readers-6b1996dd179d"
 paths = ["tools/scripts/test_check_yoga_oracle_pin.py"]
 tests = [
   "build-parallelism-guard",
@@ -3218,6 +3362,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3232,7 +3378,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9ea278f92ed7"
+name = "script-readers-a85f0217c403"
 paths = ["tools/scripts/test_ci_routing_digest.py"]
 tests = [
   "build-parallelism-guard",
@@ -3260,6 +3406,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3273,7 +3421,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-25b32644a0cd"
+name = "script-readers-0740e0aec6cd"
 paths = ["tools/scripts/test_clap_preset_library_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -3301,6 +3449,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3314,7 +3464,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8c3b5ee19482"
+name = "script-readers-249bc862d311"
 paths = ["tools/scripts/test_claude_plugin_command_discovery.py"]
 tests = [
   "build-parallelism-guard",
@@ -3342,6 +3492,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3355,7 +3507,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a014e93d579a"
+name = "script-readers-78a6ec8d5cfa"
 paths = ["tools/scripts/test_clean_build_cov.py"]
 tests = [
   "build-parallelism-guard",
@@ -3383,6 +3535,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3396,7 +3550,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0ac426efbf7a"
+name = "script-readers-eb0a21752064"
 paths = ["tools/scripts/test_clean_lane_builds.py"]
 tests = [
   "build-parallelism-guard",
@@ -3424,6 +3578,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3437,7 +3593,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-42679e44429b"
+name = "script-readers-0e1c01441ee2"
 paths = ["tools/scripts/test_clean_worktree_builds.py"]
 tests = [
   "build-parallelism-guard",
@@ -3465,6 +3621,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3478,7 +3636,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7845bc408aac"
+name = "script-readers-dfa362029dcb"
 paths = ["tools/scripts/test_clean_worktrees.py"]
 tests = [
   "build-parallelism-guard",
@@ -3506,6 +3664,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3519,7 +3679,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7f370c9ca910"
+name = "script-readers-48e340c7e0c5"
 paths = ["tools/scripts/test_clock_in_tests_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -3547,6 +3707,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3560,7 +3722,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8a1bcf1ba140"
+name = "script-readers-077763d6c822"
 paths = ["tools/scripts/test_clock_only_temp_key_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -3588,6 +3750,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3601,7 +3765,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f076598c92fd"
+name = "script-readers-8f2aa25a94e1"
 paths = ["tools/scripts/test_cmake_manifest_parse.py"]
 tests = [
   "build-parallelism-guard",
@@ -3629,6 +3793,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3642,7 +3808,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3815a77ebafc"
+name = "script-readers-8ab587396b92"
 paths = ["tools/scripts/test_connected_git_history.py"]
 tests = [
   "build-parallelism-guard",
@@ -3670,6 +3836,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3683,7 +3851,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-de188f1edc44"
+name = "script-readers-0777aeb9a09c"
 paths = ["tools/scripts/test_consumption_census.py"]
 tests = [
   "build-parallelism-guard",
@@ -3711,6 +3879,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3724,7 +3894,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-202bef7c08ba"
+name = "script-readers-e7f4349e47ac"
 paths = ["tools/scripts/test_control_profile_downgrade_is_announced.py"]
 tests = [
   "build-parallelism-guard",
@@ -3752,6 +3922,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3765,7 +3937,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fbe0fa824de9"
+name = "script-readers-a765a6d268b4"
 paths = ["tools/scripts/test_core_vellum_direction.py"]
 tests = [
   "build-parallelism-guard",
@@ -3793,6 +3965,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3806,7 +3980,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-828917626a8d"
+name = "script-readers-32f47e30ebc9"
 paths = ["tools/scripts/test_ctest_coremidi_lock.py"]
 tests = [
   "build-parallelism-guard",
@@ -3834,6 +4008,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3847,7 +4023,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2201bd8ade4e"
+name = "script-readers-022751801ec9"
 paths = ["tools/scripts/test_ctest_label_exclusion_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -3875,6 +4051,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3888,7 +4066,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a9c7569e4847"
+name = "script-readers-2e619c7a95c6"
 paths = ["tools/scripts/test_ctest_unique_names_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -3916,6 +4094,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3929,7 +4109,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a67b2320188c"
+name = "script-readers-0e2ec9b1c1a2"
 paths = ["tools/scripts/test_date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "build-parallelism-guard",
@@ -3957,6 +4137,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -3970,7 +4152,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-10b6c9955406"
+name = "script-readers-eb6c1e564531"
 paths = ["tools/scripts/test_dawn_binding_census.py"]
 tests = [
   "build-parallelism-guard",
@@ -3998,6 +4180,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4011,7 +4195,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4e51777599c1"
+name = "script-readers-98f60af4c586"
 paths = ["tools/scripts/test_dead_test_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -4039,6 +4223,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4052,7 +4238,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-abcc3371cd89"
+name = "script-readers-e6af8fa7b707"
 paths = ["tools/scripts/test_design_unit_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -4080,6 +4266,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4093,7 +4281,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2019859ef721"
+name = "script-readers-889fe2e68654"
 paths = ["tools/scripts/test_doxygen_installed_header_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -4121,6 +4309,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4134,7 +4324,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cf04676d82b0"
+name = "script-readers-c4620d20a087"
 paths = ["tools/scripts/test_dsp_capability_registry.py"]
 tests = [
   "build-parallelism-guard",
@@ -4163,6 +4353,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4176,7 +4368,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-188bba894aed"
+name = "script-readers-68bef4cd3865"
 paths = ["tools/scripts/test_dsp_provenance_audit.py"]
 tests = [
   "build-parallelism-guard",
@@ -4204,6 +4396,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4217,7 +4411,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d96f7be23d19"
+name = "script-readers-73754dd28d82"
 paths = ["tools/scripts/test_editor_host_acceptance.py"]
 tests = [
   "build-parallelism-guard",
@@ -4245,6 +4439,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4258,7 +4454,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0d49e3f3bbbf"
+name = "script-readers-95fa1337e9c8"
 paths = ["tools/scripts/test_example_validation_paths.py"]
 tests = [
   "build-parallelism-guard",
@@ -4286,6 +4482,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4299,7 +4497,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8ab492326fd0"
+name = "script-readers-9c4394ddd0fd"
 paths = ["tools/scripts/test_examples_build_matrix.py"]
 tests = [
   "build-parallelism-guard",
@@ -4327,6 +4525,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4340,7 +4540,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ba51a980d8e7"
+name = "script-readers-949dfb523949"
 paths = ["tools/scripts/test_examples_index_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -4368,6 +4568,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4381,7 +4583,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-79d8765245b8"
+name = "script-readers-3496447eb916"
 paths = ["tools/scripts/test_examples_manifest_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -4409,6 +4611,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4422,7 +4626,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4bc5a01d66ab"
+name = "script-readers-2f3c43b542dc"
 paths = ["tools/scripts/test_findskia_arch_assert.py"]
 tests = [
   "build-parallelism-guard",
@@ -4450,6 +4654,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4463,7 +4669,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c1241c8f6f25"
+name = "script-readers-63ffed917726"
 paths = ["tools/scripts/test_findskia_windows_arm64_slice.py"]
 tests = [
   "build-parallelism-guard",
@@ -4491,6 +4697,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4504,7 +4712,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8626277a58eb"
+name = "script-readers-6f57a71ccb87"
 paths = ["tools/scripts/test_fleet_snapshot.py"]
 tests = [
   "build-parallelism-guard",
@@ -4532,6 +4740,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4545,7 +4755,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-64bace6c48d7"
+name = "script-readers-fb70e091cff9"
 paths = ["tools/scripts/test_fold_migration_notes.py"]
 tests = [
   "build-parallelism-guard",
@@ -4573,6 +4783,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4586,7 +4798,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-144cb78c4d84"
+name = "script-readers-493fb8f0bc39"
 paths = ["tools/scripts/test_fork_pr_runner_routing.py"]
 tests = [
   "build-parallelism-guard",
@@ -4614,6 +4826,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4627,7 +4841,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4ef630517340"
+name = "script-readers-e0ab457b9b1d"
 paths = ["tools/scripts/test_format_baseline_diff.py"]
 tests = [
   "build-parallelism-guard",
@@ -4655,6 +4869,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4668,7 +4884,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c691739ca29b"
+name = "script-readers-8e86d1cadd9f"
 paths = ["tools/scripts/test_format_header_view_boundary.py"]
 tests = [
   "build-parallelism-guard",
@@ -4696,6 +4912,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4709,7 +4927,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-49a69099aa98"
+name = "script-readers-4eeded4871fc"
 paths = ["tools/scripts/test_foundation_include_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -4737,6 +4955,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4750,7 +4970,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c7c43f5474b1"
+name = "script-readers-bcaf21edbb85"
 paths = ["tools/scripts/test_gallery_visual_diff.py"]
 tests = [
   "build-parallelism-guard",
@@ -4778,6 +4998,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4791,7 +5013,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-10a99cad2041"
+name = "script-readers-74a83db948a1"
 paths = ["tools/scripts/test_gate_python_imports_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -4819,6 +5041,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4832,7 +5056,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7119c39d0ad9"
+name = "script-readers-b8d178ce9a67"
 paths = ["tools/scripts/test_gate_suite_executed.py"]
 tests = [
   "build-parallelism-guard",
@@ -4860,6 +5084,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4873,7 +5099,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cc7b9d42513f"
+name = "script-readers-53ccceda8c4f"
 paths = ["tools/scripts/test_gates_named_failures.py"]
 tests = [
   "build-parallelism-guard",
@@ -4901,6 +5127,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4914,7 +5142,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4366ad17d356"
+name = "script-readers-29ad9263104f"
 paths = ["tools/scripts/test_generated_version_bump_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -4942,6 +5170,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "source-selftest-lane-contract",
@@ -4957,7 +5187,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1ab8b154ba3e"
+name = "script-readers-f12527095491"
 paths = ["tools/scripts/test_git_read_memo.py"]
 tests = [
   "build-parallelism-guard",
@@ -4985,6 +5215,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -4998,7 +5230,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f6bd5b3e4e22"
+name = "script-readers-86d97c3a4231"
 paths = ["tools/scripts/test_git_stdin_pipe_deadlock.py"]
 tests = [
   "build-parallelism-guard",
@@ -5026,6 +5258,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5039,7 +5273,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6fe65862c841"
+name = "script-readers-efe759879f96"
 paths = ["tools/scripts/test_gpu_audio_comparator_v2.py"]
 tests = [
   "build-parallelism-guard",
@@ -5067,6 +5301,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5080,7 +5316,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-42f291935e33"
+name = "script-readers-1b6a2e5271e9"
 paths = ["tools/scripts/test_gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -5108,6 +5344,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5121,7 +5359,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c2957a43479c"
+name = "script-readers-1d6df1250de5"
 paths = ["tools/scripts/test_gpu_audio_p2_campaign.py"]
 tests = [
   "build-parallelism-guard",
@@ -5149,6 +5387,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5162,7 +5402,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-97f2c14d173e"
+name = "script-readers-b923130958f6"
 paths = ["tools/scripts/test_gpu_audio_p2_host_preflight.py"]
 tests = [
   "build-parallelism-guard",
@@ -5190,6 +5430,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5203,7 +5445,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-da69f752ebd9"
+name = "script-readers-0de2cae3562e"
 paths = ["tools/scripts/test_gpu_audio_p4_evidence.py"]
 tests = [
   "build-parallelism-guard",
@@ -5231,6 +5473,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5244,7 +5488,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b8d80ffda4d6"
+name = "script-readers-e53ad896039a"
 paths = ["tools/scripts/test_gpu_clean_agent_journey.py"]
 tests = [
   "build-parallelism-guard",
@@ -5272,6 +5516,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5285,7 +5531,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c6633f489790"
+name = "script-readers-48a3caf0ed12"
 paths = ["tools/scripts/test_gpu_device_link_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -5313,6 +5559,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5326,7 +5574,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1af7bdbbf98e"
+name = "script-readers-ca2db018cb2b"
 paths = ["tools/scripts/test_gpu_dpr_experiment.py"]
 tests = [
   "build-parallelism-guard",
@@ -5354,6 +5602,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5367,7 +5617,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bcd845d872d6"
+name = "script-readers-3a8717f85c1e"
 paths = ["tools/scripts/test_gpu_dpr_pulp_native_adapter.py"]
 tests = [
   "build-parallelism-guard",
@@ -5395,6 +5645,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5408,7 +5660,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6de0ea76331c"
+name = "script-readers-fda961547d72"
 paths = ["tools/scripts/test_gpu_dpr_v2_evidence.py"]
 tests = [
   "build-parallelism-guard",
@@ -5436,6 +5688,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5449,7 +5703,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bbdd3eed8b5f"
+name = "script-readers-3a155b1ec9b9"
 paths = ["tools/scripts/test_gpu_dpr_web_adapter.py"]
 tests = [
   "build-parallelism-guard",
@@ -5477,6 +5731,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5490,7 +5746,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9e4c8a6c6d63"
+name = "script-readers-ffb75d12da4d"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -5519,6 +5775,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5532,7 +5790,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dad33680848c"
+name = "script-readers-c9ea52a8f1c7"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate_macos.py"]
 tests = [
   "build-parallelism-guard",
@@ -5560,6 +5818,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5573,7 +5833,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f9736e2748b0"
+name = "script-readers-81bf9ae2522d"
 paths = ["tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py"]
 tests = [
   "build-parallelism-guard",
@@ -5601,6 +5861,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5614,7 +5876,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1cfe70c0ae27"
+name = "script-readers-3c068b29815e"
 paths = ["tools/scripts/test_gpu_handoff_pin_freshness.py"]
 tests = [
   "build-parallelism-guard",
@@ -5642,6 +5904,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5655,7 +5919,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9ec2ef7a3362"
+name = "script-readers-453a122640ad"
 paths = ["tools/scripts/test_gpu_health_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -5683,6 +5947,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5696,7 +5962,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9abae2f77a31"
+name = "script-readers-e5ad47fff6d3"
 paths = ["tools/scripts/test_gpu_health_read_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -5724,6 +5990,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5737,7 +6005,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6416abc45455"
+name = "script-readers-a42182343bfa"
 paths = ["tools/scripts/test_gpu_health_run_attestation.py"]
 tests = [
   "build-parallelism-guard",
@@ -5765,6 +6033,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5778,7 +6048,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-76ba8098943b"
+name = "script-readers-a6eeacde3ca8"
 paths = ["tools/scripts/test_gpu_probe_acceptance.py"]
 tests = [
   "build-parallelism-guard",
@@ -5806,6 +6076,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5819,7 +6091,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ea1acb6b8b0b"
+name = "script-readers-13ec825a5d55"
 paths = ["tools/scripts/test_gpu_recipe_catalog.py"]
 tests = [
   "build-parallelism-guard",
@@ -5847,6 +6119,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5860,7 +6134,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3e1c0cc86a90"
+name = "script-readers-adb487c8aef9"
 paths = ["tools/scripts/test_gpu_test_resource_locks.py"]
 tests = [
   "build-parallelism-guard",
@@ -5888,6 +6162,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "realtime-pool-resource-locks",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -5902,7 +6178,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-99449df72762"
+name = "script-readers-756f966a7385"
 paths = ["tools/scripts/test_hotspot_edit_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -5930,6 +6206,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5943,7 +6221,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-09442fa939e3"
+name = "script-readers-e829e87617d6"
 paths = ["tools/scripts/test_hydrate_gpu_provenance_commits.py"]
 tests = [
   "build-parallelism-guard",
@@ -5971,6 +6249,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -5984,7 +6264,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3c840cf858ee"
+name = "script-readers-2aded212d321"
 paths = ["tools/scripts/test_hydrate_real_git.py"]
 tests = [
   "build-parallelism-guard",
@@ -6012,6 +6292,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6025,7 +6307,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c4911ff8c7d4"
+name = "script-readers-74d379636e28"
 paths = ["tools/scripts/test_include_boundary.py"]
 tests = [
   "build-parallelism-guard",
@@ -6052,6 +6334,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "pulp-view-core-include-boundary-negative-contract",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -6066,7 +6350,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4b447cfec1a7"
+name = "script-readers-90f5ecdd1c3d"
 paths = ["tools/scripts/test_inspect_control_include_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6094,6 +6378,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6107,7 +6393,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c73903636268"
+name = "script-readers-4a76133610b8"
 paths = ["tools/scripts/test_inspector_truth_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6135,6 +6421,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6148,7 +6436,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-005bf6cb2cf6"
+name = "script-readers-5c8c01b038a2"
 paths = ["tools/scripts/test_install_sha256sums.py"]
 tests = [
   "build-parallelism-guard",
@@ -6176,6 +6464,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6189,7 +6479,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3da6620818cc"
+name = "script-readers-dc6a00690f40"
 paths = ["tools/scripts/test_install_shipyard_queue_repair.py"]
 tests = [
   "build-parallelism-guard",
@@ -6217,6 +6507,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6230,7 +6522,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7ab1654e5efb"
+name = "script-readers-eb024ea80890"
 paths = ["tools/scripts/test_integrations_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6258,6 +6550,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6271,7 +6565,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-22453d2826bc"
+name = "script-readers-917b43fb54ef"
 paths = ["tools/scripts/test_legacy_platform_hosts_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -6299,6 +6593,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6312,7 +6608,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-117423fb02d6"
+name = "script-readers-bbd040d522aa"
 paths = ["tools/scripts/test_link_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6340,6 +6636,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6353,7 +6651,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-67e40b698de9"
+name = "script-readers-f0079f5c5252"
 paths = ["tools/scripts/test_live_build_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6381,6 +6679,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6394,7 +6694,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8d7683c9e602"
+name = "script-readers-3f5fa2b4c75c"
 paths = ["tools/scripts/test_mac_objc_source_list_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -6422,6 +6722,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6435,7 +6737,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-51a3a0c81895"
+name = "script-readers-5e82f02c820e"
 paths = ["tools/scripts/test_measure_min_os.py"]
 tests = [
   "build-parallelism-guard",
@@ -6463,6 +6765,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6476,7 +6780,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2151cedc93b9"
+name = "script-readers-151d4a355969"
 paths = ["tools/scripts/test_migration_note_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -6504,6 +6808,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6517,7 +6823,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-035ddbf809f2"
+name = "script-readers-bf18e3bc7175"
 paths = ["tools/scripts/test_minos_registry_absent.py"]
 tests = [
   "build-parallelism-guard",
@@ -6545,6 +6851,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6558,7 +6866,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-acd749891d7f"
+name = "script-readers-7fcbb9d2c4b2"
 paths = ["tools/scripts/test_modules_yaml_dirs_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6586,6 +6894,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6599,7 +6909,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f81ade407e86"
+name = "script-readers-0e4cb55cf9cb"
 paths = ["tools/scripts/test_nm_symbols.py"]
 tests = [
   "build-parallelism-guard",
@@ -6627,6 +6937,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6640,7 +6952,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8169b042f058"
+name = "script-readers-040a16188bac"
 paths = ["tools/scripts/test_p0_layered_replay_receipt.py"]
 tests = [
   "build-parallelism-guard",
@@ -6668,6 +6980,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6681,7 +6995,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2d6908674509"
+name = "script-readers-1a1131e78bcb"
 paths = ["tools/scripts/test_param_designator_order.py"]
 tests = [
   "build-parallelism-guard",
@@ -6709,6 +7023,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6722,7 +7038,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cc82cf0c541d"
+name = "script-readers-3d5cde29f2bd"
 paths = ["tools/scripts/test_patched_os_name_path_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -6750,6 +7066,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6763,7 +7081,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b15fb50f1798"
+name = "script-readers-22f4ac67d0b6"
 paths = ["tools/scripts/test_pch_wiring_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6790,6 +7108,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "test-pch-wiring-selftest",
@@ -6804,7 +7124,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-36f45e59889d"
+name = "script-readers-7a903c125cfc"
 paths = ["tools/scripts/test_planning_gitlink_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -6832,6 +7152,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6845,7 +7167,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-869a91f3fb44"
+name = "script-readers-fe978443ab02"
 paths = ["tools/scripts/test_plugin_footprint_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6873,6 +7195,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6886,7 +7210,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-75053c858dc0"
+name = "script-readers-419883b1999c"
 paths = ["tools/scripts/test_pr_batch_advisor.py"]
 tests = [
   "build-parallelism-guard",
@@ -6914,6 +7238,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6927,7 +7253,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0e7b93efe152"
+name = "script-readers-6bdd5b654e58"
 paths = ["tools/scripts/test_pr_check_triage.py"]
 tests = [
   "build-parallelism-guard",
@@ -6955,6 +7281,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -6968,7 +7296,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9772007be319"
+name = "script-readers-d7717bbcead5"
 paths = ["tools/scripts/test_pr_fast_tier_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6996,6 +7324,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7009,7 +7339,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-38bfaa59b7f4"
+name = "script-readers-97385284a187"
 paths = ["tools/scripts/test_pr_flow_audit.py"]
 tests = [
   "build-parallelism-guard",
@@ -7037,6 +7367,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7050,7 +7382,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-caa7507d6be6"
+name = "script-readers-6918480167da"
 paths = ["tools/scripts/test_prepush_affected_tests.py"]
 tests = [
   "build-parallelism-guard",
@@ -7078,6 +7410,8 @@ tests = [
   "prepush-affected-tests",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7091,7 +7425,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-409cf4019705"
+name = "script-readers-29768dfba162"
 paths = ["tools/scripts/test_prepush_claim_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7119,6 +7453,8 @@ tests = [
   "prepush-claim-check",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7132,7 +7468,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8774e60c1bea"
+name = "script-readers-e645d37e665c"
 paths = ["tools/scripts/test_prepush_format_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -7160,6 +7496,8 @@ tests = [
   "prepush-format-gate-wiring",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7173,7 +7511,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7b3135917850"
+name = "script-readers-4e72f4e6c0a1"
 paths = ["tools/scripts/test_prepush_gate_output.py"]
 tests = [
   "build-parallelism-guard",
@@ -7201,6 +7539,8 @@ tests = [
   "prepush-gate-output",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7214,7 +7554,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3aac9350c88b"
+name = "script-readers-6274124f8914"
 paths = ["tools/scripts/test_prepush_queue_rebase_hint.py"]
 tests = [
   "build-parallelism-guard",
@@ -7242,6 +7582,8 @@ tests = [
   "prepush-queue-rebase-hint",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7255,7 +7597,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-98c8c3a6ce42"
+name = "script-readers-48b981132bbc"
 paths = ["tools/scripts/test_protected_merge_receipt.py"]
 tests = [
   "build-parallelism-guard",
@@ -7283,6 +7625,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "test-receipts-shadow-selftest",
@@ -7297,7 +7641,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-42f4858f7391"
+name = "script-readers-2f4bae9f5dc8"
 paths = ["tools/scripts/test_pulp_test_data_cmake.py"]
 tests = [
   "build-parallelism-guard",
@@ -7324,6 +7668,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "pulp-test-data-cmake-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7338,7 +7684,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-22f30a285043"
+name = "script-readers-c3b3356b691c"
 paths = ["tools/scripts/test_pulp_test_group.py"]
 tests = [
   "build-parallelism-guard",
@@ -7366,6 +7712,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7379,7 +7727,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bfbbcfe1e268"
+name = "script-readers-cbb0899d3c98"
 paths = ["tools/scripts/test_pulp_uninstall.py"]
 tests = [
   "build-parallelism-guard",
@@ -7406,6 +7754,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "pulp-uninstaller-contract",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7420,7 +7770,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-37cd1bf2dcf2"
+name = "script-readers-0ae4c3e7dcae"
 paths = ["tools/scripts/test_realtime_pool_resource_locks.py"]
 tests = [
   "build-parallelism-guard",
@@ -7447,6 +7797,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "realtime-pool-resource-locks",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7461,7 +7813,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9443e64741df"
+name = "script-readers-a910e899def4"
 paths = ["tools/scripts/test_relay_contract_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7488,6 +7840,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "relay-contract-hosts-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7502,7 +7856,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bec996bbe66d"
+name = "script-readers-d51dbf7360c9"
 paths = ["tools/scripts/test_release_trailer_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -7529,6 +7883,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "release-trailer-guard-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7543,7 +7899,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7c2d731b5df9"
+name = "script-readers-a750d5edd1a0"
 paths = ["tools/scripts/test_render_upward_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7570,6 +7926,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "render-upward-edge-check-rules",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7584,7 +7942,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e9dce2e158f8"
+name = "script-readers-527a960d6ee4"
 paths = ["tools/scripts/test_repo_source_scan.py"]
 tests = [
   "build-parallelism-guard",
@@ -7611,6 +7969,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "repo-source-scan",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7625,7 +7985,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0bf35c34b278"
+name = "script-readers-61d092acb4bb"
 paths = ["tools/scripts/test_resolve_classify_base.py"]
 tests = [
   "build-parallelism-guard",
@@ -7652,6 +8012,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "resolve-classify-base-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7666,7 +8028,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-87eb43637ce4"
+name = "script-readers-47e50493fc9a"
 paths = ["tools/scripts/test_review_verdict_workflow_sha.py"]
 tests = [
   "build-parallelism-guard",
@@ -7693,6 +8055,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "review-verdict-workflow-sha-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7707,7 +8071,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-599ee2c5b13a"
+name = "script-readers-c0652d9f9b04"
 paths = ["tools/scripts/test_run_changed_surface_tests.py"]
 tests = [
   "build-parallelism-guard",
@@ -7735,6 +8099,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -7748,7 +8114,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5e6f91a88ffe"
+name = "script-readers-fdfc41fc9160"
 paths = ["tools/scripts/test_runner_topology_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7775,6 +8141,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "runner-topology-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7789,7 +8157,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8e152fe2aa74"
+name = "script-readers-38967d4f70d7"
 paths = ["tools/scripts/test_runner_topology_static.py"]
 tests = [
   "build-parallelism-guard",
@@ -7816,6 +8184,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "runner-topology-static-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7830,7 +8200,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5c2380f334ea"
+name = "script-readers-57920bb04a4c"
 paths = ["tools/scripts/test_rust_cli_build_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7857,6 +8227,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "rust-cli-build-edge-selftest",
   "sample-region-compat-baseline-selftest",
@@ -7871,7 +8243,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f8e5ff7f5703"
+name = "script-readers-25c86fc82431"
 paths = ["tools/scripts/test_sample_region_catalogs.py"]
 tests = [
   "build-parallelism-guard",
@@ -7898,6 +8270,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-catalog-contract",
   "sample-region-compat-baseline-selftest",
@@ -7912,7 +8286,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0a41dc2cb9ec"
+name = "script-readers-37ee0fa7d837"
 paths = ["tools/scripts/test_schema_drift_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7939,6 +8313,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-schema-drift-selftest",
@@ -7953,7 +8329,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8b63d696979a"
+name = "script-readers-5ea09363361d"
 paths = ["tools/scripts/test_script_argv.py"]
 tests = [
   "build-parallelism-guard",
@@ -7980,6 +8356,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "script-argv-selftest",
@@ -7994,7 +8372,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-56ab1c435926"
+name = "script-readers-06f04ad2f977"
 paths = ["tools/scripts/test_script_inputs_offline.py"]
 tests = [
   "build-parallelism-guard",
@@ -8021,6 +8399,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "script-inputs-offline-selftest",
@@ -8035,7 +8415,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4c4da65f6483"
+name = "script-readers-20937535a91b"
 paths = ["tools/scripts/test_script_inputs_precheck.py"]
 tests = [
   "build-parallelism-guard",
@@ -8062,6 +8442,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "script-inputs-precheck-selftest",
@@ -8076,7 +8458,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2bd61bdf18e6"
+name = "script-readers-376c2aa2d3d7"
 paths = ["tools/scripts/test_script_inputs_store.py"]
 tests = [
   "build-parallelism-guard",
@@ -8103,6 +8485,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "script-inputs-store-selftest",
@@ -8117,7 +8501,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dd3b51aeff05"
+name = "script-readers-b3c7bbd45b3e"
 paths = ["tools/scripts/test_script_test_inputs.py"]
 tests = [
   "build-parallelism-guard",
@@ -8144,6 +8528,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "script-test-inputs-selftest",
@@ -8158,7 +8544,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-80c1b55aedef"
+name = "script-readers-571da8def537"
 paths = ["tools/scripts/test_sdk_capability_handoff.py"]
 tests = [
   "agent-capability-sdk-handoff-selftest",
@@ -8186,6 +8572,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -8199,7 +8587,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-aaba4c340fef"
+name = "script-readers-f1d5312a1aba"
 paths = ["tools/scripts/test_sdk_consumer_sweep.py"]
 tests = [
   "build-parallelism-guard",
@@ -8226,6 +8614,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "sdk-consumer-sweep-selftest",
@@ -8240,7 +8630,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-613932336719"
+name = "script-readers-81477bae972f"
 paths = ["tools/scripts/test_sdk_consumer_update.py"]
 tests = [
   "build-parallelism-guard",
@@ -8267,6 +8657,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "sdk-consumer-update-selftest",
@@ -8281,7 +8673,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ae059e7edd25"
+name = "script-readers-efb17d91179d"
 paths = ["tools/scripts/test_sdk_plist_templates_installed.py"]
 tests = [
   "build-parallelism-guard",
@@ -8308,6 +8700,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "sdk-plist-templates-installed",
@@ -8322,7 +8716,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-872e1709261b"
+name = "script-readers-b79f4de4f588"
 paths = ["tools/scripts/test_seed_build_dir.py"]
 tests = [
   "build-parallelism-guard",
@@ -8349,6 +8743,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "seed-build-dir-selftest",
@@ -8363,7 +8759,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1c19ae34cf80"
+name = "script-readers-aaf35d89db6b"
 paths = ["tools/scripts/test_sequencer_control_skill_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8390,6 +8786,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "sequencer-control-skill-coverage-selftest",
@@ -8404,7 +8802,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-286ac30aa863"
+name = "script-readers-20b5dc825372"
 paths = ["tools/scripts/test_setup_bootstrap_plan_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8431,6 +8829,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "setup-bootstrap-plan-guard-selftest",
@@ -8445,7 +8845,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9fd6d0de755e"
+name = "script-readers-66821e892456"
 paths = ["tools/scripts/test_shared_test_objects_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8472,6 +8872,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "test-shared-objects-selftest",
@@ -8486,7 +8888,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a2d7c3f49c87"
+name = "script-readers-5add52adfb87"
 paths = ["tools/scripts/test_shipping_macro_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8513,6 +8915,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "shipping-macro-guard",
@@ -8528,7 +8932,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ad201b839ad1"
+name = "script-readers-d1b1f0997891"
 paths = ["tools/scripts/test_shipyard_merge_gate_evidence.py"]
 tests = [
   "build-parallelism-guard",
@@ -8555,6 +8959,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "shipyard-merge-gate-evidence-selftest",
@@ -8569,7 +8975,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-94cb51e2ab92"
+name = "script-readers-1518cb97981d"
 paths = ["tools/scripts/test_silent_revert_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8596,6 +9002,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "silent-revert-guard-selftest",
@@ -8610,7 +9018,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c16469e0a400"
+name = "script-readers-bcaa58d038dc"
 paths = ["tools/scripts/test_skills_doc_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8637,6 +9045,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "skills-doc-check-selftest",
@@ -8651,7 +9061,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-da3f8b4453aa"
+name = "script-readers-006868da5ad7"
 paths = ["tools/scripts/test_status_tone_signal_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -8678,6 +9088,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "status-tone-signal-lint-selftest",
@@ -8692,7 +9104,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8e2537cd5de3"
+name = "script-readers-d094faf10293"
 paths = ["tools/scripts/test_swift_bridge_split_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8719,6 +9131,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "swift-bridge-split-guard-selftest",
@@ -8733,7 +9147,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-189744fbde54"
+name = "script-readers-01436b6dd9bf"
 paths = ["tools/scripts/test_tart_home_resolution.py"]
 tests = [
   "build-parallelism-guard",
@@ -8760,6 +9174,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "tart-home-resolution",
@@ -8774,7 +9190,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d779878654f2"
+name = "script-readers-62984a5ea094"
 paths = ["tools/scripts/test_timeline_fixture_coverage_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8801,6 +9217,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-fixture-coverage-selftest",
@@ -8815,7 +9233,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-703a75f40c69"
+name = "script-readers-8050cc2eb9b8"
 paths = ["tools/scripts/test_tmp_leak_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8842,6 +9260,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "tmp-leak-guard-selftest",
@@ -8856,7 +9276,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-10464ce8aba2"
+name = "script-readers-9da844a0efe5"
 paths = ["tools/scripts/test_tools_registry_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8883,6 +9303,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "tools-registry-check-selftest",
@@ -8897,7 +9319,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5df5bc612611"
+name = "script-readers-858bde2b4f47"
 paths = ["tools/scripts/test_trace_categories_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8924,6 +9346,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "trace-categories-check-selftest",
@@ -8938,7 +9362,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-55403bc825cf"
+name = "script-readers-cee7b68e5105"
 paths = ["tools/scripts/test_trace_frame_cost.py"]
 tests = [
   "build-parallelism-guard",
@@ -8965,6 +9389,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "trace-frame-cost-selftest",
@@ -8979,7 +9405,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-38271266ad97"
+name = "script-readers-ac6ffa128bcf"
 paths = ["tools/scripts/test_trace_span_category_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -9006,6 +9432,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "trace-span-category-lint-selftest",
@@ -9020,7 +9448,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9330a625e798"
+name = "script-readers-6ae01548bc92"
 paths = ["tools/scripts/test_ui_free_header_closure.py"]
 tests = [
   "build-parallelism-guard",
@@ -9047,6 +9475,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "ui-free-header-closure-selftest",
@@ -9061,7 +9491,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3551baafd6e3"
+name = "script-readers-face0b87d5cf"
 paths = ["tools/scripts/test_unbounded_wait_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -9088,6 +9518,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "unbounded-wait-lint-selftest",
@@ -9102,7 +9534,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6261e631b81e"
+name = "script-readers-88adc835a327"
 paths = ["tools/scripts/test_undefined_names_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9130,6 +9562,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9143,7 +9577,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-66b3b4bbc2a5"
+name = "script-readers-0705832fb901"
 paths = ["tools/scripts/test_unregistered_tests_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9170,6 +9604,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "unregistered-tests-check-selftest",
@@ -9184,7 +9620,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bd462d1f0fbf"
+name = "script-readers-12562fe1d384"
 paths = ["tools/scripts/test_validate_gpu_audio_trace_captures.py"]
 tests = [
   "build-parallelism-guard",
@@ -9212,6 +9648,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9225,7 +9663,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bad96b591f3e"
+name = "script-readers-326567bee1d4"
 paths = ["tools/scripts/test_vellum_boundary_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -9252,6 +9690,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-boundary-lint-negative-contract",
@@ -9266,7 +9706,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-83d8ae110c5e"
+name = "script-readers-62ce39f58741"
 paths = ["tools/scripts/test_vellum_inheritance_ledger_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9293,6 +9733,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-inheritance-ledger-negative-contract",
@@ -9307,7 +9749,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-61732aeb1b8e"
+name = "script-readers-bb0085e7e5df"
 paths = ["tools/scripts/test_vellum_resolve.py"]
 tests = [
   "build-parallelism-guard",
@@ -9334,6 +9776,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-resolve-selftest",
@@ -9348,7 +9792,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b0270280f4d1"
+name = "script-readers-28225913641b"
 paths = ["tools/scripts/test_vellum_suite_lane.py"]
 tests = [
   "build-parallelism-guard",
@@ -9375,6 +9819,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-suite-lane-selftest",
@@ -9389,7 +9835,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4bddd105c6c1"
+name = "script-readers-d7da6cc41d35"
 paths = ["tools/scripts/test_vellum_trusted_merge.py"]
 tests = [
   "build-parallelism-guard",
@@ -9416,6 +9862,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-trusted-merge-selftest",
@@ -9430,7 +9878,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-61acc660f32e"
+name = "script-readers-05df0ec0dac2"
 paths = ["tools/scripts/test_vellum_ui_drift_report.py"]
 tests = [
   "build-parallelism-guard",
@@ -9457,6 +9905,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-ui-drift-report-selftest",
@@ -9471,7 +9921,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a9b400fa0859"
+name = "script-readers-a6152f67cdd8"
 paths = ["tools/scripts/test_vellum_version_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -9498,6 +9948,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-version-gate",
@@ -9512,7 +9964,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3a9bbdaed176"
+name = "script-readers-4e5b2082de86"
 paths = ["tools/scripts/test_vellum_view_core_pulp_kept_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9539,6 +9991,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-view-core-pulp-kept-negative-contract",
@@ -9553,7 +10007,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ee320ed38f5d"
+name = "script-readers-77d7ac293cb7"
 paths = ["tools/scripts/test_vellum_workflow_dispatch.py"]
 tests = [
   "build-parallelism-guard",
@@ -9580,6 +10034,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9594,7 +10050,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-aafcdce43617"
+name = "script-readers-82d7845e544a"
 paths = ["tools/scripts/test_verify_create_templates.py"]
 tests = [
   "build-parallelism-guard",
@@ -9622,6 +10078,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9635,7 +10093,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cb32f79d2b42"
+name = "script-readers-2638636ebd0a"
 paths = ["tools/scripts/test_verify_gpu_dpr_inconclusive_receipt.py"]
 tests = [
   "build-parallelism-guard",
@@ -9663,6 +10121,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9676,7 +10136,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b394257c80e5"
+name = "script-readers-ee1eff07ffa6"
 paths = ["tools/scripts/test_verify_gpu_probe_acceptance.py"]
 tests = [
   "build-parallelism-guard",
@@ -9704,6 +10164,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9717,7 +10179,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0dc32991c61c"
+name = "script-readers-991fe602c76e"
 paths = ["tools/scripts/test_verify_rendered_panel.py"]
 tests = [
   "build-parallelism-guard",
@@ -9744,6 +10206,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9758,7 +10222,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a2c9321b7048"
+name = "script-readers-a1bf615961d9"
 paths = ["tools/scripts/test_version_at_land.py"]
 tests = [
   "build-parallelism-guard",
@@ -9785,6 +10249,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9799,7 +10265,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5b395e5b1656"
+name = "script-readers-79cbc0c4b272"
 paths = ["tools/scripts/test_view_audio_symbol_floor.py"]
 tests = [
   "build-parallelism-guard",
@@ -9826,6 +10292,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "pulp-view-audio-symbol-floor-negative-contract",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -9840,7 +10308,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bb71ae6bd9a8"
+name = "script-readers-3deef634362c"
 paths = ["tools/scripts/test_web_timeline_source_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9867,6 +10335,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9881,7 +10351,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6b87fb701a85"
+name = "script-readers-687cd70db852"
 paths = ["tools/scripts/test_windows_posix_shims.py"]
 tests = [
   "build-parallelism-guard",
@@ -9908,6 +10378,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -9922,7 +10394,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b90babf6578a"
+name = "script-readers-b9f03b936185"
 paths = ["tools/scripts/timeline_command_doc_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9949,6 +10421,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-command-doc-coverage",
@@ -9963,7 +10437,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0c6a02295bda"
+name = "script-readers-a579fe300b77"
 paths = ["tools/scripts/timeline_engine_dependency_floor_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9990,6 +10464,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-engine-dependency-floor",
@@ -10005,7 +10481,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8b20f6712388"
+name = "script-readers-ffdbb59eb14b"
 paths = ["tools/scripts/timeline_fixture_coverage_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -10032,6 +10508,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-fixture-coverage",
@@ -10046,7 +10524,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6388f6380dcb"
+name = "script-readers-1da8d68e691a"
 paths = ["tools/scripts/token_coverage_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -10073,6 +10551,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "token-coverage-ratchet",
@@ -10087,7 +10567,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-914e6402bc18"
+name = "script-readers-643fc10eee9c"
 paths = ["tools/scripts/token_key_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -10114,6 +10594,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "token-key-correctness",
@@ -10128,7 +10610,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4cdde8ec1c49"
+name = "script-readers-f9ac73b70c2e"
 paths = ["tools/scripts/trace_span_category_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -10155,6 +10637,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "trace-span-category-lint",
@@ -10169,7 +10653,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7b7d08f819ef"
+name = "script-readers-073b71d0b07c"
 paths = ["tools/scripts/ui_free_header_closure.py"]
 tests = [
   "build-parallelism-guard",
@@ -10198,6 +10682,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "ui-free-header-closure-selftest",
@@ -10212,7 +10698,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f7da2a735a3a"
+name = "script-readers-be3d17342ece"
 paths = ["tools/scripts/vellum_view_core_pulp_kept_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -10239,6 +10725,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "pulp.vellum-view-core-pulp-kept",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -10253,7 +10741,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81b0d7aa42ae"
+name = "script-readers-e576965e9391"
 paths = ["tools/scripts/verify_downstream_consumers.py"]
 tests = [
   "build-parallelism-guard",
@@ -10280,6 +10768,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "refactor-downstream-consumers-manifest",
   "refactor-downstream-consumers-negative-contract",
   "reuse-policy-replay-selftest",
@@ -10295,7 +10785,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f63084202b97"
+name = "script-readers-2497a1e148be"
 paths = ["tools/scripts/verify_downstream_consumers_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -10322,6 +10812,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "refactor-downstream-consumers-negative-contract",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -10336,7 +10828,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-75f64c190846"
+name = "script-readers-81c1f207eb97"
 paths = ["tools/scripts/verify_refactor_baselines.py"]
 tests = [
   "build-parallelism-guard",
@@ -10363,6 +10855,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "refactor-baseline-manifest",
   "refactor-baseline-manifest-negative-contract",
   "reuse-policy-replay-selftest",
@@ -10378,7 +10872,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5b6f4758411a"
+name = "script-readers-3f7a71e16c36"
 paths = ["tools/scripts/verify_refactor_baselines_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -10405,6 +10899,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "refactor-baseline-manifest-negative-contract",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
@@ -10419,7 +10915,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9e9b1afbff5f"
+name = "script-readers-e2374c0c1a1b"
 paths = ["tools/scripts/verify_timeline_launcher_resource_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -10446,6 +10942,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-launcher-bulk-build-contract",
@@ -10462,7 +10960,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-91b053e3935c"
+name = "script-readers-805da8e441d1"
 paths = ["tools/scripts/verify_timeline_live_capture.py"]
 tests = [
   "build-parallelism-guard",
@@ -10489,6 +10987,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-live-capture-verifier-self-test",
@@ -10503,7 +11003,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e167b9dd4f7d"
+name = "script-readers-837c79c29998"
 paths = ["tools/scripts/verify_timeline_transaction_launcher_complexity.py"]
 tests = [
   "build-parallelism-guard",
@@ -10530,6 +11030,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "timeline-transaction-launcher-complexity",
@@ -10545,7 +11047,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c1ef4e10d313"
+name = "script-readers-ae15a60d78fb"
 paths = ["tools/scripts/verify_wasm_skia_slice.py"]
 tests = [
   "build-parallelism-guard",
@@ -10572,6 +11074,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -10587,7 +11091,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-76c26afcedd5"
+name = "script-readers-dd46af135239"
 paths = ["tools/scripts/view_audio_seam_debts.py"]
 tests = [
   "build-parallelism-guard",
@@ -10614,6 +11118,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -10628,7 +11134,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5b32c6576565"
+name = "script-readers-c3c913516440"
 paths = ["tools/scripts/web_timeline_source_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -10655,6 +11161,8 @@ tests = [
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
   "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -10878,6 +11386,7 @@ paths = [
   "tools/scripts/plugin_footprint_check.py",
   "tools/scripts/pr_fast_tier_check.py",
   "tools/scripts/prepare_logic_hostbench_au.py",
+  "tools/scripts/probe_guard_lint.py",
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/queue_age_watchdog.py",
   "tools/scripts/raw_this_async_check.py",
@@ -11156,6 +11665,7 @@ paths = [
   "tools/scripts/test_prepush_gate_output.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
+  "tools/scripts/test_probe_guard_lint.py",
   "tools/scripts/test_process_liveness.py",
   "tools/scripts/test_promote_quirk_tiers.py",
   "tools/scripts/test_protected_merge_receipt.py",
@@ -11268,6 +11778,7 @@ paths = [
   "tools/scripts/test_vellum_expansion_watch_check.py",
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
+  "tools/scripts/test_vellum_product_smoke.py",
   "tools/scripts/test_vellum_receipt_drift.py",
   "tools/scripts/test_vellum_resolve.py",
   "tools/scripts/test_vellum_suite_lane.py",
@@ -11338,6 +11849,7 @@ paths = [
   "tools/scripts/windows_cli_compile_scope.py",
   "tools/scripts/windows_cli_release_precheck.py",
   "tools/scripts/windows_runner_selector.py",
+  "tools/scripts/x11_diagnosis.py",
 ]
 tests = [
   "build-parallelism-guard",
@@ -11415,6 +11927,8 @@ tests = [
   "msvc-string-literal-guard",
   "patched-os-name-path-lint-selftest",
   "planning-gitlink-guard-selftest",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "pulp-ui-clean-output-lint",
   "pulp-ui-clean-output-lint-negative-contract",
   "pulp-ui-deletion-inventory-selftest",
@@ -11549,6 +12063,7 @@ paths = [
   "tools/scripts/plugin_footprint_check.py",
   "tools/scripts/pr_fast_tier_check.py",
   "tools/scripts/prepare_logic_hostbench_au.py",
+  "tools/scripts/probe_guard_lint.py",
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/queue_age_watchdog.py",
   "tools/scripts/raw_this_async_check.py",
@@ -11827,6 +12342,7 @@ paths = [
   "tools/scripts/test_prepush_gate_output.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
+  "tools/scripts/test_probe_guard_lint.py",
   "tools/scripts/test_process_liveness.py",
   "tools/scripts/test_promote_quirk_tiers.py",
   "tools/scripts/test_protected_merge_receipt.py",
@@ -11939,6 +12455,7 @@ paths = [
   "tools/scripts/test_vellum_expansion_watch_check.py",
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
+  "tools/scripts/test_vellum_product_smoke.py",
   "tools/scripts/test_vellum_receipt_drift.py",
   "tools/scripts/test_vellum_resolve.py",
   "tools/scripts/test_vellum_suite_lane.py",
@@ -12009,6 +12526,7 @@ paths = [
   "tools/scripts/windows_cli_compile_scope.py",
   "tools/scripts/windows_cli_release_precheck.py",
   "tools/scripts/windows_runner_selector.py",
+  "tools/scripts/x11_diagnosis.py",
 ]
 tests = [
   "agent-capability-manifest-check",
