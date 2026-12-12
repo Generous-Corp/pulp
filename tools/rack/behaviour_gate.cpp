@@ -397,7 +397,9 @@ int main() {
             }
             if (s.max > 20.0 || s.min < -20.0 || transition.max > 20.0 || transition.min < -20.0)
                 fail(nm + " leaves the sane voltage range (" +
-                     std::to_string(s.min) + ".." + std::to_string(s.max) + " V)");
+                     std::to_string(s.min) + ".." + std::to_string(s.max) +
+                     " V baseline, " + std::to_string(transition.min) + ".." +
+                     std::to_string(transition.max) + " V transition)");
             else
                 pass(nm + " stays in range");
 

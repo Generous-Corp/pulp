@@ -300,6 +300,37 @@ int forge_reset_input() { return -1; }
 """
 
 
+TRANSITION_RANGE_FIXTURE = r"""
+#include <rack.hpp>
+
+// In range for the sine baseline, 30 V on a held plateau (transition probe).
+struct TransitionRange final : rack::engine::Module {
+    enum { AUDIO_INPUT, INPUTS };
+    enum { OUT, OUTPUTS };
+    float previous = 1e9f;
+    TransitionRange() { config(0, INPUTS, OUTPUTS, 0); }
+    void process(const ProcessArgs&) override {
+        const float v = inputs[AUDIO_INPUT].getVoltage();
+        const bool plateau = v == previous;
+        previous = v;
+        outputs[OUT].setVoltage(plateau ? 30.f : v);
+    }
+};
+
+rack::engine::Module* forge_make_module() { return new TransitionRange; }
+const char* forge_module_slug() { return "TRANSITIONRANGE"; }
+bool forge_module_is_generator() { return false; }
+const char* forge_input_role(int) { return "Audio"; }
+const char* forge_output_role(int) { return "Audio"; }
+const char* forge_output_name(int) { return "Out"; }
+bool forge_require_clock_contract() { return false; }
+int forge_clock_output() { return -1; }
+int forge_phase_output() { return -1; }
+int forge_rate_param() { return -1; }
+int forge_width_param() { return -1; }
+int forge_reset_input() { return -1; }
+"""
+
 class ClockBehaviourGate(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -345,6 +376,12 @@ class ClockBehaviourGate(unittest.TestCase):
         result = self.run_fixture(fixture_source=TRANSITION_PHASE_FIXTURE)
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("named Phase must move", result.stdout)
+
+    def test_range_failure_reports_the_transition_trace(self) -> None:
+        result = self.run_fixture(fixture_source=TRANSITION_RANGE_FIXTURE)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("V transition)", result.stdout)
+        self.assertIn("30.0", result.stdout)
 
     def test_complete_clock_passes(self) -> None:
         result = self.run_fixture()
