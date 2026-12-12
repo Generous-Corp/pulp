@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <functional>
@@ -45,6 +46,13 @@ namespace {
 // having asserted nothing about the GPU path at all.
 constexpr const char* kNoGpu =
     "no GPU compute device available (Skia/Dawn not built, or no adapter)";
+
+class TestConvolver : public pulp::gpu_audio::GpuConvolver {
+  public:
+    using GpuConvolver::GpuConvolver;
+    using GpuConvolver::staged_cpu_blocks;
+    using GpuConvolver::staged_gpu_blocks;
+};
 
 // Direct linear convolution reference: y[n] = sum_k ir[k] * x[n-k].
 std::vector<float> direct_convolution(const std::vector<float>& x, const std::vector<float>& ir) {
@@ -170,7 +178,7 @@ TEST_CASE("GpuConvolver matches direct convolution", "[gpu_audio][convolver][gpu
         ir[i] = std::cos(0.05f * i) * std::exp(-0.01f * i);
     }
 
-    GpuConvolver node(CH, BS, SR, ir);
+    TestConvolver node(CH, BS, SR, ir);
     // Golden check of the GPU math: decide every block on the GPU inside its
     // call (see render_full_tail).
     REQUIRE(node.set_provider_policy(GpuConvolver::ProviderPolicy::StagedBlocking));
@@ -199,6 +207,21 @@ TEST_CASE("GpuConvolver matches direct convolution", "[gpu_audio][convolver][gpu
         node.process_block(iv, ov, BS);
         for (int i = 0; i < static_cast<int>(BS); ++i)
             gpu_out[b * BS + i] = out_block[i];
+    }
+
+    if (const char* required = std::getenv("PULP_SMOKE_REQUIRE_HARDWARE_CONVOLVER");
+        required && std::strcmp(required, "1") == 0) {
+#if PULP_TEST_HAS_GPU_COMPUTE
+        const auto* device = detail::GpuConvolverTestAccess::staged_compute(node);
+        REQUIRE(device != nullptr);
+        const auto caps = device->capabilities();
+        REQUIRE(caps.adapter_info_authentic);
+        REQUIRE((caps.adapter_type == "discrete-gpu" || caps.adapter_type == "integrated-gpu"));
+        CHECK(node.staged_gpu_blocks() == NBLK);
+        CHECK(node.staged_cpu_blocks() == 0u);
+#else
+        FAIL("the hardware convolver smoke requires a GPU-enabled build");
+#endif
     }
 
     // Reference: y[n] = sum_k ir[k] * x[n-k].
@@ -1639,13 +1662,11 @@ namespace {
 using pulp::test::FakeGpuCompute;
 constexpr float kGpuMark = 1.01f;
 
-class InjectableConvolver : public GpuConvolver {
+class InjectableConvolver : public TestConvolver {
   public:
-    using GpuConvolver::GpuConvolver;
     using GpuConvolver::staged_breaker_trips;
-    using GpuConvolver::staged_cpu_blocks;
-    using GpuConvolver::staged_gpu_blocks;
     using GpuConvolver::staged_latched_reason;
+    using TestConvolver::TestConvolver;
     // `hosted` stands in for a transport's pipelining opt-in (what
     // GpuAudioTransport::prepare() does), so the worker-pipeline behaviour can
     // be driven block by block; false is a direct process_block() caller.
@@ -2255,6 +2276,8 @@ TEST_CASE("StagedBlocking keeps the blocking readback and still covers failures"
     CHECK(first_mismatch(out, routed_reference(input, ir, BS, cpu, 0)) == out.size());
     CHECK(fake->async_submits() == 0u);
     CHECK(fake->convolve_calls() == 15u);
+    CHECK(node.staged_gpu_blocks() == 14u);
+    CHECK(node.staged_cpu_blocks() > 0u);
     CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::ProviderLost);
     CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
 }
