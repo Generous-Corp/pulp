@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 from vellum_closure_test_support import PULP_APPLE_FLAGS, make_sdk
+import x11_diagnosis
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
@@ -1299,6 +1300,98 @@ class ActionMajorPinTests(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", text)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", text)
         self.assertEqual(text.count("run_steward_with_retry()"), 1)
+
+
+class X11DiagnosisTests(unittest.TestCase):
+    def test_ctest_run_with_failure_child_counts_as_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "attempt.xml"
+            report.write_text(
+                '<testsuite><testcase name="mapping and unmapping updates the on-screen state" '
+                'status="run"><failure /></testcase></testsuite>',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                x11_diagnosis.read_attempt(
+                    report, ["mapping and unmapping updates the on-screen state"]
+                ),
+                {"mapping and unmapping updates the on-screen state": "fail"},
+            )
+
+
+CROSS_PLATFORM_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "cross-platform-check.yml"
+
+
+class X11DispatchGuardTests(unittest.TestCase):
+    """Pin the X11 diagnosis isolation in cross-platform-check.yml (r1-f1..f3)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = CROSS_PLATFORM_WORKFLOW.read_text(encoding="utf-8")
+        cls.document = yaml.load(cls.text, Loader=yaml.BaseLoader)
+        cls.jobs = cls.document["jobs"]
+
+    def test_x11_dispatch_only_runs_the_advisory_matrix(self) -> None:
+        for name in ("linux", "linux-arm64", "windows-runner", "windows", "android", "tracking-issues"):
+            condition = self.jobs[name]["if"]
+            self.assertIn("!inputs.x11_ref_a", condition, name)
+            self.assertIn("!inputs.x11_ref_b", condition, name)
+        # Ordinary dispatches and schedules still reach the x11 job's absence:
+        # it needs a dispatch AND a ref, so neither can start it.
+        condition = self.jobs["x11-diagnosis"]["if"]
+        self.assertIn("github.event_name == 'workflow_dispatch'", condition)
+        self.assertIn("inputs.x11_ref_a != ''", condition)
+        self.assertIn("inputs.x11_ref_b != ''", condition)
+        # Primary-repository schedules keep running the nightly jobs.
+        self.assertIn(
+            "(github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)",
+            self.jobs["linux"]["if"],
+        )
+        # X11 dispatches get their own concurrency group per run id.
+        self.assertIn("inputs.x11_ref_a || inputs.x11_ref_b", self.document["concurrency"]["group"])
+        self.assertIn("github.run_id", self.document["concurrency"]["group"])
+
+    def test_tracking_baseline_excludes_x11_diagnostic_runs(self) -> None:
+        self.assertIn("X11 diagnosis (diagnostic, not a nightly)", self.document["run-name"])
+        steps = self.jobs["tracking-issues"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "range")
+        match = re.search(r'--jq "(.+)" \\', script)
+        self.assertIsNotNone(match)
+        jq_filter = match.group(1).replace('\\"', '"').replace("${run_id}", "9")
+        runs = {
+            "workflow_runs": [
+                {"id": 8, "display_title": "X11 diagnosis (diagnostic, not a nightly)", "head_sha": "x11sha"},
+                {"id": 7, "display_title": "Cross-platform check", "head_sha": "nightlysha"},
+            ]
+        }
+        import shutil
+
+        jq = shutil.which("jq")
+        if jq is None:
+            self.skipTest("jq not installed")
+        result = subprocess.run(
+            [jq, "-r", jq_filter], input=json.dumps(runs), text=True, encoding="utf-8", capture_output=True, check=True
+        )
+        self.assertEqual(result.stdout.strip(), "nightlysha")
+
+    def test_x11_dispatch_guard_is_primary_repository_only(self) -> None:
+        condition = self.jobs["x11-diagnosis"]["if"]
+        self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", condition)
+        # A fork (repository != primary) must evaluate the whole guard false.
+        for event, repository, refs, expected in (
+            ("workflow_dispatch", "fork/pulp", True, False),
+            ("workflow_dispatch", "primary/pulp", True, True),
+            ("workflow_dispatch", "primary/pulp", False, False),
+            ("schedule", "primary/pulp", True, False),
+        ):
+            expr = condition
+            expr = expr.replace("github.event_name", repr(event))
+            expr = expr.replace("github.repository", repr(repository))
+            expr = expr.replace("vars.PULP_PRIMARY_REPO", repr("primary/pulp"))
+            expr = re.sub(r"inputs\.x11_ref_[ab] != ''", "True" if refs else "False", expr)
+            expr = expr.replace("&&", " and ").replace("||", " or ")
+            self.assertEqual(eval(expr), expected, (event, repository, refs))  # noqa: S307
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
