@@ -370,7 +370,7 @@ jobs:
         # `uses:` refs, missing required keys, and deprecated action
         # versions — which are the failure modes Layer 1 exists to catch.
         # Re-enable shellcheck after those existing findings are retired.
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
         with:
           matcher: true
           shellcheck: false
