@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import subprocess
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -194,6 +196,30 @@ class PrecheckTests(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(precheck.main(["--root", str(self.root), "--base", "main"]), 0)
         self.assertIn("ok with 1 not checked", out.getvalue())
+
+    def test_manifest_read_failure_blocks_an_uncovered_test(self) -> None:
+        self.append('add_test(NAME new-selftest COMMAND ${Python3_EXECUTABLE} t.py)\n')
+        self.commit("Add a test without its inputs")
+        self.assertEqual(self.exit_code(), 1)
+        real_run = subprocess.run
+
+        def reject_batch(command, **kwargs):
+            if command[-2:] == ["cat-file", "--batch"]:
+                return subprocess.CompletedProcess(command, 1, b"", b"cannot read objects")
+            return real_run(command, **kwargs)
+
+        failures = (
+            mock.patch.object(tempfile, "TemporaryFile",
+                              side_effect=OSError(errno.ENOSPC, "disk full")),
+            mock.patch.object(subprocess, "run", side_effect=reject_batch),
+        )
+        for failure, detail in zip(failures, ("disk full", "cannot read objects")):
+            with self.subTest(detail=detail), failure:
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    self.assertEqual(precheck.main(["--root", str(self.root), "--base", "main"]), 2)
+                self.assertIn(detail, err.getvalue())
+                self.assertNotIn("NOT CHECKED", err.getvalue())
 
     def test_an_unreadable_base_is_not_a_pass(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
