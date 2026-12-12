@@ -1365,7 +1365,7 @@ class X11DispatchGuardTests(unittest.TestCase):
         if jq is None:
             self.skipTest("jq not installed")
         result = subprocess.run(
-            [jq, "-r", jq_filter], input=json.dumps(runs), text=True, capture_output=True, check=True
+            [jq, "-r", jq_filter], input=json.dumps(runs), text=True, encoding="utf-8", capture_output=True, check=True
         )
         self.assertEqual(result.stdout.strip(), "nightlysha")
 
