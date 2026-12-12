@@ -805,6 +805,11 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
 
 
 class WorkflowLintWorkflowTests(unittest.TestCase):
+    def test_vellum_platform_closure_uploads_portable_manifests(self) -> None:
+        workflow = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
+        export = _find_step(workflow.read_text(encoding="utf-8"), "Export one closure manifest per unit")
+        self.assertIn("tools/scripts/vellum_closure.py manifest --portable", export)
+
     def setUp(self) -> None:
         self.assertTrue(WORKFLOW.exists(), f"missing workflow: {WORKFLOW}")
         self.text = _workflow_text()

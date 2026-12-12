@@ -7,6 +7,7 @@
     "inspector_sdk_floor": "0.772.0",
     "control_broker_floor": "0.795.0",
     "control_standalone_host_floor": "0.803.1",
+    "cli_ui_mode_floor": "1.288.3",
     "node_runtime_floor": "0.813.1",
     "illustrator_import_floor": "1.12.0",
     "materialized_binding_contract_floor": "0.918.0",
@@ -72,6 +73,7 @@
         "jsx-runtime/materialized_source_emitter.mjs",
         "jsx-runtime/materialized_ids_map.mjs"
     ],
+    "platform_cli_members": {},
     "pulp_library_stems": [
         "pulp-audio",
         "pulp-audio-analysis",
@@ -215,11 +217,13 @@
         "pulp-sdk/include/pulp/format/aax_entry.hpp",
         "pulp-sdk/include/pulp/format/standalone.hpp"
     ],
-    "darwin_sdk_members": [
-        "pulp-sdk/lib/libausdk.a",
-        "pulp-sdk/external/AudioUnitSDK/include/AudioUnitSDK/AudioUnitSDK.h",
-        "pulp-sdk/src/pulp/format/au_adapter.mm",
-        "pulp-sdk/include/pulp/format/au_v2_entry.hpp",
-        "pulp-sdk/include/pulp/format/au_v3_entry.hpp"
-    ]
+    "platform_sdk_members": {
+        "darwin": [
+            "pulp-sdk/lib/libausdk.a",
+            "pulp-sdk/external/AudioUnitSDK/include/AudioUnitSDK/AudioUnitSDK.h",
+            "pulp-sdk/src/pulp/format/au_adapter.mm",
+            "pulp-sdk/include/pulp/format/au_v2_entry.hpp",
+            "pulp-sdk/include/pulp/format/au_v3_entry.hpp"
+        ]
+    }
 }

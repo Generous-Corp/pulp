@@ -61,6 +61,10 @@ set(_PULP_VELLUM_GPU_OWNER_STATIC
 set(_PULP_VELLUM_GPU_OWNER_PROVIDER
     "the gpu_runtime and Dawn inside Vellum's provider library")
 
+function(_pulp_vellum_skia_dawn_target out)
+    set(${out} Vellum::SkiaDawnProvider PARENT_SCOPE)
+endfunction()
+
 # Splits one link item, generator expressions included, into the names it may
 # refer to. Conditions are not evaluated, so a conditional dependency counts.
 # Every generator-expression wrapper, however deeply nested, is stripped down to
@@ -100,8 +104,9 @@ function(_pulp_vellum_mark_gpu_runtime_owners)
             _pulp_vellum_mark_gpu_runtime_owner("${_target}" static)
         endif()
     endforeach()
-    if(TARGET Vellum::SkiaDawnProvider)
-        _pulp_vellum_mark_gpu_runtime_owner(Vellum::SkiaDawnProvider provider)
+    _pulp_vellum_skia_dawn_target(_provider_target)
+    if(TARGET "${_provider_target}")
+        _pulp_vellum_mark_gpu_runtime_owner("${_provider_target}" provider)
     endif()
     # Pulp's GPU names take the side their link closure reaches, so a binary
     # is named by the Pulp target it links. Only a closure that reaches the

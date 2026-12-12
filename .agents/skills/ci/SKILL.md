@@ -14300,6 +14300,10 @@ posted on every merge.
 
 The workflows that check a merge, base, head or review-verdict commit (`build.yml`, `macos-ci-arm-refusal.yml`, `macos-tier-record.yml`, `review-verdict.yml`, `wclap-cloudflare.yml`) accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
 
+## Platform closure manifests use relative source paths
+
+`vellum_closure.py manifest --portable` (run by `vellum-platform-closure.yml`) must write Pulp-relative source paths, `@external` rows for pinned FetchContent sources, and `@build/_deps/` for dependency-generated includes. A runner's absolute checkout or build root in a manifest is a defect: Vellum's planner cannot resolve it on another host, so the exporter refuses to write one. When a new target source resolves outside the checkout, add its pinned `@external` row rather than loosening the refusal, and check a changed export against a second host's record before trusting it.
+
 ### Manual diagnosis jobs in `cross-platform-check.yml`
 
 The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted

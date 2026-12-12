@@ -8,7 +8,7 @@
 #       so copying it cannot carry a shared prefix (/opt/homebrew, /usr/local)
 #       into the SDK; otherwise to the first entry that is not Vellum's.
 #
-#   pulp_vellum_sdk_provenance(<source-sdk> <installed-root> <version> <lock-file> <out-json>)
+#   pulp_vellum_sdk_provenance(<source-sdk> <installed-root> <version> <lock-file> <platform> <out-json>)
 #       Sets <out-json> to a pulp.vellum-sdk-provenance.v1 record. <source-sdk>
 #       is the Vellum SDK the tree was built against and <installed-root> is
 #       share/pulp/vellum-sdk/<version> in the install. The Vellum is recorded
@@ -280,7 +280,7 @@ function(_pulp_vellum_json_string text out)
     set(${out} "\"${_t}\"" PARENT_SCOPE)
 endfunction()
 
-function(pulp_vellum_sdk_provenance source installed version lock_file out)
+function(pulp_vellum_sdk_provenance source installed version lock_file platform out)
     get_filename_component(_source "${source}" ABSOLUTE)
     get_filename_component(_staging "${_source}/.." ABSOLUTE)
     get_filename_component(_staging_name "${_staging}" NAME)
@@ -290,8 +290,8 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
     if(EXISTS "${lock_file}")
         file(READ "${lock_file}" _lock)
         string(JSON _lock_tag ERROR_VARIABLE _ignored GET "${_lock}" vellum tag)
-        string(JSON _lock_digest ERROR_VARIABLE _ignored GET "${_lock}" vellum sdk_digest)
-        string(JSON _lock_manifest ERROR_VARIABLE _lock_manifest_error GET "${_lock}" vellum sdk_manifest_digest)
+        string(JSON _lock_digest ERROR_VARIABLE _ignored GET "${_lock}" vellum sdk "${platform}" digest)
+        string(JSON _lock_manifest ERROR_VARIABLE _lock_manifest_error GET "${_lock}" vellum sdk "${platform}" manifest_digest)
         if(_lock_manifest_error)
             set(_lock_manifest "")
         endif()

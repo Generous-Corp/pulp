@@ -67,7 +67,7 @@ class VellumProductSmokeTests(unittest.TestCase):
                                     env=env, capture_output=True, encoding="utf-8")
             return result, output.read_text(encoding="utf-8").splitlines()
 
-    def test_pinned_sdk_platforms_reads_the_v1_pin_only(self) -> None:
+    def test_pinned_sdk_platforms_reads_v1_and_v2_pins(self) -> None:
         current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
         if current["schema"] == "pulp.lock.v1":
             (platform,) = product_smoke.pinned_sdk_platforms(current)
@@ -81,9 +81,11 @@ class VellumProductSmokeTests(unittest.TestCase):
             with self.subTest(url=url):
                 lock = {"vellum": {"tag": "v1.2.3", "sdk_url": url}}
                 self.assertEqual(product_smoke.pinned_sdk_platforms(lock), frozenset())
-        # A per-platform map is not a schema the lock validator accepts, so it pins nothing.
-        per_platform = {"vellum": {"sdk": {"linux-x64": {"url": "u"}}}}
-        self.assertEqual(product_smoke.pinned_sdk_platforms(per_platform), frozenset())
+        per_platform = {
+            "schema": "pulp.lock.v2",
+            "vellum": {"sdk": {"linux-x64": {"url": "u"}}},
+        }
+        self.assertEqual(product_smoke.pinned_sdk_platforms(per_platform), {"linux-x64"})
 
     def test_dispatch_refuses_unpinned_platforms_before_a_native_runner(self) -> None:
         current = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
