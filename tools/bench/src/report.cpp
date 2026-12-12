@@ -161,8 +161,10 @@ Report make_report(const Batch& batch) {
                                 return c.chunk == chunk.id && c.config == config &&
                                        c.control == "aa" && c.metric == metric.id;
                             });
-                        calibrated =
-                            calibrated && control != evaluated.end() && control->status == "pass";
+                        // Fairness-only plans run no A/A controls; no timing verdict is drawn.
+                        calibrated = calibrated &&
+                                     (plan.fairness_only ||
+                                      (control != evaluated.end() && control->status == "pass"));
                     }
                 }
                 for (auto [left, right] : a.pairs.rows) {
@@ -311,7 +313,9 @@ Report make_report(const Batch& batch) {
         std::string suite;
         for (std::size_t i = 0; i < analyses.size(); ++i) {
             auto& a = analyses[i];
-            if (a.outcome == "unavailable")
+            // Controls-only and fairness-only reports carry no comparison verdicts, so
+            // comparison unavailability must not force exit 3 for them.
+            if (a.outcome == "unavailable" && !plan.controls_only && !plan.fairness_only)
                 unavailable = true;
             if (a.estimate && !incomplete && !voided &&
                 std::find(a.flags.begin(), a.flags.end(), "descriptive-only") == a.flags.end())

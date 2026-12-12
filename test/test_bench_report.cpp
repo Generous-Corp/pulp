@@ -101,3 +101,22 @@ TEST_CASE("Bench tail verdicts require calls on both sides of every run", "[benc
     REQUIRE(report.exit_code == 0);
     REQUIRE(report.markdown.find("descriptive-only") != std::string::npos);
 }
+
+TEST_CASE("Bench fairness-only report exits 0 after a successful fairness capture",
+          "[bench-report]") {
+    bench_fixture::Harness h;
+    h.batch.plan.fairness_only = true;
+    REQUIRE(run_chunk(h.batch, h.hooks()).finished);
+    const auto report = make_report(h.batch);
+    REQUIRE(report.exit_code == 0);
+}
+
+TEST_CASE("Bench controls-only report exits 0 when every control passes", "[bench-report]") {
+    bench_fixture::Harness h;
+    h.batch.plan.controls_only = true;
+    const auto run = run_chunk(h.batch, h.hooks());
+    REQUIRE(run.finished);
+    REQUIRE(run.exit_code == 0);
+    const auto report = make_report(h.batch);
+    REQUIRE(report.exit_code == 0);
+}
