@@ -35,6 +35,7 @@ whether hover is dead while drag still works.
 
 ```sh
 clang -fobjc-arc -framework AppKit -framework ApplicationServices \
+    -I tools/probe-guard \
     -o /tmp/hover_cursor_probe tools/testing/cursor-proof/hover_cursor_probe.m
 
 /tmp/hover_cursor_probe --pid $(pgrep -x Spectr) --cols 12 --rows 8 --compare-drag
