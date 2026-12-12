@@ -367,6 +367,8 @@ class ClockBehaviourGate(unittest.TestCase):
         result = self.run_fixture(fixture_source=CV_PHASE_FIXTURE)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("input 0 affects the output", result.stdout)
+        self.assertIn("input 2 affects the output", result.stdout)
+        self.assertNotIn("input 0 changes no output", result.stdout)
 
     def test_transition_probe_uses_a_fresh_module(self) -> None:
         result = self.run_fixture(fixture_source=STATEFUL_GATE_FIXTURE)
