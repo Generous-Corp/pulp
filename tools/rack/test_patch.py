@@ -49,6 +49,44 @@ def cable(cid, om, op, im, ip):
             "inputModuleId": im, "inputId": ip, "color": "#3695ef"}
 
 
+def check_identity_repair() -> tuple:
+    inv = {
+        "CVfunk": {"modules": {"Alloy": {}, "Syncro": {}}},
+        "Befaco": {"modules": {"Muxlicer": {}}},
+        "Other": {"modules": {"Alloy": {}}},
+    }
+    patch = {"modules": [
+        {"plugin": "CV funk", "model": "Alloy"},
+        {"plugin": "Befaco", "model": "Syncro"},
+        {"plugin": "CVfunk", "model": "Alloy"},
+        {"plugin": "Unknown", "model": "Missing"},
+    ]}
+    repairs = P.repair_unique_installed_module_identities(patch, inv)
+    ran = 1
+    bad = 0
+    if repairs != ["Befaco/Syncro → CVfunk/Syncro"]:
+        bad += 1
+        print(f"  WRONG  identity repairs were {repairs!r}")
+    elif [m["plugin"] for m in patch["modules"]] != \
+            ["CV funk", "CVfunk", "CVfunk", "Unknown"]:
+        bad += 1
+        print(f"  WRONG  identity repair changed the wrong entries: {patch}")
+    else:
+        print("  ok     only a uniquely owned invalid module identity is repaired")
+
+    protected = {"modules": [{"plugin": "Befaco", "model": "Syncro"}]}
+    repairs = P.repair_unique_installed_module_identities(
+        protected, {"CVfunk": {"modules": {"Syncro": {}}}},
+        {("Befaco", "Syncro")})
+    ran += 1
+    if repairs or protected["modules"][0]["plugin"] != "Befaco":
+        bad += 1
+        print(f"  WRONG  protected identity was repaired: {repairs}, {protected}")
+    else:
+        print("  ok     explicitly named identities remain protected")
+    return bad, ran
+
+
 def voice(**over):
     """A patch that works: oscillator into filter into output."""
     p = {"version": "2.6.6",
@@ -4534,6 +4572,7 @@ def main():
     import test_deterministic_repair
     repair_bad, repair_ran = \
         test_deterministic_repair.check_deterministic_repairs()
+    identity_bad, identity_ran = check_identity_repair()
     # Lives in its own file (test_patch.py is far over the size ceiling), and
     # is called HERE as well as from its own main() -- before the skip below,
     # for the reason stated at the top of this function.
@@ -4562,9 +4601,11 @@ def main():
     # another lane's checks while the total still reads healthy.
     acq_bad += (vp_bad + mel_bad + domain_bad + beh_bad + aff_bad +
                 activation_bad + horizon_bad + repair_bad + intent_bad +
+                identity_bad +
                 ln_bad + rl_bad + ip_bad + rp_bad + sf_bad + hand_bad)
     acq_ran += (vp_ran + mel_ran + domain_ran + beh_ran + aff_ran +
                 activation_ran + horizon_ran + repair_ran + intent_ran +
+                identity_ran +
                 ln_ran + rl_ran + ip_ran + rp_ran + sf_ran + hand_ran)
     layout_bad += parts_bad + acq_bad; layout_ran += parts_ran + acq_ran
 

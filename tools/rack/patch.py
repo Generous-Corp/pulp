@@ -1976,6 +1976,42 @@ def module_identity_errors(patch: dict, inv: dict) -> list[str]:
     return errs
 
 
+def repair_unique_installed_module_identities(
+        patch: dict, inv: dict,
+        protected: set[tuple[str, str]] | None = None) -> list[str]:
+    """Repair a model's plugin label when the module identity is unique.
+
+    The library brief exposes module names and brands separately. Models can
+    therefore pair a real module with a neighboring brand, or echo a display
+    brand where Rack needs the plugin slug. Only an unprotected identity with
+    exactly one installed plugin owner is repaired. Ambiguous matches remain a
+    lint error so this cannot silently choose between two implementations.
+    """
+    protected = protected or set()
+    owners: dict[str, list[str]] = {}
+    for plugin, package in inv.items():
+        for model in (package.get("modules") or {}):
+            owners.setdefault(model, []).append(plugin)
+
+    repairs: list[str] = []
+    for module in patch.get("modules") or []:
+        plugin = module.get("plugin")
+        model = module.get("model")
+        if not isinstance(plugin, str) or not isinstance(model, str):
+            continue
+        if (plugin, model) in protected:
+            continue
+        if model in (inv.get(plugin, {}).get("modules") or {}):
+            continue
+        candidates = owners.get(model, [])
+        if len(candidates) != 1 or candidates[0] == plugin:
+            continue
+        replacement = candidates[0]
+        module["plugin"] = replacement
+        repairs.append(f"{plugin}/{model} → {replacement}/{model}")
+    return repairs
+
+
 def place_physical_targets(patch: dict, inv: dict) -> list[str]:
     """Replace model-written physical targets with Rack knob positions.
 
@@ -7963,6 +7999,10 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(maker_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(maker_errors)
             continue
+        identity_repairs = repair_unique_installed_module_identities(
+            patch, inv, set(named_intent["required"]))
+        for repair in identity_repairs:
+            print(f"  identity repair: {repair}", flush=True)
         why = {}
         if wj:
             try:
