@@ -47,7 +47,9 @@ import pathlib
 import re
 import subprocess
 from dataclasses import replace
-from typing import Any
+from typing import Any, BinaryIO
+
+from gate_common import git_batch_stdin, parse_git_batch_blobs
 
 # Each directory and legacy file is spelled as one literal so
 # script_test_inputs.py records it as an input of every test whose scripts
@@ -61,8 +63,7 @@ FINGERPRINT_DIR = pathlib.Path("tools/agent-capabilities/fingerprints")
 SURFACE_LAYOUT = "pulp.agent-capability-surface-fragments.v1"
 HISTORY_ENTRY_SCHEMA = "pulp.agent-capability-history-entry.v1"
 FINGERPRINT_SCHEMA = "pulp.agent-capability-fingerprint.v1"
-# The combined history document every reader expands. Kept here (not imported
-# from agent_capability_history) so this module has no project imports.
+# The combined history schema is defined here to avoid a circular import.
 HISTORY_SCHEMA = "pulp.agent-capability-history.v2"
 
 META_FILE = "meta.json"
@@ -523,8 +524,8 @@ def generated_roots(root: pathlib.Path) -> tuple[list[pathlib.Path], list[pathli
 
 # ── A revision ──────────────────────────────────────────────────────────────
 
-def _git(root: pathlib.Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True)
+def _git(root: pathlib.Path, *args: str, stdin: BinaryIO | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args], stdin=stdin, capture_output=True)
 
 
 def ref_files(root: pathlib.Path, rev: str, directory: pathlib.Path) -> dict[str, str] | None:
@@ -544,22 +545,23 @@ def ref_files(root: pathlib.Path, rev: str, directory: pathlib.Path) -> dict[str
             blobs[path[len(prefix):]] = parts[2]
     if not blobs:
         return None
-    unique = sorted(set(blobs.values()))
-    out = _git(root, "cat-file", "--batch", stdin=("\n".join(unique) + "\n").encode())
+    requests = {rel: oid.encode("ascii") for rel, oid in blobs.items()}
+    unique = sorted(set(requests.values()))
+    try:
+        with git_batch_stdin(b"\n".join(unique) + b"\n") as stream:
+            out = _git(root, "cat-file", "--batch", stdin=stream)
+    except OSError as exc:
+        raise StoreError(f"git cat-file failed reading {prefix} at {rev}: {exc}") from exc
     if out.returncode != 0:
         raise StoreError(f"git cat-file failed reading {prefix} at {rev}")
-    texts: dict[str, str] = {}
-    data, pos = out.stdout, 0
-    while pos < len(data):
-        end = data.index(b"\n", pos)
-        header = data[pos:end].split()
-        pos = end + 1
-        if len(header) < 3 or header[1] == b"missing":
-            raise StoreError(f"git is missing an object under {prefix} at {rev}")
-        size = int(header[2])
-        texts[header[0].decode()] = data[pos:pos + size].decode("utf-8", "replace")
-        pos += size + 1
-    return {rel: texts[sha] for rel, sha in blobs.items() if not _ignored(rel)}
+    try:
+        texts = parse_git_batch_blobs(out.stdout, unique)
+        if len(texts) != len(unique):
+            raise ValueError("missing fragment blob")
+    except ValueError as exc:
+        raise StoreError(f"invalid Git batch for {prefix} at {rev}: {exc}") from exc
+    return {rel: texts[oid].decode("utf-8", "replace")
+            for rel, oid in requests.items() if not _ignored(rel)}
 
 
 _DIRECTORY_FOR = {

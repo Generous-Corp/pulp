@@ -831,8 +831,11 @@ def emit_refusal(root: Path, build_dir: Path, tests: list[dict], base: str | Non
         return "this build tree may be stale (" + stale_note.split("; ")[0] + "); reconfigure first"
     declared = (script_inputs_store.load(root) or {}).get("tests") or {}
     current = {"tests": script_test_inputs.script_entries({"tests": tests}, root, build_dir)}
-    stale = sorted(name for kind, name, paths in script_test_inputs.drift(current, {"tests": declared})
-                   if script_test_inputs.drift_owned(kind, name, paths, current, root, base, touched))
+    try:
+        stale = sorted(name for kind, name, paths in script_test_inputs.drift(current, {"tests": declared})
+                       if script_test_inputs.drift_owned(kind, name, paths, current, root, base, touched))
+    except script_inputs_store.StoreError as exc:
+        return f"cannot read the requested base: {exc}"
     if stale:
         return ("the checked-in script-input fragments differ from this configure ("
                 + ", ".join(stale[:5]) + (", ..." if len(stale) > 5 else "")
