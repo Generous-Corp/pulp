@@ -1,0 +1,8 @@
+{
+  "max_load": 1.0,
+  "min_idle_seconds": 60.0,
+  "min_free_bytes": 5000000000,
+  "require_ac": true,
+  "require_low_power_off": true,
+  "require_nominal_thermal": true
+}

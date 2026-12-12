@@ -5,6 +5,16 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work â€
 
 # Audio harness (observability + validation)
 
+## Paired plugin measurements
+
+`pulp bench ab|fairness|report|env|controls` supplies an experimental coordinator
+and deterministic analysis contract. Platform capture workers are unavailable
+in this build; `report` can reanalyse recorded rows. Use the existing buffer
+analysis library for aligned null evidence. Never promote synthetic controls,
+unavailable probes or missing output equivalence to a live plugin verdict.
+See `docs/guides/plugin-ab-bench.md` for ABBA pairing, chunk leases, control-first
+gates, paired bootstrap and exact paired event tests.
+
 ## Windows ARM64/ARM64EC adapter boundary
 
 The Windows audio harness remains an offline evidence lane: run it against a

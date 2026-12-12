@@ -1,0 +1,5 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pulp.bench.plan.v1",
+  "$ref": "report-v1.schema.json#/$defs/plan"
+}
