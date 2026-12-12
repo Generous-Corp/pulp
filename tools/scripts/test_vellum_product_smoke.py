@@ -341,6 +341,7 @@ class VellumProductSmokeTests(unittest.TestCase):
         self.assertRegex(cmake, r'option\(PULP_BUILD_VELLUM_PRODUCT_SMOKE\s+"[^"]+"\s+OFF\)')
         scope = cmake.split("if(PULP_BUILD_VELLUM_PRODUCT_SMOKE)\n", 1)[1]
         scope, validations = scope.split("# ── Validation Tests", 1)
+        self.assertIn('APPLE', scope)
         for text in ("TARGET PulpTone_CLAP", "TARGET pulp-cli", "pulp-tone-smoke-",
                      "pulp-tone-clap-render-probe", "pulp-tone-editor-probe"):
             self.assertIn(text, scope)
