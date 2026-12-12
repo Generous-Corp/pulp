@@ -13,6 +13,7 @@
    "core/sequence/include/pulp/sequence",
    "core/signal/include/pulp/signal",
    "core/timebase/include/pulp/timebase",
+   "core/timeline/include",
    "docs/status/agent-capabilities.json",
    "docs/status/agent-capabilities.schema.json",
    "docs/status/agent-capability-surface",

@@ -1,0 +1,9 @@
+{
+  "domain": "host",
+  "source": "core/host/include/pulp/host/timeline_monitor_session.hpp",
+  "fingerprint": "sha256:64783cdf251481f4e6c6e58c0acd448b4feb646ecd4b5fac2c150cfe364f7f0f",
+  "include": "pulp/host/timeline_monitor_session.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "TimelineMonitorSession owns canonical state controls and adds click only to its separate live monitor output."
+}

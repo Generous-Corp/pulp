@@ -1,6 +1,7 @@
 #include "playback_audio_renderer_test_support.hpp"
 
 #include <pulp/playback/track_automation_program.hpp>
+#include <pulp/timeline/track_audibility.hpp>
 
 namespace {
 
@@ -243,4 +244,187 @@ TEST_CASE("an out-of-range gain curve is bounded at the render", "[playback][mix
                              {mixer_lane(40, TrackMixerParameter::Pan, -4.0f, -4.0f)}, 2);
     REQUIRE_THAT(over_panned.render_first(0, 0, 2), WithinAbs(1.0f, 1e-4f));
     REQUIRE(over_panned.render_first(0, 1, 2) == 0.0f);
+}
+
+TEST_CASE("Solo in place matches an isolated render and honors explicit mute",
+          "[playback][mixer]") {
+    constexpr std::uint64_t frames = 128;
+    const auto make_track = [](std::uint64_t track, std::uint64_t clip, TrackMixer mixer) {
+        return take(Track::create(TrackInput{
+            .id = {track},
+            .name = "tone",
+            .clips = {absolute_media_clip(clip, 0, frames, 3, 0, frames)},
+            .mixer = mixer,
+        }));
+    };
+    auto source = std::make_shared<audio::AudioFileData>();
+    source->sample_rate = 48'000;
+    source->channels = {std::vector<float>(frames, 0.25f)};
+    const auto assets = pool({{3, source}});
+    const auto tempo = map_120();
+    const auto project = [](std::vector<Track> tracks) {
+        return project_with_tracks(std::move(tracks), {{3, "tone", frames, {48'000, 1}}});
+    };
+    const auto a = make_track(10, 100, {});
+    const auto b = make_track(11, 101, {});
+    CompiledFixture mixed(project({a, b}), tempo, assets);
+    CompiledFixture isolated(project({a}), tempo, assets);
+    const auto render = [](const PlaybackProgramStore& store) {
+        auto program = store.read();
+        Output output(1, 32);
+        REQUIRE(ArrangementAudioRenderer::process(*program, snapshot(*program, 32),
+                                                  output.view()) == AudioRenderStatus::Rendered);
+        return output.storage[0];
+    };
+    const auto reference = render(isolated.store);
+    REQUIRE(reference.front() == 0.25f);
+    REQUIRE(render(mixed.store).front() == 0.5f);
+
+    ProgramCompileRequest request;
+    request.project = project({make_track(10, 100, {.soloed = true}), b});
+    request.sequence_id = {2};
+    request.tempo_map = tempo;
+    request.sample_rate = tempo->sample_rate();
+    request.document_revision = 2;
+    request.dirty.tracks = {{10}};
+    request.audio_assets = assets;
+    REQUIRE(mixed.compiler->submit(std::move(request)));
+    REQUIRE(render(mixed.store) == reference);
+
+    const std::vector<Track> tracks{
+        make_track(10, 100, {.soloed = true}),
+        make_track(11, 101, {.solo_safe = true}),
+        make_track(12, 102, {.muted = true, .soloed = true, .solo_safe = true}),
+        make_track(13, 103, {}),
+    };
+    REQUIRE(pulp::timeline::resolve_audibility(tracks) ==
+            std::vector<bool>{true, true, false, false});
+
+    MixerFixture inverted(TrackMixer{.phase_inverted = true});
+    REQUIRE(inverted.render_first(0) == -1.0f);
+}
+
+TEST_CASE("The post-device mixer ramps through mute and phase changes across callbacks",
+          "[playback][mixer]") {
+    auto source = std::make_shared<audio::AudioFileData>();
+    source->sample_rate = 48'000;
+    source->channels = {std::vector<float>(128, 1.0f)};
+    const auto assets = pool({{3, source}});
+    const auto tempo = map_120();
+    const auto project = [](TrackMixer mixer) {
+        auto track = take(Track::create(TrackInput{.id = {10}, .name = "tone", .mixer = mixer}));
+        return project_with_tracks({track}, {{3, "tone", 128, {48'000, 1}}});
+    };
+    CompiledFixture compiled(project({}), tempo, assets);
+    PlaybackProgramBlockLatch latch;
+    TrackMixerTrackRenderer renderer({10});
+    audio::Buffer<float> input(2, 32);
+    for (std::size_t channel = 0; channel < 2; ++channel)
+        std::ranges::fill(input.view().channel(channel), 1.0f);
+    const auto& const_input = input;
+    const auto render = [&] {
+        const auto block = latch.begin_block(compiled.store);
+        REQUIRE(block);
+        Output output(2, 32);
+        REQUIRE(renderer.process(block, snapshot(*block.program(), 32), output.view(),
+                                 const_input.view()) == AudioRenderStatus::Rendered);
+        REQUIRE(output.storage[0] == output.storage[1]);
+        return output.storage[0];
+    };
+    const auto set = [&](TrackMixer mixer, std::uint64_t revision) {
+        ProgramCompileRequest request;
+        request.project = project(mixer);
+        request.sequence_id = {2};
+        request.tempo_map = tempo;
+        request.sample_rate = tempo->sample_rate();
+        request.document_revision = revision;
+        request.dirty.tracks = {{10}};
+        request.audio_assets = assets;
+        REQUIRE(compiled.compiler->submit(std::move(request)));
+    };
+
+    REQUIRE(render() == std::vector<float>(32, 1.0f));
+    set({.muted = true}, 2);
+    const auto first = render();
+    REQUIRE(first.front() == 63.0f / 64.0f);
+    REQUIRE(first.back() == 0.5f);
+    REQUIRE(render().back() == 0.0f);
+    REQUIRE(render() == std::vector<float>(32, 0.0f));
+
+    set({.phase_inverted = true}, 3);
+    REQUIRE(render().back() == -0.5f);
+    REQUIRE(render().back() == -1.0f);
+    REQUIRE(render() == std::vector<float>(32, -1.0f));
+}
+
+TEST_CASE("The track mixer ramp preserves its duration across sample rates", "[playback][mixer]") {
+    constexpr timebase::RationalRate rate{96'000, 1};
+    TrackMixerRamp ramp;
+    Output output(1, 128);
+    std::ranges::fill(output.storage[0], 1.0f);
+    ramp.apply(1.0f, output.view(), rate);
+    ramp.apply(0.0f, output.view(), rate);
+    REQUIRE(output.storage[0].front() == 127.0f / 128.0f);
+    REQUIRE(output.storage[0][63] == 0.5f);
+    REQUIRE(output.storage[0].back() == 0.0f);
+}
+
+TEST_CASE("Mute automation replaces authored mute at the toggle midpoint",
+          "[playback][mixer][automation]") {
+    MixerFixture automated({.muted = true},
+                           {mixer_lane(40, TrackMixerParameter::Mute, 0.0f, 1.0f)});
+    REQUIRE(automated.render_first(0) == 1.0f);
+    REQUIRE(automated.render_first(kQuarterSamples / 2 - 1) == 1.0f);
+    REQUIRE(automated.render_first(kQuarterSamples / 2) == 0.0f);
+    REQUIRE(automated.render_first(kQuarterSamples) == 0.0f);
+
+    auto program = automated.compiled->store.read();
+    REQUIRE(program->find_track({10})->mixer().mute_automation != nullptr);
+    PlaybackProgramBlockLatch latch;
+    TrackMixerTrackRenderer renderer({10});
+    audio::Buffer<float> input(2, 32);
+    for (std::size_t channel = 0; channel < 2; ++channel)
+        std::ranges::fill(input.view().channel(channel), 1.0f);
+    const auto& const_input = input;
+    const auto render = [&](std::int64_t start) {
+        const auto block = latch.begin_block(automated.compiled->store);
+        Output output(2, 32);
+        REQUIRE(renderer.process(block, snapshot(*block.program(), 32, start), output.view(),
+                                 const_input.view()) == AudioRenderStatus::Rendered);
+        REQUIRE(output.storage[0] == output.storage[1]);
+        return output.storage[0];
+    };
+    REQUIRE(render(0) == std::vector<float>(32, 1.0f));
+    const auto first = render(kQuarterSamples / 2);
+    REQUIRE(first.front() == 63.0f / 64.0f);
+    REQUIRE(first.back() == 0.5f);
+    REQUIRE(render(kQuarterSamples / 2 + 32).back() == 0.0f);
+    REQUIRE(render(kQuarterSamples / 2 + 64) == std::vector<float>(32, 0.0f));
+    REQUIRE(render(0).back() == 0.5f);
+    REQUIRE(render(32).back() == 1.0f);
+}
+
+TEST_CASE("An empty mute lane preserves authored mute and automation cannot escape solo",
+          "[playback][mixer][automation]") {
+    auto empty = take(AutomationLane::create({40}, TrackMixerTarget{TrackMixerParameter::Mute},
+                                             take(AutomationCurve::create({}))));
+    MixerFixture muted({.muted = true}, {empty});
+    const auto muted_program = muted.compiled->store.read();
+    REQUIRE_FALSE(muted_program->find_track({10})->mixer().audible);
+    REQUIRE(muted_program->find_track({10})->mixer().mute_automation == nullptr);
+    Output output(1, 8);
+    REQUIRE(ArrangementAudioRenderer::process(*muted_program, snapshot(*muted_program, 8),
+                                              output.view()) == AudioRenderStatus::Silent);
+    REQUIRE(output.storage[0] == std::vector<float>(8, 0.0f));
+
+    const auto solo = take(Track::create(TrackInput{.id = {10}, .mixer = {.soloed = true}}));
+    const auto automated = take(Track::create(
+        TrackInput{.id = {11},
+                   .automation_lanes = {mixer_lane(50, TrackMixerParameter::Mute, 0.0f, 0.0f)},
+                   .mixer = {.muted = true}}));
+    CompiledFixture compiled(project_with_tracks({solo, automated}, {}), map_120(), pool({}));
+    const auto program = compiled.store.read();
+    REQUIRE(program->find_track({10})->mixer().audible);
+    REQUIRE_FALSE(program->find_track({11})->mixer().audible);
+    REQUIRE(program->find_track({11})->mixer().mute_automation != nullptr);
 }

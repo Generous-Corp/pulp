@@ -4,6 +4,7 @@
 #include <pulp/timeline/model.hpp>
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -394,4 +395,36 @@ TEST_CASE("a controller stream reaches the loss manifest an export actually writ
     const std::vector<Concept> consent = plan.required_consent();
     REQUIRE(std::find(consent.begin(), consent.end(), Concept::ClipMidiExpressionLane) !=
             consent.end());
+}
+
+TEST_CASE("mixer audibility losses are named and require per-concept consent", "[interchange]") {
+    auto track = take_value(Track::create(TrackInput{
+        .id = {6},
+        .name = "mixed",
+        .mixer = {.muted = true, .soloed = true, .solo_safe = true, .phase_inverted = true},
+    }));
+    auto sequence = take_value(Sequence::create({3}, "sequence", TickDuration{400}, {track}));
+    const auto project =
+        take_value(Project::create(ProjectInput{{1}, "mixed", 100, {3}, {}, {sequence}}));
+    constexpr std::array audible_controls{Concept::MixerTrackMute, Concept::MixerTrackSolo,
+                                          Concept::MixerTrackSoloSafe,
+                                          Concept::MixerTrackPhaseInvert};
+
+    for (const auto format : {Format::Smf, Format::DawProject}) {
+        const auto plan = plan_export(project, format);
+        const auto consent = plan.required_consent();
+        const auto manifest = loss_manifest_json(plan);
+        for (const auto control : audible_controls) {
+            const auto* entry = plan.losses().find(control);
+            REQUIRE(entry != nullptr);
+            REQUIRE(entry->level == ExportLevel::Drop);
+            REQUIRE(entry->count == 1);
+            REQUIRE_FALSE(entry->detail.empty());
+            REQUIRE(std::ranges::find(consent, control) != consent.end());
+        }
+        REQUIRE(manifest.find("\"mixer.track-mute\"") != std::string::npos);
+        REQUIRE(manifest.find("\"mixer.track-solo\"") != std::string::npos);
+        REQUIRE(manifest.find("\"mixer.track-solo-safe\"") != std::string::npos);
+        REQUIRE(manifest.find("\"mixer.track-phase-invert\"") != std::string::npos);
+    }
 }

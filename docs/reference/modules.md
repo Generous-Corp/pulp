@@ -511,7 +511,13 @@ Device I/O, file formats, channel layouts, and offline processing.
 
 ### Reading and writing audio files
 
-The `FormatRegistry` handles codec dispatch. Pass a file path — it picks the right decoder from the extension.
+`FormatRegistry` selects the decoder by file extension. For timeline assets, use
+`DecodedAudioAssetPool::decode_file()` or pass verified bytes and their
+extension to `decode_media()`. They decode WAV, FLAC, AIFF/AIFF-C, MP3, and
+Ogg Vorbis off the audio thread under frame, channel, and decoded byte limits.
+The returned asset carries the encoded SHA-256 used to verify offline Stretch
+media. The timeline renderer consumes the immutable pool through
+`ProgramCompileRequest::audio_assets`.
 
 ```cpp
 #include <pulp/audio/format_registry.hpp>
@@ -646,7 +652,9 @@ device->start([](const auto& input, auto& output, const auto& ctx) {
 buffer properties in device-rate sample frames, together with the exact sample rate, timestamp
 provenance, confidence, and a calibration generation. `LatencySnapshot` is a
 control-thread value that composes this with the graph's reported total latency
-for input placement, monitoring, and output scheduling. Each directional result
+for input placement, monitoring, and output scheduling. For recording device
+loopback, the coordinator also composes the round-trip placement offset from
+both device paths with graph latency set to zero. Each directional result
 is optional: an output-only route still supports output scheduling, while live
 monitoring requires complete input and output properties. Composition refuses a
 graph/device rate mismatch. CoreAudio publishes this contract today; other
@@ -2546,6 +2554,19 @@ Snapshots carry first-block-safe transport and meter change flags, while each
 range carries its own tempo and `tempo_changed` flag. This keeps a loop split
 across tempo regions faithful when projected into per-range `ProcessContext`s.
 
+`metronome.hpp` schedules bar accents and denominator beats from a compiled
+meter map and a transport snapshot. It derives a count-in window from the
+meter and tempo maps and renders a decaying click on the live monitor path.
+Authored tick bounds use `click_tick_output_offset()` for host projection;
+document-sample bounds remain available. `TimelineMonitorSession` refuses
+unavailable click channels before applying count-in muting.
+See [Playback monitor click](../guides/playback-monitor-click.md).
+
+The recording capture engine can mix a tick-spaced metronome into its monitor
+output. Configure it through `CaptureSession` in
+`pulp/playback/capture_engine.hpp`, including the output channel, interval and
+level. The capture metronome follows the recording transport.
+
 **Link:** `pulp::playback` · **Include prefix:** `<pulp/playback/...>`
 
 ```cpp
@@ -2821,7 +2842,8 @@ plug-ins, wire them into a DAG, and process audio through the chain.
 |---------|--------|-------------|
 | Scanner | `pulp/host/scanner.hpp` | Walk system plug-in paths; return `PluginInfo` |
 | PluginSlot | `pulp/host/plugin_slot.hpp` | Uniform load/prepare/process interface over every format |
-| SignalGraph | `pulp/host/signal_graph.hpp` | DAG topology, retained in-process `ProcessorNodeInstance` insertion, and topological sort |
+| SignalGraph | `pulp/host/signal_graph.hpp` | DAG topology, retained in-process `ProcessorNodeInstance` insertion, and [configurable levelized routing](../guides/parallel-mixer-routing.md) |
+| Mixer routing | `pulp/host/mixer_routing.hpp` | Evaluate pre-fader and post-fader gain and resolve strip audibility for a session's solo state |
 | Custom-node descriptor registry | `pulp/host/custom_node_type.hpp` | Versioned custom-node identity, lifecycle/callback admission, deterministic metadata enumeration, and graph reachability. See [DSPX-01 descriptor contract](../guides/dspx01-descriptor-registry.md) |
 | Sample-region proof | `pulp/host/sample_region_proof.hpp` | Typed bounded resource proof and hostile parser-shape refusal for sample-region descriptors. See [sample-granular graphs](../guides/sample-granular-graphs.md) |
 | Custom-node diagnostics | `pulp/host/custom_node_diagnostics.hpp` | Bounded owned reports from an actual graph instance, qualified by graph generation and serialized against lifecycle changes. See [query contract](../guides/custom-node-diagnostics.md) |

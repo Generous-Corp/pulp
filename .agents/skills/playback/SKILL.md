@@ -26,9 +26,34 @@ For this phase, only `ProviderKind::Arrangement` with the arrangement-only
 availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
-For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread. Use
-`DecodedAudioAssetPool::decode_wav()` for bounded in-memory WAV bytes, then pass
-the immutable pool in `ProgramCompileRequest::audio_assets`. The existing
+With a host tempo source, a capture take requires consecutive accepted
+callback identities. When rounded timestamps could conceal an omitted frame,
+capture cancels the current take and playback omits the uncertain event prefix
+of a pending loop wrap. A projected loop pass completes the take only when its
+range endpoints agree with the recording session's exact sample bounds. Tempo-source
+command acknowledgment happens at the source boundary. A rejected local
+projection preserves the last accepted position and carries a pending seek
+into the next accepted playback epoch.
+
+For playback click, compile a `CompiledMeterMap` off the audio thread and
+pass it in `ClickSchedule`. This map owns click timing irrespective of
+`MasterTransport::set_meter()`. Derive pre-roll bounds with `count_in_window()`
+and seek to the returned `start_tick` before opening the performance path. Pass
+the returned `start_tick` and `end_tick` as the schedule's tick bounds when
+following host time; a rounded document sample cannot recover an authored tick.
+Use `click_tick_output_offset()` for the matching program gate. Sample-bound
+callers keep their existing document-sample semantics. Keep one `MonitorClickRenderer` per monitor stream and
+pass the current snapshot after the program graph renders. Capture uses
+`render_click_impulses()` with its legacy fixed tick interval and level. See the
+[monitor click guide](../../../docs/guides/playback-monitor-click.md).
+
+For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread.
+Use `DecodedAudioAssetPool::decode_file()` for a local WAV, FLAC, AIFF, MP3, or Ogg Vorbis file,
+`decode_media()` for verified bytes with a format extension, or `decode_wav()`
+for in-memory WAV bytes. Each entry point enforces frame, channel, and decoded
+byte ceilings and seals the encoded SHA-256 that offline Stretch checks
+against the project media identity. `decode_file()` also limits the encoded input
+to 512 MiB. Pass the immutable pool in `ProgramCompileRequest::audio_assets`. The existing
 compiler incrementally lowers media clips into each `TrackProgram`; do not build
 a second playback-program model. `TimeConform::None` uses the existing bounded
 native-rate source mapping after sample-rate conversion. `TimeConform::Resample`
@@ -117,9 +142,30 @@ tick endpoints through every callback and nested `ProcessContext` projection;
 integer `timeline_tick_*` fields remain compatibility metadata and must not
 drive host-mapped interpolation, loop admission, note scheduling, automation
 refinement, MIDI clock, or metronome enumeration. A precise host-mapping
-rejection must not fall back to document-tempo placement. For musical audio,
-derive the
-effective source-position step per output frame. A converter prepared only for
+rejection must not fall back to document-tempo placement. Host ranges can carry
+`host_sample_tick_start` and `host_ticks_per_frame` separately from the half-open
+event window. Musical audio, automation, live Stretch and `ProcessContext`
+use the sample clock to locate rendered frames. MIDI scheduling uses the
+half-open event window. A fractional loop crossing clips that window and a
+deferred wrap retains its event prefix in the next callback. Rounded host
+timestamps retain one sample-time anchor across tempo changes. After a refused
+token, the next valid timestamp can confirm a gap but cannot always distinguish
+a retry from an omitted frame. Transport accepts the retry; capture requires
+proof of continuity and otherwise cancels the active take before consuming Stop.
+A cumulative residual is not sufficient: at 768 kHz, accepted boundaries
+`3,5,5` microseconds fit that tolerance but repeat a callback boundary. Retain
+the last accepted configured-source timestamp separately from the projection
+anchor. At the maximum compiled rate even one frame exceeds one microsecond,
+so a repeated or backward timestamp cannot certify capture. A refused token
+does not replace that evidence. Keep the `3,4,5` positive and small-block/rate
+controls; do not tighten the shared rounding tolerance to suppress ambiguity.
+Compare integer timestamps before converting their differences to floating
+point, including near both signed clock limits. Capture discards an ambiguous
+take because sealing it would silently omit or duplicate frames; transport
+can still consume queued controls once and recover at the next valid boundary.
+A confirmed gap, including recovery after a tempo-source error, reanchors sample
+projection to the source's current beat. For musical audio,
+derive the effective source-position step per output frame. A converter prepared only for
 the asset-rate/timeline-rate ratio cannot anti-alias faster host playback, so
 prepare and share a per-MediaRef-range multiresolution audio pyramid off the
 audio thread. Build it incrementally inside the compiler work budget, count it
@@ -441,6 +487,32 @@ the format-layer projection from playback snapshots to `ProcessContext`.
   output, multichannel-to-mono averages, wider sources map by channel, and the
   engine does not clip or normalize deterministic float sums.
 
+### Timeline recording
+
+- Keep loop splitting and punch gating in `CaptureEngine`. Apply the capture
+  delay to transport positions before assigning audio and MIDI to a take.
+  Stop drains the pending delay before reporting `Stopped`.
+- Drain completions on the control thread. Give `commit_take()` a fresh lane,
+  take and asset ID with `create_take_lane` set. Each pass is one undo step.
+- Pass the document revision observed when choosing those IDs to the
+  `commit_take()` overload with `expected_revision`. Check that revision before
+  and after media staging. A staging callback can edit through the recording
+  writer, so allocate submission IDs only after the callback returns.
+  A stale refusal keeps the capture available for a refreshed retry. Staged
+  bytes can remain unreferenced and must follow the package's reachability policy.
+- `commit_take()` publishes only the caller's document. A live control owner
+  must also coordinate prepared runtime publication and bind instance and
+  operation identities. The generic document-session executor is an attachment
+  point, not an installed recording service. Do not create a second document
+  session in a CLI, MCP or JavaScript adapter.
+- `InputOnly` is the placement default. Opt in to `RoundTrip` for a loopback
+  calibrated across both device paths. Exclude graph latency from placement.
+- Send `SetTrackArm` and `SetTrackMonitorMode` with the prepared track ID.
+  `RecordingMonitorMode::Auto` selects a route. `TrackMonitorMode::Auto` gates
+  an armed track's software monitor by transport and capture state. The host
+  owns direct monitoring and can feed the software monitor to a graph input
+  before the track inserts.
+
 ### A per-pass decision splits across compile and render — put each half where its inputs are
 
 Per-note playback modifiers (probability, pass condition, ratchet) are the
@@ -541,6 +613,16 @@ of a run of same-typed fields.
   an untouched track back onto the exact pre-mixer code path. Pan is a balance:
   it attenuates the opposite side, never boosts, is inert below two channels, and
   is exactly unity at centre.
+- **Mute, solo and phase.** Resolve solo in place once across the sequence, then
+  recompile every track whose resolved audibility changed, even if a sparse edit
+  only named the soloed track. Stable track renderers carry a 64-frame signed
+  multiplier ramp across callbacks. Apply it after the hosted device chain or
+  after arrangement and stretch audio have been summed in a standalone track
+  renderer. At graph admission, a device track suppressed by solo requires a
+  post-device mixer route so its output is silenced. The stateless mixdown uses
+  the settled multiplier and skips silent tracks. Flattened children require
+  a stable submix for these controls
+  and report `NestedMixerAudibilityUnsupported` at compile time.
 - **Mixer lanes never reach device delivery.** `TrackAutomationRenderer` skips
   any lane whose `device_target()` is null, and so does the admission scan in
   `core/host/src/timeline_automation_delivery.cpp`. A mixer lane still lives in
@@ -1772,11 +1854,31 @@ zero-frame fixture, and do not read `decoded.has_value()` as "placeable" —
 `pulp-test-playback-audio-renderer`'s "refuses a zero-frame WAV asset at pool
 creation" pins the seam.
 
-A truncated WAV is the opposite case: the asset pool refuses it, not `audio::decode_wav`.
-The public `audio::decode_wav` and the other WAV readers recover the whole
-frames of a file whose header declares more than it holds, and report
-`AudioFileInfo::truncated`. `AudioFileData` carries no such flag, so
-`DecodedAudioAssetPool::decode_wav` asks the decoder to refuse a truncated
-file and returns `InvalidAsset`, because media metadata and the timeline
-assume the declared length. Keep that refusal in the decode call: after it,
-a cut-off asset is indistinguishable from a short one.
+The asset pool's `decode_wav()`, `decode_file()`, and `decode_media()`
+return `InvalidAsset` for truncated input detected by the decoder. The general
+`audio::decode_wav` API can recover whole frames and report
+`AudioFileInfo::truncated` during inspection. Playback requests strict decode
+before a cut-off asset becomes indistinguishable from a short one. The FLAC
+and Ogg playback paths require a usable declared frame count.
+
+Use the stateless `ArrangementAudioRenderer` for offline rendering. Live
+mixer changes use a persistent track renderer, with the post-device
+`TrackMixerTrackRenderer` handling hosted instruments and effect tails.
+Mute and polarity ramps last about 1.33 ms across sample rates. Program-wire
+payloads carrying these mixer bits require a version 4 reader.
+
+Mute automation travels as a track-owned `TrackMixerTarget::parameter` named
+`mute`. Its nonempty lane overrides the authored mute but not solo suppression.
+Offline rendering evaluates the toggle directly; persistent track renderers
+ramp the resulting polarity after the device chain, once per output frame.
+Wire payloads carrying mute lanes require a version 5 reader. A nested mute
+lane is refused until a child has its own mixer bus.
+
+## Capture monitor click and compensated sends
+
+The metronome in `CaptureSession` follows the recording transport and writes
+to the configured monitor channel. Use it for capture monitoring. When
+checking compensated playback, route pre-fader and post-fader sends as audio
+branches in `SignalGraph`. Test a reported insert delay across a block
+boundary with the dry output and both the return and sidechain audible. A
+gain-only mix has no delay history to expose a compensation error.

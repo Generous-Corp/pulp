@@ -103,6 +103,7 @@ target_sources(pulp-host PRIVATE
     src/timeline_graph_binding.cpp
     src/timeline_offline_graph.cpp
     src/timeline_offline_renderer.cpp
+    src/timeline_monitor_session.cpp
     src/timeline_graph_binding_candidate.cpp
     src/timeline_graph_binding_routes.cpp
     src/timeline_graph_stretch_policy.cpp

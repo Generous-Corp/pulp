@@ -1,0 +1,154 @@
+{
+  "id": "playback-asset-file-decode",
+  "title": "The playback asset pool decodes bounded hash-verified timeline media",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "8759bd8d-80dc-4f1c-949e-95fb91a32de5",
+  "owned_paths": [
+    "core/playback/include/pulp/playback/audio_renderer.hpp",
+    "core/playback/src/audio_renderer.cpp",
+    "test/test_playback_audio_asset_decode.cpp",
+    "test/cmake/timeline_tests.cmake",
+    ".agents/skills/playback/SKILL.md",
+    "docs/status/sequencer-exposure/rows/playback-asset-file-decode.json",
+    "tools/timeline/src/timeline_project_loader.cpp",
+    "test/test_timeline_agent.cpp",
+    "docs/guides/timeline-cookbook.md",
+    "docs/reference/modules.md",
+    "docs/reference/cli.md",
+    ".agents/skills/timeline/SKILL.md",
+    "core/audio/include/pulp/audio/format_registry.hpp",
+    "core/audio/src/codecs.c",
+    "core/audio/src/format_registry.cpp",
+    "core/audio/src/ogg_reader.cpp",
+    "core/audio/src/stb_vorbis_impl.c",
+    "examples/timeline-phase1/main_audio_player.cpp",
+    "examples/timeline-phase1/test_timeline_phase1_examples.cpp",
+    "examples/timeline-phase1/timeline_audio_player.cpp",
+    "examples/timeline-phase1/timeline_audio_player.hpp"
+  ],
+  "evidence": [
+    {
+      "path": "core/playback/src/audio_renderer.cpp",
+      "needles": [
+        "DecodedAudioAssetPool::decode_file",
+        "registry.read(snapshot.path_string(),"
+      ]
+    },
+    {
+      "path": "test/test_playback_audio_asset_decode.cpp",
+      "needles": [
+        "asset pool decodes supported media files within WAV-equivalent ceilings",
+        "asset pool refuses excessive channel count and zero decode ceilings",
+        "asset pool file decode refuses truncated media and invalid requests"
+      ]
+    },
+    {
+      "path": ".agents/skills/playback/SKILL.md",
+      "needles": [
+        "DecodedAudioAssetPool::decode_file()"
+      ]
+    },
+    {
+      "path": "tools/timeline/src/timeline_project_loader.cpp",
+      "needles": [
+        "DecodedAudioAssetPool::decode_media",
+        "!= asset.content_hash.to_hex()"
+      ]
+    },
+    {
+      "path": "test/test_timeline_agent.cpp",
+      "needles": [
+        "Timeline render resolves hash-verified media by locator extension"
+      ]
+    },
+    {
+      "path": "examples/timeline-phase1/test_timeline_phase1_examples.cpp",
+      "needles": [
+        "Timeline audio player prepares a FLAC source"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "The playback API performs bounded off-thread media decode and seals the encoded SHA-256 for offline Stretch. The resulting pool supplies ProgramCompileRequest::audio_assets to the playback compiler, which lowers media tracks into the graph. Asset preparation has no independently scheduled graph node.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/playback/include/pulp/playback/audio_renderer.hpp",
+          "needles": [
+            "decode_file(timeline::ItemId id, const std::string& path,"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "exposed",
+      "rationale": "pulp seq validate and pulp render use the shared hash-verifying project loader for local WAV, FLAC, AIFF, MP3 and Ogg Vorbis assets.",
+      "evidence": [
+        {
+          "kind": "cli_definition",
+          "path": "docs/status/cli-commands.yaml",
+          "needles": [
+            "Bounce a canonical timeline's root sequence to a Float32 master WAV"
+          ]
+        },
+        {
+          "kind": "cli_handler",
+          "path": "tools/cli/cmd_seq.cpp",
+          "needles": [
+            "tools::timeline::render(ProjectSource::file(project)"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "read_only",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_mcp": {
+      "disposition": "exposed",
+      "rationale": "pulp_timeline_render reaches the same project loader and verifies the encoded hash before decoding local media.",
+      "evidence": [
+        {
+          "kind": "mcp_definition",
+          "path": "core/timeline/schema/timeline_mcp_tools.json",
+          "needles": [
+            "\"name\":\"pulp_timeline_render\""
+          ]
+        },
+        {
+          "kind": "mcp_handler",
+          "path": "tools/mcp/mcp_timeline_tools.cpp",
+          "needles": [
+            "handle_timeline_render",
+            "tools::timeline::render("
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "read_only",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "The caller decodes local media during off-thread asset preparation."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Forge is exempt. The timeline project loader owns local file admission and decoding before compilation. The playback and timeline skills describe the existing SDK and project tooling."
+    }
+  }
+}

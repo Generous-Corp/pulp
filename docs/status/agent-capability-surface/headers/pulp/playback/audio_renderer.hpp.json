@@ -1,9 +1,9 @@
 {
   "domain": "playback",
   "source": "core/playback/include/pulp/playback/audio_renderer.hpp",
-  "fingerprint": "sha256:6050c1569f5e90b404fc4dc8a95498964a796a418a1fe62a9ec4929bb8e57e2f",
+  "fingerprint": "sha256:3bf385468bf07b36f87586a185708b4f20f023fee26cdf9ca0a157a19dedb4ab",
   "include": "pulp/playback/audio_renderer.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "The audio renderer's error vocabulary (AudioRendererErrorCode, including the OfflineStretchRequired refusal) over forward-declared program, compiler-task, conversion-artifact and realtime-stretch types. It is the engine-internal render entry point composed by the playback module, not an advertised installed agent capability of its own."
+  "rationale": "Bounded timeline media decode and playback rendering feed the playback compiler and its immutable asset pool. The operations run off the audio thread and are infrastructure for timeline rendering."
 }

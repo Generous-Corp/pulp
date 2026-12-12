@@ -1,0 +1,29 @@
+{
+ "name": "pulp-test-control-monitor-click-e2e",
+ "record": {
+  "data": "declared",
+  "detected_sources": [
+   "test/test_control_monitor_click_e2e.cpp"
+  ],
+  "inputs": [
+   "examples/capability-control/state-client.mjs"
+  ],
+  "kind": "compiled",
+  "runtime_targets": [
+   "pulp-cli",
+   "pulp-control-monitor-click-proof-host",
+   "pulp-mcp"
+  ],
+  "sources": [
+   "inspect/src/control_broker_daemon.cpp",
+   "test/test_control_monitor_click_e2e.cpp"
+  ],
+  "spawning_sources": [
+   "inspect/src/control_broker_daemon.cpp",
+   "test/support/control_sample_region_e2e.hpp"
+  ],
+  "spawns": "declared",
+  "undeclared_sources": []
+ },
+ "scanned": true
+}

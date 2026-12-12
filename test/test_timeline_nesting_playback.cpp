@@ -3415,3 +3415,10 @@ TEST_CASE("One comped child placed twice never reaches the collision its ordinal
     for (std::size_t index = 0; index < left->clips().size(); ++index)
         REQUIRE(left->clips()[index].id != right->clips()[index].id);
 }
+
+TEST_CASE("Flattening refuses a child track mixer that needs independent audibility") {
+    const auto muted = nested_project_with_child_mixer(TrackMixer{.muted = true});
+    const auto error = compile_error_for(muted);
+    REQUIRE(error.code == CompileErrorCode::NestedMixerAudibilityUnsupported);
+    REQUIRE(error.item == ItemId{11});
+}

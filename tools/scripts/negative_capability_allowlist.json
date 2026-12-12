@@ -44,6 +44,13 @@
       "reason": "set_track_mixer authors a stereo balance on a track that a SequenceRef then nests. Flattening folds the child into the parent track, a clip carries no pan of its own, and the parent's single pan also serves every other clip on that track, so the child's balance can be neither written anywhere nor dropped without silently centring the child. Unlike gain there is no sink for any content kind. The refusal is the answer rather than a placeholder: declining to flatten is correct while a flattened leaf has nowhere to carry its own stereo placement. Flip this back to live-defect when ClipPlaybackProperties in core/timeline/include/pulp/timeline/clip.hpp gains a pan or balance field, because that field is the missing sink and its arrival is the checkable condition."
     },
     {
+      "code": "NestedMixerAudibilityUnsupported",
+      "file": "core/playback/src/sequence_content_lowerer.cpp",
+      "owner": "playback",
+      "status": "intended",
+      "reason": "set_track_mixer authors mute, solo, solo-safe or polarity on a child track. SequenceRef flattening feeds its leaves into the parent track's mixer. An independent child bus is required to preserve the child's audibility and polarity without affecting sibling leaves. Refuse and name the child track until the playback compiler can retain that child bus."
+    },
+    {
       "code": "NestedGainSinkUnsupported",
       "file": "core/playback/src/sequence_content_lowerer.cpp",
       "owner": "playback",

@@ -97,6 +97,16 @@ updated to the directories.
   same command once. `--write` never restamps a fingerprint, and drops the
   fragment of a header no binding names. `REVIEWED_HEADERS` rows in
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
+- **Installed host headers use an explicit inventory.** For an offline
+  orchestration API such as `pulp/host/timeline_offline_renderer.hpp`, add the
+  include to `REVIEWED_HOST_HEADERS` and record the reviewed header as
+  infrastructure in `REVIEWED_HEADERS`. Regenerate its surface fragment with
+  `agent_capability_manifest.py --write`.
+- **Reviewed infrastructure headers carry a literal fingerprint.**
+  When reviewing a change to an infrastructure header, update that literal and
+  regenerate its header record. Cite the stable include path in exposure rows
+  so ordinary header edits do not invalidate unrelated evidence.
+  Preserve neighboring capability bindings and review their fingerprints separately.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -1131,6 +1141,12 @@ not required for freshness: `--check` reports `fresh` on the three-file edit
 alone, so discard the history hunk unless the change is one whose lineage the
 history is meant to carry. Confirm with `--check` rather than assuming either
 way.
+
+Recording capture, publication, and the host's StateStore parameter relay
+are reviewed infrastructure. The relay registers SDK parameters without
+granting access to live sessions. Register its header in
+`REVIEWED_HOST_HEADERS` and keep each reviewed disposition and its fragment
+in sync with the exact header bytes.
 
 ### An infrastructure header has no `--accept-fingerprint` path
 
@@ -2318,3 +2334,18 @@ caller owns sidecars and selects the range and poly-pressure policies.
 ## Commit IDs are 40 or 64 hex
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+The timeline track audibility capability resolves one sequence on the control
+thread. The playback ramp supports the hosted mixer and has an infrastructure
+disposition. The Forge catalog exemption is owned by Timeline/Playback because
+the hosted mixer reads a pinned playback program.
+
+The `timeline.loop-recording` descriptor binds the prepared RecordingCoordinator
+composition contract. Its caller supplies live I/O, media staging and a document
+writer; runtime grants stay outside the manifest. The revision-pinned
+`commit_take()` overload belongs to that existing binding. Refresh its header
+fingerprint after review; do not add an infrastructure disposition or claim a
+live recording service from this document-only API. `timeline.track-mixer-parameters`
+binds StateStore registration and guarded command construction. Its document
+lane mapping is limited to gain, pan and mute. The track-audibility descriptor
+also exposes the pure signed polarity helper for non-audio consumers.

@@ -735,10 +735,10 @@ export const timelineSchema = Object.freeze({
   "pulp.timeline.command.set_track_mixer": Object.freeze({
     schemaType: "pulp.timeline.command.set_track_mixer",
     domain: "Command",
-    version: 1,
+    version: 2,
     fields: Object.freeze([
-      Object.freeze({ name: "expected", kind: "Object", jsType: "object", required: true }),
-      Object.freeze({ name: "replacement", kind: "Object", jsType: "object", required: true }),
+      Object.freeze({ name: "expected", kind: "Object", jsType: "object", required: true, ref: "pulp.timeline.track_mixer" }),
+      Object.freeze({ name: "replacement", kind: "Object", jsType: "object", required: true, ref: "pulp.timeline.track_mixer" }),
       Object.freeze({ name: "sequence_id", kind: "U64String", jsType: "string", required: true }),
       Object.freeze({ name: "track_id", kind: "U64String", jsType: "string", required: true }),
     ]),
@@ -982,7 +982,7 @@ export const timelineSchema = Object.freeze({
   "pulp.timeline.track": Object.freeze({
     schemaType: "pulp.timeline.track",
     domain: "Document",
-    version: 9,
+    version: 10,
     fields: Object.freeze([
       Object.freeze({ name: "active_take_lane_id", kind: "U64String", jsType: "string", required: true }),
       Object.freeze({ name: "automation_lanes", kind: "Array", jsType: "array", required: true }),
@@ -991,13 +991,26 @@ export const timelineSchema = Object.freeze({
       Object.freeze({ name: "freeze", kind: "Object", jsType: "object", required: false }),
       Object.freeze({ name: "id", kind: "U64String", jsType: "string", required: true }),
       Object.freeze({ name: "macros", kind: "Array", jsType: "array", required: false }),
-      Object.freeze({ name: "mixer", kind: "Object", jsType: "object", required: false }),
+      Object.freeze({ name: "mixer", kind: "Object", jsType: "object", required: false, ref: "pulp.timeline.track_mixer" }),
       Object.freeze({ name: "modulation_routes", kind: "Array", jsType: "array", required: false }),
       Object.freeze({ name: "modulators", kind: "Array", jsType: "array", required: false }),
       Object.freeze({ name: "name", kind: "String", jsType: "string", required: true }),
       Object.freeze({ name: "record_armed", kind: "Boolean", jsType: "boolean", required: true }),
       Object.freeze({ name: "take_lanes", kind: "Array", jsType: "array", required: true }),
       Object.freeze({ name: "tuning", kind: "Object", jsType: "object", required: false, ref: "pulp.timeline.tuning" }),
+    ]),
+  }),
+  "pulp.timeline.track_mixer": Object.freeze({
+    schemaType: "pulp.timeline.track_mixer",
+    domain: "Document",
+    version: 1,
+    fields: Object.freeze([
+      Object.freeze({ name: "gain_linear_bits", kind: "U64String", jsType: "string", required: true }),
+      Object.freeze({ name: "muted", kind: "Boolean", jsType: "boolean", required: false }),
+      Object.freeze({ name: "pan_bits", kind: "U64String", jsType: "string", required: true }),
+      Object.freeze({ name: "phase_inverted", kind: "Boolean", jsType: "boolean", required: false }),
+      Object.freeze({ name: "solo_safe", kind: "Boolean", jsType: "boolean", required: false }),
+      Object.freeze({ name: "soloed", kind: "Boolean", jsType: "boolean", required: false }),
     ]),
   }),
   "pulp.timeline.tuning": Object.freeze({
@@ -1105,5 +1118,36 @@ export const timelineSchemaTypeNames = Object.freeze([
   "pulp.timeline.take",
   "pulp.timeline.take_lane",
   "pulp.timeline.track",
+  "pulp.timeline.track_mixer",
   "pulp.timeline.tuning",
 ]);
+
+// Input schema for the host-backed project.render operation.
+export const timelineRenderInputSchema = Object.freeze({"type": "object", "properties": Object.freeze({"project": Object.freeze({"type": "string", "description": "Path to a timeline project document, or the inline project JSON."}), "output": Object.freeze({"type": "string", "description": "Destination WAV path, or a new directory when stems is true."}), "stems": Object.freeze({"type": "boolean", "default": false, "description": "Publish master.wav and track-<id>.wav files together."}), "sample_rate": Object.freeze({"type": "integer", "minimum": 1, "maximum": 768000, "description": "Render sample rate in Hz. Defaults to 48000."}), "tail_frames": Object.freeze({"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Extra frames rendered after the region ends, capturing a ringing delay, reverb, or release instead of cutting it. Defaults to 0, which ends the file exactly at the region end."}), "start_tick": Object.freeze({"type": "integer", "minimum": 0, "description": "Inclusive region start in ticks. Defaults to 0."}), "end_tick": Object.freeze({"type": "integer", "minimum": 0, "description": "Exclusive region end in ticks. Defaults to the sequence end."})}), "required": Object.freeze(["output", "project"]), "additionalProperties": false});
+
+/**
+ * @typedef {object} TimelineRenderRequest
+ * @property {string} project
+ * @property {string} output
+ * @property {boolean} [stems]
+ * @property {number} [sample_rate]
+ * @property {number} [tail_frames]
+ * @property {number} [start_tick]
+ * @property {number} [end_tick]
+ */
+
+/**
+ * Route saved-project rendering through a supplied MCP tool caller.
+ * @template Result
+ * @param {(name: "pulp_timeline_render", request: TimelineRenderRequest) => Result} callTool
+ */
+export function createTimelineFacade(callTool) {
+  return Object.freeze({
+    project: Object.freeze({
+      /** @param {TimelineRenderRequest} request */
+      render(request) {
+        return callTool("pulp_timeline_render", request);
+      },
+    }),
+  });
+}

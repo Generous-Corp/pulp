@@ -2,6 +2,8 @@
 
 #include "audio_renderer_internal.hpp"
 #include "clip_fade_envelope.hpp"
+#include "host_sample_clock.hpp"
+#include "track_mixer_render.hpp"
 #include <pulp/playback/realtime_stretch_renderer.hpp>
 
 #include <pulp/audio/sample_rate_conversion.hpp>
@@ -16,6 +18,7 @@ namespace pulp::playback {
 namespace {
 
 using detail::clip_envelope;
+using detail::TrackMixerRun;
 
 bool same_rate(timebase::RationalRate lhs, timebase::RationalRate rhs) noexcept {
     return lhs.normalized() == rhs.normalized();
@@ -82,40 +85,6 @@ bool valid_transport(const TransportSnapshot& transport, std::size_t output_fram
     return prior_end == transport.frame_count;
 }
 
-// One track's mixer resolved for a render pass. Held by value on the stack so
-// the audio thread never touches shared cursor state, and skipped wholesale when
-// the track was never touched — that is what keeps an untouched track's output
-// bit-identical to what it was before mixer state existed.
-struct TrackMixerRun {
-    TrackMixerControlCursor gain;
-    TrackMixerControlCursor pan;
-    bool transparent = true;
-
-    void reset(const TrackMixerProgram& mixer) noexcept {
-        transparent = mixer.transparent();
-        gain.reset(mixer.gain_automation, mixer.gain_linear);
-        pan.reset(mixer.pan_automation, mixer.pan);
-    }
-
-    void restart(const timebase::CompiledTempoMap& map) noexcept {
-        gain.restart(map);
-        pan.restart(map);
-    }
-
-    float factor(timebase::SamplePosition sample, std::size_t channel,
-                 std::size_t channel_count) noexcept {
-        return clamped_track_gain(gain.value_at(sample)) *
-               track_mixer_channel_gain(clamped_track_pan(pan.value_at(sample)), channel,
-                                        channel_count);
-    }
-
-    float factor_at_tick(long double tick, std::size_t channel,
-                         std::size_t channel_count) noexcept {
-        return clamped_track_gain(gain.value_at_tick(tick)) *
-               track_mixer_channel_gain(clamped_track_pan(pan.value_at_tick(tick)), channel,
-                                        channel_count);
-    }
-};
 
 long double musical_phase_source_position(const AudioClipRendererProgram& clip,
                                           long double document_tick) noexcept {
@@ -161,22 +130,13 @@ bool preflight_host_source_steps(const AudioTrackRendererProgram& track,
                                  const TransportRange& range,
                                  const timebase::CompiledTempoMap& tempo_map) noexcept {
     const auto clips = track.clips();
-    const auto range_tick_start = range.has_precise_host_ticks
-                                      ? static_cast<long double>(range.host_tick_start)
-                                      : static_cast<long double>(range.timeline_tick_start.value);
-    const auto range_tick_end = range.has_precise_host_ticks
-                                    ? static_cast<long double>(range.host_tick_end)
-                                    : static_cast<long double>(range.timeline_tick_end.value);
     timebase::TempoTickCursor position_cursor(tempo_map);
     timebase::TempoTickCursor clip_start_cursor(tempo_map);
     auto first_clip = clips.begin();
-    auto document_tick = range_tick_start;
+    auto document_tick = detail::host_sample_tick(range, 0);
     auto document_position = position_cursor.advance_fractional(document_tick);
     for (std::uint32_t output_frame = 0; output_frame < range.frame_count; ++output_frame) {
-        const auto next_document_tick =
-            range_tick_start +
-            (range_tick_end - range_tick_start) * (static_cast<long double>(output_frame + 1u) /
-                                                   static_cast<long double>(range.frame_count));
+        const auto next_document_tick = detail::host_sample_tick(range, output_frame + 1u);
         const auto next_document_position = position_cursor.advance_fractional(next_document_tick);
         while (first_clip != clips.end()) {
             const auto ended =
@@ -302,19 +262,10 @@ void render_track(const AudioTrackRendererProgram& track, const TransportRange& 
                     if (host_mixer_mapping) {
                         const auto output_frame =
                             static_cast<std::uint64_t>(overlap_start - range_start) + frame;
-                        const auto host_fraction = static_cast<long double>(output_frame) /
-                                                   static_cast<long double>(range.frame_count);
-                        const auto tick_start =
-                            range.has_precise_host_ticks
-                                ? static_cast<long double>(range.host_tick_start)
-                                : static_cast<long double>(range.timeline_tick_start.value);
-                        const auto tick_end =
-                            range.has_precise_host_ticks
-                                ? static_cast<long double>(range.host_tick_end)
-                                : static_cast<long double>(range.timeline_tick_end.value);
-                        mixer_factor = mixer.factor_at_tick(tick_start + (tick_end - tick_start) *
-                                                                             host_fraction,
-                                                            channel, output.num_channels());
+                        mixer_factor = mixer.factor_at_tick(
+                            detail::host_sample_tick(range,
+                                                     static_cast<std::uint32_t>(output_frame)),
+                            channel, output.num_channels());
                     } else {
                         mixer_factor =
                             mixer.factor(timebase::SamplePosition{overlap_start +
@@ -346,17 +297,7 @@ void render_host_beat_mapped_track(const AudioTrackRendererProgram& track,
         mixer.restart(tempo_map);
     const auto clips = track.clips();
     for (std::uint32_t output_frame = 0; output_frame < range.frame_count; ++output_frame) {
-        const auto fraction =
-            static_cast<long double>(output_frame) / static_cast<long double>(range.frame_count);
-        const auto range_tick_start =
-            range.has_precise_host_ticks
-                ? static_cast<long double>(range.host_tick_start)
-                : static_cast<long double>(range.timeline_tick_start.value);
-        const auto range_tick_end = range.has_precise_host_ticks
-                                        ? static_cast<long double>(range.host_tick_end)
-                                        : static_cast<long double>(range.timeline_tick_end.value);
-        const auto document_tick =
-            range_tick_start + (range_tick_end - range_tick_start) * fraction;
+        const auto document_tick = detail::host_sample_tick(range, output_frame);
         const auto document_position = tempo_map.fractional_ticks_to_samples(document_tick);
         auto clip = std::lower_bound(
             clips.begin(), clips.end(), document_position,
@@ -392,10 +333,7 @@ void render_host_beat_mapped_track(const AudioTrackRendererProgram& track,
                 continue;
             const auto next_document_position =
                 host_mapped_document_sample_at_output_offset(range, tempo_map, output_frame + 1u);
-            const auto next_document_tick =
-                range_tick_start +
-                (range_tick_end - range_tick_start) * (static_cast<long double>(output_frame + 1u) /
-                                                       static_cast<long double>(range.frame_count));
+            const auto next_document_tick = detail::host_sample_tick(range, output_frame + 1u);
             const auto read_point =
                 source_read_point(*clip, document_position, next_document_position, document_tick,
                                   next_document_tick, clip_start_position);
@@ -541,16 +479,7 @@ void apply_track_mixer(const TrackMixerProgram& mixer, const TransportSnapshot& 
             for (std::uint32_t frame = 0; frame < range.frame_count; ++frame) {
                 float factor = 1.0f;
                 if (range.host_beat_mapping) {
-                    const auto fraction = static_cast<long double>(frame) /
-                                          static_cast<long double>(range.frame_count);
-                    const auto start =
-                        range.has_precise_host_ticks
-                            ? static_cast<long double>(range.host_tick_start)
-                            : static_cast<long double>(range.timeline_tick_start.value);
-                    const auto end = range.has_precise_host_ticks
-                                         ? static_cast<long double>(range.host_tick_end)
-                                         : static_cast<long double>(range.timeline_tick_end.value);
-                    factor = run.factor_at_tick(start + (end - start) * fraction, channel,
+                    factor = run.factor_at_tick(detail::host_sample_tick(range, frame), channel,
                                                 output.num_channels());
                 } else {
                     factor = run.factor(
@@ -607,7 +536,7 @@ AudioRenderStatus ArrangementAudioRenderer::process(const PlaybackProgram& progr
     }
     for (const auto& track : program.tracks()) {
         const auto provider = track->provider();
-        if (provider.selected == ProviderKind::Arrangement &&
+        if (track->mixer().audible && provider.selected == ProviderKind::Arrangement &&
             provider.available(ProviderKind::Arrangement) && track->audio_program() &&
             !preflight_source_steps(*track->audio_program(), transport, program.tempo_map()))
             return AudioRenderStatus::InvalidTransport;
@@ -617,7 +546,7 @@ AudioRenderStatus ArrangementAudioRenderer::process(const PlaybackProgram& progr
                     [](const TransportRange& range) { return range.host_beat_mapping; });
     if (host_mapping) {
         for (const auto& track : program.tracks()) {
-            if (track->audio_program() &&
+            if (track->mixer().audible && track->audio_program() &&
                 std::any_of(
                     track->audio_program()->clips().begin(), track->audio_program()->clips().end(),
                     [&](const AudioClipRendererProgram& clip) {
@@ -650,7 +579,8 @@ AudioRenderStatus ArrangementAudioRenderer::process(const PlaybackProgram& progr
     for (const auto& track : program.tracks()) {
         const auto provider = track->provider();
         if (provider.selected != ProviderKind::Arrangement ||
-            !provider.available(ProviderKind::Arrangement) || !track->audio_program())
+            !provider.available(ProviderKind::Arrangement) || !track->audio_program() ||
+            !track->mixer().audible)
             continue;
         rendered =
             render_audio_program(*track->audio_program(), track->mixer(), transport,
@@ -707,10 +637,16 @@ ArrangementAudioTrackRenderer::process(const PlaybackProgramBlock& block,
     output.clear();
 
     AudioRenderStatus status = AudioRenderStatus::Silent;
+    auto mixer = apply_track_mixer_ ? view.program->mixer() : TrackMixerProgram{};
+    const auto polarity_mixer = mixer;
+    mixer.mute_automation = nullptr;
+    mixer.audible = true;
+    mixer.phase_inverted = false;
     if (transport.is_playing && arrangement_selected && audio_program != nullptr)
-        status = render_audio_program(
-            *audio_program, apply_track_mixer_ ? view.program->mixer() : TrackMixerProgram{},
-            transport, program.tempo_map(), output, realtime_stretch, &program, view.program);
+        status = render_audio_program(*audio_program, mixer, transport, program.tempo_map(), output,
+                                      realtime_stretch, &program, view.program);
+    detail::apply_track_mixer_polarity(polarity_mixer, transport, program.tempo_map(), output,
+                                       mixer_ramp_);
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();
@@ -761,7 +697,14 @@ AudioRenderStatus TrackMixerTrackRenderer::process(const PlaybackProgramBlock& b
     for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
         std::copy(input.channel(channel).begin(), input.channel(channel).end(),
                   output.channel(channel).begin());
-    apply_track_mixer(view.program->mixer(), transport, program.tempo_map(), output);
+    auto mixer = view.program->mixer();
+    const auto polarity_mixer = mixer;
+    mixer.mute_automation = nullptr;
+    mixer.audible = true;
+    mixer.phase_inverted = false;
+    apply_track_mixer(mixer, transport, program.tempo_map(), output);
+    detail::apply_track_mixer_polarity(polarity_mixer, transport, program.tempo_map(), output,
+                                       mixer_ramp_);
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();

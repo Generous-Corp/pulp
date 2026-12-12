@@ -65,16 +65,40 @@ Apply edits as one expected-revision transaction, validate the result, use
 `explain` to inspect playback lowering/PDC, then render only when an audio
 artifact is needed. Never modify canonical project JSON text directly.
 
-A render ends at the sequence end unless you ask for more. `pulp render`'s
-`--tail-frames <n>` and `pulp_timeline_render`'s `tail_frames` render n frames
-after the transport stops; both default to zero, which is the length every
-render produced before the option existed. The default is the trap, not the
-option: a program whose last event feeds a delay, reverb, or release envelope
-renders with that tail cut at the last note, and nothing reports it — the file
-is well-formed and the JSON says `ok`. If a bounce sounds like it ends abruptly,
-suspect the missing tail before suspecting the DSP. The tail is charged against
-the same in-memory render budget as the sequence and is refused with its own
-message when it does not fit, so a tail is never silently truncated to make one.
+Timeline compilation and rendering resolve local asset locators and verify
+the encoded SHA-256 before decoding. Give FLAC, AIFF/AIFF-C, MP3, and Ogg
+Vorbis files their matching extensions. WAV assets can also use extensionless
+package paths. `pulp render` and `pulp_timeline_render` share this loader and
+write WAV.
+
+Use `pulp seq render <project.json> --out <file.wav>` for a master WAV, or
+`--stems <new-directory>` to publish `master.wav` and one `track-<id>.wav`
+per track as a set. The Float32 files share the same channels, start, and
+length. Each stem contains the post-mixer contribution to the master after
+graph latency compensation. The destination directory must be absent.
+
+Use `--start-tick` and `--end-tick` for a half-open region, with tick zero
+and the sequence end as defaults. `--tail <n>` (also `--tail-frames <n>`)
+continues processing for exactly n frames after the region ends. For
+`pulp_timeline_render`, pass `start_tick`, `end_tick`, and `tail_frames`.
+Set `stems: true` with a new directory in `output`; the default writes a
+single WAV. The zero-frame default cuts any release, delay, or reverb still
+ringing at the end even when the render succeeds. If a bounce ends abruptly,
+check the tail setting first. The PCM budget covers all output files and
+includes the tail. The host separately caps processed frames from tick zero
+through the end of the tail at 134,217,728 frames. A late region can exceed
+this limit even when the requested WAVs fit the PCM budget. CLI and MCP
+report `render_work_too_long` before graph preparation.
+
+In JavaScript, import `createTimelineFacade` from
+`core/timeline/schema/timeline_facade.js` and supply your MCP client's tool
+caller. The typed `timeline.project.render({ project, output, start_tick,
+end_tick, tail_frames, stems })` method returns that caller's result and
+uses the same saved-project bounce as the CLI. Pass a path or inline project
+JSON as `project`.
+
+The offline graph uses the built-in device catalog. A non-built-in placement
+is refused with `unsupported_offline_device` and the placement item ID.
 
 `command_apply` carries both halves of that sentence as optional arguments,
 and both are session-only — a stateless apply opens its own document and
@@ -93,6 +117,17 @@ A retry token is only honoured for the request it first named. Reusing one
 with different commands, or with a different `expected_revision`, is refused
 as `transaction_id_collision`, because the alternative is answering a
 different request with an earlier result.
+
+## Loop recording from a host
+
+Prepare the recording coordinator against current device timing and the
+transport's loop. Send arm and monitor commands at runtime, or register their
+StateStore parameters with `RecordingTrackParameters`. Keep processing until
+`Stopped` so the recorder can drain the latency tail. Commit each pass to a
+fresh take lane. Each pass is a separate undo step. Use `pulp seq` and Timeline
+MCP for offline project work. Live CLI, MCP, and JavaScript recording require
+the product's live-session bindings. See the
+[Timeline SDK recording guide](../../../docs/guides/timeline-sdk.md#recording-takes-and-monitoring).
 
 ## Live sequencer control operations
 
@@ -1031,7 +1066,7 @@ fails a command that exists in the artifact and not in this table.
 | `SetTakeComp` | `pulp.timeline.command.set_take_comp` | Replaces a take lane's canonical comp segments under an exact value gate. |
 | `SetTempoMap` | `pulp.timeline.command.set_tempo_map` | Replaces the complete project tempo map under an exact value gate. |
 | `SetTrackFreeze` | `pulp.timeline.command.set_track_freeze` | Publishes or clears a pre-rendered track artifact under an exact value gate. |
-| `SetTrackMixer` | `pulp.timeline.command.set_track_mixer` | Replaces track gain and pan under an exact optimistic-value gate. |
+| `SetTrackMixer` | `pulp.timeline.command.set_track_mixer` | Replaces gain, balance, mute, solo, solo-safe, and polarity under an exact optimistic-value gate. |
 | `SetTrackName` | `pulp.timeline.command.set_track_name` | Replaces a track's authored name under an exact optimistic-value gate. |
 | `SetTrackTuning` | `pulp.timeline.command.set_track_tuning` | Replaces one track's tuning override under an exact value gate. |
 
@@ -2408,7 +2443,9 @@ The **JS-facade surface** is the runtime-JS counterpart to the `.d.ts`:
 `core/timeline/schema/timeline_facade.js` — a frozen ES module exporting
 `timelineSchema` (a descriptor per type: domain, version, and fields), a
 `timelineSchemaTypeNames` list, and `timelineSchemaManifestVersion`. The JS
-engine imports it directly (no JSON parse). Field `jsType` reports the actual
+engine imports it directly (no JSON parse). `timelineRenderInputSchema`
+describes the host-backed MCP render request, including region, tail, and
+stems. Field `jsType` reports the actual
 runtime type — unlike the `.d.ts`, which widens the numeric kinds to
 `number | string`, the facade reports `U32`→`number` and the 64-bit string kinds
 (`I64String`/`U64String`)→`string` (carried as strings to keep precision);
@@ -2639,9 +2676,23 @@ selects only a producer-supplied fallback policy; it never invents thinning.
 
 ## Track mixer state
 
-A `Track` owns a `TrackMixer` — a linear `gain_linear` and a stereo balance
-`pan` — and `AutomationTarget` has a `TrackMixerTarget` alternative naming one of
-those controls. Sends, mute, solo, and routing are deliberately absent.
+A `Track` owns a `TrackMixer` with linear `gain_linear`, attenuation-only stereo
+balance `pan`, and the optional `muted`, `soloed`, `solo_safe`, and
+`phase_inverted` flags. `TrackMixerTarget` addresses gain and balance.
+Use the existing `SetTrackMixer` command through CLI apply or MCP command apply.
+Use a version 2 command envelope for audibility flags. Its expected and
+replacement objects carry gain and balance bits, and omitted flags mean false.
+Version 1 accepts gain and balance only and rejects any flag field on either
+side of the optimistic gate. The gate still compares against the whole mixer,
+so a version 1 command cannot clear authored flags.
+
+`resolve_audibility` evaluates the whole sequence. Explicit mute wins. Any
+soloed track engages solo mode, including a muted solo, and non-soloed tracks
+remain audible only when solo-safe. Stable renderers ramp the signed
+multiplier for 64 output frames across block boundaries when adopting a change.
+New renderers start at the authored state and stateless renders use the settled
+state. Flattened child tracks lack a stable submix, so compilation refuses
+child mixer flags with `NestedMixerAudibilityUnsupported`.
 
 Things that are easy to get wrong here:
 
@@ -2651,7 +2702,9 @@ Things that are easy to get wrong here:
   golden renders do not shift. The v6→v7 upgrade is therefore a version stamp
   and nothing else; the v7→v6 downgrade refuses outright when a `mixer` member
   is present, because a v6 track has nowhere to put a gain and dropping one
-  silently changes how the document sounds.
+  silently changes how the document sounds. Track schema v10 omits false flags.
+  A v9 track upgrades with a version stamp. A v10 track with any true mixer
+  flag refuses a downgrade to v9.
 - **A mixer target references no identity.** Validation must not demand a device
   placement for it (`validate_attached_automation`), the insert reduction must
   not prove one live, and the remap must return it unchanged. The
@@ -3743,11 +3796,23 @@ never receive the transport that note scheduling, automation and PDC read.
 **It does not fail — it renders silence**, which is the expensive way to learn
 this.
 
-Use `render_timeline_offline()` (`pulp/host/timeline_offline_renderer.hpp`).
-Its loop is `MasterTransport::begin_block()` →
-`TimelineGraphPlaybackBinding::process()`, and it takes a freshly built or
-quiesced graph because it prepares the binding and drives its own transport — a
-graph already bound to a live transport would be double-driven.
+Use `render_timeline_offline()` (`pulp/host/timeline_offline_renderer.hpp`) for
+C++ bounces and the public `pulp render` or `pulp_timeline_render` surface
+for CLI or MCP clients. The renderer prepares the graph and owns transport
+advancement for the bounce, so use a freshly built or quiesced graph. For
+live playback, the session drives the transport and the
+`TimelineGraphPlaybackBinding`; put inserts inside its `SignalGraph` at the
+track's device or mixer boundary. Forge exemption, owner: session. Session
+transport and a session click belong at the host playback boundary. The
+capture metronome is configured through `CaptureSession` and is mixed
+into recording monitor output by `CaptureEngine`.
+
+The live click belongs in the device monitor path after program rendering.
+The offline renderer reads program audio upstream of that overlay. The
+monitor-session test compares the program tap and offline bounce. Live
+product controls require a timeline session that installs the monitor executor. Use the
+[monitor click guide](../../../docs/guides/playback-monitor-click.md) to
+plan count-in and route the live overlay.
 
 Two gotchas worth knowing before you debug an output that looks *almost* right:
 
@@ -4167,3 +4232,14 @@ failure in some unrelated suite. Register a suite that enables it (as
 `pulp-test-timeline-graph-binding` and `pulp-test-timeline-offline-renderer`
 do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 `realtime-pool-resource-locks` ctest fails a registration that leaves it out.
+
+For live mixer audibility commands, validate the proposed sequence with
+`TimelineGraphPlaybackBinding::preflight_mixer_audibility_edit` before committing it.
+A missing route diagnostic names any device track suppressed by mute or solo,
+or needing polarity or mute automation. The AgentView outline returns authored
+mixer flags. CLI and MCP apply them through the same `set_track_mixer` envelope.
+`TrackMixerParameters` registers gain, pan and four automatable toggles with
+host-assigned StateStore IDs. Relay its guarded command on the document owner;
+the state gesture receipt alone is not a playback-adoption receipt. Only gain,
+pan and mute map to document automation targets. Empty mute lanes preserve the
+authored mute; nonempty lanes replace it at the 0.5 toggle threshold.

@@ -77,10 +77,13 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/music/spelling.hpp": "Pulp::music",
     "pulp/music/voicing.hpp": "Pulp::music",
     "pulp/playback/program.hpp": "Pulp::playback",
+    "pulp/playback/recording_coordinator.hpp": "Pulp::playback",
     "pulp/sequence/host_transport_projector.hpp": "Pulp::sequence",
     "pulp/timebase/groove_timing_reach.hpp": "Pulp::timebase",
     "pulp/timeline/compile_context.hpp": "Pulp::timeline",
     "pulp/timeline/model.hpp": "Pulp::timeline",
+    "pulp/timeline/track_audibility.hpp": "Pulp::timeline",
+    "pulp/host/track_mixer_parameters.hpp": "Pulp::host",
     "pulp/timeline/note_modifier.hpp": "Pulp::timeline",
     "pulp/signal/saturator.hpp": "Pulp::signal",
     "pulp/signal/analysis_frontends.hpp": "Pulp::signal",
@@ -190,11 +193,71 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {
+        "include": "pulp/playback/track_mixer_ramp.hpp",
+        "fingerprint": "sha256:c6db6cb56cfc94750cbc3deb1c0c4607abd12fa399e230e85113995e4e6af504",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Callback-owned interpolation of a track multiplier for the hosted playback mixer.",
+    },
+    {
+        "include": "pulp/host/timeline_offline_renderer.hpp",
+        "fingerprint": "sha256:5e1271e99855dfe6baf634b19409437576c35d1660b070df4ae7bfc36abafb4e",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Host transport and WAV bounce orchestration over the prepared timeline graph.",
+    },
+    {
+        'include': 'pulp/host/timeline_monitor_session.hpp',
+        'fingerprint': 'sha256:64783cdf251481f4e6c6e58c0acd448b4feb646ecd4b5fac2c150cfe364f7f0f',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'TimelineMonitorSession owns canonical state controls and adds click only to its separate live monitor output.',
+    },
+    {
+        'include': 'pulp/host/monitor_click_controls.hpp',
+        'fingerprint': 'sha256:03e1614b4c6cb8a1e9a1586cbda15e808c55004689efc606754a7b5879386274',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'StateStore registration and callback reads for a caller-owned playback monitor.',
+    },
+    {
+        'include': 'pulp/playback/metronome.hpp',
+        'fingerprint': 'sha256:2531540f18375e3cf4c4f4ea3ff1862d472bf55c943543258cd7235e48a10f82',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Transport scheduling and monitor rendering for a caller-owned output route.',
+    },
+    {
+        "include": "pulp/host/mixer_routing.hpp",
+        "fingerprint": "sha256:df9631cb6d69800e90ad2a896dbc9531f7d26b08ade8b55373cf5be8dc8b0517",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Pure mixer routing calculations used by host graph authoring. Forge exemption, owner: hosting.",
+    },
+    {
+        "include": "pulp/signal/panner.hpp",
+        "fingerprint": "sha256:1abc51794f7eaf3b80c343fee98c4db3d711c4fad36018d0423a9a84d0998664",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Stereo pan-law gains and their application; the pure evaluator shares the existing panner law. Mixer authoring utility owned by hosting.",
+    },
     {'include': 'pulp/midi/detail/sysex_bytes.hpp', 'fingerprint': 'sha256:48962f63d4eda0319ab2f323873f7f808eb072b05b9bfa62ca4e0d7d1aa7802f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection.'},
     {'include': 'pulp/midi/sysex_accumulator.hpp', 'fingerprint': 'sha256:2340943679c7aef93d84033719138c54d0e23f063d82ff5c4ca107427deaf12a', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Assembles framed SysEx from live transport bytes, including interleaved realtime and aborted messages.'},
     {'include': 'pulp/host/signal_graph_control.hpp', 'fingerprint': 'sha256:a5ec96c0088ae008f86367e0a94cfc0de42e9e86ab66b3716606dcb9adf89fa4', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Product graph authority over existing typed edits and strict graph-file reload; no independent executor or DSP capability.'},
     {'include': 'pulp/host/graph_file_reload.hpp', 'fingerprint': 'sha256:dac7aa8522f95415a4cfb67d5876c52decdc2e05164c3ee8757da86d7d6d34bc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Strict catalog-derived graph-file preparation and existing transactional publication; bounded profile with explicit refusals, no alternate executor.'},
     {'include': 'pulp/host/graph_patch.hpp', 'fingerprint': 'sha256:a4010e1e7a7505296458636379659563322a54c0c6f715b3708d5bb2584cd4cc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Control-thread catalog-derived graph notation and strict diagnostics transport over existing SignalGraph and restore contracts; bounded profile, not a DSP algorithm or full G2 completion.'},
+    {
+        "include": "pulp/host/recording_track_parameters.hpp",
+        "fingerprint": "sha256:96343b1ce30029e3d24566679521f3a2ba465593d7bca2c09c56ea2530011f42",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Host-side StateStore parameter registration and command relay for recording "
+            "arm and monitor mode. The host assigns stable IDs and owns live session "
+            "authority."
+        ),
+    },
     {
         'include': 'pulp/host/signal_graph_execution_snapshot.hpp',
         'fingerprint': 'sha256:fb2d9b56aadf50517075a3d915de0685cb9e08ec0be44b1af10d6288b774fbec',
@@ -395,14 +458,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/format_registry.hpp",
-        "fingerprint": "sha256:82a04fe0dd2b00f685616f766a47f81ef6c284402ea628df4347b0b43920cf3d",
+        "fingerprint": "sha256:588c6f0cd762c679bde64f0439c0fe7de45577b0da2d52d365ea8e457255257b",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Audio file decoding (FormatRegistry::read with DecodeLimits) is host "
-            "infrastructure that sample, impulse-response and offline-render "
-            "capabilities consume; it is not an independently selected "
-            "generator-facing capability in the installed contract."
+            "Extension-dispatched decoding, resource ceilings and strict truncation "
+            "checks are host infrastructure for sample loading, impulse responses and "
+            "timeline rendering."
         ),
     },
     {
@@ -1239,15 +1301,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:6050c1569f5e90b404fc4dc8a95498964a796a418a1fe62a9ec4929bb8e57e2f",
+        "fingerprint": "sha256:3bf385468bf07b36f87586a185708b4f20f023fee26cdf9ca0a157a19dedb4ab",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "The audio renderer's error vocabulary (AudioRendererErrorCode, including "
-            "the OfflineStretchRequired refusal) over forward-declared program, "
-            "compiler-task, conversion-artifact and realtime-stretch types. It is the "
-            "engine-internal render entry point composed by the playback module, not an "
-            "advertised installed agent capability of its own."
+            "Bounded timeline media decode and playback rendering feed the playback "
+            "compiler and its immutable asset pool. The operations run off the audio "
+            "thread and are infrastructure for timeline rendering."
         ),
     },
     {
@@ -1333,14 +1393,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/capture_engine.hpp",
-        "fingerprint": "sha256:cddd98aca3fdc18fb931a42f71009752949f8e2dc10530ef4e158d8f071bc0ce",
+        "fingerprint": "sha256:2dafc51621cbcdfd5b23bc4f2a75c30cf08d203805bac2a695226676585cf36c",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "CaptureTrackConfig and CaptureEngineConfig, including the default "
-            "preallocation cap that bounds how much a capture may reserve up front. It "
-            "is the bounded recording-buffer substrate the recording coordinator "
-            "composes, not an installed agent capability."
+            "Bounded realtime capture buffers, delayed transport positions, and callback-"
+            "side arm and software monitor commands. Hosts compose this recording "
+            "infrastructure behind their own live control authority."
         ),
     },
     {
@@ -1491,7 +1550,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/program_compiler.hpp",
-        "fingerprint": "sha256:ff4c9febf95f0752b9c77e3ac113fce02cb3bff99c2cdc5e1a870b0135bb6412",
+        "fingerprint": "sha256:c0259e9a1d0fb5db6ae422afb9bfb4a242a887c19929136946b0a1bd482c3f53",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1518,7 +1577,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/program_wire.hpp",
-        "fingerprint": "sha256:f9c86057b4ad3169207bf924d797ca0ccdf931c691b42c65d2212073740f554b",
+        "fingerprint": "sha256:704aa0fb789310502c0c35982c64c4819481b572383fc7a1f3ec73a6a3e32047",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1570,18 +1629,6 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
-        "include": "pulp/playback/recording_coordinator.hpp",
-        "fingerprint": "sha256:96dfd4b5b13477a83bfe35aa40b8ec5fd7806496fe0c045c14a38b337a022572",
-        "disposition": "infrastructure",
-        "capability_keys": [],
-        "rationale": (
-            "Recording monitor modes and resolved paths (Off/Direct/Software/Auto), "
-            "recording sources, and the track and coordinator configuration around "
-            "them. It is the playback module's internal recording orchestration and "
-            "binds no installed agent capability of its own."
-        ),
-    },
-    {
         "include": "pulp/playback/stable_renderer_shell.hpp",
         "fingerprint": "sha256:d44b66f80099a3e80044fed6f7a21fdf752957a6879edcd8d76846bec9a87bc0",
         "disposition": "infrastructure",
@@ -1597,7 +1644,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/tempo_sync.hpp",
-        "fingerprint": "sha256:7c5c6607b7bbbc26622b3f6ab2400c7b9727362ccea6b81a69da3184bbbeae8b",
+        "fingerprint": "sha256:1f51942f2d21970869eaf44dba1543f2f5a583a25a8450d9aec38abff4a652c1",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1638,7 +1685,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/track_mixer_program.hpp",
-        "fingerprint": "sha256:88c89096272bdd2c56b6b756fd426a7c7e09861286032a3e29ed7df47f966396",
+        "fingerprint": "sha256:113f0273af8431bf21f53356a385703b48a0bd376c1a66d4409a8af719c73016",
         "disposition": "capability_support",
         "capability_keys": ["sequence.controller-playback"],
         "rationale": (
@@ -1655,7 +1702,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:fd25dfd0e69c3355cce4802bc9bb40771218d35cb4d7c2fd529749b25fceb993",
+        "fingerprint": "sha256:482eca0bee5e4d234b272f9826a7e91ee995f5afc53d4ab24739aff157f78e8c",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

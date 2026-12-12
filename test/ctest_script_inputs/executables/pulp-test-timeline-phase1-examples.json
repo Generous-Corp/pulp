@@ -1,11 +1,18 @@
 {
  "name": "pulp-test-timeline-phase1-examples",
  "record": {
-  "data": "none",
-  "inputs": [],
+  "data": "declared",
+  "detected_sources": [
+   "examples/timeline-phase1/test_timeline_phase1_examples.cpp"
+  ],
+  "inputs": [
+   "test/fixtures/fuzz/audio-decoder"
+  ],
   "kind": "compiled",
   "runtime_targets": [],
-  "sources": [],
+  "sources": [
+   "examples/timeline-phase1/test_timeline_phase1_examples.cpp"
+  ],
   "spawning_sources": [
    "examples/timeline-phase1/timeline_example_engine.cpp",
    "examples/timeline-phase1/timeline_multitrack_arrangement.cpp"

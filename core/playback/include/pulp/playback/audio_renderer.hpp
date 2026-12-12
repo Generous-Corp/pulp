@@ -8,6 +8,7 @@
 #include <pulp/playback/realtime_stretch_state_bank.hpp>
 #include <pulp/playback/stable_renderer_shell.hpp>
 #include <pulp/playback/transport.hpp>
+#include <pulp/playback/track_mixer_ramp.hpp>
 #include <pulp/runtime/result.hpp>
 #include <pulp/timebase/compiled_tempo_map.hpp>
 #include <pulp/timeline/model.hpp>
@@ -15,6 +16,8 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace pulp::playback {
@@ -70,6 +73,19 @@ class DecodedAudioAssetPool {
     static runtime::Result<DecodedAudioAsset, AudioRendererError>
     decode_wav(timeline::ItemId id, std::span<const std::uint8_t> bytes,
                audio::WavDecodeLimits decode_limits = {});
+
+    /// Decode a local file by extension with the same PCM ceilings as decode_wav().
+    /// Reads up to 512 MiB of encoded input off the audio thread.
+    static runtime::Result<DecodedAudioAsset, AudioRendererError>
+    decode_file(timeline::ItemId id, const std::string& path,
+                audio::WavDecodeLimits decode_limits = {});
+
+    /// Decode stable encoded bytes off the audio thread. The extension selects
+    /// WAV, FLAC, AIFF/AIFF-C, MP3 or Ogg Vorbis. The asset carries the SHA-256
+    /// of those bytes so it can be checked against the project media identity.
+    static runtime::Result<DecodedAudioAsset, AudioRendererError>
+    decode_media(timeline::ItemId id, std::span<const std::uint8_t> bytes,
+                 std::string_view extension, audio::WavDecodeLimits decode_limits = {});
 
     const DecodedAudioAsset* find(timeline::ItemId id) const noexcept;
     std::span<const DecodedAudioAsset> assets() const noexcept {
@@ -227,7 +243,9 @@ enum class AudioRenderStatus : std::uint8_t {
     RealtimeStretchUnsupportedScrubbing,
 };
 
-/// Renders every arrangement-selected audio track in PlaybackProgram order.
+/// Offline, stateless render of every arrangement-selected audio track in
+/// PlaybackProgram order. Each call applies the authored mixer immediately.
+/// Live mixer edits require a persistent track renderer or graph binding.
 /// The output is always cleared first. Mixing is deterministic float addition;
 /// samples are deliberately not clipped or normalized in the engine core.
 class ArrangementAudioRenderer {
@@ -268,11 +286,13 @@ class ArrangementAudioTrackRenderer {
     }
     void reset() noexcept {
         shell_.reset();
+        mixer_ramp_ = {};
     }
 
   private:
     StableRendererShell shell_;
     bool apply_track_mixer_ = true;
+    TrackMixerRamp mixer_ramp_;
 };
 
 /// Stable SignalGraph-facing post-device track mixer. The graph binding places
@@ -292,10 +312,12 @@ class TrackMixerTrackRenderer {
 
     void reset() noexcept {
         shell_.reset();
+        mixer_ramp_ = {};
     }
 
   private:
     StableRendererShell shell_;
+    TrackMixerRamp mixer_ramp_;
 };
 
 } // namespace pulp::playback

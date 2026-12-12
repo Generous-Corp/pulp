@@ -227,3 +227,28 @@ TEST_CASE("Timeline fuzz mutants are reproducible from their seed and index", "[
     // while exploring exactly one document forever.
     REQUIRE(any_differs);
 }
+
+TEST_CASE("Timeline document oracle exercises mixer flag shape and persistence",
+          "[timeline][fuzz]") {
+    const std::string valid =
+        R"({"data":{"assets":[],"id":"1","name":"mixer","next_item_id":"4","root_sequence_id":"2","sequences":[)"
+        R"({"data":{"absolute_duration":null,"id":"2","musical_duration":"0","name":"root","tracks":[)"
+        R"({"data":{"active_take_lane_id":"0","automation_lanes":[],"clips":[],"device_chain":[],"id":"3",)"
+        R"("mixer":{"gain_linear_bits":"1065353216","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
+        R"("name":"track","record_armed":false,"take_lanes":[]},"type_name":"pulp.timeline.track","version":10})"
+        R"(]},"type_name":"pulp.timeline.sequence","version":1}]},"type_name":"pulp.timeline.project","version":1})";
+    REQUIRE(observe_outcome(valid, EntryPoint::Project, {}).accepted);
+    REQUIRE(observe_outcome(valid, EntryPoint::ProjectSummary, {}).accepted);
+    REQUIRE_FALSE(inspect(valid, EntryPoint::Project));
+
+    auto malformed = valid;
+    const std::string flag = R"("phase_inverted":true)";
+    const auto offset = malformed.find(flag);
+    REQUIRE(offset != std::string::npos);
+    malformed.replace(offset, flag.size(), R"("phase_inverted":1)");
+    const auto decode = observe_outcome(malformed, EntryPoint::Project, {});
+    const auto summary = observe_outcome(malformed, EntryPoint::ProjectSummary, {});
+    REQUIRE_FALSE(decode.accepted);
+    REQUIRE_FALSE(summary.accepted);
+    REQUIRE(summary.path == decode.path);
+}

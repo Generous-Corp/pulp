@@ -1,4 +1,6 @@
 #include <pulp/format/playback_context_projection.hpp>
+#include <pulp/playback/capture_engine.hpp>
+#include <pulp/playback/metronome.hpp>
 #include <pulp/playback/transport.hpp>
 
 #include "harness/scoped_rt_process_probe.hpp"
@@ -6,6 +8,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <atomic>
@@ -13,6 +16,7 @@
 #include <limits>
 #include <span>
 #include <thread>
+#include <utility>
 
 using namespace pulp;
 using namespace pulp::playback;
@@ -247,6 +251,121 @@ TEST_CASE("host-mapped document samples follow the compiled tempo map per output
         const auto expected = 1.5 * 48'000.0 / (2.0 * kTicksPerQuarter);
         REQUIRE(mapped == Catch::Approx(expected));
     }
+}
+
+TEST_CASE("precise host ranges floor fractional onsets at large tick positions") {
+    constexpr std::int64_t start = std::int64_t{1} << 52;
+    const TransportRange range{
+        .frame_count = 64,
+        .timeline_tick_start = {start},
+        .timeline_tick_end = {start + 256},
+        .host_beat_mapping = true,
+        .host_tick_start = static_cast<double>(start),
+        .host_tick_end = static_cast<double>(start + 256),
+        .has_precise_host_ticks = true,
+    };
+    const auto map = constant_map();
+    std::uint32_t offset = 0;
+    REQUIRE(host_mapped_output_offset_for_tick(range, {start + 126}, offset));
+    CHECK(offset == 31);
+    CHECK(click_tick_output_offset(range, map, {start + 126}) == 31);
+
+    REQUIRE(host_mapped_output_offset_for_tick(range, {start + 128}, offset));
+    CHECK(offset == 32);
+    CHECK(click_tick_output_offset(range, map, {start + 128}) == 32);
+    CHECK_FALSE(host_mapped_output_offset_for_tick(range, {start + 256}, offset));
+    CHECK(click_tick_output_offset(range, map, {start + 256}) == 64);
+}
+
+TEST_CASE("capture omits an interrupted callback when the tempo backend recovers",
+          "[playback][transport][capture-backend-failure]") {
+    class HostClock final : public TempoSyncSource {
+      public:
+        TempoSyncHostTime time(std::int64_t micros) const noexcept {
+            return make_host_time(micros);
+        }
+
+        TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                           TempoSyncBlockState& state) noexcept override {
+            if (fail && request.output_host_time_micros == 21)
+                return TempoSyncError::BackendFailure;
+            std::int64_t end = 0;
+            if (!tempo_sync_block_end_host_time_micros(request, end))
+                return TempoSyncError::InvalidRequest;
+            state = {.tempo_bpm = 120.0,
+                     .beat_start = request.output_host_time_micros / 500'000.0,
+                     .beat_end = end / 500'000.0,
+                     .is_playing = true};
+            return TempoSyncError::None;
+        }
+
+        bool fail = false;
+    } source;
+    const auto map = constant_map();
+    source.fail = GENERATE(false, true);
+    CAPTURE(source.fail);
+    MasterTransport transport;
+    REQUIRE(transport.prepare(map, {.max_buffer_size = 1, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    CaptureEngine capture_engine;
+    REQUIRE(capture_engine.prepare({.sample_rate = {48'000, 1},
+                                    .maximum_block_size = 1,
+                                    .maximum_take_frames = 4,
+                                    .take_slots_per_track = 2,
+                                    .midi_events_per_take = 4,
+                                    .tracks = {{{10}, {20}, 0, 0, 1, true, false, true}}}));
+    REQUIRE(capture_engine.enqueue_command({}));
+    audio::Buffer<float> input(1, 1), monitor(1, 1);
+    auto output = monitor.view();
+    midi::MidiBuffer midi;
+    TransportSnapshot snapshot;
+    constexpr std::array times{std::pair{0, 0}, std::pair{1, 21}, std::pair{2, 42}};
+    for (const auto& [frame, micros] : times) {
+        const auto result = transport.begin_block(1, source.time(micros), snapshot);
+        if (source.fail && frame == 1) {
+            REQUIRE(result == TransportError::TempoSyncUnavailable);
+            continue;
+        }
+        REQUIRE(result == TransportError::None);
+        CHECK(snapshot.block_index == static_cast<std::uint64_t>(frame));
+        CHECK_FALSE(snapshot.reset_requested);
+        input.channel(0)[0] = static_cast<float>(frame + 1);
+        midi.clear();
+        midi.add(midi::MidiEvent::note_on(0, static_cast<std::uint8_t>(60 + frame), 100));
+        REQUIRE(capture_engine.process(std::as_const(input).view(), output, midi, snapshot) ==
+                CaptureProcessResult::Ok);
+    }
+    REQUIRE(capture_engine.enqueue_command({.type = CaptureCommandType::Stop}));
+    REQUIRE(transport.begin_block(1, source.time(63), snapshot) == TransportError::None);
+    REQUIRE(capture_engine.process(std::as_const(input).view(), output, {}, snapshot) ==
+            CaptureProcessResult::Ok);
+
+    CaptureEvent event;
+    REQUIRE(capture_engine.pop_event(event));
+    REQUIRE(event.type == CaptureEventType::Started);
+    if (source.fail) {
+        REQUIRE(capture_engine.pop_event(event));
+        REQUIRE(event.type == CaptureEventType::TakeCancelled);
+        CHECK(event.frame_count == 1);
+    }
+    REQUIRE(capture_engine.pop_event(event));
+    REQUIRE(event.type == CaptureEventType::TakeCompleted);
+    REQUIRE(event.frame_count == (source.fail ? 1 : 3));
+    const auto first = source.fail ? 2u : 0u;
+    audio::Buffer<float> recorded(1, event.frame_count);
+    REQUIRE(capture_engine.copy_audio(event.take, recorded.view()));
+    std::array<CapturedMidiEvent, 3> notes;
+    std::size_t copied = 0;
+    REQUIRE(capture_engine.copy_midi(event.take, notes, copied));
+    REQUIRE(copied == event.frame_count);
+    for (std::size_t frame = 0; frame < copied; ++frame) {
+        CHECK(recorded.channel(0)[frame] == static_cast<float>(first + frame + 1));
+        CHECK(notes[frame].take_frame == frame);
+        CHECK(notes[frame].event.data()[1] == 60 + first + frame);
+    }
+    REQUIRE(capture_engine.pop_event(event));
+    CHECK(event.type == CaptureEventType::Stopped);
+    CHECK_FALSE(capture_engine.pop_event(event));
 }
 
 TEST_CASE("tempo query and transport cross a ramp analytically") {

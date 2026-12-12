@@ -5,7 +5,6 @@
   "inputs": [
    ".github/workflows",
    "core/audio/include/pulp/audio",
-   "core/host/include",
    "core/midi/include/pulp/midi",
    "core/music/include/pulp/music",
    "core/playback/include/pulp/playback",

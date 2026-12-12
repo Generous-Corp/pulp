@@ -81,7 +81,9 @@ AutomationLane mixer_lane(std::uint64_t lane_id, TrackMixerParameter parameter, 
 /// lane superseding an authored constant, and a bare second track whose ranges
 /// are all empty, so every `(first, count)` range has both a populated and an
 /// empty case in one payload.
-std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f) {
+std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f,
+                                            bool solo_inverted = false,
+                                            bool automate_mute = false) {
     std::vector<NoteEvent> notes{
         {{30}, {0}, {kTicksPerQuarter}, 0xffff, 60, 0},
         {{31}, {kTicksPerQuarter}, {kTicksPerQuarter / 2}, 0x4000, 67, 3},
@@ -109,7 +111,12 @@ std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f) {
     automated.automation_lanes.push_back(device_lane(50, 41, 7, first_lane_value));
     automated.automation_lanes.push_back(device_lane(51, 40, 9, 0.75f));
     automated.automation_lanes.push_back(mixer_lane(52, TrackMixerParameter::Gain, 0.5f));
-    automated.mixer = {0.75f, -0.25f};
+    if (automate_mute)
+        automated.automation_lanes.push_back(mixer_lane(53, TrackMixerParameter::Mute, 1.0f));
+    automated.mixer = {.gain_linear = 0.75f,
+                       .pan = -0.25f,
+                       .soloed = solo_inverted,
+                       .phase_inverted = solo_inverted};
 
     auto plain = take(Track::create({11}, "plain", {}));
     auto sequence = take(Sequence::create(
@@ -525,7 +532,7 @@ TEST_CASE("program wire round trips a compiled program to a structurally equal v
 
     // Spot-check the structure the equality walk covers, so a matches() that
     // silently returned true would still be caught here.
-    REQUIRE(view.header().version == kProgramWireVersion);
+    REQUIRE(view.header().version == kProgramWireLegacyVersion);
     REQUIRE(view.producer_epoch() == kEpoch);
     REQUIRE(view.program().generation == fixture.program->generation());
     REQUIRE(view.program().document_revision == 7);
@@ -585,6 +592,28 @@ TEST_CASE("program wire round trips a compiled program to a structurally equal v
     REQUIRE(plain.mixer_gain_lane == kProgramWireNoLane);
 }
 
+TEST_CASE("Program wire carries resolved solo audibility and phase inversion", "[playback][wire]") {
+    CompiledProgram fixture(wire_project(0.25f, true));
+    const auto program = fixture.store.read();
+    WireBuffer bytes(take(program_wire_encoded_size(*program, kTempoPoints)));
+    REQUIRE(encode_program_wire(*program, kTempoPoints, kEpoch, bytes.span()));
+    const auto view = take(decode_program_wire(bytes.span()));
+    REQUIRE(view.tracks().size() == 2);
+    REQUIRE((view.tracks()[0].flags & kProgramWireTrackPhaseInverted) != 0);
+    REQUIRE((view.tracks()[0].flags & kProgramWireTrackInaudible) == 0);
+    REQUIRE((view.tracks()[1].flags & kProgramWireTrackInaudible) != 0);
+    REQUIRE(program_wire_matches(view, *program, kTempoPoints, kEpoch));
+    REQUIRE(view.header().version == kProgramWireMixerMinReaderVersion);
+    REQUIRE(view.header().min_reader_version == kProgramWireMixerMinReaderVersion);
+
+    auto dishonest_header = view.header();
+    dishonest_header.min_reader_version = kProgramWireLegacyVersion;
+    std::memcpy(bytes.span().data(), &dishonest_header, sizeof(dishonest_header));
+    const auto refused = decode_program_wire(bytes.span());
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error().code == ProgramWireErrorCode::UnsupportedVersion);
+}
+
 TEST_CASE("program wire encoding is canonical and byte stable", "[playback][wire]") {
     EncodedFixture fixture;
 
@@ -611,7 +640,7 @@ TEST_CASE("program wire encoding is canonical and byte stable", "[playback][wire
     ProgramWireHeader header;
     std::memcpy(&header, bytes.data(), sizeof(header));
     REQUIRE(header.magic == kProgramWireMagic);
-    REQUIRE(header.version == kProgramWireVersion);
+    REQUIRE(header.version == kProgramWireLegacyVersion);
     REQUIRE(header.min_reader_version == kProgramWireMinReaderVersion);
     REQUIRE(header.header_bytes == sizeof(ProgramWireHeader));
     REQUIRE(header.section_count == kSectionCount);
@@ -1146,7 +1175,7 @@ TEST_CASE("program wire carries a track's controller events across the boundary"
     // rendering the notes with the expression silently gone.
     ProgramWireHeader header;
     std::memcpy(&header, buffer.span().data(), sizeof(header));
-    REQUIRE(header.version == kProgramWireVersion);
+    REQUIRE(header.version == kProgramWireLegacyVersion);
     REQUIRE(header.min_reader_version == kProgramWireControllerMinReaderVersion);
     REQUIRE(header.min_reader_version > kProgramWireMinReaderVersion);
     for (const auto section :
@@ -2357,4 +2386,26 @@ TEST_CASE("wire decode adoption and production cursor render are realtime safe",
     REQUIRE(replacement.returned_pin.owner_token() == 33);
     REQUIRE(after_replacement.code == ProgramWireConsumerCode::Ok);
     REQUIRE(event_storage[0][0].value == -0.5f);
+}
+
+TEST_CASE("Mute automation wire payloads require a mute-aware reader", "[playback][wire][mixer]") {
+    auto bytes = encode_project_bytes(wire_project(0.25f, false, true), wire_tempo_map());
+    const auto decoded = decode_program_wire(bytes->span());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().header().version == kProgramWireMuteMinReaderVersion);
+    REQUIRE(decoded.value().header().min_reader_version == kProgramWireMuteMinReaderVersion);
+    REQUIRE(std::any_of(decoded.value().automation_lanes().begin(),
+                        decoded.value().automation_lanes().end(), [](const auto& lane) {
+                            return lane.mixer_parameter ==
+                                   static_cast<std::uint8_t>(TrackMixerParameter::Mute);
+                        }));
+    ProgramWireHeader header;
+    std::memcpy(&header, bytes->span().data(), sizeof(header));
+    header.version = kProgramWireMixerMinReaderVersion;
+    header.min_reader_version = kProgramWireMixerMinReaderVersion;
+    std::memcpy(bytes->span().data(), &header, sizeof(header));
+    reseal(bytes->span());
+    const auto refused = decode_program_wire(bytes->span());
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error().code == ProgramWireErrorCode::UnsupportedVersion);
 }

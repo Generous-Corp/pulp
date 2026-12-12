@@ -9,6 +9,30 @@ description: |
 
 # hosting
 
+## Timeline mixer routing
+
+Give caller-owned device tracks an explicit post-device mixer route before
+enabling live mute, solo in place, or polarity edits. Before committing the
+edit, call `TimelineGraphPlaybackBinding::preflight_mixer_audibility_edit`
+with the proposed sequence. A missing-route refusal identifies the track
+that needs the route, including a device track suppressed by another track's
+solo. Use an authored solo-safe flag for a device track that should remain
+audible during solo. The prepared binding keeps a supplied post-device mixer
+in the audio route at unity so its first change can ramp from the previous output.
+
+## Timeline monitor click
+
+For a timeline monitor, register `MonitorClickControls` in the owning
+`StateStore` before exposing host automation. Read the route once per callback,
+latch count-in bars for a new start, and apply `MonitorClickRenderer` after
+`SignalGraph` produces program audio. Validate `has_output_channel()` against
+the prepared output before queuing a start and again before applying its
+count-in mute. `TimelineMonitorSession` refuses an unavailable channel and
+cancels an invalidated count-in mute with `kInvalidRoute`, preserving program
+audio. An unused click route cannot fail a program-only callback. The
+[monitor click guide](../../../docs/guides/playback-monitor-click.md) describes
+the host's routing and transport responsibilities.
+
 ## Graph-owned Control indexing
 
 Register `make_control_index_input_type()` and the needed scalar Control
@@ -867,6 +891,16 @@ save/reopen render proof beside the legacy caller-owned route controls.
   A node exceeding
   `kMaxParamsPerNode` (64) distinct sparse OR dense params is kept on the legacy
   walk.
+  - **Mixer topology conformance.** Build `pulp-test-graph-mixer-topology` and
+    run `ctest --test-dir build --output-on-failure --no-tests=error -R '^Mixer '`.
+    The fixture routes track inserts into subgroup gains, taps pre- and
+    post-fader sends through independent gains, mixes a latent return, and
+    feeds a key through `SignalGraph::connect_sidechain`. Isolate dry and return
+    stems with gain so the delay compensation topology survives each render.
+    Check relative send arrival separately from master latency. Use
+    `pulp audio render --latency-report` or MCP `pulp_audio_render` for
+    single-plugin latency evidence. The graph fixture is owned by Hosting
+    and is exempt from Forge exposure because it is a checkout-only CTest.
   - **Where the walk lives.** The legacy serial reference walk is no longer
     inline in `process_impl`; it lives in
     `core/host/src/signal_graph_reference_walk.cpp` and is entered via
@@ -3107,6 +3141,24 @@ initializers. Two rules bind when you add or move a binder:
 `tools/scripts/designated_initializer_lint.py` guards the duplicate case; adding
 a binder out of order is still only caught by an MSVC build.
 
+## Mixer parallel routing
+
+Configure the participant count before the first parallel pool starts. One
+participant runs the levelized path inline and is useful as a comparison.
+Check worker admission when actual worker execution matters, since a cold
+pool can run a dispatch inline.
+
+For a pre-fader send, branch from the signal feeding the fader. For a
+post-fader send, branch from the fader output. Put a separate send gain on each
+branch, sum them at a return, and route the return and dry fader to the
+master. On a post-fader edge apply the send gain once. Use
+`mixer_send_gain()` to predict the effective gain relative to the fader input
+and `mixer_track_audible()` to apply the session's solo state, including
+solo-safe returns. Use `Panner::pan_gains()` to show the DSP pan coefficients
+in the mixer. Re-test compensation on every reconvergence if an insert
+reports latency. The graph recipe and optional timing controls are in the
+[parallel mixer routing guide](../../../docs/guides/parallel-mixer-routing.md).
+
 ## A graph-parity test can compare the reference walk against itself
 
 `SignalGraph` has FOUR execution paths, not three: the executor's serial,
@@ -3297,6 +3349,14 @@ Its loop is `MasterTransport::begin_block()` →
 `TimelineGraphPlaybackBinding::process()`, and it takes a freshly built or
 quiesced graph because it prepares the binding and drives its own transport — a
 graph already bound to a live transport would be double-driven.
+
+For a stem bounce, the renderer registers private
+`pulp.timeline.offline-stems.<track-id>` taps on the disposable `SignalGraph`.
+The binding feeds each tap from its track mixer, and the renderer uses the
+master connection's prepared latency compensation when placing stem samples.
+These nodes are private to the bounce and unavailable in `.pulpgraph` files.
+Forge is exempt from exposing this operation. The Timeline tooling maintainers
+own its CLI and MCP interfaces.
 
 Two gotchas worth knowing before you debug an output that looks *almost* right:
 
@@ -3844,3 +3904,12 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+
+## Recording track controls
+
+Register arm and monitor parameters with `RecordingTrackParameters` using
+stable host-assigned IDs. Relay StateStore values from the coordinator's
+single command-producer thread. Route the coordinator's software monitor
+buffer to the track's SignalGraph input to include its inserts. Prepare the
+software route with known monitoring latency before enabling Input or Auto.

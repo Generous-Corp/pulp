@@ -30,13 +30,21 @@ struct TrackMixerProgram {
     float pan = 0.0f;
     const AutomationProgram* gain_automation = nullptr;
     const AutomationProgram* pan_automation = nullptr;
+    bool audible = true;
+    bool phase_inverted = false;
+    const AutomationProgram* mute_automation = nullptr;
+
+    float polarity() const noexcept {
+        return !audible ? 0.0f : phase_inverted ? -1.0f : 1.0f;
+    }
 
     /// Whether this mixer can be skipped entirely. A track that was never
     /// touched renders through exactly the code path it did before mixer state
     /// existed, which is what keeps existing golden renders bit-identical.
     bool transparent() const noexcept {
-        return gain_automation == nullptr && pan_automation == nullptr && gain_linear == 1.0f &&
-               pan == 0.0f;
+        return gain_automation == nullptr && pan_automation == nullptr &&
+               mute_automation == nullptr && gain_linear == 1.0f && pan == 0.0f &&
+               polarity() == 1.0f;
     }
 };
 
@@ -117,7 +125,11 @@ class TrackMixerControlCursor {
         if (!program_)
             return constant_;
         segment_index_ = select_automation_segment(*program_, sample, cold_, segment_index_);
-        const auto tick = cold_ ? tempo_.seek(sample).tick : tempo_.advance(sample).tick;
+        // Resolve the sample through the fractional tempo path. Integer
+        // nearest-tick resolution can land one tick before an automation
+        // boundary even when the sample is exactly on that boundary.
+        const auto tick = timebase::TickPosition{static_cast<std::int64_t>(std::llround(
+            tempo_.advance_fractional(static_cast<long double>(sample.value))))};
         cold_ = false;
         if (sample < program_->segments().front().start_sample)
             return program_->leading_value();

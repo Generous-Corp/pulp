@@ -16,6 +16,12 @@ requires:
 - Responding to a cli-plugin-sync hook reminder
 - Auditing CLI / plugin / docs consistency
 
+## Render aliases
+
+`pulp render` and `pulp seq render` share the C++ argument parser. Keep the
+documented options in sync and pass the invoked command name through to usage
+and argument diagnostics. Test both entry points when changing the parser.
+
 ## Doctor gating: separate capability-to-BUILD from capability-to-PUBLISH
 
 `DoctorCheck` carries two independent flags, and picking the wrong one has

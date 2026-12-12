@@ -133,12 +133,20 @@ class TakeLane {
     std::shared_ptr<const Data> data_;
 };
 
-/// Track-owned linear gain and stereo balance.
+/// Track-owned gain, stereo balance, audibility and polarity.
 ///
 /// Pan is in [-1, 1]. A centered, unity-gain mixer is the identity operation.
 struct TrackMixer {
     float gain_linear = 1.0f;
     float pan = 0.0f;
+    bool muted = false;
+    bool soloed = false;
+    bool solo_safe = false;
+    bool phase_inverted = false;
+    constexpr bool has_audibility_controls() const noexcept {
+        return muted || soloed || solo_safe || phase_inverted;
+    }
+
     constexpr bool operator==(const TrackMixer&) const = default;
 };
 

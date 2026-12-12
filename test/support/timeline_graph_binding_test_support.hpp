@@ -18,6 +18,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -263,7 +264,9 @@ stretch_sibling_project(const CompiledTempoMap& map, std::uint64_t frames = 32'7
 }
 
 [[maybe_unused]] std::shared_ptr<const Project>
-instrument_mixer_project(const CompiledTempoMap& map) {
+instrument_mixer_project(const CompiledTempoMap& map, TrackMixer mixer = {0.25f, 0.0f},
+                         std::optional<TrackMixer> second_mixer = std::nullopt,
+                         DeviceConfiguration device = {}) {
     auto content = take(MidiContent::create({note(map, 101, 5, 20)}));
     auto clip = take(Clip::create({100}, {0}, map.samples_to_ticks({128}) - TickPosition{0},
                                   std::move(content)));
@@ -271,11 +274,16 @@ instrument_mixer_project(const CompiledTempoMap& map) {
         .id = {10},
         .name = "instrument",
         .clips = {std::move(clip)},
-        .device_chain = {{{20}}},
-        .mixer = {0.25f, 0.0f},
+        .device_chain = {{{20}, std::move(device), std::nullopt}},
+        .mixer = mixer,
     }));
-    auto sequence = take(Sequence::create({2}, "root", std::nullopt, std::nullopt,
-                                          std::vector<Track>{std::move(track)}));
+    std::vector<Track> tracks{std::move(track)};
+    if (second_mixer) {
+        tracks.push_back(take(
+            Track::create(TrackInput{.id = {11}, .name = "second track", .mixer = *second_mixer})));
+    }
+    auto sequence =
+        take(Sequence::create({2}, "root", std::nullopt, std::nullopt, std::move(tracks)));
     return std::make_shared<const Project>(take(Project::create(
         ProjectInput{{1}, "instrument mixer", 1'000, {2}, {}, {std::move(sequence)}})));
 }
@@ -398,13 +406,15 @@ class ReportedLatencySilence final : public PluginSlot {
 
 class MidiCountingSlot final : public PluginSlot {
   public:
-    MidiCountingSlot() {
+    explicit MidiCountingSlot(int audio_ports = 1) {
         info_.name = "timeline MIDI counter";
         info_.unique_id = "pulp.test.timeline-midi-counter";
         info_.format = PluginFormat::CLAP;
         info_.is_effect = true;
-        info_.num_inputs = 1;
-        info_.num_outputs = 1;
+        info_.num_inputs = audio_ports;
+        info_.num_outputs = audio_ports;
+        info_.supports_midi_in = true;
+        info_.supports_midi_out = true;
     }
     const PluginInfo& info() const override {
         return info_;
@@ -417,12 +427,14 @@ class MidiCountingSlot final : public PluginSlot {
     }
     void release() override {}
     void process(audio::BufferView<float>& output, const audio::BufferView<const float>&,
-                 const midi::MidiBuffer& events, midi::MidiBuffer&, const ParameterEventQueue&,
-                 int) override {
+                 const midi::MidiBuffer& events, midi::MidiBuffer& forwarded,
+                 const ParameterEventQueue&, int) override {
         last_event_count = events.size();
         for (std::size_t index = 0; index < std::min(events.size(), last_offsets.size()); ++index) {
             last_offsets[index] = events[index].sample_offset;
         }
+        for (const auto& event : events)
+            forwarded.add(event);
         output.clear();
     }
     std::vector<HostParamInfo> parameters() const override {

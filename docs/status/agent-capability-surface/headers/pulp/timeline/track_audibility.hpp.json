@@ -1,0 +1,11 @@
+{
+  "domain": "timeline",
+  "source": "core/timeline/include/pulp/timeline/track_audibility.hpp",
+  "fingerprint": "sha256:c4fd5eb453ce9144ba1825477fcf8d3b3d2cee2bedd734bffea7147d3f077dc8",
+  "include": "pulp/timeline/track_audibility.hpp",
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "timeline.track-audibility"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
+}

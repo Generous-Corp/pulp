@@ -4236,7 +4236,7 @@
               "kind": "cli_definition",
               "path": "docs/status/cli-commands.yaml",
               "needles": [
-                "Render a canonical timeline project's arrangement audio to Float32 WAV without an audio device."
+                "Bounce a canonical timeline's root sequence to a Float32 master WAV or a directory of aligned stems without an audio device."
               ]
             },
             {
@@ -8204,7 +8204,7 @@
         {
           "path": "tools/scripts/agent_capability_registry.py",
           "needles": [
-            "sha256:6050c1569f5e90b404fc4dc8a95498964a796a418a1fe62a9ec4929bb8e57e2f"
+            "\"include\": \"pulp/playback/audio_renderer.hpp\""
           ]
         }
       ],
@@ -8504,7 +8504,7 @@
               "path": "tools/cli/cmd_seq.cpp",
               "needles": [
                 "parse_tail_frames",
-                "--tail-frames requires a value"
+                "<< option << \" requires a value"
               ]
             },
             {

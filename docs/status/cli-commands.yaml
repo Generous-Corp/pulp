@@ -2294,7 +2294,7 @@ commands:
 
   - name: seq
     status: experimental
-    summary: Open, validate, explain, transactionally edit, import, and export canonical timeline projects.
+    summary: Open, validate, explain, render, transactionally edit, import, and export canonical timeline projects.
     subcommands:
       - name: schema
         summary: Emit the registry-derived timeline JSON Schema manifest
@@ -2312,6 +2312,8 @@ commands:
             required: true
           - name: --sample-rate
             kind: option
+      - name: render
+        summary: Bounce a master or aligned stems with the same options as pulp render.
       - name: apply
         summary: Apply a registry-typed command-envelope array through DocumentSession
         args:
@@ -2406,19 +2408,31 @@ commands:
 
   - name: render
     status: experimental
-    summary: Render a canonical timeline project's arrangement audio to Float32 WAV without an audio device.
+    summary: Bounce a canonical timeline's root sequence to a Float32 master WAV or a directory of aligned stems without an audio device. Also available as pulp seq render.
     args:
       - name: project
         kind: positional
         required: true
       - name: --out
         kind: option
-        required: true
+        description: Destination master WAV. Supply exactly one of --out and --stems.
+      - name: --stems
+        kind: option
+        description: New directory for master.wav and one track-<id>.wav per track.
       - name: --sample-rate
         kind: option
+      - name: --start-tick
+        kind: option
+        description: Inclusive region start. Defaults to tick zero.
+      - name: --end-tick
+        kind: option
+        description: Exclusive region end. Defaults to the sequence end.
+      - name: --tail
+        kind: option
+        description: Exact extra frames after the region ends. Defaults to zero.
       - name: --tail-frames
         kind: option
-        description: Extra frames rendered after the sequence ends, so a ringing delay, reverb, or release is captured instead of cut at the last event. Defaults to 0, which ends the file exactly at the sequence end.
+        description: Alias for --tail.
     docs: reference/cli.md#render
 
   - name: audio

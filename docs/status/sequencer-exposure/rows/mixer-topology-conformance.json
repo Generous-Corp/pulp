@@ -1,0 +1,54 @@
+{
+  "id": "mixer-topology-conformance",
+  "title": "SignalGraph mixer topology alignment and executor parity",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "mixer-topology-conformance",
+  "owned_paths": [
+    "docs/guides/latency-proof.md",
+    "docs/guides/multi-bus-audio.md",
+    "test/support/mixer_topology.hpp",
+    "test/test_graph_mixer_topology.cpp",
+    "docs/status/sequencer-exposure/rows/mixer-topology-conformance.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_graph_mixer_topology.cpp",
+      "needles": [
+        "pre_arrival == post_arrival",
+        "broken_pre != broken_post",
+        "impulse(kArrival + 1, return_gains[track])",
+        "reordered != reference"
+      ]
+    },
+    {
+      "path": "test/support/mixer_topology.hpp",
+      "needles": [
+        "REQUIRE(executions.custom_delay.take() == options.parallel)",
+        "REQUIRE(executions.keyed_insert.take() == options.parallel)"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "The fixture exercises existing SignalGraph operations and introduces no installed header or symbol."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "The mixer suite is registered with CTest. Existing audio render latency options apply to individual plugin renders."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "The mixer suite is registered with CTest. The existing pulp_audio_render tool measures individual plugin renders."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "The fixture configures existing SignalGraph gain nodes and routes before rendering and introduces no live operation or StateStore control."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Forge exposure is exempt with Hosting as the owner. The checkout-only test adds no design-time capability."
+    }
+  }
+}

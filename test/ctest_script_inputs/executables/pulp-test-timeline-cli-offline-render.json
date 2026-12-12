@@ -1,4 +1,30 @@
 {
  "name": "pulp-test-timeline-cli-offline-render",
+ "record": {
+  "data": "declared",
+  "detected_sources": [
+   "test/test_timeline_cli_offline_render.cpp"
+  ],
+  "inputs": [
+   "core/timeline/schema/timeline_schema.json",
+   "core/timeline/tools/schema_js_emit.py",
+   "core/timeline/tools/schema_mcp_emit.py",
+   "core/timeline/tools/test_schema_js_emit.py"
+  ],
+  "kind": "compiled",
+  "runtime_targets": [
+   "pulp-cli",
+   "pulp-mcp"
+  ],
+  "sources": [
+   "test/test_timeline_cli_offline_render.cpp"
+  ],
+  "spawning_sources": [
+   "test/test_cli_shellout_helpers.hpp",
+   "test/test_timeline_cli_offline_render.cpp"
+  ],
+  "spawns": "declared",
+  "undeclared_sources": []
+ },
  "scanned": true
 }

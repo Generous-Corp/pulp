@@ -12,6 +12,7 @@
 #include <pulp/playback/audio_renderer.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -302,39 +303,44 @@ TEST_CASE("offline render matches an irregular-callback reference over the same 
 }
 
 TEST_CASE("a non-block-aligned region equals the same slice of a full bounce") {
+    const auto rate = GENERATE(44'100.0, 48'000.0, 96'000.0);
+    const auto block = GENERATE(1, 17, 64, 257);
+    CAPTURE(rate, block);
+    const auto config = render_config(rate, block);
+
     // Stateful chain: without a node that carries history, a region rendered
     // from its own start is byte-identical to the same slice of a full bounce,
     // and this oracle would pass even with the pre-roll removed.
-    auto full_slice = make_slice(48'000.0, 128, 0, /*stateful=*/true);
+    auto full_slice = make_slice(rate, block, 0, /*stateful=*/true);
     TimelineOfflineRenderOptions full;
     full.start_tick = {0};
     full.end_tick = full_slice->map->samples_to_ticks({8192});
     auto bounce = render_timeline_offline(full_slice->graph, *full_slice->binding,
-                                          full_slice->program(), full_slice->routes,
-                                          render_config(), full);
+                                          full_slice->program(), full_slice->routes, config, full);
     REQUIRE(bounce);
 
-    // Deliberately not a multiple of the 128-frame block.
     constexpr std::int64_t kStart = 1'000;
     constexpr std::int64_t kEnd = 5'000;
-    auto region_slice = make_slice(48'000.0, 128, 0, /*stateful=*/true);
+    auto region_slice = make_slice(rate, block, 0, /*stateful=*/true);
     TimelineOfflineRenderOptions region;
     region.start_tick = region_slice->map->samples_to_ticks({kStart});
     region.end_tick = region_slice->map->samples_to_ticks({kEnd});
-    auto rendered = render_timeline_offline(region_slice->graph, *region_slice->binding,
-                                            region_slice->program(), region_slice->routes,
-                                            render_config(), region);
+    auto rendered =
+        render_timeline_offline(region_slice->graph, *region_slice->binding,
+                                region_slice->program(), region_slice->routes, config, region);
     REQUIRE(rendered);
 
     // This is the pre-roll oracle. Without pre-rolling from origin the region
     // would start with cold node state and diverge from the bounce here.
+    const auto offset = region_slice->map->ticks_to_samples(region.start_tick).value;
     const auto frames = static_cast<std::size_t>(rendered.region_frames);
     REQUIRE(frames > 0);
     for (std::size_t c = 0; c < rendered.audio.channels.size(); ++c) {
         const auto& got = rendered.audio.channels[c];
         const auto& expected = bounce.audio.channels[c];
         REQUIRE(got.size() == frames);
-        REQUIRE(std::equal(got.begin(), got.end(), expected.begin() + static_cast<long>(kStart)));
+        REQUIRE(static_cast<std::size_t>(offset) + frames <= expected.size());
+        REQUIRE(std::equal(got.begin(), got.end(), expected.begin() + offset));
     }
 }
 
@@ -416,6 +422,48 @@ TEST_CASE("offline render fails closed and returns no audio") {
     auto wrong_rate = good;
     wrong_rate.sample_rate = 44'100.0;
     expect_failure(wrong_rate, ok_range, TimelineOfflineRenderCode::SampleRateMismatch);
+}
+
+TEST_CASE("offline render budgets pre-roll and tail before preparing the graph") {
+    constexpr std::int64_t start = 1'000;
+    constexpr std::int64_t end = 1'200;
+    constexpr std::uint32_t tail = 80;
+    const auto map = tempo_map();
+    std::vector<float> source(1'400, 0.25f);
+    ProgramHarness programs;
+    programs.publish(parallel_audio_project(source.size()), map, asset_pool(source), 1);
+    auto program = programs.store.read();
+    REQUIRE(program);
+
+    SignalGraph graph;
+    const auto topology = build_device_free_timeline_graph(graph, *program, 1);
+    REQUIRE(topology);
+    const auto nodes_before = graph.nodes().size();
+    TimelineGraphPlaybackBinding binding(graph, programs.store);
+
+    auto config = render_config(48'000.0, 17);
+    config.output_channels = 1;
+    config.max_output_frames = end - start + tail;
+    config.max_processed_frames = end + tail - 1;
+    const TimelineOfflineRenderOptions options{.start_tick = map->samples_to_ticks({start}),
+                                               .end_tick = map->samples_to_ticks({end}),
+                                               .tail_frames = tail};
+    REQUIRE_FALSE(graph.is_prepared());
+    const auto refused =
+        render_timeline_offline(graph, binding, *program, topology, config, options, true);
+    REQUIRE(refused.code == TimelineOfflineRenderCode::WorkTooLong);
+    CHECK(refused.region_frames == end - start);
+    CHECK(refused.audio.channels.empty());
+    CHECK(refused.stems.empty());
+    CHECK_FALSE(graph.is_prepared());
+    CHECK(graph.nodes().size() == nodes_before);
+
+    ++config.max_processed_frames;
+    const auto accepted =
+        render_timeline_offline(graph, binding, *program, topology, config, options, true);
+    REQUIRE(accepted);
+    CHECK(accepted.audio.num_frames() == end - start + tail);
+    CHECK(accepted.stems.size() == 2);
 }
 
 TEST_CASE("a note authored after the region end must not enter the tail pad") {
@@ -511,6 +559,145 @@ TEST_CASE("the device-free builder emits one route per track at the parity shape
         REQUIRE(routed.storage == direct.storage);
         start += frames;
     }
+}
+
+TEST_CASE("bounce stems retain compensation across pre-roll and tail") {
+    constexpr std::int64_t start = 1'000;
+    constexpr std::int64_t end = 1'200;
+    constexpr std::uint32_t tail = 80;
+    const auto map = tempo_map();
+    std::vector<float> source(1'400);
+    for (std::size_t i = 0; i < source.size(); ++i)
+        source[i] = static_cast<float>((i % 127) + 1) / 256.0f;
+    ProgramHarness programs;
+    programs.publish(parallel_audio_project(source.size()), map, asset_pool(source), 1);
+    auto program = programs.store.read();
+    REQUIRE(program);
+
+    SignalGraph graph;
+    auto topology = build_device_free_timeline_graph(graph, *program, 1);
+    REQUIRE(topology);
+    auto& delayed = topology.routes.front();
+    REQUIRE(delayed.track_id.value == 10);
+    // The offline stem path hosts only graph-owned nodes, so the latency comes
+    // from a custom node rather than an external plugin slot.
+    struct DelayLine {
+        std::vector<float> history = std::vector<float>(HistoryDelaySlot::kDelayFrames, 0.0f);
+        std::size_t cursor = 0;
+    };
+    auto line = std::make_shared<DelayLine>();
+    CustomNodeType delay_type;
+    delay_type.type_id = "test.stem-compensation-delay";
+    delay_type.num_input_ports = 1;
+    delay_type.num_output_ports = 1;
+    delay_type.latency_samples = [](double) {
+        return static_cast<int>(HistoryDelaySlot::kDelayFrames);
+    };
+    delay_type.process = [line](audio::BufferView<float>& output,
+                                const audio::BufferView<const float>& input, int frames) {
+        for (int frame = 0; frame < frames; ++frame) {
+            const float in = input.num_channels() > 0 ? input.channel_ptr(0)[frame] : 0.0f;
+            const float out = line->history[line->cursor];
+            line->history[line->cursor] = in;
+            line->cursor = (line->cursor + 1) % line->history.size();
+            for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
+                output.channel_ptr(channel)[frame] = out;
+        }
+    };
+    REQUIRE(graph.register_custom_node_type(std::move(delay_type)));
+    const auto delay = graph.add_custom_node("test.stem-compensation-delay");
+    REQUIRE(delay != 0);
+    delayed.audio_destination = delay;
+    delayed.post_device_audio_source = delay;
+    delayed.post_mixer_audio_destination = topology.output_node;
+
+    TimelineGraphPlaybackBinding binding(graph, programs.store);
+    auto config = render_config();
+    config.output_channels = 1;
+    const TimelineOfflineRenderOptions options{.start_tick = map->samples_to_ticks({start}),
+                                               .end_tick = map->samples_to_ticks({end}),
+                                               .tail_frames = tail};
+    const auto result = render_timeline_offline(graph, binding, *program, std::move(topology),
+                                                config, options, true);
+    INFO("code " << static_cast<int>(result.code) << " admission "
+                 << static_cast<int>(result.admission.code) << " actual " << result.admission.actual
+                 << " item " << result.admission.item.value << " process "
+                 << static_cast<int>(result.process.code));
+    REQUIRE(result);
+    REQUIRE(result.stems.size() == 2);
+    REQUIRE(result.stems[0].track_id.value == 10);
+    REQUIRE(result.stems[1].track_id.value == 11);
+    REQUIRE(result.audio.num_frames() == end - start + tail);
+    for (std::size_t i = 0; i < result.audio.num_frames(); ++i) {
+        const float expected = source[start + i - HistoryDelaySlot::kDelayFrames];
+        REQUIRE(result.stems[0].audio.channels[0][i] == expected);
+        REQUIRE(result.stems[1].audio.channels[0][i] == 0.5f * expected);
+        REQUIRE(result.audio.channels[0][i] == 1.5f * expected);
+    }
+}
+
+TEST_CASE("bounce stems retain the shared arrangement and device mixer route") {
+    constexpr std::size_t frames = 128;
+    const auto map = tempo_map();
+    const auto first = take(timeline::Track::create({10}, "arrangement", {audio_clip()}));
+    auto device_clip = take(timeline::Clip::create_absolute({101}, {0}, 512, {48'000, 1},
+                                                            timeline::MediaRef{{3}, {0}, 512}, {}));
+    const auto second = take(timeline::Track::create(timeline::TrackInput{
+        .id = {11},
+        .name = "arrangement and device",
+        .clips = {std::move(device_clip)},
+        .mixer = {0.5f, 0.0f},
+    }));
+    const auto sequence =
+        take(timeline::Sequence::create({2}, "root", std::nullopt, std::nullopt, {first, second}));
+    const auto reference = audio_project();
+    auto project = std::make_shared<const timeline::Project>(
+        take(timeline::Project::create(timeline::ProjectInput{
+            {1}, "shared mixer route", 1'000, {2}, {reference->assets().front()}, {sequence}})));
+    ProgramHarness programs;
+    programs.publish(std::move(project), map, asset_pool(std::vector<float>(512, 0.5f)), 1);
+    const auto program = programs.store.read();
+    REQUIRE(program);
+
+    auto bounce = [&](bool include_stems) {
+        SignalGraph graph;
+        auto topology = build_device_free_timeline_graph(graph, *program, 1);
+        REQUIRE(topology);
+        auto route = std::find_if(topology.routes.begin(), topology.routes.end(),
+                                  [](const auto& item) { return item.track_id.value == 11; });
+        REQUIRE(route != topology.routes.end());
+        REQUIRE(route->audio_destination == topology.output_node);
+        CustomNodeType device;
+        device.type_id = "test.stem-shared-device";
+        device.num_output_ports = 1;
+        device.process = [](audio::BufferView<float>& output, const audio::BufferView<const float>&,
+                            int count) { std::fill_n(output.channel_ptr(0), count, 0.25f); };
+        REQUIRE(graph.register_custom_node_type(std::move(device)));
+        route->post_device_audio_source = graph.add_custom_node("test.stem-shared-device");
+        REQUIRE(route->post_device_audio_source != 0);
+        route->post_mixer_audio_destination = route->audio_destination;
+        route->post_mixer_audio_destination_first_port = route->audio_destination_first_port;
+        TimelineGraphPlaybackBinding binding(graph, programs.store);
+        auto config = render_config();
+        config.output_channels = 1;
+        const TimelineOfflineRenderOptions options{.start_tick = {0},
+                                                   .end_tick = map->samples_to_ticks({frames})};
+        return render_timeline_offline(graph, binding, *program, std::move(topology), config,
+                                       options, include_stems);
+    };
+
+    const auto master = bounce(false);
+    const auto stems = bounce(true);
+    REQUIRE(master);
+    REQUIRE(stems);
+    REQUIRE(stems.stems.size() == 2);
+    REQUIRE(stems.stems[1].track_id.value == 11);
+    REQUIRE(stems.audio.channels == master.audio.channels);
+    REQUIRE(stems.audio.num_frames() == frames);
+    // Track 10 contributes its 0.5 clip. Track 11 mixes a 0.5 clip and a
+    // 0.25 device signal, then applies its 0.5 track gain.
+    CHECK(stems.stems[1].audio.channels[0] == std::vector<float>(frames, 0.375f));
+    CHECK(stems.audio.channels[0] == std::vector<float>(frames, 0.875f));
 }
 
 TEST_CASE("the device-free builder refuses a zero channel count and adds nothing") {

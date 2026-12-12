@@ -421,7 +421,7 @@ struct SetClipSequenceRef {
     SequenceRef replacement;
 };
 
-/// Replaces track gain and pan under an exact optimistic-value gate.
+/// Replaces track gain, pan and audibility flags under an exact optimistic-value gate.
 struct SetTrackMixer {
     ItemId sequence_id;
     ItemId track_id;

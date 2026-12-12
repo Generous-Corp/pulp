@@ -210,7 +210,8 @@ def coverage_from_surface(
     domains: dict[str, dict[str, Any]] = {}
     for domain in sorted(DOMAINS):
         domains[domain] = {
-            "state": "partial" if domain in ROOT_DOMAINS else "not_inventoried",
+            "state": "partial" if domain in ROOT_DOMAINS or domain == "timeline"
+            else "not_inventoried",
             "capabilities": sum(row["domain"] == domain for row in rows),
         }
     return {

@@ -86,7 +86,10 @@ The plugin extends Claude Code with:
   Timeline projects have five native tools:
   `pulp_timeline_project_open`, `pulp_timeline_command_apply`,
   `pulp_timeline_validate`, `pulp_timeline_explain`, and
-  `pulp_timeline_render`. They share the implementation used by `pulp seq` and
+  `pulp_timeline_render`. For a region bounce, pass optional `start_tick`,
+  `end_tick`, and `tail_frames`. With `stems: true`, `output` is a new
+  directory for the aligned master and track WAVs. These tools share the
+  implementation used by `pulp seq` and
   `pulp render`; the [Timeline SDK guide](guides/timeline-sdk.md) shows the
   end-to-end typed-command workflow and which realtime features remain C++ SDK
   responsibilities.

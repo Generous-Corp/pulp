@@ -501,13 +501,35 @@ across the retained source-window boundary stays available; the note rebases
 onto that widened anchor, and whether it sounds is decided afterwards by the
 clamp to the retained window.
 
-`pulp seq apply`, `pulp seq explain`, and `pulp render` expose the same
-load/edit/compile/render path for headless workflows. Their source-tree
-CLI/MCP facade uses `pulp::tools::timeline::ProjectSource` to distinguish
-inline JSON from native file paths; that tooling facade is not part of the
-installed SDK. Installed embedders should deserialize through
-`pulp::timeline`, compile through `pulp::playback`, and render through the
-public playback program APIs described above.
+`pulp seq apply`, `pulp seq explain`, and `pulp seq render` share the
+load, edit, compile, and render implementation with MCP. Render a half-open
+tick region using `--start-tick` and `--end-tick`. Use `--out` for a master
+WAV or `--stems` for a new directory containing the master and one
+latency-aligned WAV per track. `--tail` adds an exact number of frames beyond
+the region. With `pulp_timeline_render`, use `start_tick`, `end_tick`,
+`tail_frames`, and `stems: true` for directory output.
+
+The source-tree tooling facade distinguishes inline JSON from file paths with
+`pulp::tools::timeline::ProjectSource`. Installed embedders deserialize through
+`pulp::timeline` and compile through `pulp::playback`. Build a fresh
+`SignalGraph` with `build_device_free_timeline_graph()` and pass it with the
+program to `render_timeline_offline()` from
+`<pulp/host/timeline_offline_renderer.hpp>`. Set `capture_stems` to return
+track audio alongside the master. The offline graph resolves built-in devices.
+
+`max_output_frames` bounds each file's region and tail.
+`max_processed_frames` bounds pre-roll, region, and tail together and defaults
+to 134,217,728 frames. A request that fits the output budget but exceeds the
+work budget returns `TimelineOfflineRenderCode::WorkTooLong` before graph
+preparation. The saved-project tool surfaces return `render_work_too_long`.
+
+The generated JavaScript facade accepts an MCP tool caller via
+`createTimelineFacade((name, args) => client.callTool({ name, arguments: args }))`.
+Use the returned `timeline.project.render(request)` method with the
+`pulp_timeline_render` request fields. The method returns the tool caller's
+result.
+The renderer pre-rolls from tick zero so the region includes the effect of
+earlier playback on device state and latency compensation.
 
 ## Preview and commit pure note transforms
 
@@ -619,17 +641,63 @@ Publish a freeze in one transaction ordered as `CreateAsset` followed by
 the document for thaw; playback merely selects the frozen artifact. Clear the
 freeze before removing its asset. Replay never re-renders a freeze.
 
-A track also carries a `TrackMixer` — `gain_linear` and a `pan` balance in
-`[-1, 1]` — replaced with `SetTrackMixer` under an exact optimistic gate. An
-`AutomationLane` may target one of those controls with `TrackMixerTarget` instead
-of a device parameter; such a lane references no device placement and supersedes
-the authored constant while it plays. Both values are refused outside their
-range, including a NaN, so a document can never hold a level that has no meaning.
-The desktop graph binding applies this mixer after hosted devices. For a device
-chain with a nontransparent mixer, set `post_device_audio_source` and
-`post_mixer_audio_destination` on `TimelineTrackGraphRoute`; the binding
-transactionally replaces the direct device-to-bus edge and restores it when the
-route is removed. Adoption fails closed when that post-device route is absent.
+A track's `TrackMixer` stores `gain_linear`, stereo balance `pan` in
+`[-1, 1]`, and four optional flags whose defaults are false. `muted` silences
+the track, `soloed` engages solo in place, `solo_safe` keeps the track audible
+during solo, and `phase_inverted` reverses its audio polarity. Explicit mute
+takes precedence. A muted solo still engages solo mode.
+
+Replace the authored mixer with `SetTrackMixer` under an exact optimistic
+gate. The CLI and MCP use the same mixer fields in the command's `expected`
+and `replacement` objects. The agent outline returns the authored flags for
+each track. Gain, balance and mute accept `TrackMixerTarget` automation, with
+canonical target names `gain`, `pan` and `mute`. A nonempty mute lane replaces
+the authored mute, with values at or above 0.5 meaning muted. Solo suppression
+still applies. Empty lanes preserve the authored state. Nested mute automation
+is refused because flattened children have no independent mixer bus. Interchange
+export refuses mute lanes until a format can preserve them.
+
+`track_mixer_audible` and `track_mixer_polarity` are pure helpers for a mixer or
+its display; `resolve_audibility` applies the same policy to a sequence.
+`host::TrackMixerParameters::bind` registers six automatable StateStore controls
+under host-assigned stable IDs. Its `automation_target` maps gain, pan and mute
+IDs to document targets. Solo, solo-safe and phase invert use StateStore host
+parameter automation followed by `command(sequence, track, expected)`. Submit
+that `SetTrackMixer` with the existing writer and revision, then compile and
+publish the accepted document. A state gesture receipt acknowledges the state
+write; it does not acknowledge audio adoption.
+
+| Surface | Mixer entry | Authority and limit |
+| --- | --- | --- |
+| Offline CLI | `pulp seq apply` with `set_track_mixer` or `insert_automation_lane` | Document writer and expected revision; mute targets use `parameter: "mute"`. |
+| Offline MCP | `pulp_timeline_command_apply` with the same command envelopes | Admitted writer profile and document quotas. |
+| JavaScript | `timelineSchema` exposes mixer fields and the track-mixer target descriptor | Schema projection only; the host supplies the command dispatcher. |
+| Live CLI/MCP | Announced `dev.pulp.state/parameter-gesture@1` / `pulp_control_state_parameter_gesture` | Exact registered StateStore, instance grant and generation. The host registers the controls and publishes the resulting command. |
+| Live JavaScript | Host StateStore parameter binding | Host-owned dispatcher and document publication; no freestanding JavaScript live session is implied. |
+
+Timeline/Playback owns product-host registration, command relay and an audio
+adoption receipt. The SDK control executor test exercises real StateStore and
+DocumentSession mutation; a running product integration remains pending.
+
+The desktop graph binding inserts a `TrackMixerTrackRenderer` after the
+device chain. The node takes the chain's audio channels as inputs and feeds
+the mixed channels to the bus. It reads gain, balance, audibility, and polarity
+from the pinned playback program and ramps mute and polarity changes over
+about 1.33 ms. With caller-owned devices, set `post_device_audio_source` and
+`post_mixer_audio_destination` on `TimelineTrackGraphRoute`. The binding
+replaces the direct device-to-bus edge and restores it when the route is
+removed. Before committing a live audibility edit, call
+`preflight_mixer_audibility_edit` with the proposed sequence. A
+`MissingPostDeviceRoute` result identifies a caller-owned device track whose
+mute, polarity, mute automation or suppression by another track's solo needs
+a route. Supply the route before committing the edit; an unrouted device chain
+must not silently keep playing while the document says it is muted.
+
+`ArrangementAudioRenderer` is for offline stateless renders and applies
+the authored mixer immediately. Live callers can use the graph binding or a
+persistent track renderer. The binding owns the mixer node's lifecycle and
+parameter source. Forge catalog exemption owner is Timeline/Playback because
+the mixer requires a hosted timeline playback program.
 
 The realtime recorder is `<pulp/playback/capture_engine.hpp>`. It owns bounded,
 preallocated callback-time capture slots; completed handles remain immutable
@@ -643,6 +711,79 @@ required ordering and failure checks.
 The application owns device I/O, media-file publication, and plugin/device
 instantiation. The timeline owns editing intent and durable identity; playback
 owns immutable compiled artifacts; capture owns bounded callback-time buffers.
+
+### Recording takes and monitoring
+
+Prepare `RecordingCoordinator` with the current route's `LatencySnapshot`.
+`InputOnly` is the default and uses the input presentation delay. Opt in to
+`RoundTrip` for device loopback calibration. It counts both device paths, including
+safety offsets and I/O buffers, and excludes graph processing latency. The
+recorder associates incoming audio and MIDI with earlier transport positions.
+It applies the half-open punch window and loop wraps to those positions before
+capturing. Keep callbacks running after requesting Stop until the coordinator
+reports `Stopped`. Cancel discards the active take and its pending tail.
+
+Commit each loop completion with `create_take_lane` and fresh lane, take, and
+asset IDs. Each successful commit is a separate undo step. Writer authority,
+per-transaction limits, and document edits are checked before staging. If the
+subsequent submit fails, the application must retain the blob until it can
+reconcile package reachability against the current project and durable journal.
+A blob hash may already be referenced by another asset or by recoverable history.
+
+Use the `commit_take()` overload with an explicit `DocumentRevision` when the
+request was prepared against an observed document. `StaleRevision` refuses
+before copying or staging media when that revision is already obsolete. The
+same revision is passed to `DocumentSession::submit`, so a writer that advances
+the document during staging also causes a typed stale refusal. The completion
+remains available for retry after refreshing the document and choosing fresh
+IDs. The overload without a revision pins the current revision at entry.
+Both overloads publish the document only; neither compiles nor publishes a
+replacement playback program.
+
+`RecordingMonitorMode::Auto` chooses a physical direct/software route.
+`TrackMonitorMode::Auto` gates an explicit software monitor route. It passes an
+armed track's input while stopped or during a capture session. `Input` always
+passes software input and `Off` mutes it. Input and Auto require known
+software-monitor latency. Send `SetTrackArm` and `SetTrackMonitorMode` with the
+prepared track ID. Both take effect at callback boundaries. Disarm seals
+the active take, and soft monitor changes ramp over 32 frames.
+Hosts can register automatable arm and monitor parameters using
+`pulp/host/recording_track_parameters.hpp` and relay StateStore changes on
+the coordinator's command-producer thread. Automation is block-quantized.
+
+The coordinator mixes software monitoring into the buffer its caller supplies.
+A host with SignalGraph can provide a dedicated monitor bus for a track and
+feed it to that track's graph input ahead of the inserts. The host owns port
+layout, device routing, and graph-path latency compensation, and should include
+the graph's reported latency when preparing the software monitor timing
+snapshot. There is no built-in SignalGraph recording or monitoring node.
+
+`pulp seq` and the offline Timeline MCP tools edit or inspect project documents.
+Live loop recording needs an existing host session with device I/O, a
+coordinator, and a document writer. The product currently has no live CLI, MCP
+or JavaScript loop-record binding. Owner: `sequencer-control-closure`, with
+`product-a-timeline-document-session` and `product-a-recording-operations` as
+the integration dependencies. The owner must register a capture-session operation
+with exact instance and document-writer authority, bound start/stop/arm/monitor
+requests to its prepared coordinator, and return take-publication receipts.
+The generic `install_standalone_timeline_document_session_factory` attachment
+has no product installer in this tree. `ProjectSessionShell` is a document-only
+example that refuses new assets because it lacks media staging. A host must
+coordinate media, document acceptance and prepared runtime publication before
+recording can use that attachment. Creating a separate session in an adapter
+would bypass the host's canonical document and is not a compatible substitute.
+
+| Live loop-record surface | Disposition | Owner |
+| --- | --- | --- |
+| CLI | Gap: needs the host capture-session operation | sequencer-control-closure |
+| MCP | Gap: generated operation tool follows the same registered session | sequencer-control-closure |
+| JavaScript | Gap: needs a host capture-session dispatcher | sequencer-control-closure |
+
+The `timeline.loop-recording` design-time descriptor advertises the C++
+coordinator composition contract, including media staging and caller-owned writer
+authority. It does not grant device access or register a runtime operation.
+Forge catalog exposure is exempt; the sequencer host owns recorder lifecycle
+and device permissions.
 
 ## Durable journals
 

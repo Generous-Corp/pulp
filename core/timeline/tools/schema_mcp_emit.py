@@ -72,9 +72,9 @@ def _tail_frames_property() -> dict:
         "minimum": 0,
         "maximum": MAX_TAIL_FRAMES,
         "description": (
-            "Extra frames rendered after the sequence ends, capturing a ringing "
+            "Extra frames rendered after the region ends, capturing a ringing "
             "delay, reverb, or release instead of cutting it. Defaults to 0, "
-            "which ends the file exactly at the sequence end."
+            "which ends the file exactly at the region end."
         ),
     }
 
@@ -172,6 +172,36 @@ def _input_schema(properties: dict, required: list[str]) -> dict:
         "required": required,
         "additionalProperties": False,
     }
+
+
+def render_input_schema() -> dict:
+    return _input_schema(
+        {
+            "project": _project_property(),
+            "output": {
+                "type": "string",
+                "description": "Destination WAV path, or a new directory when stems is true.",
+            },
+            "stems": {
+                "type": "boolean",
+                "default": False,
+                "description": "Publish master.wav and track-<id>.wav files together.",
+            },
+            "sample_rate": _sample_rate_property(),
+            "tail_frames": _tail_frames_property(),
+            "start_tick": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Inclusive region start in ticks. Defaults to 0.",
+            },
+            "end_tick": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Exclusive region end in ticks. Defaults to the sequence end.",
+            },
+        },
+        ["output", "project"],
+    )
 
 
 def generate(manifest: dict) -> str:
@@ -274,19 +304,8 @@ def generate(manifest: dict) -> str:
         },
         {
             "name": "pulp_timeline_render",
-            "description": "Offline-render a project to an audio file.",
-            "inputSchema": _input_schema(
-                {
-                    "project": _project_property(),
-                    "output": {
-                        "type": "string",
-                        "description": "Destination audio file path.",
-                    },
-                    "sample_rate": _sample_rate_property(),
-                    "tail_frames": _tail_frames_property(),
-                },
-                ["output", "project"],
-            ),
+            "description": "Offline-render a project to a master WAV or a directory of stems.",
+            "inputSchema": render_input_schema(),
             "x-pulp-operation": "project.render",
         },
         {

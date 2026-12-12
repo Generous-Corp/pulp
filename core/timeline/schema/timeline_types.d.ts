@@ -4,7 +4,7 @@
 // the manifest) instead of editing this file.
 // Manifest version: 1
 
-/** `pulp.timeline.asset` — domain Document, schema version 2. */
+/** `pulp.timeline.asset`: domain Document, schema version 2. */
 export interface PulpTimelineAsset {
   content_hash: string;
   frame_count: number | string;
@@ -17,7 +17,7 @@ export interface PulpTimelineAsset {
   storage_policy: string;
 }
 
-/** `pulp.timeline.asset_representation` — domain AssetRepresentation, schema version 1. */
+/** `pulp.timeline.asset_representation`: domain AssetRepresentation, schema version 1. */
 export interface PulpTimelineAssetRepresentation {
   content_hash: string;
   locators: readonly unknown[];
@@ -25,25 +25,25 @@ export interface PulpTimelineAssetRepresentation {
   storage_policy: string;
 }
 
-/** `pulp.timeline.automation_lane` — domain Document, schema version 1. */
+/** `pulp.timeline.automation_lane`: domain Document, schema version 1. */
 export interface PulpTimelineAutomationLane {
   id: number | string;
   points: readonly unknown[];
   target: Record<string, unknown>;
 }
 
-/** `pulp.timeline.automation_target.device_parameter` — domain Document, schema version 1. */
+/** `pulp.timeline.automation_target.device_parameter`: domain Document, schema version 1. */
 export interface PulpTimelineAutomationTargetDeviceParameter {
   device_placement_id: number | string;
   parameter_id: number | string;
 }
 
-/** `pulp.timeline.automation_target.track_mixer` — domain Document, schema version 1. */
+/** `pulp.timeline.automation_target.track_mixer`: domain Document, schema version 1. */
 export interface PulpTimelineAutomationTargetTrackMixer {
   parameter: string;
 }
 
-/** `pulp.timeline.chord_scale_event` — domain Document, schema version 1. */
+/** `pulp.timeline.chord_scale_event`: domain Document, schema version 1. */
 export interface PulpTimelineChordScaleEvent {
   chord_bass: number | string;
   chord_extensions: number | string;
@@ -55,7 +55,7 @@ export interface PulpTimelineChordScaleEvent {
   voicing: string;
 }
 
-/** `pulp.timeline.clip` — domain Document, schema version 3. */
+/** `pulp.timeline.clip`: domain Document, schema version 3. */
 export interface PulpTimelineClip {
   content: Record<string, unknown>;
   fade_in_duration?: number | string;
@@ -67,33 +67,33 @@ export interface PulpTimelineClip {
   time_range: Record<string, unknown>;
 }
 
-/** `pulp.timeline.command.clone_sequence` — domain Command, schema version 1. */
+/** `pulp.timeline.command.clone_sequence`: domain Command, schema version 1. */
 export interface PulpTimelineCommandCloneSequence {
   cloned_sequence_id: number | string;
   id_remap: readonly unknown[];
   source_sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.create_asset` — domain Command, schema version 1. */
+/** `pulp.timeline.command.create_asset`: domain Command, schema version 1. */
 export interface PulpTimelineCommandCreateAsset {
   asset: PulpTimelineAsset;
 }
 
-/** `pulp.timeline.command.insert_automation_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_automation_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertAutomationLane {
   lane: PulpTimelineAutomationLane;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_clip` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_clip`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertClip {
   clip: PulpTimelineClip;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_device` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_device`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertDevice {
   before_device_id?: number | string;
   placement: PulpTimelineDevicePlacement;
@@ -101,20 +101,20 @@ export interface PulpTimelineCommandInsertDevice {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_macro` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_macro`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertMacro {
   macro: PulpTimelineMacroControl;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_marker` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_marker`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertMarker {
   marker: PulpTimelineMarker;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_midi_expression_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_midi_expression_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertMidiExpressionLane {
   clip_id: number | string;
   lane: Record<string, unknown>;
@@ -122,21 +122,21 @@ export interface PulpTimelineCommandInsertMidiExpressionLane {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_modulation_route` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_modulation_route`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertModulationRoute {
   route: PulpTimelineModulationRoute;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_modulator` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_modulator`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertModulator {
   modulator: PulpTimelineModulator;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_notes` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_notes`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertNotes {
   clip_id: number | string;
   modifiers: readonly unknown[];
@@ -145,25 +145,25 @@ export interface PulpTimelineCommandInsertNotes {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_region` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_region`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertRegion {
   region: PulpTimelineRegion;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_scene` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_scene`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertScene {
   before_scene_id?: number | string;
   scene: PulpTimelineScene;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_sequence` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_sequence`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertSequence {
   sequence: PulpTimelineSequence;
 }
 
-/** `pulp.timeline.command.insert_slot` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_slot`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertSlot {
   before_slot_id?: number | string;
   scene_id: number | string;
@@ -171,7 +171,7 @@ export interface PulpTimelineCommandInsertSlot {
   slot: PulpTimelineSlot;
 }
 
-/** `pulp.timeline.command.insert_take` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_take`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertTake {
   lane_id: number | string;
   sequence_id: number | string;
@@ -179,21 +179,21 @@ export interface PulpTimelineCommandInsertTake {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_take_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_take_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertTakeLane {
   lane: PulpTimelineTakeLane;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.insert_track` — domain Command, schema version 1. */
+/** `pulp.timeline.command.insert_track`: domain Command, schema version 1. */
 export interface PulpTimelineCommandInsertTrack {
   before_track_id?: number | string;
   sequence_id: number | string;
   track: PulpTimelineTrack;
 }
 
-/** `pulp.timeline.command.move_clip` — domain Command, schema version 1. */
+/** `pulp.timeline.command.move_clip`: domain Command, schema version 1. */
 export interface PulpTimelineCommandMoveClip {
   clip_id: number | string;
   expected_range: Record<string, unknown>;
@@ -202,7 +202,7 @@ export interface PulpTimelineCommandMoveClip {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.move_device` — domain Command, schema version 1. */
+/** `pulp.timeline.command.move_device`: domain Command, schema version 1. */
 export interface PulpTimelineCommandMoveDevice {
   device_id: number | string;
   expected_before_device_id?: number | string;
@@ -211,7 +211,7 @@ export interface PulpTimelineCommandMoveDevice {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.move_track` — domain Command, schema version 1. */
+/** `pulp.timeline.command.move_track`: domain Command, schema version 1. */
 export interface PulpTimelineCommandMoveTrack {
   expected_before_track_id?: number | string;
   replacement_before_track_id?: number | string;
@@ -219,46 +219,46 @@ export interface PulpTimelineCommandMoveTrack {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_asset` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_asset`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveAsset {
   asset_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_automation_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_automation_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveAutomationLane {
   lane_id: number | string;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_clip` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_clip`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveClip {
   clip_id: number | string;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_device` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_device`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveDevice {
   device_id: number | string;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_macro` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_macro`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveMacro {
   macro_id: number | string;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_marker` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_marker`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveMarker {
   marker_id: number | string;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_midi_expression_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_midi_expression_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveMidiExpressionLane {
   clip_id: number | string;
   lane_id: number | string;
@@ -266,21 +266,21 @@ export interface PulpTimelineCommandRemoveMidiExpressionLane {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_modulation_route` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_modulation_route`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveModulationRoute {
   route_id: number | string;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_modulator` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_modulator`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveModulator {
   modulator_id: number | string;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_notes` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_notes`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveNotes {
   clip_id: number | string;
   expected: readonly unknown[];
@@ -288,31 +288,31 @@ export interface PulpTimelineCommandRemoveNotes {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_region` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_region`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveRegion {
   region_id: number | string;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_scene` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_scene`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveScene {
   scene_id: number | string;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_sequence` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_sequence`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveSequence {
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_slot` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_slot`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveSlot {
   scene_id: number | string;
   sequence_id: number | string;
   slot_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_take` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_take`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveTake {
   lane_id: number | string;
   sequence_id: number | string;
@@ -320,20 +320,20 @@ export interface PulpTimelineCommandRemoveTake {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_take_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_take_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveTakeLane {
   lane_id: number | string;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.remove_track` — domain Command, schema version 1. */
+/** `pulp.timeline.command.remove_track`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRemoveTrack {
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.replace_note_content` — domain Command, schema version 1. */
+/** `pulp.timeline.command.replace_note_content`: domain Command, schema version 1. */
 export interface PulpTimelineCommandReplaceNoteContent {
   clip_id: number | string;
   expected: readonly unknown[];
@@ -344,7 +344,7 @@ export interface PulpTimelineCommandReplaceNoteContent {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.retarget_device` — domain Command, schema version 1. */
+/** `pulp.timeline.command.retarget_device`: domain Command, schema version 1. */
 export interface PulpTimelineCommandRetargetDevice {
   device_id: number | string;
   expected: Record<string, unknown>;
@@ -353,7 +353,7 @@ export interface PulpTimelineCommandRetargetDevice {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_active_take_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_active_take_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetActiveTakeLane {
   expected_lane_id: number | string;
   replacement_lane_id: number | string;
@@ -361,14 +361,14 @@ export interface PulpTimelineCommandSetActiveTakeLane {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_chord_scale_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_chord_scale_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetChordScaleLane {
   expected: readonly unknown[];
   replacement: readonly unknown[];
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.set_clip_playback_properties` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_clip_playback_properties`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetClipPlaybackProperties {
   clip_id: number | string;
   expected: Record<string, unknown>;
@@ -377,7 +377,7 @@ export interface PulpTimelineCommandSetClipPlaybackProperties {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_clip_sequence_ref` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_clip_sequence_ref`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetClipSequenceRef {
   clip_id: number | string;
   expected: Record<string, unknown>;
@@ -386,7 +386,7 @@ export interface PulpTimelineCommandSetClipSequenceRef {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_device_state` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_device_state`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetDeviceState {
   device_id: number | string;
   expected?: string;
@@ -395,21 +395,21 @@ export interface PulpTimelineCommandSetDeviceState {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_dynamics_lane` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_dynamics_lane`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetDynamicsLane {
   expected: readonly unknown[];
   replacement: readonly unknown[];
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.set_groove` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_groove`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetGroove {
   expected: PulpTimelineGrooveTemplate;
   replacement: PulpTimelineGrooveTemplate;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.set_macro` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_macro`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetMacro {
   expected: PulpTimelineMacroControl;
   macro_id: number | string;
@@ -418,7 +418,7 @@ export interface PulpTimelineCommandSetMacro {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_macro_value` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_macro_value`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetMacroValue {
   expected_bits: number | string;
   macro_id: number | string;
@@ -427,13 +427,13 @@ export interface PulpTimelineCommandSetMacroValue {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_meter_map` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_meter_map`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetMeterMap {
   expected: readonly unknown[];
   replacement: readonly unknown[];
 }
 
-/** `pulp.timeline.command.set_midi_expression_lane_points` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_midi_expression_lane_points`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetMidiExpressionLanePoints {
   clip_id: number | string;
   expected: readonly unknown[];
@@ -443,7 +443,7 @@ export interface PulpTimelineCommandSetMidiExpressionLanePoints {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_modulation_route` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_modulation_route`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetModulationRoute {
   expected: PulpTimelineModulationRoute;
   replacement: PulpTimelineModulationRoute;
@@ -452,7 +452,7 @@ export interface PulpTimelineCommandSetModulationRoute {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_modulator` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_modulator`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetModulator {
   expected: PulpTimelineModulator;
   modulator_id: number | string;
@@ -461,7 +461,7 @@ export interface PulpTimelineCommandSetModulator {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_note_events` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_note_events`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetNoteEvents {
   clip_id: number | string;
   expected: readonly unknown[];
@@ -470,7 +470,7 @@ export interface PulpTimelineCommandSetNoteEvents {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_note_velocity` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_note_velocity`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetNoteVelocity {
   clip_id: number | string;
   expected_velocity: number | string;
@@ -480,13 +480,13 @@ export interface PulpTimelineCommandSetNoteVelocity {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_project_tuning` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_project_tuning`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetProjectTuning {
   expected?: PulpTimelineTuning;
   replacement?: PulpTimelineTuning;
 }
 
-/** `pulp.timeline.command.set_record_arm` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_record_arm`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetRecordArm {
   expected: boolean;
   replacement: boolean;
@@ -494,14 +494,14 @@ export interface PulpTimelineCommandSetRecordArm {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_region` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_region`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetRegion {
   expected: PulpTimelineRegion;
   replacement: PulpTimelineRegion;
   sequence_id: number | string;
 }
 
-/** `pulp.timeline.command.set_take_comp` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_take_comp`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetTakeComp {
   expected: readonly unknown[];
   lane_id: number | string;
@@ -510,13 +510,13 @@ export interface PulpTimelineCommandSetTakeComp {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_tempo_map` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_tempo_map`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetTempoMap {
   expected: readonly unknown[];
   replacement: readonly unknown[];
 }
 
-/** `pulp.timeline.command.set_track_freeze` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_track_freeze`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetTrackFreeze {
   expected?: Record<string, unknown>;
   replacement?: Record<string, unknown>;
@@ -524,15 +524,15 @@ export interface PulpTimelineCommandSetTrackFreeze {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_track_mixer` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_track_mixer`: domain Command, schema version 2. */
 export interface PulpTimelineCommandSetTrackMixer {
-  expected: Record<string, unknown>;
-  replacement: Record<string, unknown>;
+  expected: PulpTimelineTrackMixer;
+  replacement: PulpTimelineTrackMixer;
   sequence_id: number | string;
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_track_name` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_track_name`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetTrackName {
   expected: string;
   replacement: string;
@@ -540,7 +540,7 @@ export interface PulpTimelineCommandSetTrackName {
   track_id: number | string;
 }
 
-/** `pulp.timeline.command.set_track_tuning` — domain Command, schema version 1. */
+/** `pulp.timeline.command.set_track_tuning`: domain Command, schema version 1. */
 export interface PulpTimelineCommandSetTrackTuning {
   expected?: PulpTimelineTuning;
   replacement?: PulpTimelineTuning;
@@ -548,17 +548,17 @@ export interface PulpTimelineCommandSetTrackTuning {
   track_id: number | string;
 }
 
-/** `pulp.timeline.content.empty` — domain Content, schema version 1. */
+/** `pulp.timeline.content.empty`: domain Content, schema version 1. */
 export interface PulpTimelineContentEmpty {}
 
-/** `pulp.timeline.content.media` — domain Content, schema version 1. */
+/** `pulp.timeline.content.media`: domain Content, schema version 1. */
 export interface PulpTimelineContentMedia {
   asset_id: number | string;
   frame_count: number | string;
   source_start: number | string;
 }
 
-/** `pulp.timeline.content.notes` — domain Content, schema version 3. */
+/** `pulp.timeline.content.notes`: domain Content, schema version 3. */
 export interface PulpTimelineContentNotes {
   lanes: readonly unknown[];
   modifier_seed: number | string;
@@ -566,13 +566,13 @@ export interface PulpTimelineContentNotes {
   notes: readonly unknown[];
 }
 
-/** `pulp.timeline.content.sequence_ref` — domain Content, schema version 1. */
+/** `pulp.timeline.content.sequence_ref`: domain Content, schema version 1. */
 export interface PulpTimelineContentSequenceRef {
   sequence_id: number | string;
   source_start: number | string;
 }
 
-/** `pulp.timeline.device_placement` — domain Document, schema version 2. */
+/** `pulp.timeline.device_placement`: domain Document, schema version 2. */
 export interface PulpTimelineDevicePlacement {
   binding_key: string;
   bypassed: boolean;
@@ -584,13 +584,13 @@ export interface PulpTimelineDevicePlacement {
   wet_dry_bits: number | string;
 }
 
-/** `pulp.timeline.groove_step` — domain Document, schema version 1. */
+/** `pulp.timeline.groove_step`: domain Document, schema version 1. */
 export interface PulpTimelineGrooveStep {
   timing_offset: number | string;
   velocity_scale: number | string;
 }
 
-/** `pulp.timeline.groove_template` — domain Document, schema version 1. */
+/** `pulp.timeline.groove_template`: domain Document, schema version 1. */
 export interface PulpTimelineGrooveTemplate {
   name: string;
   step: number | string;
@@ -602,14 +602,14 @@ export interface PulpTimelineGrooveTemplate {
   velocity_strength: number | string;
 }
 
-/** `pulp.timeline.macro_control` — domain Document, schema version 1. */
+/** `pulp.timeline.macro_control`: domain Document, schema version 1. */
 export interface PulpTimelineMacroControl {
   id: number | string;
   name: string;
   value_bits: number | string;
 }
 
-/** `pulp.timeline.marker` — domain Document, schema version 1. */
+/** `pulp.timeline.marker`: domain Document, schema version 1. */
 export interface PulpTimelineMarker {
   color?: number | string;
   id: number | string;
@@ -617,7 +617,7 @@ export interface PulpTimelineMarker {
   position: number | string;
 }
 
-/** `pulp.timeline.modulation_route` — domain Document, schema version 1. */
+/** `pulp.timeline.modulation_route`: domain Document, schema version 1. */
 export interface PulpTimelineModulationRoute {
   depth_bits: number | string;
   enabled: boolean;
@@ -627,14 +627,14 @@ export interface PulpTimelineModulationRoute {
   target: Record<string, unknown>;
 }
 
-/** `pulp.timeline.modulator` — domain Document, schema version 1. */
+/** `pulp.timeline.modulator`: domain Document, schema version 1. */
 export interface PulpTimelineModulator {
   id: number | string;
   kind: string;
   name: string;
 }
 
-/** `pulp.timeline.project` — domain Document, schema version 3. */
+/** `pulp.timeline.project`: domain Document, schema version 3. */
 export interface PulpTimelineProject {
   assets: readonly unknown[];
   id: number | string;
@@ -649,7 +649,7 @@ export interface PulpTimelineProject {
   tuning?: PulpTimelineTuning;
 }
 
-/** `pulp.timeline.region` — domain Document, schema version 1. */
+/** `pulp.timeline.region`: domain Document, schema version 1. */
 export interface PulpTimelineRegion {
   color?: number | string;
   duration: number | string;
@@ -659,14 +659,14 @@ export interface PulpTimelineRegion {
   role: string;
 }
 
-/** `pulp.timeline.scene` — domain Document, schema version 1. */
+/** `pulp.timeline.scene`: domain Document, schema version 1. */
 export interface PulpTimelineScene {
   id: number | string;
   name: string;
   slots: readonly unknown[];
 }
 
-/** `pulp.timeline.sequence` — domain Document, schema version 8. */
+/** `pulp.timeline.sequence`: domain Document, schema version 8. */
 export interface PulpTimelineSequence {
   absolute_duration: Record<string, unknown>;
   chord_scale_lane: readonly unknown[];
@@ -682,7 +682,7 @@ export interface PulpTimelineSequence {
   tracks: readonly unknown[];
 }
 
-/** `pulp.timeline.slot` — domain Document, schema version 1. */
+/** `pulp.timeline.slot`: domain Document, schema version 1. */
 export interface PulpTimelineSlot {
   clip_id: number | string;
   follow: Record<string, unknown>;
@@ -690,7 +690,7 @@ export interface PulpTimelineSlot {
   launch_quantize: Record<string, unknown>;
 }
 
-/** `pulp.timeline.take` — domain Document, schema version 1. */
+/** `pulp.timeline.take`: domain Document, schema version 1. */
 export interface PulpTimelineTake {
   asset_id: number | string;
   frame_count: number | string;
@@ -700,7 +700,7 @@ export interface PulpTimelineTake {
   source_start: number | string;
 }
 
-/** `pulp.timeline.take_lane` — domain Document, schema version 2. */
+/** `pulp.timeline.take_lane`: domain Document, schema version 2. */
 export interface PulpTimelineTakeLane {
   comp_segments: readonly unknown[];
   id: number | string;
@@ -708,7 +708,7 @@ export interface PulpTimelineTakeLane {
   takes: readonly unknown[];
 }
 
-/** `pulp.timeline.track` — domain Document, schema version 9. */
+/** `pulp.timeline.track`: domain Document, schema version 10. */
 export interface PulpTimelineTrack {
   active_take_lane_id: number | string;
   automation_lanes: readonly unknown[];
@@ -717,7 +717,7 @@ export interface PulpTimelineTrack {
   freeze?: Record<string, unknown>;
   id: number | string;
   macros?: readonly unknown[];
-  mixer?: Record<string, unknown>;
+  mixer?: PulpTimelineTrackMixer;
   modulation_routes?: readonly unknown[];
   modulators?: readonly unknown[];
   name: string;
@@ -726,7 +726,17 @@ export interface PulpTimelineTrack {
   tuning?: PulpTimelineTuning;
 }
 
-/** `pulp.timeline.tuning` — domain Document, schema version 1. */
+/** `pulp.timeline.track_mixer`: domain Document, schema version 1. */
+export interface PulpTimelineTrackMixer {
+  gain_linear_bits: number | string;
+  muted?: boolean;
+  pan_bits: number | string;
+  phase_inverted?: boolean;
+  solo_safe?: boolean;
+  soloed?: boolean;
+}
+
+/** `pulp.timeline.tuning`: domain Document, schema version 1. */
 export interface PulpTimelineTuning {
   keyboard_map_content: string;
   reference_pitch_millihertz: number | string;
@@ -826,6 +836,7 @@ export type TimelineSchemaTypeName =
   | "pulp.timeline.take"
   | "pulp.timeline.take_lane"
   | "pulp.timeline.track"
+  | "pulp.timeline.track_mixer"
   | "pulp.timeline.tuning";
 
 /** Maps each schema-type name to its generated interface. */
@@ -920,5 +931,6 @@ export interface TimelineSchemaTypeMap {
   "pulp.timeline.take": PulpTimelineTake;
   "pulp.timeline.take_lane": PulpTimelineTakeLane;
   "pulp.timeline.track": PulpTimelineTrack;
+  "pulp.timeline.track_mixer": PulpTimelineTrackMixer;
   "pulp.timeline.tuning": PulpTimelineTuning;
 }

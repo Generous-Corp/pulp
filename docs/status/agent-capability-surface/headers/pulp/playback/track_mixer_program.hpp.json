@@ -1,7 +1,7 @@
 {
   "domain": "playback",
   "source": "core/playback/include/pulp/playback/track_mixer_program.hpp",
-  "fingerprint": "sha256:88c89096272bdd2c56b6b756fd426a7c7e09861286032a3e29ed7df47f966396",
+  "fingerprint": "sha256:113f0273af8431bf21f53356a385703b48a0bd376c1a66d4409a8af719c73016",
   "include": "pulp/playback/track_mixer_program.hpp",
   "disposition": "capability_support",
   "capability_keys": [

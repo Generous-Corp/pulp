@@ -54,6 +54,20 @@ The focused CMake registration is isolated in
 `test/cmake/g11_recording_publication_tests.cmake`; the static sample-region
 cookbook remains a separate recipe and is not reused as recording evidence.
 
+## Record passes into Timeline take lanes
+
+For an editable Timeline session, prepare a `pulp::playback::RecordingCoordinator`
+with enough capture slots for the passes awaiting commit. Start a loop-enabled
+capture session against the matching transport loop. A wrap seals the pass when
+its delayed input arrives. Stop drains the configured latency tail before
+reporting `Stopped`. Drain completion events on the control thread. For each
+loop completion, call `commit_take()` with a new lane, take and asset ID and set
+`create_take_lane`. Each pass publishes its asset and lane in one transaction
+and takes one undo step. The SDK guide describes timing, live controls, and
+the host's graph and persistence responsibilities.
+
+[Timeline SDK recording](timeline-sdk.md#recording-takes-and-monitoring)
+
 ## Boundary
 
 This fixture proves deterministic offline graph capture, stopped control-side

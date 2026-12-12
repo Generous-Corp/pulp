@@ -133,6 +133,8 @@ pulp_add_test_suite(pulp-test-playback-transport
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
     LIBRARIES pulp::playback pulp::format ${CMAKE_DL_LIBS}
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_add_test_suite(pulp-test-playback-metronome
+    LIBRARIES pulp::playback pulp::host)
 pulp_add_test_suite(pulp-test-playback-capture-engine
     SOURCES test_playback_capture_engine.cpp test_playback_recording_commit.cpp
         test_playback_automation_recording.cpp
@@ -143,7 +145,7 @@ pulp_add_test_suite(pulp-test-playback-capture-engine
 if(TARGET pulp::project-package)
     target_sources(pulp-test-playback-capture-engine PRIVATE
         test_playback_recording_coordinator.cpp)
-    target_link_libraries(pulp-test-playback-capture-engine PRIVATE pulp::project-package)
+    target_link_libraries(pulp-test-playback-capture-engine PRIVATE pulp::host pulp::project-package)
 endif()
 pulp_add_test_suite(pulp-test-standalone-recording
     SOURCES test_standalone_recording.cpp
@@ -216,6 +218,7 @@ pulp_add_test_suite(pulp-test-playback-note-renderer
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
 pulp_add_test_suite(pulp-test-playback-audio-renderer
     SOURCES test_playback_audio_renderer.cpp
+        test_playback_audio_asset_decode.cpp
         test_playback_audio_renderer_conversion.cpp
         test_playback_offline_stretch.cpp
         test_playback_stretch_lifecycle.cpp
@@ -226,6 +229,20 @@ pulp_add_test_suite(pulp-test-playback-audio-renderer
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
     LIBRARIES pulp::playback pulp::audio-analysis pulp::audio pulp::timeline pulp::timebase
         pulp::runtime pulp::native-components ${CMAKE_DL_LIBS}
+    COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_test_data(pulp-test-playback-audio-renderer SOURCES test_playback_audio_asset_decode.cpp
+    PATHS test/fixtures/fuzz/audio-decoder)
+pulp_add_test_suite(pulp-test-playback-continuous-host-clock
+    SOURCES test_playback_continuous_host_clock.cpp
+        $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
+        $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
+    LIBRARIES pulp::playback pulp::format pulp::audio-analysis pulp::native-components ${CMAKE_DL_LIBS}
+    COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_add_test_suite(pulp-test-playback-host-callback-continuity
+    SOURCES test_playback_host_callback_continuity.cpp
+        $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
+        $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
+    LIBRARIES pulp::playback pulp::audio-analysis pulp::native-components ${CMAKE_DL_LIBS}
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
 pulp_add_test_suite(pulp-test-playback-automation-cursor
     SOURCES test_playback_automation_cursor.cpp
@@ -314,6 +331,7 @@ if(PULP_ENABLE_PROJECT_PACKAGE)
     pulp_add_test_suite(pulp-test-timeline-agent
         SOURCES test_timeline_agent.cpp
         LIBRARIES pulp::tool-timeline pulp::audio pulp::timeline)
+    pulp_test_data(pulp-test-timeline-agent PATHS test/fixtures/fuzz/audio-decoder)
     # The render verb's side of the offline-render contract: its output must
     # equal a direct library render, and every renderer outcome must reach the
     # caller as its own message. Separate from the agent suite because it
@@ -322,6 +340,27 @@ if(PULP_ENABLE_PROJECT_PACKAGE)
         SOURCES test_timeline_cli_offline_render.cpp
         LIBRARIES pulp::tool-timeline pulp::host pulp::playback pulp::audio pulp::timeline
             pulp::runtime)
+    if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+        pulp_bind_cli_shellout_target(pulp-test-timeline-cli-offline-render)
+        target_link_libraries(pulp-test-timeline-cli-offline-render PRIVATE pulp::platform)
+        if(Python3_Interpreter_FOUND)
+            find_program(PULP_TIMELINE_TEST_NODE NAMES node nodejs)
+        endif()
+        if(Python3_Interpreter_FOUND AND PULP_TIMELINE_TEST_NODE)
+            target_compile_definitions(pulp-test-timeline-cli-offline-render PRIVATE
+                PULP_TIMELINE_TEST_PYTHON="${Python3_EXECUTABLE}"
+                PULP_TIMELINE_TEST_NODE="${PULP_TIMELINE_TEST_NODE}"
+                PULP_TIMELINE_TEST_MCP="$<TARGET_FILE:pulp-mcp>")
+            pulp_test_data(pulp-test-timeline-cli-offline-render PATHS
+                core/timeline/schema/timeline_schema.json
+                core/timeline/tools/schema_js_emit.py
+                core/timeline/tools/schema_mcp_emit.py
+                core/timeline/tools/test_schema_js_emit.py)
+            pulp_test_spawns(pulp-test-timeline-cli-offline-render pulp-cli pulp-mcp)
+        else()
+            pulp_test_spawns(pulp-test-timeline-cli-offline-render pulp-cli)
+        endif()
+    endif()
     if(PULP_ENABLE_INSPECTOR)
         # The live mutable-document control surface driven end to end over a real
         # DocumentSession. It links the offline writer-profile library as well as
@@ -414,6 +453,25 @@ pulp_add_test_suite(pulp-test-timeline-offline-renderer
     SOURCES test_timeline_offline_renderer.cpp
     LIBRARIES pulp::host pulp::sequence
     PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool)
+
+pulp_add_test_suite(pulp-test-timeline-monitor-session
+    SOURCES test_timeline_monitor_session.cpp
+    LIBRARIES pulp::host
+    PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool)
+
+add_test(NAME cmake-installed-monitor-click-consumer
+    COMMAND ${CMAKE_COMMAND}
+        "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+        "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+        "-DPULP_PARENT_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+        "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+        "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+        "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
+        "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${PULP_INSTRUMENTATION_CXX_FLAGS}"
+        "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${PULP_INSTRUMENTATION_LINKER_FLAGS}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/test_installed_monitor_click_consumer.cmake")
 
 pulp_add_test_suite(pulp-test-timeline-graph-binding
     SOURCES test_timeline_graph_binding.cpp
@@ -591,9 +649,7 @@ if(Python3_Interpreter_FOUND)
     # and that the gate catches a mutated artifact.
     add_test(NAME timeline-schema-js-drift
         COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_SOURCE_DIR}/tools/scripts/schema_drift_check.py
-            --artifact ${CMAKE_SOURCE_DIR}/core/timeline/schema/timeline_facade.js
-            --emit-cmd "${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/core/timeline/tools/schema_js_emit.py --manifest ${CMAKE_SOURCE_DIR}/core/timeline/schema/timeline_schema.json")
+            ${CMAKE_SOURCE_DIR}/core/timeline/tools/test_schema_js_emit.py --check-drift)
     add_test(NAME timeline-schema-js-selftest
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/core/timeline/tools/test_schema_js_emit.py)
@@ -674,6 +730,9 @@ if(APPLE)
         -Wl,-stack_size,0x100000)
 endif()
 catch_discover_tests(pulp-test-timeline-phase1-examples)
+pulp_test_data(pulp-test-timeline-phase1-examples
+    SOURCES ${CMAKE_SOURCE_DIR}/examples/timeline-phase1/test_timeline_phase1_examples.cpp
+    PATHS test/fixtures/fuzz/audio-decoder)
 
 # The Timeline API-contract checker only ever runs inside build-api-docs.sh,
 # which needs Doxygen and therefore runs in the docs lanes rather than the test

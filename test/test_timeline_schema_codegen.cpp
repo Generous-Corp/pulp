@@ -94,6 +94,17 @@ TEST_CASE("schema manifest carries migration edges", "[timeline][codegen]") {
     REQUIRE(contains(manifest, "\"from\":2,\"to\":3"));
 }
 
+TEST_CASE("schema manifest types authored track mixer fields", "[timeline][codegen]") {
+    const std::string manifest = emit();
+    REQUIRE(contains(manifest, "\"x-pulp-current-version\":10"));
+    REQUIRE(contains(manifest, "\"from\":9,\"to\":10"));
+    REQUIRE(contains(manifest, "\"from\":10,\"to\":9"));
+    REQUIRE(contains(manifest, "\"$ref\":\"#/$defs/pulp.timeline.track_mixer\""));
+    for (const auto field : {"muted", "soloed", "solo_safe", "phase_inverted"}) {
+        REQUIRE(contains(manifest, std::string{"\""} + field + "\":{\"type\":\"boolean\""));
+    }
+}
+
 TEST_CASE("schema manifest is self-identifying", "[timeline][codegen]") {
     const std::string manifest = emit();
     REQUIRE(contains(manifest, "pulp-timeline-schema-emit"));

@@ -44,8 +44,8 @@
         "capabilities": 12
       },
       "timeline": {
-        "state": "not_inventoried",
-        "capabilities": 5
+        "state": "partial",
+        "capabilities": 8
       }
     }
   },
@@ -9301,6 +9301,66 @@
       "contract_digest": "sha256:daab584197c1f8789bf965db38f3344c42cc2a5335406ae2990f813dd6e8447a"
     },
     {
+      "key": "timeline.loop-recording",
+      "domain": "timeline",
+      "summary": "Capture loop passes and publish independently undoable takes through caller-owned media and document authority.",
+      "rt_class": "mixed",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "bounded-preallocation-on-control",
+        "process": "audio-capture-and-monitoring",
+        "reset": "control-reprepare",
+        "release": "control-after-callbacks-stop"
+      },
+      "state_model": "Prepared capture queues and take slots; the control owner drains completion events, stages media, and commits each pass with a fresh take-lane ID.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "Prepared input routes, arm and monitor commands, audio/MIDI blocks, transport and calibrated device timing.",
+      "output_domain": "Monitored audio and completed takes; durable publication requires a media stager, DocumentSession and admitted writer.",
+      "units": [
+        "samples",
+        "ticks",
+        "linear amplitude"
+      ],
+      "latency": "Caller-calibrated input or round-trip placement; monitoring follows the prepared route.",
+      "tail": "none",
+      "scheduling": "One command producer, one audio callback, and one control-thread take committer.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/playback/recording_coordinator.hpp",
+          "qualified_name": "pulp::playback::RecordingCoordinator",
+          "target": "Pulp::playback",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:2eab700acc17c58f3cc1d2023d39f535c6862f76467a6691a13fc8a674a5e0f2"
+    },
+    {
       "key": "timeline.note-modifier",
       "domain": "timeline",
       "summary": "Pure per-note probability, pass condition, and ratchet gate with a replayable authored seed.",
@@ -9401,11 +9461,143 @@
         }
       },
       "contract_digest": "sha256:5d480671b97f876bea52fbabc7af07c80fb655672fd3fe184680b5083e2e0982"
+    },
+    {
+      "key": "timeline.track-audibility",
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "domain": "timeline",
+      "summary": "Resolve track mute, solo, solo-safe and polarity without running audio.",
+      "rt_class": "control",
+      "lifecycle": {
+        "construction": "none",
+        "prepare": "none",
+        "process": "control",
+        "reset": "none",
+        "release": "control"
+      },
+      "state_model": "Pure resolution returning one owned boolean per input track or a signed multiplier for one track.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "cross_platform",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Ordered authored tracks with mute, solo, solo-safe and phase-invert flags.",
+      "output_domain": "Audibility bits in input order, or a multiplier of zero, unity or negative unity. Explicit mute wins.",
+      "units": [
+        "boolean"
+      ],
+      "latency": "zero",
+      "tail": "none",
+      "scheduling": "pure",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/timeline/track_audibility.hpp",
+          "qualified_name": "pulp::timeline::resolve_audibility",
+          "target": "Pulp::timeline",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        },
+        {
+          "role": "polarity",
+          "kind": "cpp_function",
+          "include": "pulp/timeline/track_audibility.hpp",
+          "qualified_name": "pulp::timeline::track_mixer_polarity",
+          "target": "Pulp::timeline",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:14d062ba7c78f726c2420277d3ea6834f9c44b98f6eedd421495297578d14d99"
+    },
+    {
+      "key": "timeline.track-mixer-parameters",
+      "domain": "timeline",
+      "summary": "Register automatable track mixer parameters and construct guarded document edits from their current values.",
+      "rt_class": "mixed",
+      "lifecycle": {
+        "construction": "store-initialization",
+        "prepare": "host-assigns-stable-parameter-ids",
+        "process": "parameter-reads",
+        "reset": "host-document-publication",
+        "release": "before-store-destruction"
+      },
+      "state_model": "Borrowed StateStore readers for gain, pan, mute, solo, solo-safe and phase invert. The caller owns coherent control-thread sampling and document publication.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "Stable host parameter IDs and plain mixer values; timeline lane targets exist for gain, pan and mute.",
+      "output_domain": "Automatable StateStore metadata and SetTrackMixer values preserving the caller's expected document mixer.",
+      "units": [
+        "linear amplitude",
+        "pan",
+        "boolean"
+      ],
+      "latency": "Host publication boundary.",
+      "tail": "none",
+      "scheduling": "Register before processing; submit edits on the document owner after route preflight.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/host/track_mixer_parameters.hpp",
+          "qualified_name": "pulp::host::TrackMixerParameters::bind",
+          "target": "Pulp::host",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:d4d547a405aa7cd1be837af1e712f3a7baaae81a64c1b88b7958496cae232a1d"
     }
   ],
   "tombstones": [],
   "counts": {
-    "total": 126,
+    "total": 129,
     "by_domain": {
       "audio": 12,
       "midi": 23,
@@ -9414,7 +9606,7 @@
       "sequence": 2,
       "signal": 65,
       "timebase": 12,
-      "timeline": 5
+      "timeline": 8
     }
   },
   "compatibility": {
@@ -15501,7 +15693,8 @@
               "pan()",
               "set_law(PanLaw law)",
               "law()",
-              "compute_gains(SampleType& l_gain, SampleType& r_gain)"
+              "compute_gains(SampleType& l_gain, SampleType& r_gain)",
+              "pan_gains(SampleType pan, PanLaw law)"
             ],
             "enums": []
           }

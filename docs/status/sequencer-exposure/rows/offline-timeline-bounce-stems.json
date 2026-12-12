@@ -1,0 +1,161 @@
+{
+  "id": "offline-timeline-bounce-stems",
+  "title": "Offline timeline bounce renders aligned track stems and a master over a tick region",
+  "classification": "offline_cli_mcp",
+  "delivery_state": "pending",
+  "claim_id": "3157467e-bb7a-4569-b69a-da6f12601a28",
+  "owned_paths": [
+    ".agents/skills/timeline/SKILL.md",
+    "core/host/include/pulp/host/timeline_offline_renderer.hpp",
+    "core/host/src/timeline_offline_renderer.cpp",
+    "core/timeline/tools/schema_mcp_emit.py",
+    "core/timeline/tools/test_schema_mcp_emit.py",
+    "docs/status/sequencer-exposure/rows/offline-timeline-bounce-stems.json",
+    "test/cmake/timeline_tests.cmake",
+    "test/test_cli_timeline_render_shellout.cpp",
+    "test/test_mcp_timeline_tools.cpp",
+    "test/test_timeline_cli_offline_render.cpp",
+    "tools/cli/cmd_seq.cpp",
+    "tools/mcp/mcp_timeline_tools.cpp",
+    "tools/timeline/include/pulp/tools/timeline/agent.hpp",
+    "tools/timeline/src/timeline_playback.cpp",
+    "tools/timeline/src/timeline_render.cpp",
+    "core/timeline/schema/timeline_mcp_tools.json",
+    "core/timeline/schema/timeline_facade.js",
+    ".agents/skills/hosting/SKILL.md",
+    "core/host/include/pulp/host/timeline_offline_graph.hpp",
+    "core/timeline/tools/schema_js_emit.py",
+    "core/timeline/tools/test_schema_js_emit.py",
+    "docs/guides/timeline-sdk.md",
+    "docs/reference/cli.md",
+    "docs/status/cli-commands.yaml",
+    "test/test_timeline_offline_renderer.cpp",
+    "test/ctest_script_inputs/executables/pulp-test-timeline-cli-offline-render.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_timeline_cli_offline_render.cpp",
+      "needles": [
+        "bounce stems align to the independently rendered master",
+        "unsupported device at item 9",
+        "bounce stems publish all forty stereo tracks",
+        "residual <= kNullFloor",
+        "region_residual <= kNullFloor",
+        "the typed JavaScript bounce matches the C++ service and built CLI"
+      ]
+    },
+    {
+      "path": "test/test_mcp_timeline_tools.cpp",
+      "needles": [
+        "\"start_tick\":294",
+        "end_tick must be greater than start_tick",
+        "stems must be a boolean"
+      ]
+    },
+    {
+      "path": "test/test_timeline_offline_renderer.cpp",
+      "needles": [
+        "bounce stems retain compensation across pre-roll and tail",
+        "offline render budgets pre-roll and tail before preparing the graph"
+      ]
+    },
+    {
+      "path": "core/timeline/tools/schema_js_emit.py",
+      "needles": [
+        "export function createTimelineFacade",
+        "return callTool(\"pulp_timeline_render\", request)"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "The host bounce entry point produces master audio and latency-compensated stem contributions in one render.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/timeline_offline_renderer.hpp",
+          "needles": [
+            "bool capture_stems",
+            "TimelineOfflineStem"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "exposed",
+      "rationale": "The render verb accepts a tick region and exact tail and can publish a new directory containing the master and track stems.",
+      "evidence": [
+        {
+          "kind": "cli_definition",
+          "path": "tools/cli/cmd_seq.cpp",
+          "needles": [
+            "--stems <new-directory>",
+            "--start-tick <tick>",
+            "--tail <n>"
+          ]
+        },
+        {
+          "kind": "cli_handler",
+          "path": "tools/cli/cmd_seq.cpp",
+          "needles": [
+            "options.stems = option == \"--stems\"",
+            "options.end_tick = *parsed"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "read_only",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_mcp": {
+      "disposition": "exposed",
+      "rationale": "The bounce accepts tick bounds and an exact tail, and can publish aligned stems and the master in a new directory. The typed JavaScript facade calls this same tool.",
+      "evidence": [
+        {
+          "kind": "mcp_definition",
+          "path": "core/timeline/tools/schema_mcp_emit.py",
+          "needles": [
+            "\"name\": \"pulp_timeline_render\"",
+            "\"start_tick\"",
+            "\"end_tick\"",
+            "\"stems\""
+          ]
+        },
+        {
+          "kind": "mcp_handler",
+          "path": "tools/mcp/mcp_timeline_tools.cpp",
+          "needles": [
+            "options.end_tick = tick",
+            "handle_timeline_render",
+            "options.stems = stems->boolean"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "read_only",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "Bounce options are per-request offline inputs with no live StateStore controls."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Forge exempt-with-owner. Timeline tooling maintainers own the saved-project bounce exposed through pulp seq render and pulp_timeline_render. The bounce uses TimelineGraphPlaybackBinding to prepare and process the built-in devices, with private capture taps.",
+      "owner": "Timeline tooling maintainers"
+    }
+  }
+}

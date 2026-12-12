@@ -28,7 +28,10 @@ struct DecodeLimits {
     std::uint32_t max_channels = 64u;
     std::uint64_t max_output_bytes = 4ull * 1024u * 1024u * 1024u;
 
-    /// No ceilings at all: every field zero.
+    /// Require complete input where the built-in reader supports strict decode.
+    bool refuse_truncated = false;
+
+    /// No ceilings and default truncation handling.
     static DecodeLimits unbounded() {
         DecodeLimits limits;
         limits.max_frames = 0u;

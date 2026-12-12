@@ -112,6 +112,14 @@ void record_track(ConceptCensus& out, const timeline::Project& project,
         out.record(Concept::MixerTrackGain, id, limits);
     if (mixer.pan != 0.0f)
         out.record(Concept::MixerTrackPan, id, limits);
+    if (mixer.muted)
+        out.record(Concept::MixerTrackMute, id, limits);
+    if (mixer.soloed)
+        out.record(Concept::MixerTrackSolo, id, limits);
+    if (mixer.solo_safe)
+        out.record(Concept::MixerTrackSoloSafe, id, limits);
+    if (mixer.phase_inverted)
+        out.record(Concept::MixerTrackPhaseInvert, id, limits);
 
     for (const timeline::AutomationLane& lane : track.automation_lanes()) {
         std::visit(timeline::AutomationTargetCases{
@@ -119,10 +127,19 @@ void record_track(ConceptCensus& out, const timeline::Project& project,
                            out.record(Concept::AutomationDeviceParam, lane.id(), limits);
                        },
                        [&](const timeline::TrackMixerTarget& target) {
-                           out.record(target.parameter == timeline::TrackMixerParameter::Gain
-                                          ? Concept::AutomationTrackGain
-                                          : Concept::AutomationTrackPan,
-                                      lane.id(), limits);
+                           auto mixer_concept = Concept::Unknown;
+                           switch (target.parameter) {
+                           case timeline::TrackMixerParameter::Gain:
+                               mixer_concept = Concept::AutomationTrackGain;
+                               break;
+                           case timeline::TrackMixerParameter::Pan:
+                               mixer_concept = Concept::AutomationTrackPan;
+                               break;
+                           case timeline::TrackMixerParameter::Mute:
+                               // Refuse export until a format can preserve the mute lane.
+                               break;
+                           }
+                           out.record(mixer_concept, lane.id(), limits);
                        },
                    },
                    lane.target());
