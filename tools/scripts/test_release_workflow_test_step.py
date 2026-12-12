@@ -2718,7 +2718,7 @@ class ReleaseClassLabelOptIn(unittest.TestCase):
             run_env.update(env)
             proc = subprocess.run(
                 ["bash", "-c", step["run"]], cwd=REPO_ROOT, env=run_env,
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, encoding="utf-8", check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             lines = [
@@ -3181,6 +3181,203 @@ class ReleaseRunnerVariableConsumersAreAudited(unittest.TestCase):
         # Control: the instrument must see some row for this variable at all.
         self.assertTrue(any(row["variable"] == self.VARIABLE for row in rows))
         self.assertEqual(self.EXPECTED, audited & self.EXPECTED)
+
+
+class ReleaseMatrixOverlaysImportTrustedPolicy(unittest.TestCase):
+    """The dispatch and publication overlays reserialize the selected matrix."""
+
+    WORKFLOW = REPO_ROOT / ".github/workflows/release-cli.yml"
+    MATRIX = REPO_ROOT / "tools/scripts/release_product_matrix.json"
+
+    def _overlays(self) -> list[str]:
+        bodies = re.findall(
+            r"<<'PY'\n(.*?)\n          PY", self.WORKFLOW.read_text(encoding="utf-8"), re.DOTALL
+        )
+        found = [
+            textwrap.dedent(body)
+            for body in bodies
+            if 'selected["control_standalone_host_floor"]' in body
+        ]
+        self.assertEqual(len(found), 2)
+        return found
+
+    def _run(
+        self, index: int, selected_text: str, authoritative_text: str | None = None
+    ) -> tuple[subprocess.CompletedProcess, dict]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            selected = root / "selected.json"
+            authoritative = root / "authoritative.json"
+            output = root / "output.json"
+            selected.write_text(selected_text, encoding="utf-8")
+            authoritative.write_text(
+                authoritative_text
+                if authoritative_text is not None
+                else self.MATRIX.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            args = [str(selected), str(authoritative)] + ([str(output)] if index else [])
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", self._overlays()[index], *args],
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            produced = output if index else selected
+            document = json.loads(produced.read_text(encoding="utf-8")) if result.returncode == 0 else {}
+            return result, document
+
+    def test_the_cli_ui_mode_floor_is_imported_even_when_the_source_omits_it(self) -> None:
+        authoritative = json.loads(self.MATRIX.read_text(encoding="utf-8"))
+        source = dict(authoritative)
+        del source["cli_ui_mode_floor"]
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, document = self._run(index, json.dumps(source))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(document["cli_ui_mode_floor"], authoritative["cli_ui_mode_floor"])
+
+    def test_the_early_skip_contract_floor_is_imported_from_the_authoritative_matrix(self) -> None:
+        authoritative = json.loads(self.MATRIX.read_text(encoding="utf-8"))
+        source = dict(authoritative)
+        source["contract_floor"] = "999999.0.0"
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, document = self._run(index, json.dumps(source))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(document["contract_floor"], authoritative["contract_floor"])
+
+    def test_repeated_keys_in_the_source_matrix_are_refused(self) -> None:
+        text = self.MATRIX.read_text(encoding="utf-8")
+        repeated = text.replace(
+            '"platform_sdk_members":', '"platform_sdk_members": {}, "platform_sdk_members":', 1
+        )
+        self.assertNotEqual(repeated, text)
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, _ = self._run(index, repeated)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("repeated JSON key", result.stderr)
+
+    def test_repeated_keys_in_the_authoritative_matrix_are_refused(self) -> None:
+        text = self.MATRIX.read_text(encoding="utf-8")
+        floor = json.loads(text)["cli_ui_mode_floor"]
+        repeated = text.replace(
+            '"cli_ui_mode_floor":',
+            '"cli_ui_mode_floor": "999999.0.0", "cli_ui_mode_floor":',
+            1,
+        )
+        self.assertNotEqual(repeated, text)
+        self.assertIsInstance(floor, str)
+        for index in (0, 1):
+            with self.subTest(overlay=index):
+                result, _ = self._run(index, text, repeated)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("repeated JSON key", result.stderr)
+
+
+class ReleaseDownloadStepRejectsAmbiguousLock(unittest.TestCase):
+    """The SDK archive is chosen from pulp.lock before any validator runs."""
+
+    WORKFLOW = REPO_ROOT / ".github/workflows/release-cli.yml"
+
+    def test_repeated_lock_keys_are_refused_before_archive_selection(self) -> None:
+        bodies = re.findall(
+            r"<<'PY'\n(.*?)\n          PY", self.WORKFLOW.read_text(encoding="utf-8"), re.DOTALL
+        )
+        found = [textwrap.dedent(b) for b in bodies if "pulp-vellum-sdk-url" in b]
+        self.assertEqual(len(found), 1)
+        lock = (
+            '{"schema": "pulp.lock.v2", "vellum": {"sdk": {"darwin-arm64": '
+            '{"url": "https://e/x", "digest": "a", "digest": "b"}}}}'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "pulp.lock").write_text(lock, encoding="utf-8")
+            env = dict(os.environ, RUNNER_TEMP=td)
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", found[0], "darwin-arm64"],
+                capture_output=True, text=True, encoding="utf-8", check=False,
+                cwd=td, env=env,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("repeated JSON key", result.stderr)
+            self.assertFalse((Path(td) / "pulp-vellum-sdk-digest").exists())
+
+
+class ReleasePolicyReadersRejectRepeatedKeys(unittest.TestCase):
+    """Every reader of a policy matrix in release-cli.yml refuses repeated keys."""
+
+    WORKFLOW = REPO_ROOT / ".github/workflows/release-cli.yml"
+    MATRIX = REPO_ROOT / "tools/scripts/release_product_matrix.json"
+
+    def _repeated(self, key: str) -> str:
+        text = self.MATRIX.read_text(encoding="utf-8")
+        repeated = text.replace(f'"{key}":', f'"{key}": "0.0.0", "{key}":', 1)
+        self.assertNotEqual(repeated, text)
+        return repeated
+
+    def _snippets(self, marker: str) -> list[str]:
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        bodies = re.findall(r"<<'(PY|PYCONTRACT)'\n(.*?)\n\s+\1\n", text, re.DOTALL)
+        found = [textwrap.dedent(body) for _, body in bodies if marker in body]
+        self.assertEqual(len(found), 1, marker)
+        return found
+
+    def _refused(self, code: str, args: list[str], *, cwd: str | None = None) -> None:
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", code, *args],
+            capture_output=True, text=True, encoding="utf-8", check=False, cwd=cwd,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("repeated JSON key", result.stderr)
+
+    def test_the_marker_era_substitution_guard_refuses_repeated_keys(self) -> None:
+        code = self._snippets("marker-era releases cannot substitute")[0]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "m.json"
+            path.write_text(self._repeated("sdk_provenance_floor"), encoding="utf-8")
+            self._refused(code, [str(path)])
+
+    def test_the_source_ui_contract_reader_refuses_repeated_keys(self) -> None:
+        code = self._snippets("ui_from_vellum_platforms")[0]
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "tools/scripts"
+            target.mkdir(parents=True)
+            (target / "release_product_matrix.json").write_text(
+                self._repeated("ui_from_vellum_platforms"), encoding="utf-8"
+            )
+            self._refused(code, ["darwin-arm64"], cwd=td)
+
+    def test_the_release_era_selector_refuses_repeated_keys(self) -> None:
+        code = self._snippets('"marker-era"')[0]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "m.json"
+            path.write_text(self._repeated("sdk_provenance_floor"), encoding="utf-8")
+            self._refused(code, ["1.0.0", str(path)])
+
+    def test_the_control_floor_readers_refuse_repeated_keys(self) -> None:
+        for key in ("control_broker_floor", "control_standalone_host_floor"):
+            with self.subTest(key=key):
+                code = self._snippets(
+                    f'print(json.load(handle, object_pairs_hook=reject_repeated_keys)["{key}"])'
+                )[0]
+                with tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "m.json"
+                    path.write_text(self._repeated(key), encoding="utf-8")
+                    self._refused(code, [str(path)])
+
+    def test_the_publication_floor_comparison_refuses_repeated_keys(self) -> None:
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        found = re.findall(r"python3 -c '(import json,sys; print\(json\.load[^']*)'", text)
+        self.assertEqual(len(found), 1)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "m.json"
+            path.write_text(self._repeated("control_standalone_host_floor"), encoding="utf-8")
+            self._refused(found[0], [str(path)])
+
+    def test_no_policy_matrix_is_read_with_a_plain_json_load(self) -> None:
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        for match in re.finditer(r"json\.load\(", text):
+            window = text[match.start(): match.start() + 400]
+            self.assertIn("object_pairs_hook", window, window[:120])
 
 
 if __name__ == "__main__":

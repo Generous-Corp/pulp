@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "comment": "Per-file count of text I/O calls without encoding=. Only ever lowered; regenerate with text_encoding_lint.py --write.",
-  "total": 4118,
+  "total": 4115,
   "files": {
     "test/cmake/test_forge_catalog_install.py": 22,
     "test/harness/test_canvas2d_adapter.py": 1,
@@ -770,7 +770,7 @@
     "tools/scripts/test_refresh_push_check.py": 8,
     "tools/scripts/test_release_cli_gpu_asset_coverage.py": 2,
     "tools/scripts/test_release_trailer_guard.py": 4,
-    "tools/scripts/test_release_workflow_test_step.py": 25,
+    "tools/scripts/test_release_workflow_test_step.py": 24,
     "tools/scripts/test_required_check_machinery.py": 3,
     "tools/scripts/test_resolve_linux_route.py": 2,
     "tools/scripts/test_resolve_runs_on.py": 2,
@@ -781,7 +781,7 @@
     "tools/scripts/test_sample_region_catalogs.py": 2,
     "tools/scripts/test_schedule_backstop_check.py": 4,
     "tools/scripts/test_scheduled_workflow_fork_guard_check.py": 2,
-    "tools/scripts/test_script_test_inputs.py": 5,
+    "tools/scripts/test_script_test_inputs.py": 3,
     "tools/scripts/test_sdk_capability_handoff.py": 6,
     "tools/scripts/test_sdk_consumer_sweep.py": 2,
     "tools/scripts/test_seed_build_dir.py": 16,

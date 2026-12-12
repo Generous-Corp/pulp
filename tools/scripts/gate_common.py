@@ -33,11 +33,13 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Literal
+from typing import BinaryIO, Iterable, Iterator, Literal
 
 
 _USES_DIFF_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*\S+(?:\s+#.*)?\s*$")
@@ -352,32 +354,79 @@ def read_git_path(
     return replace(result, status="available", stderr="", content=shown.stdout)
 
 
+@contextmanager
+def git_batch_stdin(request: bytes) -> Iterator[BinaryIO]:
+    """Spool Git batch input so Git can stream its reply while reading requests."""
+    with tempfile.TemporaryFile(buffering=0) as stream:
+        written = stream.write(request)
+        if written != len(request):
+            raise OSError(f"could not spool Git batch input: wrote {written} of {len(request)} bytes")
+        stream.seek(0)
+        yield stream
+
+
+def parse_git_batch_blobs(data: bytes, queries: Iterable[bytes]) -> dict[bytes, bytes]:
+    """Return blob payloads after validating one complete reply per request."""
+    blobs: dict[bytes, bytes] = {}
+    offset = 0
+    oid_pattern = rb"[0-9a-f]{40}(?:[0-9a-f]{24})?"
+    for query in queries:
+        header_end = data.find(b"\n", offset)
+        if header_end < 0:
+            raise ValueError("missing object header")
+        header = data[offset:header_end]
+        offset = header_end + 1
+        if header == query + b" missing":
+            continue
+        fields = header.split()
+        if len(fields) != 3:
+            raise ValueError("invalid object header")
+        oid, kind, length = fields
+        if (not re.fullmatch(oid_pattern, oid)
+                or kind not in {b"blob", b"tree", b"commit", b"tag"}
+                or not length.isdigit()):
+            raise ValueError("invalid object header")
+        if oid != query and re.fullmatch(oid_pattern, query):
+            raise ValueError("unexpected object ID")
+        end = offset + int(length)
+        if data[end:end + 1] != b"\n":
+            raise ValueError("invalid object length or terminator")
+        if kind == b"blob":
+            blobs[query] = data[offset:end]
+        offset = end + 1
+    if offset != len(data):
+        raise ValueError("unexpected trailing bytes")
+    return blobs
+
+
 def commit_blobs(root: "str | Path", rev: str, paths: Iterable[str]) -> dict[str, str]:
     """Each path's text in commit ``rev``, read in one ``git cat-file --batch``.
 
     A path the commit does not hold, or holds as a non-blob, is left out. A
     pre-push gate reads the pushed commit through this rather than the working
     tree, so an uncommitted edit cannot change its verdict. Raises
-    subprocess.CalledProcessError when git itself fails.
+    subprocess.CalledProcessError when the batch cannot be read.
     """
     names = [Path(p).as_posix() for p in paths]
     if not names:
         return {}
-    request = "".join(f"{rev}:{name}\n" for name in names).encode("utf-8")
-    out = _run_git(["git", "cat-file", "--batch"], cwd=str(root), input=request,
-                         capture_output=True, check=True).stdout
-    texts: dict[str, str] = {}
-    at = 0
-    for name in names:
-        header_end = out.index(b"\n", at)
-        header = out[at:header_end].split()
-        at = header_end + 1
-        if len(header) < 3 or header[1] != b"blob":
-            continue  # "<spec> missing", or a tree / submodule entry
-        size = int(header[2])
-        texts[name] = out[at:at + size].decode("utf-8", errors="replace")
-        at += size + 1
-    return texts
+    queries = [f"{rev}:{name}".encode("utf-8") for name in names]
+    command = ["git", "cat-file", "--batch"]
+    try:
+        with git_batch_stdin(b"\n".join(queries) + b"\n") as stream:
+            out = _run_git(
+                command, cwd=str(root), stdin=stream, capture_output=True, check=True
+            ).stdout
+    except OSError as exc:
+        raise subprocess.CalledProcessError(1, command, stderr=str(exc)) from exc
+    try:
+        blobs = parse_git_batch_blobs(out, queries)
+    except ValueError as exc:
+        raise subprocess.CalledProcessError(
+            1, command, stderr=f"invalid git cat-file --batch response: {exc}"
+        ) from exc
+    return {name: blobs[query].decode("utf-8", errors="replace")
+            for name, query in zip(names, queries) if query in blobs}
 
 
 def repo_root() -> Path:

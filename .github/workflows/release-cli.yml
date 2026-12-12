@@ -212,7 +212,18 @@ jobs:
           def version(value):
               return tuple(int(part) for part in value.removeprefix("v").split("."))
 
-          matrix = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          matrix = json.loads(
+              Path(sys.argv[1]).read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           floor = matrix["sdk_provenance_floor"]
           if version(os.environ["RELEASE_VERSION"]) >= version(floor):
               raise SystemExit(
@@ -431,7 +442,18 @@ jobs:
           py="$(command -v python3 || command -v python)"
           SOURCE_UI_FROM_VELLUM="$("$py" -I - "$MATRIX_PLATFORM" <<'PYCONTRACT'
           import json, sys
-          data = json.load(open("tools/scripts/release_product_matrix.json", encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          data = json.load(
+              open("tools/scripts/release_product_matrix.json", encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           platforms = data.get("ui_from_vellum_platforms")
           if platforms is None:
               print("ABSENT")
@@ -600,11 +622,19 @@ jobs:
           import json
           import sys
 
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
           def version(value):
               return tuple(int(part) for part in value.removeprefix("v").split("."))
 
           with open(sys.argv[2], encoding="utf-8") as handle:
-              matrix = json.load(handle)
+              matrix = json.load(handle, object_pairs_hook=reject_repeated_keys)
           print(
               "marker-era"
               if version(sys.argv[1]) >= version(matrix["sdk_provenance_floor"])
@@ -754,8 +784,22 @@ jobs:
           from pathlib import Path
 
           selected_path = Path(sys.argv[1])
-          selected = json.loads(selected_path.read_text(encoding="utf-8"))
-          authoritative = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          selected = json.loads(
+              selected_path.read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
+          authoritative = json.loads(
+              Path(sys.argv[2]).read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           selected["inspector_sdk_floor"] = authoritative["inspector_sdk_floor"]
           selected["capability_handoff_floor"] = authoritative[
               "capability_handoff_floor"
@@ -764,6 +808,10 @@ jobs:
           selected["control_standalone_host_floor"] = authoritative[
               "control_standalone_host_floor"
           ]
+          selected["cli_ui_mode_floor"] = authoritative["cli_ui_mode_floor"]
+          # The early-skip floor decides whether any archive is verified at
+          # all, so the selected source must not be able to raise it.
+          selected["contract_floor"] = authoritative["contract_floor"]
           selected["materialized_binding_contract_floor"] = authoritative[
               "materialized_binding_contract_floor"
           ]
@@ -812,8 +860,16 @@ jobs:
           import json
           import sys
 
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
           with open(sys.argv[1], encoding="utf-8") as handle:
-              print(json.load(handle)["control_broker_floor"])
+              print(json.load(handle, object_pairs_hook=reject_repeated_keys)["control_broker_floor"])
           PY
           )"
           echo "PULP_CONTROL_BROKER_FLOOR=$control_broker_floor" >> "$GITHUB_ENV"
@@ -821,8 +877,16 @@ jobs:
           import json
           import sys
 
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
           with open(sys.argv[1], encoding="utf-8") as handle:
-              print(json.load(handle)["control_standalone_host_floor"])
+              print(json.load(handle, object_pairs_hook=reject_repeated_keys)["control_standalone_host_floor"])
           PY
           )"
           echo "PULP_CONTROL_STANDALONE_HOST_FLOOR=$control_standalone_host_floor" >> "$GITHUB_ENV"
@@ -1320,16 +1384,37 @@ jobs:
           fi
           VELLUM_FLAGS=()
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            python3 -I - <<'PY'
+            python3 -I - "${{ matrix.platform }}" <<'PY'
           import json
           import os
+          import sys
           from pathlib import Path
 
-          data = json.loads(Path("pulp.lock").read_text(encoding="utf-8"))["vellum"]
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in pulp.lock")
+                  seen.add(key)
+              return dict(pairs)
+
+          lock = json.loads(
+              Path("pulp.lock").read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
+          vellum = lock["vellum"]
+          platform = sys.argv[1]
+          if lock["schema"] == "pulp.lock.v1" and platform == "darwin-arm64":
+              # Historical release checkouts still carry the flat Darwin pin.
+              sdk = {"url": vellum["sdk_url"], "digest": vellum["sdk_digest"]}
+          elif lock["schema"] == "pulp.lock.v2":
+              sdk = vellum["sdk"][platform]
+          else:
+              raise SystemExit(f"no supported Vellum lock schema for {platform}")
           Path(os.environ["RUNNER_TEMP"], "pulp-vellum-sdk-url").write_text(
-              data["sdk_url"] + "\n", encoding="utf-8")
+              sdk["url"] + "\n", encoding="utf-8")
           Path(os.environ["RUNNER_TEMP"], "pulp-vellum-sdk-digest").write_text(
-              data["sdk_digest"] + "\n", encoding="utf-8")
+              sdk["digest"] + "\n", encoding="utf-8")
           PY
             VELLUM_URL="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-url")"
             VELLUM_DIGEST="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-digest")"
@@ -2397,9 +2482,21 @@ jobs:
           from pathlib import Path
 
           selected_path, authoritative_path, output_path = map(Path, sys.argv[1:])
-          selected = json.loads(selected_path.read_text(encoding="utf-8"))
+          def reject_repeated_keys(pairs):
+              seen = set()
+              for key, _ in pairs:
+                  if key in seen:
+                      raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")
+                  seen.add(key)
+              return dict(pairs)
+
+          selected = json.loads(
+              selected_path.read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
+          )
           authoritative = json.loads(
-              authoritative_path.read_text(encoding="utf-8")
+              authoritative_path.read_text(encoding="utf-8"),
+              object_pairs_hook=reject_repeated_keys,
           )
           selected["sdk_provenance_floor"] = authoritative["sdk_provenance_floor"]
           selected["inspector_sdk_floor"] = authoritative["inspector_sdk_floor"]
@@ -2410,6 +2507,10 @@ jobs:
           selected["control_standalone_host_floor"] = authoritative[
               "control_standalone_host_floor"
           ]
+          selected["cli_ui_mode_floor"] = authoritative["cli_ui_mode_floor"]
+          # The early-skip floor decides whether any archive is verified at
+          # all, so the selected source must not be able to raise it.
+          selected["contract_floor"] = authoritative["contract_floor"]
           # WHICH platforms ship is current shipping policy, not a historical
           # artifact-membership fact, so it is imported from the trusted
           # default branch like the floors above: the same active_platforms
@@ -2441,7 +2542,7 @@ jobs:
           control_registry_args=()
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' \
               "${TAG#v}" \
-              "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["control_standalone_host_floor"])' "$publication_matrix")"; then
+              "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]), object_pairs_hook=lambda p: dict(p) if len({k for k, _ in p}) == len(p) else sys.exit("::error::repeated JSON key in a release matrix"))["control_standalone_host_floor"])' "$publication_matrix")"; then
             control_registry_digest="$(git show \
               "${matrix_ref}:inspect/include/pulp/inspect/control_registry_digest.inc" \
               | python3 -c 'import re,sys; text=sys.stdin.read(); match=re.search(r"[0-9a-f]{64}", text); print(match.group(0) if match else "")')"

@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/gpu_audio/gpu_audio_unavailable_reason.hpp>
 #include <pulp/gpu_audio/gpu_convolver.hpp>
 #include <pulp/gpu_audio/web/web_gpu_convolver.hpp>
 #include <pulp/render/gpu_compute.hpp>
@@ -8,7 +9,9 @@
 #include "support/gpu_software_adapter.hpp"
 
 #include <chrono>
+#include <cinttypes>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <vector>
 #include "support/gpu_device_expectation.hpp"
@@ -61,7 +64,11 @@ std::vector<std::vector<float>> reference_blocks(const std::vector<float>& ir,
                                                  const std::vector<uint32_t>& seqs) {
     GpuConvolver node(kCh, kBlock, kSr, ir);
     REQUIRE(node.prepare());
-    if (!node.gpu_available()) return {};
+    if (!node.gpu_available()) {
+        if (node.gpu_unavailable_reason() == GpuAudioUnavailableReason::ForcedUnavailable)
+            std::puts("PULP_GPU_AUDIO_PROVIDER_DISABLED");
+        return {};
+    }
 
     std::vector<std::vector<float>> out;
     std::vector<float> in_planar, out_planar(static_cast<std::size_t>(kCh) * kBlock, 0.0f);
@@ -98,6 +105,11 @@ std::string software_adapter(const pulp::render::GpuCompute& gpu) {
     return pulp::test::software_adapter_skip_reason(
         gpu.capabilities(),
         "float FFT rounding on a CPU rasterizer exceeds the 1e-5 agreement bound");
+}
+
+void report_dispatches(const WebGpuConvolver& conv, uint32_t expected) {
+    // A resolve counts a successful device readback for a submitted block.
+    std::printf("PULP_GPU_AUDIO_DISPATCHES %" PRIu64 " of %u\n", conv.resolves(), expected);
 }
 
 constexpr auto kGenerous = std::chrono::microseconds(2'000'000);
@@ -160,6 +172,7 @@ TEST_CASE("WebGpuConvolver matches the blocking GpuConvolver", "[gpu_audio][web]
     REQUIRE(conv.resolves() == kBlocks);
     REQUIRE(conv.expired() == 0);
     REQUIRE(conv.failed() == 0);
+    report_dispatches(conv, kBlocks);
 }
 
 // Pipeline depth: several blocks in flight at once must come back in submission
@@ -201,6 +214,9 @@ TEST_CASE("WebGpuConvolver delivers pipelined blocks in order", "[gpu_audio][web
 
     REQUIRE(got_seq == std::vector<uint32_t>{0, 1, 2});
     for (uint32_t b = 0; b < 3; ++b) require_close(got[b], want[b]);
+    REQUIRE(conv.submits() == 3);
+    REQUIRE(conv.resolves() == 3);
+    report_dispatches(conv, 3);
 }
 
 // An unreachable deadline must expire the block — reported ok = false — WITHOUT

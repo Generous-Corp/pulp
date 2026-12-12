@@ -25,10 +25,12 @@ import argparse
 import ctypes
 import platform
 import re
+import stat
 import struct
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from collections import defaultdict
 from pathlib import Path
 
@@ -43,6 +45,15 @@ DEMANGLED_UI = re.compile(
     r"(?:non-)?virtual thunk to )?(pulp|vellum)::(?:view|canvas|render)::")
 MENTIONS_UI = re.compile(r"\bpulp::(view|canvas|render)::")
 MIRROR_SPELLINGS = ("pulp", "vellum")
+
+# Mach-O nm output and linker-map records used to explain a rejected symbol.
+NM_LINE = re.compile(r"^\s*(?:([0-9a-f]+)\s+)?[A-Za-z]\s+(.+)$")
+IMPORT_SOURCE = re.compile(r"\(undefined\).*?\bexternal\s+(.+) \(from (.+)\)$")
+MIRROR_IMAGE = re.compile(r"^libvellum-(?:mirror-view-core|skia-dawn-provider)(?:-[^.]+)?(?:\.dylib)?$")
+MAP_OBJECT = re.compile(r"^\[\s*(\d+)\]\s+(.+)$")
+MAP_SYMBOL = re.compile(r"^(0x[0-9a-fA-F]+)\s+0x[0-9a-fA-F]+\s+\[\s*(\d+)\]\s+")
+
+VELLUM_PROVIDER_INSTALL_NAME = re.compile(r"libvellum-skia-dawn-provider(?:-[^/]+)?\.dylib")
 
 
 def ui_namespace(raw: str, name: str) -> str | None:
@@ -256,11 +267,19 @@ def dependency_candidates(install_name: str, loader: Path, executable: Path,
     return [expand_load_path(install_name, loader, executable)]
 
 
+def is_disk_file(path: Path) -> bool:
+    # Path.is_file() can suppress I/O and permission errors.
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def unique_disk_image(install_name: str, candidates: list[Path], arch: str) -> Path | None:
     """Resolve the first disk or proven cache candidate in runpath order."""
     for candidate in candidates:
-        if candidate.is_file() and image_supports_macos(candidate, arch, dylib=True):
-            return candidate.resolve()
+        if is_disk_file(candidate) and image_supports_macos(candidate, arch, dylib=True):
+            return candidate.resolve(strict=True)
         # An ineligible disk image tells us nothing about this path in the cache.
         if system_library(str(candidate)):
             cached = shared_cache_contains(candidate, arch)
@@ -488,13 +507,15 @@ def system_library(path: str) -> bool:
 
 
 def verify_load_identities(executable: Path, arch: str
-                           ) -> tuple[dict[Path, dict[str, Path | None]], dict[str, Path | None]]:
+                           ) -> tuple[dict[Path, dict[str, Path | None]], dict[str, Path | None],
+                                      dict[Path, str]]:
     """Resolve startup identities and the executable's declared lazy loads."""
     claims: dict[str, set[Path]] = defaultdict(set)
     lookups: list[tuple[str, set[str], Path]] = []
     visited: set[Path] = set()
     images_by_file: dict[tuple[int, int], Path] = {}
     dependencies: dict[Path, dict[str, Path | None]] = {}
+    install_names: dict[Path, str] = {}
     metadata: dict[Path, tuple[list[str], list[str], set[str]]] = {}
     lazy_loads: list[str] = []
 
@@ -513,6 +534,7 @@ def verify_load_identities(executable: Path, arch: str
         if image != executable:
             if install_name is None:
                 raise ValueError(f"cannot read LC_ID_DYLIB from {image}")
+            install_names[image] = install_name
             claims[install_name].add(image)
             claims[str(image)].add(image)
 
@@ -580,7 +602,7 @@ def verify_load_identities(executable: Path, arch: str
     for lib, keys, image in lookups:
         if any(claims[key] - {image} for key in keys):
             raise ValueError(f"ambiguous Mach-O load identity for {lib}")
-    return dependencies, lazy
+    return dependencies, lazy, install_names
 
 
 def sdk_image(path: Path | None, sdk_root: Path) -> bool:
@@ -640,13 +662,16 @@ PROVIDER_NAME = re.compile(r"vellum-mirror|vellum-[\w-]*provider")
 
 
 def direct_provider_check(executable_libraries: dict[str, Path | None],
-                          providers: set[Path], weak_loads: set[str] | frozenset[str] = frozenset()
+                          providers: dict[Path, str] | set[Path], weak_loads: set[str] | frozenset[str] = frozenset()
                           ) -> tuple[bool, str]:
     identities = {file_identity(path) for path in providers}
-    direct = [lib for lib, path in executable_libraries.items()
-              if PROVIDER_NAME.search(lib) or (path is not None and path.is_file() and file_identity(path) in identities)]
-    if direct:
-        return False, f"vellum: loads no mirror provider directly (first: {direct[0]})"
+    install_names = set(providers.values()) if isinstance(providers, dict) else set()
+    for lib, path in executable_libraries.items():
+        name = Path(lib).name
+        if (PROVIDER_NAME.search(lib) or VELLUM_PROVIDER_INSTALL_NAME.fullmatch(name)
+                or lib in install_names
+                or (path is not None and is_disk_file(path) and file_identity(path) in identities)):
+            return False, f"vellum: loads no mirror provider directly (first: {lib})"
     # Cache hits already have a resolved path; only optional loads may be absent.
     unresolved = [lib for lib, path in executable_libraries.items()
                   if path is None and lib not in weak_loads]
@@ -669,8 +694,8 @@ def check(ok: bool, what: str) -> None:
         failures.append(what)
 
 
-def run(*args: str) -> str:
-    return subprocess.run(args, check=True, capture_output=True, text=True, encoding="utf-8",
+def run(*args: str, input: str | None = None) -> str:
+    return subprocess.run(args, input=input, check=True, capture_output=True, text=True, encoding="utf-8",
                           errors="replace").stdout
 
 
@@ -802,11 +827,11 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
     weak_loads: set[str] = set()
     load_command_paths(
         run("otool", "-l", str(executable)), weak_loads=weak_loads)
-    dependencies, lazy = verify_load_identities(executable, arch)
+    dependencies, lazy, install_names = verify_load_identities(executable, arch)
     direct = dependencies[executable]
     ui_identity = file_identity(ui)
     ui_paths = {path for path in direct.values()
-                if path is not None and path.is_file() and file_identity(path) == ui_identity}
+                if path is not None and is_disk_file(path) and file_identity(path) == ui_identity}
     if len(ui_paths) != 1:
         raise ValueError(f"expected a unique resolved direct dependency for {ui} in {executable}")
     ui = ui_paths.pop()
@@ -827,7 +852,10 @@ def audit_mirror_bindings(spelling: str, ui: Path, executable: Path, sdk_prefix:
                for path in set(resolved.values()) if sdk_image(path, sdk_root)}
 
     binding, providers = mirror_binding_checks(spelling, undefined, bindings, resolved, sdk_root, exports)
-    direct_check = direct_provider_check(direct | lazy, providers, weak_loads - lazy.keys())
+    if not providers <= install_names.keys():
+        raise ValueError("cannot verify LC_ID_DYLIB for every SDK provider")
+    provider_names = {path: install_names[path] for path in providers}
+    direct_check = direct_provider_check(direct | lazy, provider_names, weak_loads - lazy.keys())
     for ok, what in binding:
         check(ok, what)
     check(*direct_check)
@@ -838,17 +866,68 @@ def linked_libraries(binary: Path) -> list[str]:
     return [line.rsplit(" (", 1)[0].strip() for line in run("otool", "-L", str(binary)).splitlines()[1:]]
 
 
-def map_objects(link_map: Path) -> list[str]:
-    objects, inside = [], False
-    for line in link_map.read_text(encoding="utf-8", errors="replace").splitlines():
+def map_inputs(lines: list[str]) -> dict[str, str]:
+    inputs, inside = {}, False
+    for line in lines:
         if line.startswith("# Object files:"):
             inside = True
             continue
         if inside and line.startswith("# "):
             break
-        if inside and line.startswith("["):
-            objects.append(line.split("]", 1)[1].strip())
-    return objects
+        if inside and (match := MAP_OBJECT.match(line)):
+            inputs[match[1]] = match[2]
+    return inputs
+
+
+def map_objects(link_map: Path) -> list[str]:
+    lines = link_map.read_text(encoding="utf-8", errors="replace").splitlines()
+    return list(map_inputs(lines).values())
+
+
+def definition_source(symbol: str, exe: Path, link_map: Path) -> str:
+    addresses = set()
+    for line in run("nm", "-C", "-U", str(exe)).splitlines():
+        match = NM_LINE.match(line.rstrip())
+        if match and match[1] and match[2] == symbol:
+            addresses.add(int(match[1], 16))
+    lines = link_map.read_text(encoding="utf-8", errors="replace").splitlines()
+    inputs = map_inputs(lines)
+    sources = set()
+    for line in lines:
+        if line.startswith("# Dead Stripped Symbols:"):
+            break
+        match = MAP_SYMBOL.match(line)
+        if match and int(match[1], 16) in addresses and match[2] in inputs:
+            sources.add(inputs[match[2]])
+    return ", ".join(sorted(sources)) or "no matching link-map object"
+
+
+def import_sources(exe: Path) -> list[tuple[str, str]]:
+    imports = [match.groups() for line in run("nm", "-m", "-u", str(exe)).splitlines()
+               if (match := IMPORT_SOURCE.search(line))]
+    if not imports:
+        return []
+    names = [name[1:] if name.startswith("__Z") else name for name, _ in imports]
+    demangled = run("c++filt", "-n", input="\n".join(names) + "\n").splitlines()
+    return [(name, source) for name, (_, source) in zip(demangled, imports, strict=True)]
+
+
+def mirror_image_checks(exe_libs: list[str], ui_imports: list[tuple[str, str]],
+                        spelling: str) -> list[tuple[bool, str]]:
+    """Check direct SDK image loads and symbol binding provenance."""
+    direct = [lib for lib in exe_libs
+              if "vellum-mirror" in Path(lib).name or MIRROR_IMAGE.fullmatch(Path(lib).name)]
+    view_symbol = re.compile(r"(?:^|::)" + re.escape(spelling) + r"::view::")
+    bindings = [(symbol, source) for symbol, source in ui_imports if view_symbol.search(symbol)]
+    wrong = [(symbol, source) for symbol, source in bindings
+             if not MIRROR_IMAGE.fullmatch(Path(source).name)]
+    detail = ", ".join(f"{symbol} from {source}" for symbol, source in wrong[:3])
+    return [
+        (not direct, "vellum: does not load Vellum mirror or provider images directly"
+         + (f" (first: {direct[0]})" if direct else "")),
+        (bool(bindings) and not wrong, "vellum-ui: binds mirrored UI symbols from the installed SDK"
+         + (f" ({detail})" if detail else "")),
+    ]
 
 
 def objc_classes(binary: Path) -> set[str]:
@@ -863,17 +942,40 @@ def census_executable(name: str, exe: Path, link_map: Path) -> None:
           f"{name}: control - the census sees pulp::format symbols")
     check(any(MENTIONS_UI.search(s) for s in defined.values()),
           f"{name}: control - the census sees view types in Processor's legacy UI virtuals")
-    offenders = [name for raw, name in defined.items() if ui_namespace(raw, name) == "pulp"]
-    check(not offenders, f"{name}: defines no pulp::view/canvas/render symbol"
-          + (f" (first: {offenders[0]})" if offenders else ""))
-    check(not any(ui_namespace(raw, name) == "pulp" for raw, name in undefined.items()),
-          f"{name}: references no pulp::view/canvas/render symbol")
+    offenders = [symbol for raw, symbol in defined.items() if ui_namespace(raw, symbol) == "pulp"]
+    check_no_symbols(f"{name}: defines no pulp::view/canvas/render symbol", offenders,
+                     lambda symbol: definition_source(symbol, exe, link_map))
+    imports = [symbol for raw, symbol in undefined.items() if ui_namespace(raw, symbol) == "pulp"]
+    check_no_symbols(f"{name}: references no pulp::view/canvas/render symbol", imports,
+                     lambda symbol: dict(import_sources(exe)).get(symbol, "unknown import image"))
     objects = map_objects(link_map)
     check(any("pulp-format-core" in o for o in objects),
           f"{name}: control - the link map lists pulp-format-core objects")
     offenders = [o for o in objects if IN_TREE_UI_OBJECTS.search(o)]
     check(not offenders, f"{name}: links no object from Pulp's canvas/render/view"
           + (f" (first: {offenders[0]})" if offenders else ""))
+
+    if name == "headless":
+        check(any("pulp::slice::" in s for s in (*defined.values(), *undefined.values())),
+              "headless: control - the census sees the slice's own symbols")
+        check_no_symbols("headless: defines no Vellum, RmlUi, Skia or Dawn symbol",
+                         [s for s in defined.values() if UI_STACK.search(s.removeprefix("_"))],
+                         lambda symbol: definition_source(symbol, exe, link_map))
+        check_no_symbols("headless: imports no Vellum, RmlUi, Skia or Dawn symbol",
+                         [s for s in undefined.values() if UI_STACK.search(s.removeprefix("_"))],
+                         lambda symbol: dict(import_sources(exe)).get(symbol, "unknown import image"))
+        libs = linked_libraries(exe)
+        check(any("libc++" in lib for lib in libs), "headless: control - otool lists libc++")
+        offenders = [lib for lib in libs if UI_STACK.search(lib)]
+        check(not offenders, "headless: loads no UI library"
+              + (f" (first: {offenders[0]})" if offenders else ""))
+
+
+def check_no_symbols(what: str, offenders: list[str], source: Callable[[str], str]) -> None:
+    if offenders:
+        first = offenders[0]
+        what += f" (first: {first} from {source(first)})"
+    check(not offenders, what)
 
 
 def main() -> int:
@@ -888,19 +990,6 @@ def main() -> int:
 
     for name, exe in (("headless", args.headless), ("vellum", args.vellum), ("rmlui", args.rmlui)):
         census_executable(name, exe, args.map_dir / f"{exe.name}.map")
-
-    # The headless binary carries no UI stack at all.
-    headless_syms = (*symbols(args.headless, defined=True).values(),
-                     *symbols(args.headless, defined=False).values())
-    check(any("pulp::slice::" in s for s in headless_syms),
-          "headless: control - the census sees the slice's own symbols")
-    stack = [s for s in headless_syms if UI_STACK.search(s)]
-    check(not stack, "headless: no Vellum, RmlUi, Skia or Dawn symbol"
-          + (f" (first: {stack[0]})" if stack else ""))
-    headless_libs = linked_libraries(args.headless)
-    check(any("libc++" in lib for lib in headless_libs), "headless: control - otool lists libc++")
-    check(not any(UI_STACK.search(lib) or "slice-vellum" in lib for lib in headless_libs),
-          "headless: loads no UI library")
 
     # The Vellum executable reaches Vellum only through the slice's UI library.
     vellum_libs = linked_libraries(args.vellum)
