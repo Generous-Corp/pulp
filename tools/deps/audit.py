@@ -1358,10 +1358,11 @@ GPU_RUNTIME_ALLOWED_INCLUDES = ("FetchContent",)
 # A second lock the audit evaluates the pin file against. The pin must follow
 # it, so a pin copied into CMake as a literal cannot pass.
 GPU_RUNTIME_PROBE_LOCK = {
-    "schema": "pulp.lock.v1",
+    "schema": "pulp.lock.v2",
     "vellum": {"tag": "v9.8.7", "sha": "0123456789abcdef0123456789abcdef01234567",
-               "sdk_digest": "1" * 64, "sdk_manifest_digest": "4" * 64,
-               "gpu_runtime_digest": "2" * 64},
+               "sdk": {"darwin-arm64": {"url": "https://example.invalid/sdk.tar.gz",
+                                        "digest": "1" * 64, "manifest_digest": "4" * 64}},
+               "gpu_runtime": {"darwin-arm64": {"digest": "2" * 64}}},
     "render_toolchain": {"lock_digest": "3" * 64},
 }
 # Set anywhere in the tree, these make FetchContent use a source other than the
@@ -1745,7 +1746,7 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         lock = load_pulp_lock(root / "pulp.lock")
         sha = lock["vellum"]["sha"]
         version = str(lock["vellum"]["tag"]).removeprefix("v")
-        digest = lock["vellum"]["gpu_runtime_digest"]
+        digest = lock["vellum"]["gpu_runtime"]["darwin-arm64"]["digest"]
     except (ValueError, KeyError, TypeError) as error:
         return [f"cannot read pulp.lock to check {source}: {error}"]
     if not (root / source).is_file():
@@ -1756,7 +1757,7 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         probe_lock.write_text(json.dumps(GPU_RUNTIME_PROBE_LOCK), encoding="utf-8")
         probe_sha = GPU_RUNTIME_PROBE_LOCK["vellum"]["sha"]
         probe_version = GPU_RUNTIME_PROBE_LOCK["vellum"]["tag"].removeprefix("v")
-        probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime_digest"]
+        probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime"]["darwin-arm64"]["digest"]
         # Shared-cache selections, each in a cache root of its own, keyed as the
         # production helper keys them (vellum_gpu_runtime-<lock sha>). The pinned
         # and dirty entries are checkouts whose own HEAD the probe lock names; the

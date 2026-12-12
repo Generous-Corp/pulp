@@ -458,7 +458,8 @@ class ResolverTests(unittest.TestCase):
 
     SOURCE = "https://example.invalid/dep.git"
 
-    def make_checkout(self, root, name="dep", object_format=None):
+    @staticmethod
+    def make_checkout(root, name="dep", object_format=None):
         checkout = root / f"cache/{name}-v1"
         (checkout / "include").mkdir(parents=True)
         (checkout / "include/a.h").write_text("int a;\n", encoding="utf-8")
@@ -484,6 +485,18 @@ class ResolverTests(unittest.TestCase):
             row = self.resolver(root, build, head).identify(str(checkout / "include/a.h"))
             digest = __import__("hashlib").sha256(b"int a;\n").hexdigest()
             self.assertEqual(row, {"path": f"@external/dep/{head}/include/a.h", "source": self.SOURCE, "pin": head, "sha256": digest})
+
+    def test_checkout_under_configured_fetchcontent_base_is_recognized(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            checkout, build, pin = self.make_checkout(root)
+            base = root / "fc"
+            base.mkdir()
+            checkout = checkout.rename(base / "dep-src")
+            (build / "CMakeCache.txt").write_text(f"FETCHCONTENT_BASE_DIR:PATH={base}\n", encoding="utf-8")
+            row = self.resolver(root, build, pin).identify(str(checkout / "include/a.h"))
+            self.assertEqual(row["path"], f"@external/dep/{pin}/include/a.h")
+            self.assertEqual(row["sha256"], hashlib.sha256((checkout / "include/a.h").read_bytes()).hexdigest())
 
     def test_checkout_moved_past_its_pin_is_unresolved(self):
         with tempfile.TemporaryDirectory() as td:
@@ -3307,6 +3320,164 @@ class HostAbsolutePathTests(unittest.TestCase):
         for path in ("core/canvas/src/canvas.cpp", "@build/core/view/gen.hpp", "@external/brotli/abc/c/x.c", "C/relative.c", "C:relative.c"):
             with self.subTest(path=path):
                 self.assertFalse(is_host_absolute(path))
+
+
+class PlatformManifestTests(unittest.TestCase):
+    def manifest(self, source, build, sources, includes=(), portable=True):
+        from vellum_closure import cmd_manifest
+
+        target = {"name": "unit", "type": "STATIC_LIBRARY",
+                  "sources": [{"path": path} for path in sources],
+                  "sourceGroups": [{"sourceIndexes": list(range(len(sources)))}],
+                  "compileGroups": [{"includes": [{"path": path} for path in includes]}]}
+        output = build / "unit.json"
+        args = Namespace(source_root=str(source), build_dir=str(build), target=["unit"],
+                         unit_manifest=None, unit=None, output=str(output), portable=portable)
+        with unittest.mock.patch("vellum_closure.ensure_codemodel_reply"), \
+             unittest.mock.patch("vellum_closure.unit_header_manifests", return_value={}), \
+             unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, {"id": target})), \
+             contextlib.redirect_stdout(io.StringIO()):
+            cmd_manifest(args)
+        return json.loads(output.read_text(encoding="utf-8"))
+
+    def test_platform_export_refuses_unproven_windows_cache_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td)
+            build = source / "build"
+            build.mkdir()
+            cache_file = "C:/fake/AppData/Local/Pulp/fetchcontent-src/brotli-v1.2.1/c/common/constants.c"
+            with self.assertRaisesRegex(SystemExit, r"C:/fake/.+constants\.c"):
+                self.manifest(source, build, [cache_file])
+            self.assertFalse((build / "unit.json").exists())
+
+    def test_platform_export_refuses_an_undeclared_native_source_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "pulp"
+            build = root / "build"
+            source.mkdir()
+            build.mkdir()
+            outside = root / "undeclared.c"
+            outside.write_text("int outside;\n", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, r"host path in path: .*undeclared\.c"):
+                self.manifest(source, build, [str(outside)])
+            self.assertFalse((build / "unit.json").exists())
+
+    def test_platform_export_refuses_an_unpinned_fetchcontent_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td)
+            build = source / "build"
+            bundled = build / "_deps/undeclared-src/dep.c"
+            bundled.parent.mkdir(parents=True)
+            bundled.write_text("int bundled;\n", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, r"unresolved external input: .*?/build/_deps/undeclared-src/dep\.c"):
+                self.manifest(source, build, [str(bundled)])
+            self.assertFalse((build / "unit.json").exists())
+
+    def test_platform_export_records_pinned_sources_and_generated_includes_by_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            checkout, build, _ = ResolverTests.make_checkout(root, name="brotli")
+            bundled = checkout / "common.c"
+            bundled.write_text("int bundled;\n", encoding="utf-8")
+            git(checkout, "add", "common.c")
+            git(checkout, "commit", "-qm", "add source")
+            head = git(checkout, "rev-parse", "HEAD")
+            generated_include = root / "fc/sdl3-build/include-revision"
+            generated_include.mkdir(parents=True)
+            revision = generated_include / "SDL_revision.h"
+            revision.write_text("#define SDL_REVISION 1\n", encoding="utf-8")
+            cache = build / "CMakeCache.txt"
+            with cache.open("a", encoding="utf-8") as f:
+                f.write(f"FETCHCONTENT_BASE_DIR:PATH={root / 'fc'}\n")
+            source = root / "pulp"
+            source.mkdir()
+            (source / "unit.cpp").write_text('#include "SDL_revision.h"\n', encoding="utf-8")
+            remote = ResolverTests.SOURCE
+            pins = {"brotli": {"source": remote, "pin": head},
+                    "sdl3": {"source": remote, "pin": "b" * 40}}
+            with unittest.mock.patch("vellum_closure.fetchcontent_pins", return_value=pins):
+                manifest = self.manifest(source, build, ["unit.cpp", str(bundled)],
+                                         [str(checkout), str(generated_include)])
+            self.assertIsNone(manifest["source_root"])
+            self.assertIsNone(manifest["build_dir"])
+            self.assertEqual(manifest["source_roots"][""], "pulp-source")
+            self.assertEqual(manifest["source_roots"]["@external/<dependency>/<pin>/"], "fetchcontent-source")
+            self.assertEqual(manifest["targets"][0]["sources"], ["unit.cpp"])
+            self.assertEqual(manifest["external_inputs"], [
+                {"path": f"@external/brotli/{head}/common.c", "source": remote,
+                 "pin": head, "sha256": hashlib.sha256(bundled.read_bytes()).hexdigest()}])
+            self.assertIn(f"@external/brotli/{head}", manifest["targets"][0]["include_dirs"])
+            self.assertIn("@build/_deps/sdl3-build/include-revision", manifest["targets"][0]["include_dirs"])
+            self.assertEqual(manifest["generated_inputs"][0]["path"],
+                             "@build/_deps/sdl3-build/include-revision/SDL_revision.h")
+            self.assertEqual(manifest["generated_inputs"][0]["sha256"], hashlib.sha256(revision.read_bytes()).hexdigest())
+            self.assertEqual(manifest["generated_inputs"][0]["producer_dependency"]["name"], "sdl3")
+
+    def test_generated_input_with_different_bytes_in_two_fetchcontent_bases_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            checkout, build, _ = ResolverTests.make_checkout(root, name="brotli")
+            configured = root / "fc/sdl3-build/include-revision"
+            default = build / "_deps/sdl3-build/include-revision"
+            for directory, text in ((configured, "#define SDL_REVISION 1\n"), (default, "#define SDL_REVISION 2\n")):
+                directory.mkdir(parents=True)
+                (directory / "SDL_revision.h").write_text(text, encoding="utf-8")
+            with (build / "CMakeCache.txt").open("a", encoding="utf-8") as f:
+                f.write(f"FETCHCONTENT_BASE_DIR:PATH={root / 'fc'}\n")
+            source = root / "pulp"
+            source.mkdir()
+            (source / "unit.cpp").write_text('#include "SDL_revision.h"\n', encoding="utf-8")
+            remote = ResolverTests.SOURCE
+            pins = {"brotli": {"source": remote, "pin": "a" * 40}, "sdl3": {"source": remote, "pin": "b" * 40}}
+            with unittest.mock.patch("vellum_closure.fetchcontent_pins", return_value=pins):
+                with self.assertRaisesRegex(SystemExit, r"both the configured FetchContent base and the build tree"):
+                    self.manifest(source, build, ["unit.cpp"], [str(default)])
+                (default / "SDL_revision.h").write_text("#define SDL_REVISION 1\n", encoding="utf-8")
+                self.manifest(source, build, ["unit.cpp"], [str(default)])
+
+    def test_platform_export_records_fetchcontent_base_inside_source_tree(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td).resolve()
+            checkout, build, pin = ResolverTests.make_checkout(source, name="brotli")
+            base = source / "cache"
+            checkout = checkout.rename(base / "brotli-src")
+            (build / "CMakeCache.txt").write_text(f"FETCHCONTENT_BASE_DIR:PATH={base}\n", encoding="utf-8")
+            (source / "unit.cpp").write_text('#include "a.h"\n', encoding="utf-8")
+            dep_source = checkout / "include/a.h"
+            dep_include = checkout / "include"
+            remote = ResolverTests.SOURCE
+            pins = {"brotli": {"source": remote, "pin": pin}}
+            with unittest.mock.patch("vellum_closure.fetchcontent_pins", return_value=pins):
+                manifest = self.manifest(source, build, ["unit.cpp", str(dep_source)], [str(dep_include)])
+                self.assertEqual(manifest["files"], ["unit.cpp"])
+                self.assertEqual(manifest["targets"][0]["sources"], ["unit.cpp"])
+                include = f"@external/brotli/{pin}/include"
+                self.assertEqual(manifest["targets"][0]["include_dirs"], [include])
+                self.assertEqual(manifest["public_include_dirs"], [include])
+                self.assertEqual(manifest["external_inputs"], [
+                    {"path": f"{include}/a.h", "source": remote, "pin": pin,
+                     "sha256": hashlib.sha256(dep_source.read_bytes()).hexdigest()}])
+                dep_source.write_text("int modified;\n", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, r"unresolved external input: .*brotli-src/include/a\.h"):
+                    self.manifest(source, build, ["unit.cpp", str(dep_source)], [str(dep_include)])
+
+    def test_darwin_manifest_retains_existing_source_spelling(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td).resolve()
+            build = source / "build"
+            system = build / "CMakeFiles/fixture/CMakeSystem.cmake"
+            system.parent.mkdir(parents=True)
+            system.write_text('set(CMAKE_SYSTEM_NAME "Darwin")\nset(CMAKE_SYSTEM_PROCESSOR "arm64")\n', encoding="utf-8")
+            generated = "@build/core/view/web_compat_preludes_gen.cpp"
+            manifest = self.manifest(source, build, ["core/view/platform/mac/window_host_mac.mm",
+                                                     str(build / generated.removeprefix("@build/"))], portable=False)
+            self.assertEqual(manifest["targets"][0]["sources"], [generated, "core/view/platform/mac/window_host_mac.mm"])
+            self.assertEqual(manifest["configure"]["identity"]["system"], "Darwin")
+            self.assertEqual(manifest["configure"]["identity"]["processor"], "arm64")
+            self.assertEqual(manifest["source_root"], str(source))
+            self.assertEqual(manifest["build_dir"], str(build))
+            self.assertNotIn("source_roots", manifest)
 
 
 class ExportMetadataTests(unittest.TestCase):

@@ -352,5 +352,73 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(report["counts"], dict(run=1, fail=1, notrun=1, disabled=1, unknown=0))
 
 
+@unittest.skipUnless(shutil.which("ctest"), "CTest is required for GPU-audio gate controls")
+class GpuAudioGateTests(unittest.TestCase):
+    def run_gate(self, mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            receipt = root / "receipt.json"
+            probe = root / "probe.py"
+            probe.write_text(
+                "import os, sys\n"
+                "mode, count = sys.argv[1:]\n"
+                "if 'PULP_GPU_AUDIO_FORCE' in os.environ and mode != 'ignores-force':\n"
+                "    assert os.environ['PULP_GPU_AUDIO_FORCE'] == 'unavailable'\n"
+                "    if mode != 'unrelated-skip':\n"
+                "        print('PULP_GPU_AUDIO_PROVIDER_DISABLED')\n"
+                "    sys.exit(4)\n"
+                "if mode == 'software':\n"
+                "    print('probe.cpp:1: SKIPPED:\\nexplicitly with message:"
+                "\\n  software adapter SwiftShader')\n"
+                "    sys.exit(4)\n"
+                "if mode != 'no-dispatch':\n"
+                "    print(f'PULP_GPU_AUDIO_DISPATCHES {count} of {count}')\n",
+                encoding="utf-8",
+            )
+            entries = []
+            cases = [
+                ("WebGpuConvolver matches the blocking GpuConvolver", 16),
+                ("WebGpuConvolver delivers pipelined blocks in order", 3),
+            ]
+            for name, count in cases:
+                entries.append(
+                    f'add_test("{name}" "{Path(sys.executable).as_posix()}" '
+                    f'"{probe.as_posix()}" "{mode}" "{count}")\n'
+                    f'set_tests_properties("{name}" PROPERTIES SKIP_RETURN_CODE 4)\n'
+                )
+            if mode == "missing":
+                entries.pop()
+            (root / "CTestTestfile.cmake").write_text("".join(entries), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "tools/validation/gpu_audio_gate.py"), str(root),
+                 "--receipt", str(receipt)],
+                capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertTrue(receipt.is_file(), result.stdout + result.stderr)
+            return result, json.loads(receipt.read_text(encoding="utf-8"))
+
+    def test_dispatch_receipt_and_provider_disabled_negative(self):
+        result, receipt = self.run_gate("hardware")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("executed 2 of 2 tests; completed 19 of 19 dispatch blocks", result.stdout)
+        control = receipt["provider_disabled_control"]
+        self.assertEqual(control["verdict"], "UNMEASURED")
+        self.assertEqual(control["completed_dispatch_blocks"], 0)
+
+    def test_software_skip_is_unmeasured(self):
+        result, receipt = self.run_gate("software")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(receipt["verdict"], "UNMEASURED")
+        self.assertNotIn("provider_disabled_control", receipt)
+        self.assertTrue(all("SwiftShader" in row["reason"] for row in receipt["hardware"]["tests"].values()))
+
+    def test_absent_evidence_and_non_discriminating_control_are_rejected(self):
+        for mode in ("no-dispatch", "missing", "ignores-force", "unrelated-skip"):
+            with self.subTest(mode=mode):
+                result, receipt = self.run_gate(mode)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(receipt["verdict"], "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

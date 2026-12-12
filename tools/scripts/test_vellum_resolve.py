@@ -194,12 +194,14 @@ class ResolveCase(unittest.TestCase):
         self.pinned_manifest = bundle_vellum_sdk.archive_manifest_digest(pinned_archive, self.pinned_digest)
         self.lock = self.base / "pulp.lock"
         self.lock.write_text(json.dumps({
-            "schema": "pulp.lock.v1",
+            "schema": "pulp.lock.v2",
             "vellum": {
                 "tag": PINNED, "sha": "a" * 40,
-                "sdk_url": f"{CANONICAL}{PINNED}/vellum-sdk-1.0.0-darwin-arm64.tar.gz",
-                "sdk_digest": self.pinned_digest, "sdk_manifest_digest": self.pinned_manifest,
-                "gpu_runtime_digest": GPU_DIGEST,
+                "sdk": {"darwin-arm64": {
+                    "url": f"{CANONICAL}{PINNED}/vellum-sdk-1.0.0-darwin-arm64.tar.gz",
+                    "digest": self.pinned_digest, "manifest_digest": self.pinned_manifest,
+                }},
+                "gpu_runtime": {"darwin-arm64": {"digest": GPU_DIGEST}},
             },
             "render_toolchain": {"lock_digest": "b" * 64},
         }, indent=2) + "\n", encoding="utf-8")
@@ -239,8 +241,11 @@ class ResolveCase(unittest.TestCase):
 
     def assertRefused(self, result: Result, *fragments: str) -> None:
         self.assertNotEqual(result.code, 0, result.output)
+        # CMake wraps error text at the terminal width, so how a sentence breaks
+        # depends on the length of the path in it.
+        output = " ".join(result.output.split())
         for fragment in fragments:
-            self.assertIn(fragment, result.output)
+            self.assertIn(fragment, output)
 
     def user_sdk(self, version: str) -> Path:
         prefix = self.base / f"user-sdk-{version}"
@@ -262,6 +267,17 @@ class VellumResolveTests(ResolveCase):
         self.assertEqual(result.calls, [])
         self.assertNotIn("Pulp: Vellum", result.output)
         self.assertNotIn("Pulp: no prebuilt Vellum", result.output)
+
+    @needs_darwin_arm64
+    def test_removing_the_darwin_sdk_entry_resolves_no_vellum(self) -> None:
+        lock = json.loads(self.lock.read_text(encoding="utf-8"))
+        del lock["vellum"]["sdk"]["darwin-arm64"]
+        self.lock.write_text(json.dumps(lock), encoding="utf-8")
+        result = self.configure("-DPULP_UI=vellum")
+        self.assertConfigured(result)
+        self.assertEqual(result.fixture_line(), "vellum=none")
+        self.assertEqual(result.calls, [])
+        self.assertIn("no prebuilt Vellum SDK for darwin-arm64", result.output)
 
     # -- pinned --------------------------------------------------------------
 
@@ -525,7 +541,7 @@ class VellumResolveTests(ResolveCase):
         self.assertConfigured(result)
         self.assertEqual(result.fixture_line(), "vellum=none")
         self.assertEqual(result.calls, [])
-        self.assertEqual(result.output.count("no prebuilt Vellum SDK for macOS x86_64"), 1)
+        self.assertEqual(result.output.count("no prebuilt Vellum SDK for darwin-x64"), 1)
 
     def test_linux_falls_back_to_none_with_one_line(self) -> None:
         result = self.configure("-DPULP_UI=vellum", "-DCMAKE_SYSTEM_NAME=Linux",
@@ -533,7 +549,29 @@ class VellumResolveTests(ResolveCase):
         self.assertConfigured(result)
         self.assertEqual(result.fixture_line(), "vellum=none")
         self.assertEqual(result.calls, [])
-        self.assertEqual(result.output.count("no prebuilt Vellum SDK for Linux"), 1)
+        self.assertEqual(result.output.count("no prebuilt Vellum SDK for linux-x64"), 1)
+
+    def test_linux_uses_its_own_pinned_sdk_entry(self) -> None:
+        lock = json.loads(self.lock.read_text(encoding="utf-8"))
+        sdk = lock["vellum"]["sdk"]["darwin-arm64"]
+        linux_archive = "vellum-sdk-1.0.0-linux-x64.tar.gz"
+        linux_bytes = sdk_archive(PINNED) + b"distinct Linux archive bytes"
+        self.cache.mkdir(exist_ok=True)
+        archive = self.cache / linux_archive
+        archive.write_bytes(linux_bytes)
+        digest = hashlib.sha256(linux_bytes).hexdigest()
+        lock["vellum"]["sdk"]["linux-x64"] = {
+            "url": sdk["url"].replace("darwin-arm64.tar.gz", "linux-x64.tar.gz"),
+            "digest": digest,
+            "manifest_digest": bundle_vellum_sdk.archive_manifest_digest(archive, digest),
+        }
+        self.lock.write_text(json.dumps(lock), encoding="utf-8")
+        result = self.configure("-DPULP_UI=vellum", "-DCMAKE_SYSTEM_NAME=Linux",
+                                "-DCMAKE_SYSTEM_PROCESSOR=x86_64")
+        self.assertConfigured(result)
+        self.assertIn(f"vellum={PINNED}", result.fixture_line())
+        self.assertIn(f"linux-x64/{PINNED}", result.fixture_line())
+        self.assertEqual(result.calls, [])
 
     def test_explicit_option_on_unsupported_platform_names_the_fix(self) -> None:
         result = self.configure("-DPULP_ENABLE_PULP_VELLUM=ON", "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64")
