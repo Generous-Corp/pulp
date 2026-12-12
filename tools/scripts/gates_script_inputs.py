@@ -175,14 +175,15 @@ def main(argv: list[str]) -> int:
         os.environ[sst.GATES_BUILD_DIR_ENV] = str(Path(a.build_dir).expanduser())
 
     try:
+        if sti.resolve_base(root, a.base, strict=True) != a.base:
+            raise store.StoreError(f"{a.base!r} does not resolve to a commit")
         reasons = sti.touch_reasons(root, a.base)
         changed_paths = sti.changed_files(root, a.base)
         manifest_reasons = generated_manifest_reasons(changed_paths)
         census = census_reasons(root, a.base, changed_paths)
-    except subprocess.CalledProcessError as exc:
-        for test in (TEST, LANE_TEST, FAMILIES_TEST, CENSUS_TEST):
-            say(f"NOT CHECKED locally: {test} (could not diff against {a.base}: {exc})")
-        return 0
+    except (OSError, store.StoreError, subprocess.CalledProcessError) as exc:
+        say(f"  script-test-inputs: cannot diff against requested base {a.base!r}: {exc}")
+        return 1
     if not reasons and not manifest_reasons and not census:
         say("  script-test-inputs: diff touches no declared script input or generated test "
             "manifest input; nothing to check")
@@ -281,6 +282,8 @@ def check_script_inputs(root: Path, build: Path, shown: str, base: str) -> int:
             "(never hand-edit test/ctest_script_inputs/):")
         say("    " + regen("python3 tools/scripts/script_test_inputs.py --build-dir {build} --write", shown))
         say("    git add test/ctest_script_inputs/")
+        return 1
+    if rc == sti.BASE_READ_ERROR_EXIT:
         return 1
     if rc != 0:
         say(f"NOT CHECKED locally: {TEST} (script_test_inputs.py --check exited {rc} on {shown})")

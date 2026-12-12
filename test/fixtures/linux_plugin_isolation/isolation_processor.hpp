@@ -1,12 +1,13 @@
 #pragma once
 
-// Two distinct editor-less plug-ins for the Linux isolation test. They differ
-// only in identity, which is what a host sees through each format's factory.
-
 #include <pulp/format/processor.hpp>
 
 #include <cmath>
 #include <memory>
+
+#if defined(_WIN32)
+#include "windows_provider.hpp"
+#endif
 
 namespace pulp::test_fixtures {
 
@@ -34,6 +35,11 @@ template <char Letter> class IsolationProcessor final : public format::Processor
     void define_parameters(state::StateStore& store) override {
         store.add_parameter(
             {.id = kGain, .name = "Gain", .unit = "dB", .range = {-60.0f, 12.0f, 0.0f}});
+#if defined(_WIN32)
+        store.add_parameter({.id = kProviderMarkerParam,
+                             .name = "Provider marker",
+                             .range = {0.0f, 2.0f, static_cast<float>(provider_.marker())}});
+#endif
     }
     void prepare(const format::PrepareContext&) override {}
 
@@ -44,6 +50,11 @@ template <char Letter> class IsolationProcessor final : public format::Processor
             for (std::size_t i = 0; i < output.num_samples(); ++i)
                 output.channel(c)[i] = c < input.num_channels() ? input.channel(c)[i] * gain : 0.0f;
     }
+
+#if defined(_WIN32)
+  private:
+    WindowsProvider provider_;
+#endif
 };
 
 inline std::unique_ptr<format::Processor> create_isolation_a() {

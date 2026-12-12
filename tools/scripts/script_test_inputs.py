@@ -45,7 +45,7 @@ list fails, so the undeclared backlog can only shrink.
   script_test_inputs.py --build-dir <dir> --data-summary   # compiled data counts, JSON
 
 Exit codes: 0 in sync (or written); 1 drift or a new undeclared source
-(`--check`); 2 inventory unreadable.
+(`--check`); 2 inventory unreadable; 3 requested base unreadable.
 """
 from __future__ import annotations
 
@@ -90,6 +90,7 @@ GATE_BUILD_SCOPE = {"PULP_BUILD_TESTS": "ON", "PULP_BUILD_EXAMPLES": "OFF"}
 # list is generated from the gate's configure, so a build of any other shape
 # cannot be compared with it, or written into it.
 SKIP_EXIT = 77
+BASE_READ_ERROR_EXIT = 3
 # The list is written from the required macOS gate's configure. Another
 # platform registers a different set of tests (Linux-only selftests, other
 # feature switches), so its registrations cannot be compared with the list.
@@ -1220,26 +1221,28 @@ def undeclared_sources(doc: dict) -> set[str]:
     return {s for e in (doc.get("executables") or {}).values() for s in e.get("undeclared_sources") or []}
 
 
-def base_list(root: Path, base: str | None) -> dict | None:
-    """The list as the base ref has it, or None when the base predates
-    compiled entries (then the checked-in list is the baseline)."""
+def read_base_manifest(root: Path, base: str | None) -> dict | None:
     if not base:
         return None
     try:
-        doc = store.load_ref(root, base)
-    except store.StoreError:
-        return None
+        doc = store.load_ref(root, base, strict=True)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+        raise store.StoreError(f"manifest at {base!r}: {exc}") from exc
+    if doc is not None and (not isinstance(doc, dict) or any(
+            not isinstance(doc[key], dict) for key in ("tests", "executables") if key in doc)):
+        raise store.StoreError(f"manifest at {base!r}: invalid test or executable inventory")
+    return doc
+
+
+def base_list(root: Path, base: str | None) -> dict | None:
+    """Use the checked-in list when there is no base or it predates compiled entries."""
+    doc = read_base_manifest(root, base)
     return doc if doc and "executables" in doc else None
 
 
 def base_test_names(root: Path, base: str | None) -> set[str]:
     """Test names recorded by the base inventory, including pre-executable lists."""
-    if not base:
-        return set()
-    try:
-        doc = store.load_ref(root, base)
-    except (OSError, store.StoreError):
-        return set()
+    doc = read_base_manifest(root, base)
     return set(((doc or {}).get("tests") or {}).keys())
 
 
@@ -1564,7 +1567,7 @@ def advisory_here() -> bool:
     return os.environ.get("GITHUB_EVENT_NAME") == "merge_group"
 
 
-def resolve_base(root: Path, explicit: str | None) -> str | None:
+def resolve_base(root: Path, explicit: str | None, *, strict: bool = False) -> str | None:
     """The ref this check is diff-scoped against, or None for a full compare.
     Order: --base, PULP_SCRIPT_INPUTS_BASE, origin/<GITHUB_BASE_REF> (pull
     request), HEAD^1 (merge group: the validated main the group is built on)."""
@@ -1574,9 +1577,13 @@ def resolve_base(root: Path, explicit: str | None) -> str | None:
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         candidates.append("HEAD^1")
     for c in candidates:
-        if c and subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", c + "^{commit}"],
-                                capture_output=True).returncode == 0:
+        if not c:
+            continue
+        if subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "--end-of-options",
+                           c + "^{commit}"], capture_output=True).returncode == 0:
             return c
+        if strict:
+            raise store.StoreError(f"{c!r} does not resolve to a commit")
     return None
 
 
@@ -1783,15 +1790,20 @@ def main(argv: list[str]) -> int:
     # that reddens every PR for someone else's script is a treadmill. Only
     # drift the PR's own change reaches (its diff touches the test's entry
     # script or an old/new input) blocks; the rest is reported as advisory.
-    base = None if a.full else resolve_base(root, a.base)
-    changed = changed_files(root, base) if base else None
     # A missing entry is this change's to add only when the change touches the
     # test's own script: a test absent from every macOS inventory (a Linux-only
     # registration) can never be in a macOS-written list, and a shared
     # directory input must not turn that into a red on every unrelated PR.
     def owns(kind: str, name: str, paths: set[str]) -> bool:
         return drift_owned(kind, name, paths, current, root, base, changed)
-    blocking = [pr for pr in problems if owns(*pr)]
+    try:
+        base = None if a.full else resolve_base(root, a.base, strict=True)
+        changed = changed_files(root, base) if base else None
+        blocking = [pr for pr in problems if owns(*pr)]
+        baseline = (base_list(root, base) or checked_in) if "executables" in current else None
+    except (OSError, store.StoreError, subprocess.CalledProcessError) as exc:
+        print(f"script-test-inputs: cannot read the requested base: {exc}", file=sys.stderr)
+        return BASE_READ_ERROR_EXIT
     advisory = [pr for pr in problems if pr not in blocking]
     # The undeclared-data ratchet: a source that reads the checkout without a
     # declaration and is not in the base list's backlog. It is this change's
@@ -1800,8 +1812,7 @@ def main(argv: list[str]) -> int:
     # the base list never saw and whose source this change leaves alone is
     # another configuration's (a Linux-only test against a macOS-written list):
     # reported, not blocking.
-    if "executables" in current:
-        baseline = base_list(root, base) or checked_in
+    if baseline is not None:
         known = undeclared_sources(baseline)
         listed = set(baseline.get("executables") or {})
         cmake_touched = changed is not None and any(
