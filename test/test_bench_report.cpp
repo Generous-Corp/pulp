@@ -55,6 +55,31 @@ TEST_CASE("Bench incomplete chunks contribute no samples and can be replayed", "
     REQUIRE(resumed);
     REQUIRE(make_report(*resumed).exit_code == 0);
 }
+TEST_CASE("Bench replay keeps a superseded open chunk interrupted and sample-free",
+          "[bench-report]") {
+    bench_fixture::Harness h;
+    REQUIRE(run_chunk(h.batch, h.hooks()).finished);
+    const auto& chunk = h.batch.chunks.front();
+    // An interrupted chunk followed by a resume begin is the designed resume journal.
+    // The earlier chunk must stay "interrupted" (never sealed) and contribute no samples.
+    h.journal = chunk_begin_json(chunk) + row_json(chunk.id, chunk.rows[0]);
+    std::string error;
+    auto interrupted = replay(h.batch.plan, h.journal, error);
+    INFO(error);
+    REQUIRE(interrupted);
+    h.batch = *interrupted;
+    REQUIRE(run_chunk(h.batch, h.hooks()).finished);
+    auto resumed = replay(h.batch.plan, h.journal, error);
+    INFO(error);
+    REQUIRE(resumed);
+    REQUIRE(resumed->chunks.size() == 2);
+    REQUIRE(resumed->chunks[0].status == "interrupted");
+    REQUIRE(resumed->chunks[1].status == "complete");
+    // A second begin that does not resume at the open chunk's cursor is still rejected.
+    auto wrong = resumed->chunks[1];
+    wrong.id = 5;
+    REQUIRE_FALSE(replay(h.batch.plan, chunk_begin_json(chunk) + chunk_begin_json(wrong), error));
+}
 TEST_CASE("Bench unequal output qualifies every CPU verdict", "[bench-report]") {
     bench_fixture::Harness h;
     auto hooks = h.hooks();
