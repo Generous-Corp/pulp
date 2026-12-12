@@ -13,7 +13,7 @@
     "windows-arm64": 140,
     "windows-x64": 140
   },
-  "full_inventory_sha256": "90e2555dfc6ff17e2919748d23684ac0e80cc65b878740f7283aeba66450358c",
+  "full_inventory_sha256": "1727f1f4f73e9f49bd15498e7d4872bcc416e929f2712d3df97438ea8a270b97",
   "generate_full_inventory": "python3 tools/scripts/pulp_ui_deletion_inventory.py",
   "legacy_host_deletion_paths_by_platform": {
     "android-arm64-v8a": 8,
