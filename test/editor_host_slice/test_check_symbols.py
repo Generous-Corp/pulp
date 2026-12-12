@@ -17,6 +17,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -83,6 +84,105 @@ class ExportsNoMirroredSymbol(unittest.TestCase):
     def test_the_librarys_own_boundary_is_not_a_mirrored_export(self):
         got = results("vellum", ["vellum::view::View::layout_children()"], BOUNDARY)
         self.assertTrue(got[self.EXPORT_CHECK])
+
+
+class MirrorBinding(unittest.TestCase):
+    VIEW = "vellum::view::View::layout_children()"
+    LEGACY = "libvellum-mirror-view-core-19a58d542efa"
+    COMBINED = "libvellum-skia-dawn-provider-477808669dd1"
+
+    def test_view_binding_passes_with_legacy_and_combined_sdk(self):
+        for source in (self.LEGACY, self.COMBINED):
+            with self.subTest(source=source):
+                listing = (
+                    f"                 (undefined) external __ZN6vellum4view4View15layout_childrenEv (from {source})\n"
+                    "                 (undefined) external __ZN6vellum6canvas6Canvas9fill_rectEv "
+                    "(from libvellum-mirror-canvas)\n"
+                )
+                demangled = f"{self.VIEW}\nvellum::canvas::Canvas::fill_rect()\n"
+                with mock.patch.object(cs, "run", side_effect=[listing, demangled]) as run:
+                    imports = cs.import_sources(Path("libpulp-slice-vellum-ui.dylib"))
+                run.assert_called_with("c++filt", "-n",
+                                       input="_ZN6vellum4view4View15layout_childrenEv\n"
+                                             "_ZN6vellum6canvas6Canvas9fill_rectEv\n")
+                checks = cs.mirror_image_checks(["@rpath/libpulp-slice-vellum-ui.dylib"],
+                                                imports, "vellum")
+                self.assertTrue(all(ok for ok, _ in checks), checks)
+
+    def test_view_binding_from_an_unexpected_image_fails_with_the_symbol_and_source(self):
+        imports = [(self.VIEW, "libunrelated")]
+        direct, binding = cs.mirror_image_checks([], imports, "vellum")
+        self.assertTrue(direct[0])
+        self.assertFalse(binding[0])
+        self.assertIn(f"{self.VIEW} from libunrelated", binding[1])
+
+    def test_no_view_binding_fails(self):
+        _, binding = cs.mirror_image_checks([], [], "vellum")
+        self.assertFalse(binding[0])
+
+    def test_executable_cannot_load_either_sdk_image_directly(self):
+        for image in (self.LEGACY, self.COMBINED):
+            with self.subTest(image=image):
+                library = f"@rpath/{image}.dylib"
+                direct, binding = cs.mirror_image_checks([library], [(self.VIEW, image)], "vellum")
+                self.assertFalse(direct[0])
+                self.assertIn(library, direct[1])
+                self.assertTrue(binding[0])
+
+
+class HeadlessCensus(unittest.TestCase):
+    def test_clean_link_passes_and_the_same_probe_reports_static_and_dynamic_leaks(self):
+        base_nm = (
+            "0000000100000000 T pulp::format::Processor::hook(pulp::view::View*)\n"
+            "0000000100000004 T pulp::slice::render()\n"
+        )
+        leak = "0000000100000008 T SkCanvas::drawRect()\n"
+        archive = "../libskia.a(SkCanvas.cpp.o)"
+        import_symbol = "_wgpuDeviceCreateBuffer"
+        image = "libdawn"
+        with tempfile.TemporaryDirectory() as tmp:
+            link_map = Path(tmp) / "pulp-slice-headless.map"
+            link_map.write_text(
+                "# Object files:\n"
+                "[  1] ../libpulp-format-core.a(format.cpp.o)\n"
+                f"[  2] {archive}\n"
+                "# Symbols:\n"
+                "0x100000008  0x10  [  2] __ZN8SkCanvas8drawRectEv\n"
+                "# Dead Stripped Symbols:\n"
+                "<<dead>>    0x10  [  1] __ZN8SkCanvas8drawRectEv\n",
+                encoding="utf-8",
+            )
+            for contaminated in (False, True):
+                with self.subTest(contaminated=contaminated):
+                    def tool_output(tool, *args, input=None):
+                        if tool == "c++filt":
+                            return input
+                        if tool == "otool":
+                            return "pulp-slice-headless:\n\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0)\n"
+                        if "-j" in args:
+                            if "-u" in args:
+                                return import_symbol if contaminated else ""
+                            names = ["pulp::format::Processor::hook(pulp::view::View*)",
+                                     "pulp::slice::render()"]
+                            return "\n".join(names + (["SkCanvas::drawRect()"] if contaminated else []))
+                        if "-U" in args:
+                            return base_nm + leak if contaminated else base_nm
+                        if contaminated and "-m" in args:
+                            return f"                 (undefined) external {import_symbol} (from {image})\n"
+                        return import_symbol if contaminated else ""
+
+                    with (mock.patch.object(cs, "run", side_effect=tool_output),
+                          mock.patch.object(cs, "failures", []) as failures,
+                          contextlib.redirect_stdout(io.StringIO())):
+                        cs.census_executable("headless", Path("pulp-slice-headless"), link_map)
+                        if contaminated:
+                            self.assertEqual(len(failures), 2, failures)
+                            self.assertIn(f"SkCanvas::drawRect() from {archive}", failures[0])
+                            self.assertIn(f"{import_symbol} from {image}", failures[1])
+                        else:
+                            self.assertEqual(failures, [])
+
+
 
 
 class MirrorSpelling(unittest.TestCase):

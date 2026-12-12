@@ -217,9 +217,12 @@ std::string command_from_args(const std::vector<std::string>& args) {
 void read_locked_vellum(const fs::path& snapshot, local_sdk::Identity& identity) {
     const auto lock = snapshot / "pulp.lock";
     const auto text = capture_command_text(
-        "python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))[\"vellum\"]; "
-        "print(v[\"tag\"], v[\"sdk_digest\"])' " +
-        shell_quote(lock) + " 2>/dev/null");
+        "python3 -I -c 'import json,sys; data=json.load(open(sys.argv[1])); v=data[\"vellum\"]; "
+        "digest=v[\"sdk\"][sys.argv[2]][\"digest\"] if data[\"schema\"] == \"pulp.lock.v2\" "
+        "else v[\"sdk_digest\"] if data[\"schema\"] == \"pulp.lock.v1\" and sys.argv[2] == "
+        "\"darwin-arm64\" "
+        "else None; print(v[\"tag\"], digest) if digest else None' " +
+        shell_quote(lock) + " " + shell_quote(identity.platform) + " 2>/dev/null");
     const auto space = text.find(' ');
     if (space == std::string::npos)
         return;

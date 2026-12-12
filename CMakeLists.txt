@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.288.5
+    VERSION 1.288.6
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -1655,3 +1655,10 @@ set(PULP_DESIGN_PANEL_PACK_CSS "" CACHE FILEPATH
     "Design-pack stylesheet for test/fixtures/agent-panels")
 set(PULP_DESIGN_PANEL_PACK_FONTS "" CACHE PATH
     "Directory of the design pack's @font-face files")
+
+# Inspect final native link closures after the formats and examples add links.
+include("${PULP_ROOT_DIR}/tools/cmake/PulpWebGpuLinkGuard.cmake")
+_pulp_vellum_skia_dawn_target(_pulp_vellum_dawn_target)
+if(PULP_ENABLE_GPU OR TARGET webgpu OR TARGET "${_pulp_vellum_dawn_target}")
+    _pulp_check_webgpu_link_providers("${PULP_ROOT_DIR}")
+endif()
