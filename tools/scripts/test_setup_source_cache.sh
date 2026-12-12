@@ -1810,6 +1810,24 @@ echo "== an audio-only setup does not prime the gpu-runtime source"
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
+echo "== vellum_lock_value refuses an ambiguous or unreadable pulp.lock"
+(
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    eval "$(sed -n '/^vellum_lock_value() {/,/^}/p' "$SETUP_SH")"
+    REPO_ROOT="$tmp"
+    printf '{"vellum": {"tag": "v1.0.0", "tag": "v2.0.0"}}' > "$tmp/pulp.lock"
+    rc=0; vellum_lock_value tag >/dev/null 2>&1 || rc=$?
+    check "$rc" "2" "a repeated key in pulp.lock exits 2 (not a missing key)"
+    printf '{"vellum": {"tag": "v1.0.0"}}' > "$tmp/pulp.lock"
+    check "$(vellum_lock_value tag)" "v1.0.0" "a valid lock still reads"
+    rc=0; vellum_lock_value sdk url >/dev/null 2>&1 || rc=$?
+    check "$rc" "1" "a missing key exits 1"
+    printf '{not json' > "$tmp/pulp.lock"
+    rc=0; vellum_lock_value tag >/dev/null 2>&1 || rc=$?
+    check "$rc" "2" "malformed pulp.lock exits 2"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
 echo
 if [ "$FAIL" -gt 0 ]; then
     echo "FAILED ($FAIL failing group(s))"

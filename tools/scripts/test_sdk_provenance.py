@@ -595,6 +595,20 @@ class SdkProvenanceTests(unittest.TestCase):
             paths = provenance._importer_runtime_paths(self.prefix, "darwin-arm64")
         self.assertEqual(paths, {"bin/browser_capture-v1/capture.mjs"})
 
+    def test_product_matrix_readers_reject_repeated_keys(self) -> None:
+        for text in (
+            '{"capability_handoff_floor": "1.0.0", "capability_handoff_floor": "999.0.0",'
+            ' "common_cli_members": []}',
+            '{"common_cli_members": ["browser_capture/a.mjs"], "common_cli_members": []}',
+        ):
+            matrix = self.root / "ambiguous-release-product-matrix.json"
+            matrix.write_text(text, encoding="utf-8")
+            with mock.patch.object(provenance, "PRODUCT_MATRIX", matrix):
+                with self.assertRaises(provenance.ProvenanceError):
+                    provenance._capability_handoff_required(self.prefix)
+                with self.assertRaises(provenance.ProvenanceError):
+                    provenance._importer_runtime_paths(self.prefix, "darwin-arm64")
+
     def test_stamp_succeeds_without_posix_fchmod(self) -> None:
         marker = self.marker()
         with mock.patch.object(provenance.os, "fchmod", None, create=True):

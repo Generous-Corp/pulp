@@ -1649,14 +1649,38 @@ info "Shared FetchContent source cache: $FETCHCONTENT_CACHE_ROOT"
 vellum_lock_value() {
     python3 - "$REPO_ROOT/pulp.lock" "$@" <<'PY'
 import json, sys
-value = json.load(open(sys.argv[1], encoding="utf-8"))["vellum"]
-for key in sys.argv[2:]:
-    value = value[key]
+
+def no_repeats(pairs):
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError("repeated JSON key %r" % key)
+        seen.add(key)
+    return dict(pairs)
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        value = json.load(handle, object_pairs_hook=no_repeats)["vellum"]
+except (OSError, ValueError, KeyError, TypeError) as exc:
+    print("pulp.lock is unreadable or ambiguous: %s" % exc, file=sys.stderr)
+    sys.exit(2)
+try:
+    for key in sys.argv[2:]:
+        value = value[key]
+except (KeyError, TypeError):
+    sys.exit(1)
 print(value)
 PY
 }
 
 if [ "$PULP_UI" = "vellum" ]; then
+    # A malformed or ambiguous pulp.lock must fail the requested Vellum setup,
+    # not fall through to the audio-only branch below (a missing key exits 1).
+    LOCK_RC=0
+    vellum_lock_value tag >/dev/null || LOCK_RC=$?
+    if [ "$LOCK_RC" -eq 2 ]; then
+        fail "pulp.lock is unreadable or has repeated keys; cannot set up PULP_UI=vellum"
+    fi
     VELLUM_PLATFORM=""
     if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
         VELLUM_PLATFORM="darwin-arm64"

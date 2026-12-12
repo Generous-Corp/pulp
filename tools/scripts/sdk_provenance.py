@@ -266,11 +266,22 @@ def _version_tuple(value: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in value.split("."))  # type: ignore[return-value]
 
 
+def _load_product_matrix() -> dict[str, object]:
+    """Read release_product_matrix.json, refusing a repeated key (json keeps the last)."""
+    matrix = json.loads(
+        PRODUCT_MATRIX.read_text(encoding="utf-8"),
+        object_pairs_hook=_reject_repeated_keys,
+    )
+    if not isinstance(matrix, dict):
+        raise TypeError("product matrix must be a JSON object")
+    return matrix
+
+
 def _capability_handoff_required(prefix: Path) -> bool:
     try:
-        matrix = json.loads(PRODUCT_MATRIX.read_text(encoding="utf-8"))
+        matrix = _load_product_matrix()
         floor = str(matrix["capability_handoff_floor"])
-    except (KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, OSError, ValueError) as exc:
         raise ProvenanceError(
             f"cannot determine capability handoff floor from {PRODUCT_MATRIX}: {exc}"
         ) from exc
@@ -279,7 +290,7 @@ def _capability_handoff_required(prefix: Path) -> bool:
 
 def _importer_runtime_paths(prefix: Path, platform: str) -> set[str]:
     try:
-        matrix = json.loads(PRODUCT_MATRIX.read_text(encoding="utf-8"))
+        matrix = _load_product_matrix()
         members = matrix["common_cli_members"]
         node_floor = str(matrix.get("node_runtime_floor", "999999.0.0"))
         illustrator_floor = str(
@@ -288,7 +299,7 @@ def _importer_runtime_paths(prefix: Path, platform: str) -> set[str]:
         materialized_contract_floor = str(
             matrix.get("materialized_binding_contract_floor", "999999.0.0")
         )
-    except (KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, OSError, ValueError) as exc:
         raise ProvenanceError(
             f"cannot determine importer runtime contract from {PRODUCT_MATRIX}: {exc}"
         ) from exc
