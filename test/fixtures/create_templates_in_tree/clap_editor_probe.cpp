@@ -21,7 +21,11 @@
 // behind it but CLAP, so the probe links nothing of the plug-in.
 #include <pulp/format/clap_editor_automation.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -114,9 +118,16 @@ int run_editor(const clap_plugin_t* plugin, const Options& options) {
         if (automation_2 == nullptr)
             return fail("the plug-in offers no pulp.editor-automation/2 extension");
     }
-    if (!gui->is_api_supported(plugin, CLAP_WINDOW_API_COCOA, false))
-        return fail("the editor does not support an embedded Cocoa view");
-    if (!gui->create(plugin, CLAP_WINDOW_API_COCOA, false))
+#if defined(_WIN32)
+    const char* api = CLAP_WINDOW_API_WIN32;
+#elif defined(__linux__)
+    const char* api = CLAP_WINDOW_API_X11;
+#else
+    const char* api = CLAP_WINDOW_API_COCOA;
+#endif
+    if (!gui->is_api_supported(plugin, api, false))
+        return fail(std::string("the editor does not support an embedded ") + api + " view");
+    if (!gui->create(plugin, api, false))
         return fail("gui.create failed");
 
     int status = 0;
@@ -226,11 +237,20 @@ int main(int argc, char** argv) {
         return fail("usage: pulp-create-template-clap-probe <module> [--editor <out.png> "
                     "[--tree <out.json>] [--drag <x0> <y0> <x1> <y1> --param <name>]]");
 
+#ifdef _WIN32
+    const auto image = LoadLibraryExA(options.module_path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (image == nullptr)
+        return fail("LoadLibraryEx: " + std::to_string(GetLastError()));
+    ok("LoadLibraryEx");
+    const auto* entry =
+        reinterpret_cast<const clap_plugin_entry_t*>(GetProcAddress(image, "clap_entry"));
+#else
     void* image = dlopen(options.module_path, RTLD_NOW | RTLD_LOCAL);
     if (image == nullptr)
         return fail(std::string("dlopen: ") + dlerror());
     ok("dlopen");
     const auto* entry = static_cast<const clap_plugin_entry_t*>(dlsym(image, "clap_entry"));
+#endif
     if (entry == nullptr || !entry->init(options.module_path))
         return fail("clap_entry missing or init failed");
     const auto* factory =
