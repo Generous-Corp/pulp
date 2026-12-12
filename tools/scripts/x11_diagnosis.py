@@ -42,7 +42,7 @@ def read_attempt(report: Path, names: list[str]) -> dict[str, str]:
         status = case.get("status")
         if status == "run" and case.find("failure") is None and case.find("skipped") is None:
             results[name] = "pass"
-        elif status == "fail" and case.find("failure") is not None:
+        elif case.find("failure") is not None:
             results[name] = "fail"
         else:
             results[name] = "not run"
