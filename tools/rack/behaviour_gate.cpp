@@ -383,9 +383,9 @@ int main() {
         // the baseline run must not leak into it.
         rack::engine::Module* transition_module = forge_make_module();
         reset_params(*transition_module);
-        auto transition_st = run(*transition_module, 2.5f,
-                                 !forge_require_clock_contract() && m->getNumInputs() > 0, -1,
-                                 true, true);
+        auto transition_st =
+            run(*transition_module, 2.5f, !forge_require_clock_contract() && m->getNumInputs() > 0,
+                -1, true, true);
         delete transition_module;
         for (int o = 0; o < m->getNumOutputs(); ++o) {
             const auto& s = st[o];
