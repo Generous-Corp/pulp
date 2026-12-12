@@ -4,6 +4,10 @@
   "entry": "tools/scripts/render_upward_edge_check.py",
   "inputs": [
    "core/render",
+   "integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp",
+   "integrations/legacy-platform-hosts/android/src/gpu_surface_android_internal.hpp",
+   "integrations/legacy-platform-hosts/android/src/gpu_surface_android_jni.cpp",
+   "integrations/legacy-platform-hosts/android/src/synth_ui.js.h",
    "tools/scripts/render_upward_edge_check.py"
   ],
   "kind": "python"

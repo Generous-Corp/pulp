@@ -158,6 +158,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "import-design-ir-observe-interactions|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
     "import-design-ir-observe-malformed|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
     "import-design-ir-observe-variable-font-label|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-layout-parity-gate|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"
     "import-ui-frames-observe|unbuilt-tool:pulp-ui-frames-observe|PULP_ENABLE_GPU"
     "importer-lab-capture-scale|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"
     "inspect-control-link-closure-control|view-core-control"
@@ -673,6 +674,14 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "test/fixtures/data_display_editor|pulp-ui"
     "view-webview-detector-owner|pulp-ui"
 )
+
+# The Windows native factory exercises the legacy HWND editor host.
+set(PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS
+    "pulp-test-plugin-view-host-factory|pulp-ui|PULP_ENABLE_GPU"
+)
+if(WIN32)
+    list(APPEND PULP_VELLUM_IN_TREE_RETIRED_TESTS ${PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS})
+endif()
 
 # The class and reason text of `key`, or a refusal naming `name`.
 function(_pulp_vellum_in_tree_reason name key out_class out_text)

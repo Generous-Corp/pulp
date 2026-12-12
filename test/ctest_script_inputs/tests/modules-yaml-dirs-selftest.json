@@ -3,6 +3,8 @@
  "record": {
   "entry": "tools/scripts/test_modules_yaml_dirs_check.py",
   "inputs": [
+   "integrations/pulp-native",
+   "integrations/rmlui-native",
    "tools/scripts/modules_yaml_dirs_check.py",
    "tools/scripts/test_modules_yaml_dirs_check.py"
   ],

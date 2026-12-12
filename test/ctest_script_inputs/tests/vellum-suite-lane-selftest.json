@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_vellum_suite_lane.py",
   "inputs": [
+   "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
    "test/harness",
    "test/vellum-suite-lane/manifest.json",
    "tools/scripts/test_vellum_suite_lane.py",

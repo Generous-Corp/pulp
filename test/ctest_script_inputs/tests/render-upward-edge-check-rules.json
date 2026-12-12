@@ -7,6 +7,10 @@
    "core/render/src/render_loop_android.cpp",
    "core/render/src/renderer3d.cpp",
    "core/render/src/skia_surface.cpp",
+   "integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp",
+   "integrations/legacy-platform-hosts/android/src/gpu_surface_android_internal.hpp",
+   "integrations/legacy-platform-hosts/android/src/gpu_surface_android_jni.cpp",
+   "integrations/legacy-platform-hosts/android/src/synth_ui.js.h",
    "tools/cmake/PulpAndroid.cmake",
    "tools/scripts/render_upward_edge_check.py",
    "tools/scripts/test_render_upward_edge_check.py"
