@@ -1678,8 +1678,8 @@ if [ "$PULP_UI" = "vellum" ]; then
     # not fall through to the audio-only branch below (a missing key exits 1).
     LOCK_RC=0
     vellum_lock_value tag >/dev/null || LOCK_RC=$?
-    if [ "$LOCK_RC" -eq 2 ]; then
-        fail "pulp.lock is unreadable or has repeated keys; cannot set up PULP_UI=vellum"
+    if [ "$LOCK_RC" -ne 0 ]; then
+        fail "pulp.lock is unreadable, ambiguous or has no vellum.tag; cannot set up PULP_UI=vellum"
     fi
     VELLUM_PLATFORM=""
     if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
