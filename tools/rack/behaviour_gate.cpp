@@ -120,7 +120,7 @@ void pass(const std::string& m) { std::printf("  ok    %s\n", m.c_str()); }
 /// both report knobs as inert that work perfectly in Rack. Driving each jack
 /// as what it actually is costs nothing and removes that whole class of false
 /// failure.
-float stimulus(const char* role, int i, int input_index) {
+float stimulus(const char* role, int i, int input_index, bool transition_audio = false) {
     const std::string r = role ? role : "Cv";
     if (r == "Clock")
         // Fast enough that a sequencer visits every step several times over.
@@ -137,6 +137,11 @@ float stimulus(const char* role, int i, int input_index) {
         // at zero, making a correctly wired reset indistinguishable from an
         // inert jack.
         return ((i + input_index * 137) % 16001) < 48 ? 10.f : 0.f;
+    if (r == "Audio" && transition_audio)
+        // A second health probe gives event-driven outputs a chance to see
+        // stable plateaus. A continuously moving audio sine never lets a
+        // slew, envelope, or end-of-rise detector settle on its target.
+        return ((i / 16384) % 2) ? 5.0f : -5.0f;
     if (r == "Audio")
         return 5.f * std::sin(2.0 * M_PI * 110.0 * i / kSr);
     if (r == "Pitch")
@@ -159,13 +164,13 @@ float stimulus(const char* role, int i, int input_index) {
     // Every jack still receives a useful bipolar volt, without assuming that
     // input zero is the signal and every later CV is modulation; manifests do
     // not require that ordering.
-    const int phased_sample = i + input_index * 4096;
-    return ((phased_sample / 16384) % 2) ? 1.0f : -1.0f;
+    const int phased_sample = i + input_index * 2048;
+    return ((phased_sample / 8192) % 2) ? 1.0f : -1.0f;
 }
 
 /// Drive the module for a while and record every output.
-std::vector<Trace> run(rack::engine::Module& m, float in_v, bool clock_inputs,
-                       int muted_input = -1, bool connect_inputs = true) {
+std::vector<Trace> run(rack::engine::Module& m, float in_v, bool clock_inputs, int muted_input = -1,
+                       bool connect_inputs = true, bool transition_audio = false) {
     rack::engine::Module::ProcessArgs args;
     args.sampleRate = kSr;
     args.sampleTime = 1.f / kSr;
@@ -178,8 +183,9 @@ std::vector<Trace> run(rack::engine::Module& m, float in_v, bool clock_inputs,
                 m.inputs[p].channels = 0;
                 continue;
             }
-            const float v = p == muted_input ? 0.f : clock_inputs
-                          ? stimulus(forge_input_role(p), i, p) : in_v;
+            const float v = p == muted_input ? 0.f
+                            : clock_inputs   ? stimulus(forge_input_role(p), i, p, transition_audio)
+                                             : in_v;
             // Assign `channels` directly. Port::setChannels() returns early
             // when channels == 0, because a disconnected port must stay
             // disconnected -- only the engine marks a port live when a cable
@@ -373,36 +379,50 @@ int main() {
         // its high half and create a false "no events" failure.
         auto st = run(*m, 2.5f,
                       !forge_require_clock_contract() && m->getNumInputs() > 0);
+        // The transition probe is an independent fresh run: module state from
+        // the baseline run must not leak into it.
+        rack::engine::Module* transition_module = forge_make_module();
+        reset_params(*transition_module);
+        auto transition_st =
+            run(*transition_module, 2.5f, !forge_require_clock_contract() && m->getNumInputs() > 0,
+                -1, true, true);
+        delete transition_module;
         for (int o = 0; o < m->getNumOutputs(); ++o) {
             const auto& s = st[o];
+            const auto& transition = transition_st[o];
             const std::string nm = "output " + std::to_string(o);
-            if (!s.finite) { fail(nm + " produced NaN or Inf"); continue; }
-            if (s.max > 20.0 || s.min < -20.0)
-                fail(nm + " leaves the sane voltage range (" +
-                     std::to_string(s.min) + ".." + std::to_string(s.max) + " V)");
+            if (!s.finite || !transition.finite) {
+                fail(nm + " produced NaN or Inf");
+                continue;
+            }
+            if (s.max > 20.0 || s.min < -20.0 || transition.max > 20.0 || transition.min < -20.0)
+                fail(nm + " leaves the sane voltage range (" + std::to_string(s.min) + ".." +
+                     std::to_string(s.max) + " V baseline, " + std::to_string(transition.min) +
+                     ".." + std::to_string(transition.max) + " V transition)");
             else
                 pass(nm + " stays in range");
 
             const std::string role = forge_output_role(o);
             if (role == "Clock" || role == "Gate" || role == "Trigger") {
-                int transitions = 0;
-                bool previous = false;
-                bool saw_low = false, saw_high = false, levels_ok = true;
-                for (size_t i = 0; i < s.v.size(); ++i) {
-                    const float value = s.v[i];
-                    const bool low = std::fabs(value) <= 0.15f;
-                    const bool high = std::fabs(value - 10.f) <= 0.15f;
-                    saw_low |= low;
-                    saw_high |= high;
-                    levels_ok &= low || high;
-                    const bool state = value >= 5.f;
-                    if (i && state != previous) ++transitions;
-                    previous = state;
-                }
-                if (!levels_ok)
-                    fail(nm + " declared " + role +
-                         " but emitted an intermediate voltage instead of 0/10 V");
-                else if (!saw_low || !saw_high || transitions < 2)
+                auto obeys_gate_contract = [](const Trace& trace) {
+                    int transitions = 0;
+                    bool previous = false;
+                    bool saw_low = false, saw_high = false, levels_ok = true;
+                    for (size_t i = 0; i < trace.v.size(); ++i) {
+                        const float value = trace.v[i];
+                        const bool low = std::fabs(value) <= 0.15f;
+                        const bool high = std::fabs(value - 10.f) <= 0.15f;
+                        saw_low |= low;
+                        saw_high |= high;
+                        levels_ok &= low || high;
+                        const bool state = value >= 5.f;
+                        if (i && state != previous)
+                            ++transitions;
+                        previous = state;
+                    }
+                    return levels_ok && saw_low && saw_high && transitions >= 2;
+                };
+                if (!obeys_gate_contract(s) || !obeys_gate_contract(transition))
                     fail(nm + " declared " + role +
                          " but did not produce repeated low/high events");
                 else
@@ -413,7 +433,10 @@ int main() {
             for (char& c : declared_name)
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (declared_name.find("phase") != std::string::npos) {
-                if (s.min < -0.05 || s.max > 10.05 || s.max - s.min < 1.0)
+                auto phase_ok = [](const Trace& t) {
+                    return !(t.min < -0.05 || t.max > 10.05 || t.max - t.min < 1.0);
+                };
+                if (!phase_ok(s) || !phase_ok(transition))
                     fail(nm + " named Phase must move across a useful part of 0..10 V");
                 else
                     pass(nm + " obeys the moving 0..10 V phase contract");

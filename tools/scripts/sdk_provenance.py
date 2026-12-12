@@ -209,13 +209,34 @@ def verify_integrity(
         )
 
 
-def _verify_vellum_against_lock(prefix: Path, source_dir: Path) -> None:
+def _reject_repeated_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """json.loads keeps the last repeated key, so an ambiguous lock must be refused."""
+    seen: set[str] = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"repeated JSON key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
+def _verify_vellum_against_lock(prefix: Path, source_dir: Path, platform: str) -> None:
     """The bundled Vellum must be the release this source's pulp.lock pins."""
     try:
-        vellum = json.loads(_read_text(source_dir / "pulp.lock"))["vellum"]
-        tag, digest = str(vellum["tag"]), str(vellum["sdk_digest"])
-        manifest = str(vellum["sdk_manifest_digest"])
-    except (KeyError, TypeError, json.JSONDecodeError) as exc:
+        lock = json.loads(
+            _read_text(source_dir / "pulp.lock"),
+            object_pairs_hook=_reject_repeated_keys,
+        )
+        vellum = lock["vellum"]
+        tag = vellum["tag"]
+        if lock["schema"] == "pulp.lock.v2":
+            sdk = vellum["sdk"][platform]
+            digest, manifest = sdk["digest"], sdk["manifest_digest"]
+        elif lock["schema"] == "pulp.lock.v1" and platform == "darwin-arm64":
+            # The release workflow can run this helper on an older source tag.
+            digest, manifest = vellum["sdk_digest"], vellum["sdk_manifest_digest"]
+        else:
+            raise ValueError(f"no supported Vellum lock schema for {platform}")
+    except (KeyError, TypeError, ValueError) as exc:
         raise ProvenanceError(f"cannot read the pinned Vellum from pulp.lock: {exc}") from exc
     relative = vellum_record_path(prefix)
     record = json.loads((prefix / relative).read_text(encoding="utf-8"))
@@ -245,11 +266,22 @@ def _version_tuple(value: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in value.split("."))  # type: ignore[return-value]
 
 
+def _load_product_matrix() -> dict[str, object]:
+    """Read release_product_matrix.json, refusing a repeated key (json keeps the last)."""
+    matrix = json.loads(
+        PRODUCT_MATRIX.read_text(encoding="utf-8"),
+        object_pairs_hook=_reject_repeated_keys,
+    )
+    if not isinstance(matrix, dict):
+        raise TypeError("product matrix must be a JSON object")
+    return matrix
+
+
 def _capability_handoff_required(prefix: Path) -> bool:
     try:
-        matrix = json.loads(PRODUCT_MATRIX.read_text(encoding="utf-8"))
+        matrix = _load_product_matrix()
         floor = str(matrix["capability_handoff_floor"])
-    except (KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, OSError, ValueError) as exc:
         raise ProvenanceError(
             f"cannot determine capability handoff floor from {PRODUCT_MATRIX}: {exc}"
         ) from exc
@@ -258,7 +290,7 @@ def _capability_handoff_required(prefix: Path) -> bool:
 
 def _importer_runtime_paths(prefix: Path, platform: str) -> set[str]:
     try:
-        matrix = json.loads(PRODUCT_MATRIX.read_text(encoding="utf-8"))
+        matrix = _load_product_matrix()
         members = matrix["common_cli_members"]
         node_floor = str(matrix.get("node_runtime_floor", "999999.0.0"))
         illustrator_floor = str(
@@ -267,7 +299,7 @@ def _importer_runtime_paths(prefix: Path, platform: str) -> set[str]:
         materialized_contract_floor = str(
             matrix.get("materialized_binding_contract_floor", "999999.0.0")
         )
-    except (KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, OSError, ValueError) as exc:
         raise ProvenanceError(
             f"cannot determine importer runtime contract from {PRODUCT_MATRIX}: {exc}"
         ) from exc
@@ -670,7 +702,7 @@ def build_release_marker(
             f"records PULP_SDK_UI_FROM_VELLUM {'ON' if installed_mode else 'OFF'}"
         )
     if ui_from_vellum:
-        _verify_vellum_against_lock(prefix, source_dir)
+        _verify_vellum_against_lock(prefix, source_dir, platform)
 
     marker = {
         "schema": SCHEMA,

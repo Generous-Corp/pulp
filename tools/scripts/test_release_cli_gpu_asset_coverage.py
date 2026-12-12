@@ -44,6 +44,7 @@ import re
 import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -152,6 +153,33 @@ def _between(script: str, first: str, last: str) -> str:
     begin = next(i for i, line in enumerate(lines) if line.startswith(first))
     end = next(i for i in range(begin, len(lines)) if lines[i] == last)
     return "\n".join(lines[begin:end + 1])
+
+
+class VellumLockRecipe(unittest.TestCase):
+    def read_archive_pin(self, lock, platform):
+        workflow = RELEASE_CLI.read_text(encoding="utf-8")
+        matches = re.findall(r"<<'PY'\n(.*?)\n          PY", workflow, re.DOTALL)
+        script, = (body for body in matches if "pulp-vellum-sdk-url" in body)
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "pulp.lock").write_text(json.dumps(lock), encoding="utf-8")
+            result = subprocess.run(
+                ["python3", "-I", "-c", textwrap.dedent(script), platform], cwd=temp,
+                env=dict(os.environ, RUNNER_TEMP=temp), capture_output=True, text=True, encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [(root / f"pulp-vellum-sdk-{field}").read_text(encoding="utf-8").strip()
+                    for field in ("url", "digest")]
+
+    def test_archive_pin_tracks_the_platform_and_keeps_historical_darwin_releases(self):
+        darwin = {"url": "https://example.invalid/darwin.tar.gz", "digest": "a" * 64}
+        linux = {"url": "https://example.invalid/linux.tar.gz", "digest": "b" * 64}
+        v2 = {"schema": "pulp.lock.v2", "vellum": {"sdk": {"darwin-arm64": darwin, "linux-x64": linux}}}
+        self.assertEqual(self.read_archive_pin(v2, "darwin-arm64"), list(darwin.values()))
+        self.assertEqual(self.read_archive_pin(v2, "linux-x64"), list(linux.values()))
+        v1 = {"schema": "pulp.lock.v1", "vellum": {"sdk_url": darwin["url"], "sdk_digest": darwin["digest"]}}
+        self.assertEqual(self.read_archive_pin(v1, "darwin-arm64"), list(darwin.values()))
 
 
 class SourceCutoverRecipe(unittest.TestCase):

@@ -412,6 +412,15 @@ def _run(cmd: list, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, text=True, encoding="utf-8", errors="replace", **kwargs)
 
 
+def run_slice_tests(build: Path) -> Observations:
+    result = _run(["ctest", "--test-dir", str(build), "-L", SLICE_LABEL, "-V"],
+                  capture_output=True)
+    output = result.stdout + "\n" + result.stderr
+    if result.returncode:
+        print(output, file=sys.stderr)
+    return parse_ctest_output(output)
+
+
 # Item 3g: the RmlUi editor without its gesture calls must fail the harness.
 GESTURE_MUTATION = {
     "name": "rmlui-gesture",
@@ -510,9 +519,7 @@ def main(argv: list | None = None) -> int:
             print("editor-host acceptance: build failed", file=sys.stderr)
             return 2
 
-    ctest = _run(["ctest", "--test-dir", str(build), "-L", SLICE_LABEL, "-V"],
-                 capture_output=True)
-    obs = parse_ctest_output(ctest.stdout + "\n" + ctest.stderr)
+    obs = run_slice_tests(build)
     if not obs.tests:
         print("editor-host acceptance: ctest ran no editor-host-slice test; is the build "
               "configured with PULP_EDITOR_HOST_SLICE_VELLUM_PREFIX?", file=sys.stderr)

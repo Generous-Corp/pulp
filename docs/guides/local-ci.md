@@ -861,6 +861,7 @@ Each routed workflow resolves its runner with `windows_runner_selector.py
 | Workflow | Job | Lane by default on | Hosted when |
 |---|---|---|---|
 | `cross-platform-check.yml` | Windows build + test | the nightly, a dispatch | opted in |
+| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names a ref, hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
 | `software-gpu-proof.yml` | Windows WARP proof | the nightly, a dispatch | opted in |
 | `control-shipping-native.yml` | `windows-x64` leg | the nightly, a dispatch | opted in (the only way a pull request runs it; otherwise deferred) |
 | `coverage.yml` | Coverage report (Windows, Clang) | a schedule while the lane is idle, a dispatch | opted in (the only way a pull request runs it) |

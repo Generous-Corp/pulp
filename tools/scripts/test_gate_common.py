@@ -14,6 +14,7 @@ from __future__ import annotations
 import pathlib
 import re
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,48 @@ class StripMetaTests(unittest.TestCase):
 
 
 class GitHelperTests(unittest.TestCase):
+    def test_commit_batch_passes_exact_requests_on_a_regular_file(self) -> None:
+        payload = "portée\n".encode("utf-8")
+        oid = b"a" * 40
+        reply = (
+            b"HEAD:missing missing\n"
+            + oid + b" tree 3\nx\ny\n"
+            + oid + f" blob {len(payload)}\n".encode("utf-8") + payload + b"\n"
+        )
+
+        def run(command, *, stdin, **kwargs):
+            self.assertEqual(command, ["git", "cat-file", "--batch"])
+            self.assertTrue(stat.S_ISREG(os.fstat(stdin.fileno()).st_mode))
+            self.assertEqual(stdin.read(), b"HEAD:missing\nHEAD:tree\nHEAD:a b.py\n")
+            return subprocess.CompletedProcess(command, 0, stdout=reply)
+
+        with mock.patch.object(gc.subprocess, "run", side_effect=run):
+            self.assertEqual(
+                gc.commit_blobs("/repo", "HEAD", ["missing", "tree", "a b.py"]),
+                {"a b.py": "portée\n"},
+            )
+
+    def test_commit_batch_reports_a_short_spool_write_without_starting_git(self) -> None:
+        spool = mock.MagicMock()
+        spool.__enter__.return_value.write.return_value = 1
+        with (
+            mock.patch.object(tempfile, "TemporaryFile", return_value=spool),
+            mock.patch.object(gc.subprocess, "run") as run,
+        ):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                gc.commit_blobs("/repo", "HEAD", ["file"])
+        self.assertIn("wrote 1 of 10 bytes", str(raised.exception.stderr))
+        run.assert_not_called()
+        spool.__exit__.assert_called_once()
+
+    def test_commit_batch_refuses_a_truncated_blob(self) -> None:
+        reply = b"a" * 40 + b" blob 4\nx"
+        completed = subprocess.CompletedProcess([], 0, stdout=reply)
+        with mock.patch.object(gc.subprocess, "run", return_value=completed):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                gc.commit_blobs("/repo", "HEAD", ["file"])
+        self.assertIn("invalid git cat-file --batch response", str(raised.exception.stderr))
+
     def test_repo_root_delegates_to_git(self) -> None:
         completed = subprocess.CompletedProcess(
             [], 0, stdout="/repo/path\n",

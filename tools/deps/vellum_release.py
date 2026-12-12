@@ -108,12 +108,16 @@ class Fetcher:
         raise Refusal(f"cannot download {url}: {last}")
 
 
-def latest_tag(fetcher: Fetcher, platform: str = PLATFORM) -> str:
+def latest_tag(fetcher: Fetcher, platform: str = PLATFORM, *,
+               sdk_platforms: tuple[str, ...] | None = None,
+               gpu_platforms: tuple[str, ...] = ()) -> str:
     """Highest semver among published, non-prerelease releases (not the newest by date).
 
-    A release without an SDK asset for <platform> is skipped, so a release that
-    ships only other platforms (or nothing) is never chosen.
+    Require the SDK for <platform> by default, or all explicitly named SDK
+    and gpu-runtime assets when choosing a new lock pin.
     """
+    if sdk_platforms is None:
+        sdk_platforms = (platform,)
     best: tuple[tuple[int, int, int], str] | None = None
     for page in range(1, MAX_RELEASE_PAGES + 1):
         releases = fetcher.api(f"repos/{REPOSITORY}/releases?per_page=100&page={page}")
@@ -126,13 +130,17 @@ def latest_tag(fetcher: Fetcher, platform: str = PLATFORM) -> str:
             if release.get("draft") or release.get("prerelease") or not TAG.fullmatch(name):
                 continue
             names = {a.get("name") for a in release.get("assets", []) if isinstance(a, dict)}
-            if sdk_asset_name(name, platform) not in names:
+            required = {sdk_asset_name(name, key) for key in sdk_platforms}
+            required.update(gpu_asset_name(name, key) for key in gpu_platforms)
+            if not required <= names:
                 continue
             key = semver(name)
             if best is None or key > best[0]:
                 best = (key, name)
     if best is None:
-        raise Refusal(f"no published, non-prerelease Vellum release with a {platform} SDK found")
+        if sdk_platforms == (platform,) and not gpu_platforms:
+            raise Refusal(f"no published, non-prerelease Vellum release with a {platform} SDK found")
+        raise Refusal("no published, non-prerelease Vellum release carries all platforms in pulp.lock")
     return best[1]
 
 
@@ -187,7 +195,7 @@ class Release:
 
 
 def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = PLATFORM,
-                 need_gpu: bool = True) -> Release:
+                 need_gpu: bool = True, need_sdk: bool = True) -> Release:
     """Read a release and its published checksums; downloads only the checksum files.
 
     The release must be immutable. SHA256SUMS must list the SDK archive. The
@@ -207,7 +215,7 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         raise Refusal(f"release {tag} is not immutable, so its assets could be replaced")
     assets = {a["name"]: a for a in release.get("assets", []) if isinstance(a, dict) and "name" in a}
     sdk_name, gpu_name = sdk_asset_name(tag, platform), gpu_asset_name(tag, platform)
-    needed = ["SHA256SUMS", sdk_name] + ([gpu_name] if need_gpu else [])
+    needed = ["SHA256SUMS"] + ([sdk_name] if need_sdk else []) + ([gpu_name] if need_gpu else [])
     for name in needed:
         if name not in assets:
             raise Refusal(f"release {tag} has no {name} asset")
@@ -235,9 +243,11 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         return destination.read_text(encoding="utf-8")
 
     sums = parse_sums(text_of("SHA256SUMS"))
-    if sdk_name not in sums:
-        raise Refusal(f"SHA256SUMS does not list {sdk_name}")
-    digests = {sdk_name: sums[sdk_name]}
+    digests = {}
+    if need_sdk:
+        if sdk_name not in sums:
+            raise Refusal(f"SHA256SUMS does not list {sdk_name}")
+        digests[sdk_name] = sums[sdk_name]
     expected_gpu = {sums[gpu_name]} if gpu_name in sums else set()
     if GPU_SIDECAR in assets:
         side = parse_sums(text_of(GPU_SIDECAR))

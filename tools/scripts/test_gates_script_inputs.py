@@ -545,6 +545,31 @@ class GatesScriptInputsTests(unittest.TestCase):
         self.assertIn("python3 tools/scripts/script_test_inputs.py --build-dir build-gate --write",
                       r.stderr)
 
+    def test_unreadable_base_fails_without_suggesting_regeneration(self) -> None:
+        git(self.root, "checkout", "-q", "main")
+        self.write("test/ctest_script_inputs/meta.json", "{\n")
+        self.commit("corrupt the base manifest")
+        git(self.root, "checkout", "-q", "topic")
+        git(self.root, "rm", "test/ctest_script_inputs/tests/alpha.json")
+        self.commit("remove a live entry")
+        result = self.gates()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot read the requested base: manifest at 'main'", result.stderr)
+        self.assertNotIn("script-test-inputs: DRIFT", result.stderr)
+
+    def test_missing_requested_base_fails_before_configure(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(self.root / "tools/scripts/gates_script_inputs.py"),
+             "--base", "definitely-missing-ref", "--repo-root", str(self.root)],
+            cwd=self.root, env=self.env(), capture_output=True, encoding="utf-8", timeout=60,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn("definitely-missing-ref", output)
+        self.assertIn("does not resolve to a commit", output)
+        self.assertNotIn("NOT CHECKED", output)
+        self.assertEqual(self.configures(), [])
+
 
     def test_selftest_added_without_regenerating_the_manifest_fails(self) -> None:
         # The registration gains TIMEOUT 300; the hand-kept manifest still says 120.

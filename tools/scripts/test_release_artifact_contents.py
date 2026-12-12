@@ -513,6 +513,35 @@ def make_platform(root: Path, platform: str) -> tuple[set[str], set[str]]:
 
 class ReleaseArtifactContentsTests(unittest.TestCase):
 
+    def test_production_cli_mode_floor_applies_to_every_release_platform(self) -> None:
+        for platform in rac.DEFAULT_MATRIX.platforms:
+            for version, required in (("1.288.2", False), ("1.288.3", True),
+                                      ("1.288.4", True)):
+                with self.subTest(platform=platform, version=version):
+                    self.assertIs(
+                        rac.cli_ui_mode_required(platform, rac.DEFAULT_MATRIX, version),
+                        required,
+                    )
+                    with tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / rac.cli_asset_name(platform)
+                        members = set(rac.cli_members(platform, rac.DEFAULT_MATRIX, version))
+                        if required:
+                            write_archive(
+                                path, members, as_zip=platform.startswith("windows-"),
+                                platform=platform,
+                            )
+                            rac.verify_cli_archive(path, platform, version)
+                            members.remove(rac.CLI_UI_MODE_MEMBER)
+                        write_archive(
+                            path, members, as_zip=platform.startswith("windows-"),
+                            platform=platform,
+                        )
+                        if required:
+                            with self.assertRaisesRegex(rac.ContentError, rac.CLI_UI_MODE_MEMBER):
+                                rac.verify_cli_archive(path, platform, version)
+                        else:
+                            rac.verify_cli_archive(path, platform, version)
+
     def test_relocated_backfill_verifier_resolves_registry_from_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.dict(
             os.environ, {"GITHUB_WORKSPACE": str(ROOT)}
@@ -1198,6 +1227,155 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             "pulp-bundled-fonts",
             rac.expected_pulp_libraries("windows-arm64", rac.DEFAULT_MATRIX),
         )
+
+    def test_platform_cli_members_are_required_only_on_the_selected_leg(self) -> None:
+        platform = "windows-arm64"
+        runtime = "vellum-runtime.dll"
+        shared = "vellum-resource.dat"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+            document["platform_cli_members"] = {"windows": [shared], platform: [runtime]}
+            path = root / "matrix.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            matrix = rac.ProductMatrix.load(path)
+
+            cli, _ = make_platform(root, platform)
+            archive = root / rac.cli_asset_name(platform)
+            write_archive(archive, cli | {shared}, as_zip=True, platform=platform)
+            with self.assertRaisesRegex(rac.ContentError, r"missing=.*vellum-runtime\.dll"):
+                rac.verify_cli_archive(archive, platform, VERSION, matrix)
+            write_archive(archive, cli | {shared, runtime}, as_zip=True, platform=platform)
+            rac.verify_cli_archive(archive, platform, VERSION, matrix)
+
+            other = "windows-x64"
+            cli, _ = make_platform(root, other)
+            archive = root / rac.cli_asset_name(other)
+            write_archive(archive, cli | {shared}, as_zip=True, platform=other)
+            rac.verify_cli_archive(archive, other, VERSION, matrix)
+
+    def test_platform_sdk_members_are_required_only_on_the_selected_leg(self) -> None:
+        platform = "linux-x64"
+        runtime = "pulp-sdk/lib/libvellum-runtime.so"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+            document["platform_sdk_members"][platform] = [runtime]
+            path = root / "matrix.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            matrix = rac.ProductMatrix.load(path)
+
+            _, sdk = make_platform(root, platform)
+            archive = root / rac.sdk_asset_name(platform)
+            with self.assertRaisesRegex(
+                rac.ContentError, r"missing SDK product.*libvellum-runtime\.so"
+            ):
+                rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA, matrix)
+            write_archive(archive, sdk | {runtime}, as_zip=False, platform=platform)
+            rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA, matrix)
+
+            other = "linux-arm64"
+            make_platform(root, other)
+            rac.verify_sdk_archive(
+                root / rac.sdk_asset_name(other), other, VERSION, SOURCE_SHA, matrix
+            )
+
+    def test_historical_darwin_member_list_matches_platform_map(self) -> None:
+        document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+        document["darwin_sdk_members"] = document.pop("platform_sdk_members")["darwin"]
+        del document["platform_cli_members"]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "historical-matrix.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            matrix = rac.ProductMatrix.load(path)
+            for platform in matrix.platforms:
+                with self.subTest(platform=platform):
+                    sdk_members = rac.required_sdk_members(
+                        platform, rac.DEFAULT_MATRIX, VERSION
+                    )
+                    self.assertEqual(
+                        "pulp-sdk/lib/libausdk.a" in sdk_members,
+                        platform.startswith("darwin-"),
+                    )
+                    self.assertEqual(
+                        rac.required_sdk_members(platform, matrix, VERSION),
+                        sdk_members,
+                    )
+                    self.assertEqual(
+                        rac.cli_members(platform, matrix, VERSION),
+                        rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION),
+                    )
+
+    def test_ambiguous_sdk_member_fields_fail_before_archive_verification(self) -> None:
+        for platform_members in ({}, {"darwin": ["pulp-sdk/lib/libausdk.a"]}):
+            with self.subTest(platform_members=platform_members), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+                document["darwin_sdk_members"] = document["platform_sdk_members"]["darwin"]
+                document["platform_sdk_members"] = platform_members
+                path = root / "matrix.json"
+                path.write_text(json.dumps(document), encoding="utf-8")
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(rac, "verify_platform") as verify,
+                    mock.patch.object(sys, "stderr", stderr),
+                    mock.patch.object(sys, "stdout", io.StringIO()),
+                ):
+                    status = rac.main([
+                        str(root), "--platform", "darwin-arm64", "--version", VERSION,
+                        "--source-sha", SOURCE_SHA, "--matrix", str(path),
+                    ])
+                self.assertEqual(status, 1)
+                verify.assert_not_called()
+                self.assertRegex(stderr.getvalue(), r"darwin_sdk_members.*platform_sdk_members")
+
+    def test_repeated_matrix_keys_fail_before_requirements_can_be_dropped(self) -> None:
+        text = rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8")
+        family = '"platform_sdk_members": {\n        "darwin": ['
+        self.assertIn(family, text)
+        repeated = {
+            "family key": text.replace(
+                family, family.replace('"darwin": [', '"darwin": [], "darwin": ['), 1
+            ),
+            "map field": text.replace(
+                '"platform_sdk_members":',
+                '"platform_sdk_members": {}, "platform_sdk_members":',
+                1,
+            ),
+        }
+        for name, body in repeated.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "matrix.json"
+                path.write_text(body, encoding="utf-8")
+                with self.assertRaisesRegex(rac.ContentError, "duplicate key"):
+                    rac.ProductMatrix.load(path)
+
+    def test_darwin_sdk_coverage_cannot_be_omitted_or_emptied(self) -> None:
+        for name, members in (
+            ("omitted", {"linux": ["pulp-sdk/lib/x.so"]}),
+            ("empty family", {"darwin": []}),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as td:
+                document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+                document["platform_sdk_members"] = members
+                path = Path(td) / "matrix.json"
+                path.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaisesRegex(rac.ContentError, "no SDK members declared for darwin-"):
+                    rac.ProductMatrix.load(path)
+
+    def test_platform_member_maps_reject_invalid_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "matrix.json"
+            for field in ("platform_cli_members", "platform_sdk_members"):
+                for value in ({"linux-typo": ["file"]}, {"linux": "file"}, []):
+                    with self.subTest(field=field, value=value):
+                        document = json.loads(
+                            rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8")
+                        )
+                        document[field] = value
+                        path.write_text(json.dumps(document), encoding="utf-8")
+                        with self.assertRaisesRegex(rac.ContentError, field):
+                            rac.ProductMatrix.load(path)
 
     def test_complete_windows_x64_matrix_passes_with_bundled_fonts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -2663,6 +2841,8 @@ class SdkUiSourceDetection(unittest.TestCase):
         cli = set(rac.cli_members(platform, matrix, VERSION))
         if cli_ui_from_vellum is None:
             cli.discard(rac.CLI_UI_MODE_MEMBER)
+        else:
+            cli.add(rac.CLI_UI_MODE_MEMBER)
         write_archive(
             root / rac.cli_asset_name(platform),
             cli,
@@ -2707,6 +2887,13 @@ class SdkUiSourceDetection(unittest.TestCase):
         self.assertFalse(rac.cli_ui_mode_required("darwin-arm64", self.NO_RECORD_MATRIX, VERSION))
         with tempfile.TemporaryDirectory() as td:
             self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "ON", None, self.NO_RECORD_MATRIX)
+            self.verify(Path(td), self.NO_RECORD_MATRIX)
+
+    def test_a_below_floor_backfill_retains_the_legacy_host_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            self._platform(
+                Path(td), STANDALONE_GPU_CAPABILITIES, "ON", True, self.NO_RECORD_MATRIX
+            )
             self.verify(Path(td), self.NO_RECORD_MATRIX)
 
     def test_above_the_floor_a_vellum_record_refuses_the_gpu_set(self) -> None:
