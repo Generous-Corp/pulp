@@ -588,7 +588,6 @@
     "tools/scripts/queue_age_watchdog.py": 1,
     "tools/scripts/queue_batch_attribute.py": 1,
     "tools/scripts/refresh_push_check.py": 2,
-    "tools/scripts/release_artifact_contents.py": 1,
     "tools/scripts/release_platform_subset_check.py": 2,
     "tools/scripts/release_reconcile.py": 2,
     "tools/scripts/release_trailer_guard.py": 1,
