@@ -101,9 +101,10 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             path = prefix / "share/pulp/vellum-sdk/0.2.2/pulp-vellum-provenance.json"
             path.write_text(json.dumps(record), encoding="utf-8")
         lock = Path(self.tmp.name) / "pulp.lock"
-        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": self.DIGEST,
-                                               "sdk_manifest_digest": self.MANIFEST,
-                                               "sdk_url": "https://example.invalid/v.tar.gz"}}),
+        lock.write_text(json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": "v0.2.2",
+            "sdk": {"darwin-arm64": {"digest": self.DIGEST,
+                                               "manifest_digest": self.MANIFEST,
+                                               "url": "https://example.invalid/v.tar.gz"}}}}),
                         encoding="utf-8")
         return prefix, lock
 
@@ -173,9 +174,10 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             tar.add(cli, arcname="vellum_cli.py")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         manifest = checker.bundle_vellum_sdk.archive_manifest_digest(archive, digest)
-        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest,
-                                               "sdk_manifest_digest": manifest,
-                                               "sdk_url": "https://example.invalid/v.tar.gz"}}),
+        lock.write_text(json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": "v0.2.2",
+            "sdk": {"darwin-arm64": {"digest": digest,
+                                               "manifest_digest": manifest,
+                                               "url": "https://example.invalid/v.tar.gz"}}}}),
                         encoding="utf-8")
         record = self.pinned(archive_sha256=digest, manifest_sha256=manifest)
         (prefix / "share/pulp/vellum-sdk/0.2.2/pulp-vellum-provenance.json").write_text(
@@ -195,7 +197,7 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         # A lock edited to match a forged manifest: the archive itself says otherwise.
         prefix, lock, archive = self.make_archived_mode_prefix()
         data = json.loads(lock.read_text(encoding="utf-8"))
-        data["vellum"]["sdk_manifest_digest"] = "0" * 64
+        data["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"] = "0" * 64
         lock.write_text(json.dumps(data), encoding="utf-8")
         errors = checker.bundled_tree_errors(prefix, lock, archive)
         self.assertTrue(any("is not the staging manifest of its pinned v0.2.2 archive" in e
@@ -370,7 +372,8 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(
             'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n', encoding="utf-8")
         lock = Path(self.tmp.name) / "pulp.lock"
-        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": self.DIGEST}}),
+        lock.write_text(json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": "v0.2.2",
+            "sdk": {"darwin-arm64": {"digest": self.DIGEST}}}}),
                         encoding="utf-8")
         code, out = self.run_gate(prefix, lock, "--expect-ui-from-vellum", "OFF")
         self.assertEqual(code, 0, out)
@@ -484,8 +487,9 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             tar.add(base / "vellum_cli.py", arcname="vellum_cli.py")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         manifest = checker.bundle_vellum_sdk.archive_manifest_digest(archive, digest)
-        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest,
-                                               "sdk_manifest_digest": manifest}}),
+        lock.write_text(json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": "v0.2.2",
+            "sdk": {"darwin-arm64": {"digest": digest,
+                                               "manifest_digest": manifest}}}}),
                         encoding="utf-8")
         record_path = base / "pulp-vellum-provenance.json"
         record_path.write_text(json.dumps(self.pinned(archive_sha256=digest, manifest_sha256=manifest)),

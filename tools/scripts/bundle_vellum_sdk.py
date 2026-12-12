@@ -36,36 +36,45 @@ from pathlib import Path, PurePosixPath
 
 RELEASE_MODULE = Path(__file__).resolve().parents[2] / "tools/deps/vellum_release.py"
 sys.path.insert(0, str(RELEASE_MODULE.parent))
+import pulp_lock  # noqa: E402
 import vellum_release  # noqa: E402
 
-SUPPORTED_PLATFORMS = {"darwin-arm64"}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
-def _lock_vellum(path: Path) -> dict:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    vellum = data.get("vellum") if isinstance(data, dict) else None
+def locked_sdk(path: Path, platform: str) -> tuple[str, dict]:
+    lock = pulp_lock.load(path)  # rejects repeated keys
+    if not isinstance(lock, dict) or lock.get("schema") != "pulp.lock.v2":
+        raise ValueError(f"{path} has an invalid pulp.lock schema")
+    vellum = lock.get("vellum")
     if not isinstance(vellum, dict):
         raise ValueError(f"{path} has no vellum object")
-    return vellum
+    platforms = vellum.get("sdk")
+    if not isinstance(platforms, dict):
+        raise ValueError(f"{path} vellum.sdk must be a platform map")
+    if not re.fullmatch(r"wasm32|[a-z0-9]+(?:-[a-z0-9_]+)+", platform):
+        raise ValueError(f"invalid Vellum SDK platform: {platform!r}")
+    if platform not in platforms:
+        raise ValueError(f"pulp.lock has no Vellum SDK for {platform}")
+    sdk = platforms[platform]
+    if not isinstance(sdk, dict):
+        raise ValueError(f"{path} vellum.sdk.{platform} must be an object")
+    return vellum["tag"], sdk
 
 
-def _lock(path: Path) -> tuple[str, str, str]:
-    vellum = _lock_vellum(path)
-    fields = tuple(vellum.get(key) for key in ("tag", "sdk_digest", "sdk_url"))
-    if not all(isinstance(value, str) for value in fields):
-        raise ValueError(f"{path} vellum needs string tag, sdk_digest and sdk_url")
-    return fields  # type: ignore[return-value]
+def _lock(path: Path, platform: str) -> tuple[str, str, str]:
+    tag, sdk = locked_sdk(path, platform)
+    digest, url = sdk.get("digest"), sdk.get("url")
+    if (not isinstance(tag, str) or not isinstance(digest, str) or not HEX64.fullmatch(digest)
+            or not isinstance(url, str) or not url.startswith("https://")):
+        raise ValueError(f"{path} has an invalid Vellum tag, digest or https URL for {platform}")
+    return tag, digest, url
 
 
-def lock_manifest_digest(path: Path) -> str:
-    """pulp.lock's vellum.sdk_manifest_digest: the sha256 of the pinned archive's staging manifest.
-
-    A staging's manifest sits beside the tree it describes, so anyone who can
-    edit one file there can edit the other. The lock is what anchors it: a
-    staged pinned SDK counts only when its manifest hashes to this value.
-    """
-    value = _lock_vellum(path).get("sdk_manifest_digest")
+def lock_manifest_digest(path: Path, platform: str) -> str:
+    """Return the lock's anchor for the selected platform's staging manifest."""
+    _, sdk = locked_sdk(path, platform)
+    value = sdk.get("manifest_digest")
     if not isinstance(value, str) or not HEX64.fullmatch(value):
         raise vellum_release.Refusal(
             "pulp.lock has no valid vellum.sdk_manifest_digest, so a staged Vellum SDK's "
@@ -79,11 +88,7 @@ def archive_name(tag: str, platform: str) -> str:
 
 def resolve_archive(lock_path: Path, platform: str, archive: Path | None,
                     archive_dir: Path | None, fetch: bool = False) -> tuple[Path | None, str]:
-    tag, digest, url = _lock(lock_path)
-    if platform not in SUPPORTED_PLATFORMS:
-        raise ValueError(
-            f"Vellum publishes no SDK for {platform} yet; only darwin-arm64 is lock-pinned"
-        )
+    tag, digest, url = _lock(lock_path, platform)
     candidate = archive
     if candidate is None and archive_dir is not None:
         candidate = archive_dir / archive_name(tag, platform)
@@ -237,8 +242,8 @@ def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None
     resolved, digest = resolve_archive(lock_path, platform, archive, archive_dir, fetch)
     if resolved is None:
         raise FileNotFoundError(digest)
-    tag, lock_digest, _ = _lock(lock_path)
-    if installed_pinned_sdk(prefix, tag, lock_digest, lock_manifest_digest(lock_path)):
+    tag, lock_digest, _ = _lock(lock_path, platform)
+    if installed_pinned_sdk(prefix, tag, lock_digest, lock_manifest_digest(lock_path, platform)):
         # The record is the install's own claim; the installed files are checked
         # against the pinned archive itself before staging builds on them.
         problem = installed_tree_error(staged_sdk_root(prefix, tag), resolved, digest)
@@ -246,8 +251,8 @@ def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None
             raise ValueError(f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)}: {problem}; "
                              f"reinstall from a tree built against pulp.lock's {tag}")
         return _finish_installed(prefix, tag, integrations)
-    return _publish(resolved, digest, _lock(lock_path)[0], prefix, integrations,
-                    lock_manifest_digest(lock_path))
+    return _publish(resolved, digest, tag, prefix, integrations,
+                    lock_manifest_digest(lock_path, platform))
 
 
 def staged_sdk_root(prefix: Path, tag: str) -> Path:
@@ -700,21 +705,22 @@ def select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pat
     digest, the staged SDK directory, and whether it came from the cache or was
     fetched. Raises vellum_release.Refusal when it cannot be had or verified.
     """
-    if platform not in SUPPORTED_PLATFORMS:
-        raise vellum_release.Refusal(
-            f"Vellum publishes no SDK for {platform} yet; only darwin-arm64 is available")
+    lock_pin = _lock(lock_path, platform)
+    if prefix_root is not None and platform != "darwin-arm64":
+        prefix_root = prefix_root / platform
     if prefix is None and prefix_root is None:
         raise vellum_release.Refusal("name --prefix or --prefix-root")
     with staging_lock(prefix_root if prefix_root is not None else prefix.parent):
         return _select(selection=selection, lock_path=lock_path, cache_dir=cache_dir,
                        prefix_root=prefix_root, prefix=prefix, platform=platform,
-                       integrations=integrations, fetcher=fetcher or vellum_release.Fetcher())
+                       integrations=integrations, fetcher=fetcher or vellum_release.Fetcher(),
+                       lock_pin=lock_pin)
 
 
 def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Path | None,
             prefix: Path | None, platform: str, integrations: Path,
-            fetcher: vellum_release.Fetcher) -> dict[str, str]:
-    lock_tag, lock_digest, lock_url = _lock(lock_path)
+            fetcher: vellum_release.Fetcher, lock_pin: tuple[str, str, str]) -> dict[str, str]:
+    lock_tag, lock_digest, lock_url = lock_pin
     if selection == "pinned":
         tag = lock_tag
     elif selection == "latest":
@@ -734,7 +740,7 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
         assert prefix_root is not None
         prefix = prefix_root / tag
     pinned = tag == lock_tag
-    lock_manifest = lock_manifest_digest(lock_path) if pinned else None
+    lock_manifest = lock_manifest_digest(lock_path, platform) if pinned else None
     recorded = staged_digest(prefix, tag)
     if recorded is not None:
         if pinned and recorded != lock_digest:

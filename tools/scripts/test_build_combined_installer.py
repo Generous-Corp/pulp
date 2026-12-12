@@ -245,6 +245,25 @@ class NotarizationHeartbeatTest(unittest.TestCase):
 
 
 class CombinedInstallerTest(unittest.TestCase):
+    def test_bundle_staging_excludes_appledouble_metadata(self) -> None:
+        """All pkgbuild roots must omit resource forks and Finder sidecars.
+
+        `pkgbuild` serializes source metadata as AppleDouble `._*` payload
+        members. The release path stages plugins, apps, and generic content,
+        so each copy must use `ditto --norsrc`.
+        """
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('ditto --norsrc "$b" "$dest"', script)
+        self.assertIn('ditto --norsrc "$p" "$app_dest"', script)
+        self.assertIn('ditto --norsrc "$src/." "$r$dest/"', script)
+        self.assertIn('xattr -rc "$b"', script)
+        self.assertIn('xattr -rc "$r$dest"', script)
+        self.assertIn('APPLEDOUBLE_FILTER_ARGS=', script)
+        self.assertIn('pkgbuild --root "$plugin_root"', script)
+        self.assertNotIn('pkgbuild --component "$p"', script)
+        self.assertNotIn('cp -R "$p" "$r/Applications/"', script)
+        self.assertNotIn('cp -R "$src/." "$r$dest/"', script)
+
     def _write_tool(self, directory: Path, name: str, body: str) -> None:
         path = directory / name
         path.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
@@ -345,10 +364,12 @@ class CombinedInstallerTest(unittest.TestCase):
                 "pkgbuild",
                 'printf "BEGIN\\n" >> "$CAPTURE_PKG_ARGV"\n'
                 'printf "%s\\n" "$@" >> "$CAPTURE_PKG_ARGV"\n'
-                'last=""\nanalyze=0\ncomponent_plist=""\nwant_component_plist=0\nwant_component=0\n'
+                'last=""\nanalyze=0\nroot=""\ncomponent_plist=""\nwant_root=0\nwant_component_plist=0\nwant_component=0\n'
                 'for arg in "$@"; do\n'
+                '  if [[ "$want_root" == 1 ]]; then root="$arg"; want_root=0; fi\n'
                 '  if [[ "$want_component_plist" == 1 ]]; then component_plist="$arg"; want_component_plist=0; fi\n'
                 '  if [[ "$want_component" == 1 ]]; then printf "%s\\n" "$arg" >> "$CAPTURE_PKG_COMPONENTS"; want_component=0; fi\n'
+                '  [[ "$arg" == "--root" ]] && want_root=1\n'
                 '  [[ "$arg" == "--analyze" ]] && analyze=1\n'
                 '  [[ "$arg" == "--component-plist" ]] && want_component_plist=1\n'
                 '  [[ "$arg" == "--component" ]] && want_component=1\n'
@@ -380,6 +401,9 @@ class CombinedInstallerTest(unittest.TestCase):
                 '"$component_plist" >> "$CAPTURE_APP_RELOCATION"\n'
                 '  /usr/libexec/PlistBuddy -c "Print :1:BundleIsRelocatable" '
                 '"$component_plist" >> "$CAPTURE_APP_RELOCATION"\n'
+                'fi\n'
+                'if [[ -n "$root" && -n "${CAPTURE_PKG_COMPONENTS:-}" ]]; then\n'
+                '  find "$root" -type d \\( -name "*.component" -o -name "*.clap" -o -name "*.vst3" -o -name "*.aaxplugin" \\) -print >> "$CAPTURE_PKG_COMPONENTS"\n'
                 'fi\n'
                 'mkdir -p "$(dirname "$last")"\n: > "$last"\n',
             )
@@ -875,8 +899,12 @@ class CombinedInstallerTest(unittest.TestCase):
                 if "--verify" not in line
             ), msg=self._last_codesign_argv)
             pkg_args = self._last_pkgbuild_argv.splitlines()
-            self.assertIn(staged_bundle, pkg_args, msg=self._last_pkgbuild_argv)
-            self.assertEqual(pkg_args[pkg_args.index(staged_bundle) - 1], "--component")
+            root_args = [i for i, arg in enumerate(pkg_args) if arg == "--root"]
+            self.assertTrue(root_args, msg=self._last_pkgbuild_argv)
+            self.assertTrue(
+                any("root-plugin-" in pkg_args[i + 1] for i in root_args),
+                msg=self._last_pkgbuild_argv,
+            )
 
     def test_a_dsym_of_the_unstripped_module_is_written_before_stripping(self) -> None:
         self._run_installer([("Kick", "au"), ("Kick", "clap")], macho_plugins=True)
@@ -1034,7 +1062,7 @@ class CombinedInstallerTest(unittest.TestCase):
         invocations = self._last_pkgbuild_argv.split("BEGIN\n")[1:]
         plugin_invocations = [
             invocation for invocation in invocations
-            if "--component" in invocation
+            if "root-plugin-" in invocation
         ]
         self.assertEqual(len(plugin_invocations), 2)
         self.assertIn("--scripts", plugin_invocations[0])
@@ -1049,10 +1077,8 @@ class CombinedInstallerTest(unittest.TestCase):
         self.assertEqual(xml.count('choice id="plugin-0-aax"'), 1)
         self.assertIn('title="AAX" description="Pro Tools"', xml)
         self.assertIn("Kick.aax.pkg", xml)
-        self.assertIn(
-            "--install-location\n/Library/Application Support/Avid/Audio/Plug-Ins\n",
-            self._last_pkgbuild_argv,
-        )
+        self.assertIn("--install-location\n/\n", self._last_pkgbuild_argv)
+        self.assertIn("root-plugin-0-aax", self._last_pkgbuild_argv)
         # wraptool already wrapped and sealed the bundle; a `codesign --force`
         # here would strip that wrap, so the only codesign call that names the
         # AAX is the verification. The AU beside it is still deep-signed.

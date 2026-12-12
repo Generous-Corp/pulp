@@ -87,7 +87,8 @@ def renderer_lock(digest: str | None = None) -> bytes:
 def listing(tag: str, *, prerelease: bool = False, draft: bool = False) -> dict:
     """A releases-listing entry that carries the darwin-arm64 SDK asset."""
     return {"tag_name": tag, "prerelease": prerelease, "draft": draft,
-            "assets": [{"name": f"vellum-sdk-{tag.removeprefix('v')}-darwin-arm64.tar.gz"}]}
+            "assets": [{"name": f"vellum-{asset}-{tag.removeprefix('v')}-darwin-arm64.tar.gz"}
+                       for asset in ("sdk", "gpu-runtime")]}
 
 
 class FakeFetcher(plu.Fetcher):
@@ -208,15 +209,58 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(list(lock["vellum"]), list(OLD_LOCK["vellum"]))
         self.assertEqual(lock["vellum"], {
             "tag": NEW_TAG, "sha": NEW_SHA,
-            "sdk_url": f"{BASE}vellum-sdk-{version}-darwin-arm64.tar.gz",
-            "sdk_digest": sha(SDK_BYTES), "sdk_manifest_digest": manifest_digest(SDK_BYTES),
-            "gpu_runtime_digest": sha(b"gpu bytes")})
+            "sdk": {"darwin-arm64": {"url": f"{BASE}vellum-sdk-{version}-darwin-arm64.tar.gz",
+                                     "digest": sha(SDK_BYTES),
+                                     "manifest_digest": manifest_digest(SDK_BYTES)}},
+            "gpu_runtime": {"darwin-arm64": {"digest": sha(b"gpu bytes")}}})
         self.assertEqual(lock["render_toolchain"]["lock_digest"], sha(renderer_lock()))
         self.assertEqual(pulp_lock.validate(lock), [])
         manifest = json.loads(self.tree.read("tools/deps/manifest.json"))["dependencies"]
         self.assertEqual(audit.pulp_lock_agreement(manifest, self.tree.root, lambda *_: renderer_lock()), [])
         self.assertNotIn(OLD_LOCK["vellum"]["sha"], self.tree.read("NOTICE.md"))
         self.assertIn(f"| vellum-sdk | {version} |", self.tree.read("DEPENDENCIES.md"))
+
+    def test_latest_pin_requires_every_platform_and_updates_gpu_only_entries(self) -> None:
+        lock = json.loads(self.tree.read("pulp.lock"))
+        lock["vellum"]["gpu_runtime"]["linux-x64"] = {"digest": "0" * 64}
+        path = self.tree.root / "pulp.lock"
+        path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        linux_name = f"vellum-gpu-runtime-{NEW_TAG[1:]}-linux-x64.tar.gz"
+        linux_bytes = b"Linux gpu-runtime"
+
+        class MultiPlatformRelease(FakeFetcher):
+            def files(self):
+                return {**super().files(), linux_name: linux_bytes}
+
+        fetcher = MultiPlatformRelease()
+        fetcher.sums_extra[linux_name] = sha(linux_bytes)
+        candidate = listing(NEW_TAG)
+        candidate["assets"].append({"name": linux_name})
+        fetcher.releases = [listing("v99.0.0"), candidate]
+        self.assertEqual(run(self.tree, fetcher, tag=None, latest=True), NEW_TAG)
+        vellum = json.loads(path.read_text(encoding="utf-8"))["vellum"]
+        self.assertNotIn("linux-x64", vellum["sdk"])
+        self.assertEqual(vellum["gpu_runtime"]["linux-x64"], {"digest": sha(linux_bytes)})
+
+    def test_current_v1_release_migrates_without_changing_the_pins(self) -> None:
+        self.pin_fake_release()
+        expected = self.tree.snapshot()
+        lock = json.loads(expected["pulp.lock"])
+        vellum = lock["vellum"]
+        sdk = vellum["sdk"]["darwin-arm64"]
+        v1 = {**lock, "schema": "pulp.lock.v1", "vellum": {
+            "tag": vellum["tag"], "sha": vellum["sha"],
+            "sdk_url": sdk["url"], "sdk_digest": sdk["digest"],
+            "sdk_manifest_digest": sdk["manifest_digest"],
+            "gpu_runtime_digest": vellum["gpu_runtime"]["darwin-arm64"]["digest"],
+        }}
+        path = self.tree.root / "pulp.lock"
+        path.write_text(json.dumps(v1, indent=2) + "\n", encoding="utf-8")
+        before = self.tree.snapshot()
+        self.assertEqual(run(self.tree, FakeFetcher(), tag=NEW_TAG, dry_run=True), NEW_TAG)
+        self.assertEqual(self.tree.snapshot(), before)
+        self.assertEqual(run(self.tree, FakeFetcher(), tag=NEW_TAG), NEW_TAG)
+        self.assertEqual(self.tree.snapshot(), expected)
 
     def test_formatting_is_preserved(self) -> None:
         run(self.tree, FakeFetcher())
@@ -242,39 +286,43 @@ class UpdaterTests(unittest.TestCase):
 
     # -- refusals ------------------------------------------------------------
 
-    def pin_fake_release(self, **vellum) -> None:
+    def pin_fake_release(self, manifest: str | None = None) -> None:
         """Point the scratch lock at the fake NEW_TAG release, as if it were already pinned."""
         lock = json.loads(self.tree.read("pulp.lock"))
-        lock["vellum"].update(tag=NEW_TAG, sha=NEW_SHA,
-                              sdk_url=f"{BASE}vellum-sdk-{NEW_TAG.removeprefix('v')}-darwin-arm64.tar.gz",
-                              sdk_digest=sha(SDK_BYTES), gpu_runtime_digest=sha(b"gpu bytes"), **vellum)
+        lock["vellum"].update(tag=NEW_TAG, sha=NEW_SHA)
+        lock["vellum"]["sdk"]["darwin-arm64"] = {
+            "url": f"{BASE}vellum-sdk-{NEW_TAG.removeprefix('v')}-darwin-arm64.tar.gz",
+            "digest": sha(SDK_BYTES),
+            "manifest_digest": manifest if manifest is not None else manifest_digest(SDK_BYTES),
+        }
+        lock["vellum"]["gpu_runtime"]["darwin-arm64"] = {"digest": sha(b"gpu bytes")}
         lock["render_toolchain"]["lock_digest"] = sha(renderer_lock())
         (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
     def test_anchor_only_fills_a_missing_anchor_and_nothing_else(self) -> None:
         self.pin_fake_release()
         lock = json.loads(self.tree.read("pulp.lock"))
-        del lock["vellum"]["sdk_manifest_digest"]
+        del lock["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"]
         (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
         before = self.tree.snapshot()
         plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
         after = json.loads(self.tree.read("pulp.lock"))
-        self.assertEqual(after["vellum"]["sdk_manifest_digest"], manifest_digest(SDK_BYTES))
+        self.assertEqual(after["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"], manifest_digest(SDK_BYTES))
         self.assertEqual(list(after["vellum"]), list(OLD_LOCK["vellum"]))
-        del after["vellum"]["sdk_manifest_digest"]
+        del after["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"]
         self.assertEqual(after, lock)
         for name in ("tools/deps/manifest.json", "DEPENDENCIES.md", "NOTICE.md"):
             self.assertEqual(self.tree.read(name), before[name])
         self.assertEqual(pulp_lock.validate(json.loads(self.tree.read("pulp.lock"))), [])
 
     def test_anchor_only_corrects_a_wrong_anchor(self) -> None:
-        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        self.pin_fake_release(manifest="0" * 64)
         plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
-        self.assertEqual(json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk_manifest_digest"],
+        self.assertEqual(json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"],
                          manifest_digest(SDK_BYTES))
 
     def test_anchor_only_refuses_a_release_that_no_longer_matches_the_pin(self) -> None:
-        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        self.pin_fake_release(manifest="0" * 64)
         before = self.tree.snapshot()
         other = sdk_archive_bytes(STAGEABLE + (("extra.txt", b"x\n"),))
         with self.assertRaises(plu.Refusal) as caught:
@@ -283,7 +331,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(self.tree.snapshot(), before)
 
     def test_anchor_only_refuses_a_renderer_lock_that_no_longer_matches(self) -> None:
-        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        self.pin_fake_release(manifest="0" * 64)
         plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None, dry_run=True)  # control
         before = self.tree.snapshot()
         with self.assertRaises(plu.Refusal) as caught:

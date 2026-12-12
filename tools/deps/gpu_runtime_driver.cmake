@@ -256,5 +256,13 @@ set(_pulp_driver_loading_helpers TRUE)
 _include("${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
 set(_pulp_driver_loading_helpers FALSE)
 
+# The lock keys its pins by target platform and the audit's expectations read
+# the darwin-arm64 row. PulpVellumLock.cmake reads a configure with no target
+# system as that platform, so the host's own system never selects the row.
+foreach(_pulp_driver_target_var CMAKE_SYSTEM_NAME CMAKE_SYSTEM_PROCESSOR CMAKE_OSX_ARCHITECTURES)
+    unset(${_pulp_driver_target_var})
+    unset(${_pulp_driver_target_var} CACHE)
+endforeach()
+
 _include("${_pulp_driver_module}")
 file(APPEND "${_pulp_driver_record}" "end\n")

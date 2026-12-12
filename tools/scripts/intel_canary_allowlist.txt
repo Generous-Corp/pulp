@@ -23,12 +23,14 @@ tools/cmake/PulpDependencies.cmake :: CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "aarch
 # handles x86_64 + universal.
 tools/cmake/PulpDependencies.cmake :: set(_pulp_skia_plat "darwin-arm64")
 
-# PulpVellumResolve: Vellum publishes its prebuilt SDK for darwin-arm64 only. The
-# TARGET arch (CMAKE_OSX_ARCHITECTURES, else CMAKE_SYSTEM_PROCESSOR) is compared
-# against it, and x86_64, universal, iOS and non-Apple targets build without
-# Vellum instead of fetching the arm64 SDK.
-tools/cmake/PulpVellumResolve.cmake :: set(_PULP_VELLUM_PREBUILT_PLATFORM "darwin-arm64" CACHE INTERNAL "")
-tools/cmake/PulpVellumResolve.cmake :: if(_arch STREQUAL "arm64" OR _arch STREQUAL "aarch64")
+# PulpVellumLock / PulpVellumResolve: the lock keys Vellum's prebuilt SDK by TARGET
+# platform (CMAKE_OSX_ARCHITECTURES, else CMAKE_SYSTEM_PROCESSOR). darwin-arm64 is
+# the default for a script-mode lock check that has no target, the "aarch64" test
+# only normalises the processor name to arm64 for the platform key, and the
+# darwin-arm64 comparison keeps the historical unsuffixed staging directory.
+tools/cmake/PulpVellumLock.cmake :: set(PULP_VELLUM_LOCK_PLATFORM "darwin-arm64")
+tools/cmake/PulpVellumLock.cmake :: if(_pulp_lock_arch STREQUAL "aarch64")
+tools/cmake/PulpVellumResolve.cmake :: if(NOT PULP_VELLUM_LOCK_PLATFORM STREQUAL "darwin-arm64")
 
 # FindV8: v8-builder publishes thin mac-arm64 + mac-x86_64 slices; the key is
 # chosen conditionally and a universal target hard-errors above.

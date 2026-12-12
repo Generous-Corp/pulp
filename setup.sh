@@ -1647,18 +1647,53 @@ FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
 info "Shared FetchContent source cache: $FETCHCONTENT_CACHE_ROOT"
 
 vellum_lock_value() {
-    python3 - "$REPO_ROOT/pulp.lock" "$1" <<'PY'
+    python3 - "$REPO_ROOT/pulp.lock" "$@" <<'PY'
 import json, sys
-print(json.load(open(sys.argv[1], encoding="utf-8"))["vellum"][sys.argv[2]])
+
+def no_repeats(pairs):
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError("repeated JSON key %r" % key)
+        seen.add(key)
+    return dict(pairs)
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        value = json.load(handle, object_pairs_hook=no_repeats)["vellum"]
+except (OSError, ValueError, KeyError, TypeError) as exc:
+    print("pulp.lock is unreadable or ambiguous: %s" % exc, file=sys.stderr)
+    sys.exit(2)
+try:
+    for key in sys.argv[2:]:
+        value = value[key]
+except (KeyError, TypeError):
+    sys.exit(1)
+print(value)
 PY
 }
 
 if [ "$PULP_UI" = "vellum" ]; then
+    # A malformed or ambiguous pulp.lock must fail the requested Vellum setup,
+    # not fall through to the audio-only branch below (a missing key exits 1).
+    LOCK_RC=0
+    vellum_lock_value tag >/dev/null || LOCK_RC=$?
+    if [ "$LOCK_RC" -ne 0 ]; then
+        fail "pulp.lock is unreadable, ambiguous or has no vellum.tag; cannot set up PULP_UI=vellum"
+    fi
     VELLUM_PLATFORM=""
     if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
         VELLUM_PLATFORM="darwin-arm64"
     fi
-    if [ "$VELLUM_PLATFORM" = "darwin-arm64" ]; then
+    # A lock that lists this platform's SDK but gives it no readable url is
+    # invalid, not "not yet available": fail rather than continue audio-only.
+    if [ -n "$VELLUM_PLATFORM" ] \
+        && vellum_lock_value sdk "$VELLUM_PLATFORM" >/dev/null 2>&1 \
+        && ! vellum_lock_value sdk "$VELLUM_PLATFORM" url >/dev/null 2>&1; then
+        fail "pulp.lock lists a $VELLUM_PLATFORM Vellum SDK without a url; cannot set up PULP_UI=vellum"
+    fi
+    if [ -n "$VELLUM_PLATFORM" ] \
+        && VELLUM_SDK_URL="$(vellum_lock_value sdk "$VELLUM_PLATFORM" url 2>/dev/null)"; then
         # The same helper and cache configure uses when it fetches Vellum on
         # demand (tools/cmake/PulpVellumResolve.cmake), so a staged SDK serves both.
         step "Staging the pinned Vellum SDK"
@@ -1667,7 +1702,7 @@ if [ "$PULP_UI" = "vellum" ]; then
         VELLUM_SDK_ROOT="${PULP_VELLUM_SDK_ROOT:-${HOME}/.local/share/pulp/vellum}"
         VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${VELLUM_SDK_ROOT}/${VELLUM_TAG}}"
         VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
-        if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$(vellum_lock_value sdk_url)"))"; then
+        if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$VELLUM_SDK_URL"))"; then
             :
         elif python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned \
                 --lock "$REPO_ROOT/pulp.lock" --cache-dir "$VELLUM_SDK_CACHE" \
