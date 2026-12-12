@@ -405,6 +405,25 @@ TEST_CASE("HTML staging includes a runtime-bound Claude design system",
     CHECK_FALSE(fs::exists(staged.root / "unrelated-secret.txt"));
 }
 
+TEST_CASE("Claude project staging includes symbolic dc-import components",
+          "[import-design][browser-capture][staging]") {
+    TempTree tree;
+    tree.write("Instrument.dc.html", "<div>component</div>");
+    tree.write("Bowed.dc.html", R"(<dc-import name="Instrument" profile="bowed"></dc-import>)");
+    tree.write("_runtime/support.js", "globalThis.DCLogic = class {};");
+    tree.write("unrelated-secret.txt", "do not stage");
+
+    auto staged = stage_html_project(tree.root / "Bowed.dc.html",
+                                     R"(<dc-import name="Instrument" profile="bowed"></dc-import>)",
+                                     HtmlProjectStageOptions{claude_html_dependency_roots});
+    INFO(staged.error);
+    REQUIRE(staged);
+    CHECK(fs::exists(staged.root / "Instrument.dc.html"));
+    CHECK(fs::exists(staged.root / "_runtime/support.js"));
+    CHECK(fs::exists(staged.root / "Bowed.dc.html"));
+    CHECK_FALSE(fs::exists(staged.root / "unrelated-secret.txt"));
+}
+
 TEST_CASE("HTML staging caps provider file discovery before copying",
           "[import-design][browser-capture][staging][limits]") {
     TempTree tree;

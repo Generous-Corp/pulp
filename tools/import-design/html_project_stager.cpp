@@ -234,12 +234,16 @@ StagedHtmlProject stage_html_project(
                 ? options.discover_additional_roots(content)
                 : std::vector<std::string>{};
         for (const auto& root : additional_roots) {
+            const bool claude_component_bundle_root = root == "__pulp_claude_component_bundle__";
             const auto dependency_root = safe_relative_reference(root);
-            if (!dependency_root) continue;
+            const auto resolved_root = claude_component_bundle_root ? "." : root;
+            const auto resolved_dependency_root = safe_relative_reference(resolved_root);
+            if (!resolved_dependency_root)
+                continue;
             const auto relative_root =
-                (dependency_root->root_relative
-                     ? dependency_root->path
-                     : base / dependency_root->path).lexically_normal();
+                (resolved_dependency_root->root_relative ? resolved_dependency_root->path
+                                                         : base / resolved_dependency_root->path)
+                    .lexically_normal();
             if (relative_root.empty() || relative_root.is_absolute() ||
                 *relative_root.begin() == "..") {
                 continue;
@@ -263,6 +267,9 @@ StagedHtmlProject stage_html_project(
                 const auto relative = it->path()
                     .lexically_relative(source_root)
                     .lexically_normal();
+                if (claude_component_bundle_root && relative.extension() != ".html" &&
+                    relative.begin()->string() != "_runtime")
+                    continue;
                 if (!enumerated_provider_files.insert(relative).second)
                     continue;
                 if (enumerated_provider_files.size() >
