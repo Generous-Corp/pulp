@@ -40,10 +40,10 @@ def read_attempt(report: Path, names: list[str]) -> dict[str, str]:
         if name in results:
             raise ValueError(f"{report}: multiple results for {name}")
         status = case.get("status")
-        if status == "run" and case.find("failure") is None and case.find("skipped") is None:
-            results[name] = "pass"
-        elif status == "fail" and case.find("failure") is not None:
+        if case.find("failure") is not None:
             results[name] = "fail"
+        elif status == "run" and case.find("skipped") is None:
+            results[name] = "pass"
         else:
             results[name] = "not run"
     if results.keys() != set(names):

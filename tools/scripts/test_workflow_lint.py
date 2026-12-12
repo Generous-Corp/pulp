@@ -1024,6 +1024,19 @@ class X11DiagnosisTests(unittest.TestCase):
             self.assertIn(f"| {mapping} | 8/10 | 1 | 1 |", summary)
             self.assertIn(f"| {popup} | 10/10 | 0 | 0 |", summary)
 
+    def test_x11_diagnosis_counts_run_status_with_failure_as_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "attempt.xml"
+            report.write_text(
+                f'<testsuite><testcase name="{x11_diagnosis.MAPPING}" status="run">'
+                "<failure/></testcase></testsuite>",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                x11_diagnosis.read_attempt(report, [x11_diagnosis.MAPPING]),
+                {x11_diagnosis.MAPPING: "fail"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
