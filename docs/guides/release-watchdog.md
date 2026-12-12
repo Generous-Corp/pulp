@@ -97,7 +97,26 @@ The contract is deliberately exact where stale build output is dangerous:
 - `version.txt`, `sdk_build_type.txt`, safe archive paths, and Unix executable
   modes are verified from the archive bytes.
 - Darwin re-signs installed Mach-O files after CMake's install-time RPATH rewrite
-  and runs `codesign --verify --strict` on every shipped executable and dylib.
+  and runs `codesign --verify --strict` on the required executables, every
+  present importer and bundled Node runtime, and every SDK Mach-O or dylib
+  payload, including optional files in older SDKs. Native discovery uses the
+  payload headers regardless of path or executable mode. Universal files with
+  only static ar slices do not require code signatures; scripts and ordinary
+  static archives are also outside the native signature check. Version-specific
+  requirements and the Vellum SDK's importer prohibition remain unchanged.
+
+TAR pathname and size records must agree when repeated within one PAX header.
+Stored header sizes must be nonnegative before applying PAX size overrides.
+A valid local override may differ from the stored size; directories require
+both stored and effective sizes to be zero.
+Windows path rules apply to the raw TAR names and every GNU or PAX pathname
+override, including the 255 UTF-16 code-unit limit for each component. Checking
+only the effective inventory would let an override hide an invalid stored name.
+
+ZIP extra fields are limited to ZIP64, timestamps, UID/GID, and Unicode
+path/comment metadata. NTFS metadata may contain only its timestamp attribute.
+Both local and central records reject other extensions, including alternate
+Unix types, modes, and ACLs that the central external attributes cannot describe.
 
 The negative controls in `test_release_artifact_contents.py` remove the format
 library, inject a retired target, add an unexpected CLI payload, substitute the
