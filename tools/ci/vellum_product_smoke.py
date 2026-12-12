@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 PNG_JUDGE = ROOT / "test/fixtures/create_templates_in_tree/png_colors.py"
 NATIVE_RUNNERS = {
+    "darwin-arm64": {"runner": "macos-14"},
     "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
     "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
     "linux-x64": {"runner": "ubuntu-24.04"},

@@ -711,7 +711,7 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
         self.assertEqual(choice["type"], "choice")
         self.assertEqual(choice["required"], "true")
         self.assertNotIn("default", choice)
-        self.assertEqual(choice["options"], list(self.NATIVE_RUNNERS))
+        self.assertEqual(choice["options"], ["darwin-arm64"])
 
         selector = workflow["jobs"]["select-platform"]
         self.assertEqual(selector["runs-on"], "ubuntu-24.04")

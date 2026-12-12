@@ -29,6 +29,8 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools/ci"))
 import vellum_product_smoke as product_smoke  # noqa: E402
@@ -36,6 +38,7 @@ import vellum_product_smoke as product_smoke  # noqa: E402
 
 class VellumProductSmokeTests(unittest.TestCase):
     NATIVE_RUNNERS = {
+        "darwin-arm64": {"runner": "macos-14"},
         "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
         "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
         "linux-x64": {"runner": "ubuntu-24.04"},
@@ -95,6 +98,18 @@ class VellumProductSmokeTests(unittest.TestCase):
                     self.assertIn(f"{platform}: configure blocked.", result.stderr)
                     self.assertEqual(emitted, [])
 
+    def test_workflow_choices_only_offer_pinned_sdk_platforms(self) -> None:
+        workflow = yaml.load(
+            (REPO_ROOT / ".github/workflows/vellum-product-smoke.yml").read_text(encoding="utf-8"),
+            Loader=yaml.BaseLoader,
+        )
+        lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        choices = workflow["on"]["workflow_dispatch"]["inputs"]["platform"]["options"]
+        self.assertEqual(choices, ["darwin-arm64"])
+        self.assertEqual(set(choices), set(product_smoke.pinned_sdk_platforms(lock)))
+        for platform in ("windows-x64", "windows-arm64", "linux-x64", "linux-arm64"):
+            self.assertNotIn(platform, choices)
+
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         expected = self.NATIVE_RUNNERS
         def lock_for(platform: str | None) -> dict:
@@ -151,12 +166,17 @@ class VellumProductSmokeTests(unittest.TestCase):
             for platform in product_smoke.PLATFORMS:
                 with self.subTest(platform=platform):
                     lock = copy.deepcopy(current)
-                    lock["vellum"].get("sdk", {}).pop(platform, None)
+                    if platform not in product_smoke.pinned_sdk_platforms(current):
+                        lock["vellum"].get("sdk", {}).pop(platform, None)
                     lock_file.write_text(json.dumps(lock), encoding="utf-8")
                     result = run_preflight(platform)
-                    self.assertEqual(result.returncode, 1, result)
-                    self.assertIn("pulp.lock: valid", result.stdout)
-                    self.assertIn(f"{platform}: configure blocked.", result.stderr)
+                    if platform in product_smoke.pinned_sdk_platforms(current):
+                        self.assertEqual(result.returncode, 0, result)
+                        self.assertIn("pulp.lock: valid", result.stdout)
+                    else:
+                        self.assertEqual(result.returncode, 1, result)
+                        self.assertIn("pulp.lock: valid", result.stdout)
+                        self.assertIn(f"{platform}: configure blocked.", result.stderr)
 
             platform = "linux-x64"
             if current["schema"] == "pulp.lock.v1":
