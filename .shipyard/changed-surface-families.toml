@@ -4,7 +4,7 @@
 # Resolve a merge conflict in this file by regenerating, never by hand.
 
 [[families]]
-name = "script-readers-fff77324e688"
+name = "script-readers-91a5ee454f27"
 paths = [
   "tools/scripts/action_pin_lint.py",
   "tools/scripts/archive_sdk.py",
@@ -303,6 +303,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -333,7 +334,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-39266030293f"
+name = "script-readers-1daa9c6804f0"
 paths = ["tools/scripts/check_bundled_font_lists.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -347,6 +348,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -377,7 +379,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cea1f428ae8e"
+name = "script-readers-dcd38fd8943e"
 paths = ["tools/scripts/check_host_adapter_tracing_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -390,6 +392,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -421,7 +424,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2db70b00e6a7"
+name = "script-readers-51c92560f30d"
 paths = ["tools/scripts/check_inspector_protocol_registry.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -434,6 +437,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -466,7 +470,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fa7f3496c0f0"
+name = "script-readers-30dbd615831c"
 paths = ["tools/scripts/check_visual_python_deps.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -479,6 +483,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -511,7 +516,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-109559e90994"
+name = "script-readers-68e67abf246a"
 paths = ["tools/scripts/ci_routing_digest.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -526,6 +531,7 @@ tests = [
   "ci-routing-digest-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -556,7 +562,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0e4262d3f632"
+name = "script-readers-12f68012cf65"
 paths = ["tools/scripts/convolver_crossover_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -569,6 +575,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "convolver-crossover-table",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -600,7 +607,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7b5f46a9716c"
+name = "script-readers-940b444430cc"
 paths = ["tools/scripts/ctest_inventory_parity.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -613,6 +620,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "ctest-inventory-parity-self-check",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -644,7 +652,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cd9beb1391a9"
+name = "script-readers-56936492c47f"
 paths = ["tools/scripts/ctest_unique_names_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -657,6 +665,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "ctest-unique-names",
   "ctest-unique-names-selftest",
   "flake-exoneration-selftest",
@@ -689,7 +698,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b69f86a35826"
+name = "script-readers-e415066c80d0"
 paths = [
   "tools/scripts/cutover_trial.py",
   "tools/scripts/test_cutover_trial.py",
@@ -705,6 +714,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "cutover-trial-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -737,7 +747,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-230b59fd707d"
+name = "script-readers-69ba9fcbe0e5"
 paths = ["tools/scripts/date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -750,6 +760,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "date-sensitive-selftests-tz-matrix",
   "date-sensitive-selftests-tz-matrix-selftest",
   "flake-exoneration-selftest",
@@ -782,7 +793,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-43c8eef3b817"
+name = "script-readers-1567893cb94d"
 paths = ["tools/scripts/design_unit_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -795,6 +806,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "design-unit-boundary",
   "design-unit-boundary-selftest",
   "flake-exoneration-selftest",
@@ -827,7 +839,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b6e1a491f7c0"
+name = "script-readers-959d63db9141"
 paths = ["tools/scripts/dsp_provenance_audit.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -840,6 +852,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "dsp-provenance-audit",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -871,7 +884,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6537d6bbee6d"
+name = "script-readers-06b9c837d60e"
 paths = ["tools/scripts/examples_manifest_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -884,6 +897,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "examples-manifest-guard",
   "examples-manifest-guard-selftest",
   "flake-exoneration-selftest",
@@ -916,7 +930,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-19bdf1807d6c"
+name = "script-readers-f2967c774d60"
 paths = ["tools/scripts/gate_python_imports_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -929,6 +943,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "drift-fast-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -964,7 +979,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1bae42152956"
+name = "script-readers-0ee76174afdd"
 paths = ["tools/scripts/gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -977,6 +992,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1008,7 +1024,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fc6b9fab4491"
+name = "script-readers-d9944ad32e7a"
 paths = ["tools/scripts/gpu_fault_hooks_release_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1021,6 +1037,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1052,7 +1069,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ad1c40dc33b4"
+name = "script-readers-b182693662c1"
 paths = ["tools/scripts/inspect_control_include_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1065,6 +1082,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1097,7 +1115,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-86775f8dbdef"
+name = "script-readers-29e343111d18"
 paths = ["tools/scripts/integrations_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1110,6 +1128,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1141,7 +1160,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-69c12770ccbf"
+name = "script-readers-1b025fbe8202"
 paths = ["tools/scripts/link_floor_selftest.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1155,6 +1174,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "cmake-link-floor-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1185,7 +1205,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3b4566a0d865"
+name = "script-readers-b0fc9f475ef2"
 paths = ["tools/scripts/mac_objc_source_list_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1198,6 +1218,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1230,7 +1251,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b19b9e555d0c"
+name = "script-readers-13dffb93d452"
 paths = ["tools/scripts/msvc_string_literal_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1243,6 +1264,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1274,7 +1296,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7f666ebc97ba"
+name = "script-readers-561664a4eaaa"
 paths = ["tools/scripts/nonuniform_head_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1287,6 +1309,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1318,7 +1341,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e8a6d4e2769e"
+name = "script-readers-ed5f28010352"
 paths = ["tools/scripts/pch_wiring_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1332,6 +1355,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "cmake-test-group-discovery",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1364,7 +1388,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-caaca1cd9b6e"
+name = "script-readers-53716613c91a"
 paths = ["tools/scripts/plugin_footprint_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1377,6 +1401,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1412,7 +1437,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7d8dfc4e4d39"
+name = "script-readers-e604b98e35f7"
 paths = ["tools/scripts/pr_fast_tier_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1425,6 +1450,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1456,7 +1482,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-04aea900dab0"
+name = "script-readers-95d456b93c82"
 paths = [
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/test_queue_batch_attribute.py",
@@ -1472,6 +1498,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1503,7 +1530,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0cd18e5a892b"
+name = "script-readers-c336c40ea3f7"
 paths = ["tools/scripts/raw_this_async_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1516,6 +1543,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1548,7 +1576,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8ae407f062b9"
+name = "script-readers-80755ba57593"
 paths = [
   "tools/scripts/regen_agent_capability_after_merge.py",
   "tools/scripts/test_regen_agent_capability_after_merge.py",
@@ -1564,6 +1592,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1595,7 +1624,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f0413252bf3b"
+name = "script-readers-6ceb9e48600c"
 paths = ["tools/scripts/relay_contract_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1608,6 +1637,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1640,7 +1670,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f8b1edf84fb0"
+name = "script-readers-3cf9031559b1"
 paths = ["tools/scripts/render_upward_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1653,6 +1683,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1685,7 +1716,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0218e29f1484"
+name = "script-readers-3e84432f5800"
 paths = ["tools/scripts/rust_cli_build_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1698,6 +1729,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1730,7 +1762,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-85bab92e3d48"
+name = "script-readers-728b0bcd692d"
 paths = ["tools/scripts/sample_region_compat_baseline.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1743,6 +1775,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1774,7 +1807,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-04cb7b1cdedc"
+name = "script-readers-c80c8fb6cc6e"
 paths = ["tools/scripts/sequencer_control_skill_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1787,6 +1820,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1819,7 +1853,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-41be75f9b4e6"
+name = "script-readers-47490746e54b"
 paths = ["tools/scripts/setup_bootstrap_plan_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1832,6 +1866,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1863,7 +1898,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2fc7a894ccdd"
+name = "script-readers-dacd766c2777"
 paths = ["tools/scripts/shared_test_objects_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1876,6 +1911,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1908,7 +1944,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8f06a0f5ab2e"
+name = "script-readers-a989ae59a27c"
 paths = ["tools/scripts/shipping_macro_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1921,6 +1957,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1952,7 +1989,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3f9938bbbfba"
+name = "script-readers-cc59d9dce4ab"
 paths = ["tools/scripts/status_tone_signal_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1965,6 +2002,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -1996,7 +2034,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-184b3c22e02c"
+name = "script-readers-6c7c9d7574ba"
 paths = ["tools/scripts/swift_bridge_split_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2009,6 +2047,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2040,7 +2079,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-08a0ce40f751"
+name = "script-readers-dd87ee4f57d4"
 paths = ["tools/scripts/test_advisory_macos_runner_policy.py"]
 tests = [
   "advisory-macos-runner-policy",
@@ -2054,6 +2093,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2084,7 +2124,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3e6f0cd0e849"
+name = "script-readers-e926950b8b21"
 paths = ["tools/scripts/test_affected_targets.py"]
 tests = [
   "affected-targets-selftest",
@@ -2098,6 +2138,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2128,7 +2169,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d9790755c622"
+name = "script-readers-7914fd4e7413"
 paths = ["tools/scripts/test_agent_capability_store.py"]
 tests = [
   "agent-capability-store-selftest",
@@ -2142,6 +2183,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2172,7 +2214,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-211b67220c95"
+name = "script-readers-8efdbe6d6cca"
 paths = ["tools/scripts/test_agent_hook_paths.py"]
 tests = [
   "agent-hook-paths",
@@ -2186,6 +2228,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2216,7 +2259,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c6182d19b454"
+name = "script-readers-ed36cd447ef6"
 paths = ["tools/scripts/test_android_surface_runtime_contract.py"]
 tests = [
   "android-surface-runtime-contract",
@@ -2230,6 +2273,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2260,7 +2304,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fb68992ea443"
+name = "script-readers-46fd5d16824a"
 paths = ["tools/scripts/test_archive_symbol_closure_check.py"]
 tests = [
   "archive-symbol-closure-selftest",
@@ -2274,6 +2318,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2304,7 +2349,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c38300ea05c3"
+name = "script-readers-0cc472ab342a"
 paths = ["tools/scripts/test_build_combined_installer.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2318,6 +2363,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "combined-installer-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2348,7 +2394,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-348d3dcdaef4"
+name = "script-readers-45acc5216ec8"
 paths = ["tools/scripts/test_build_parallelism_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2362,6 +2408,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2392,7 +2439,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-411f624ccd9f"
+name = "script-readers-574b10a4b8b9"
 paths = ["tools/scripts/test_build_speed_proxies.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2406,6 +2453,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2436,7 +2484,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b0985a2ac3a6"
+name = "script-readers-09ee02778881"
 paths = ["tools/scripts/test_build_speed_scorecard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2450,6 +2498,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2480,7 +2529,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e9bc66642fa3"
+name = "script-readers-314f7259b1b2"
 paths = ["tools/scripts/test_build_time_report.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2494,6 +2543,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2524,7 +2574,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-074d97a4092f"
+name = "script-readers-b5a2613b6ffc"
 paths = ["tools/scripts/test_bump_fastpath.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2538,6 +2588,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2568,7 +2619,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c42f80ff0771"
+name = "script-readers-327aeb48abdf"
 paths = ["tools/scripts/test_bundle_vellum_sdk.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2581,6 +2632,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2612,7 +2664,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ccd1d4f8d04f"
+name = "script-readers-91f803f74756"
 paths = ["tools/scripts/test_capability_contract_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2626,6 +2678,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2656,7 +2709,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d33a7979ad0c"
+name = "script-readers-e6f4dbe4c170"
 paths = ["tools/scripts/test_catch_discover_timeout_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2670,6 +2723,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2700,7 +2754,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e485f83d3704"
+name = "script-readers-8cda9f9879a2"
 paths = ["tools/scripts/test_catch_multilabel_properties.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2714,6 +2768,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "cmake-catch-multilabel-properties",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2744,7 +2799,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-28d5f96cf0bd"
+name = "script-readers-e45bcff4a9c3"
 paths = ["tools/scripts/test_catch_test_name_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2758,6 +2813,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2788,7 +2844,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-474f45032f78"
+name = "script-readers-47126ed3fa27"
 paths = ["tools/scripts/test_changed_surface_registration_projection.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2802,6 +2858,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2832,7 +2889,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a4d2e62397df"
+name = "script-readers-99df2feb4214"
 paths = ["tools/scripts/test_check_android_jni_exports.py"]
 tests = [
   "android-jni-exports-selftest",
@@ -2846,6 +2903,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2876,7 +2934,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-958824e8973a"
+name = "script-readers-352ea9f12c41"
 paths = ["tools/scripts/test_check_apple_bundle_signing.py"]
 tests = [
   "apple-bundle-signing-check",
@@ -2890,6 +2948,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2920,7 +2979,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9c09cab9190d"
+name = "script-readers-1a3d4b0323d5"
 paths = ["tools/scripts/test_check_au_component_preflight.py"]
 tests = [
   "au-component-preflight-selftest",
@@ -2934,6 +2993,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -2964,7 +3024,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-796a795a0062"
+name = "script-readers-ecad35faa681"
 paths = ["tools/scripts/test_check_bundle_architectures.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2978,6 +3038,7 @@ tests = [
   "check-bundle-architectures-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3008,7 +3069,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0549f769815a"
+name = "script-readers-803295002ab5"
 paths = ["tools/scripts/test_check_canvas_path_flush.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3022,6 +3083,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3052,7 +3114,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9571f7e1604c"
+name = "script-readers-81d8ce3956fc"
 paths = ["tools/scripts/test_check_host_adapter_tracing_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3065,6 +3127,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3096,7 +3159,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9fd465655c8e"
+name = "script-readers-284d19103305"
 paths = ["tools/scripts/test_check_installed_rpaths.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3109,6 +3172,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3141,7 +3205,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-14898f9790af"
+name = "script-readers-3e949c10a7ad"
 paths = ["tools/scripts/test_check_perfetto_consumer.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3154,6 +3218,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3185,7 +3250,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-90e7481d1d3c"
+name = "script-readers-aef22b28dc0d"
 paths = ["tools/scripts/test_check_skip_not_pass.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3198,6 +3263,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3229,7 +3295,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d0016dbcd225"
+name = "script-readers-8006fb6b122f"
 paths = ["tools/scripts/test_check_test_file_paths.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3242,6 +3308,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3273,7 +3340,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-97d06ca6a5f5"
+name = "script-readers-51e5f4a055b0"
 paths = ["tools/scripts/test_check_transient_interaction_trace.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3286,6 +3353,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3317,7 +3385,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7ae2bafc4814"
+name = "script-readers-458ff36b9a32"
 paths = ["tools/scripts/test_check_vellum_sdk_staging.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3330,6 +3398,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3361,7 +3430,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-89f31dd0245c"
+name = "script-readers-46b06f926ec7"
 paths = ["tools/scripts/test_check_visual_python_deps.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3374,6 +3443,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3405,7 +3475,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-13ff9749b9a3"
+name = "script-readers-cf772ba7527a"
 paths = ["tools/scripts/test_check_yoga_oracle_pin.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3418,6 +3488,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3449,7 +3520,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-075fd8d05bd4"
+name = "script-readers-9f006a8c1a0d"
 paths = ["tools/scripts/test_ci_routing_digest.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3463,6 +3534,7 @@ tests = [
   "ci-routing-digest-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3493,7 +3565,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8a5ae7be4ac9"
+name = "script-readers-6d11b0dd6bf2"
 paths = ["tools/scripts/test_clap_preset_library_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3507,6 +3579,7 @@ tests = [
   "clap-preset-library-gate",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3537,7 +3610,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-113179e6804f"
+name = "script-readers-5047da06df6e"
 paths = ["tools/scripts/test_claude_plugin_command_discovery.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3551,6 +3624,7 @@ tests = [
   "claude-plugin-command-discovery-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3581,7 +3655,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cd27dd8e43c1"
+name = "script-readers-b8b591b5c218"
 paths = ["tools/scripts/test_clean_build_cov.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3595,6 +3669,7 @@ tests = [
   "clean-build-cov-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3625,7 +3700,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-65db7d64de1e"
+name = "script-readers-c6fc89edc2ae"
 paths = ["tools/scripts/test_clean_lane_builds.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3639,6 +3714,7 @@ tests = [
   "clean-lane-builds-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3669,7 +3745,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fed1c6468253"
+name = "script-readers-d1a0aa774f6b"
 paths = ["tools/scripts/test_clean_worktree_builds.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3683,6 +3759,7 @@ tests = [
   "clean-worktree-builds-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3713,7 +3790,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0bdba1dc2ef1"
+name = "script-readers-728f6a434e16"
 paths = ["tools/scripts/test_clean_worktrees.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3727,6 +3804,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "clean-worktrees-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3757,7 +3835,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ccc320592e28"
+name = "script-readers-fb015fd82add"
 paths = ["tools/scripts/test_clock_in_tests_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3771,6 +3849,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "clock-in-tests-lint-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3801,7 +3880,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2d3d7f127b1b"
+name = "script-readers-9db4ef59aefd"
 paths = ["tools/scripts/test_clock_only_temp_key_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3815,6 +3894,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "clock-only-temp-key-guard-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3845,7 +3925,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-900c72f5372f"
+name = "script-readers-e1c6577245cb"
 paths = ["tools/scripts/test_cmake_manifest_parse.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3859,6 +3939,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "cmake-manifest-parse",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3889,7 +3970,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e1f4b5df35db"
+name = "script-readers-07f5fbde276d"
 paths = ["tools/scripts/test_connected_git_history.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3902,6 +3983,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3933,7 +4015,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-daf55590de7b"
+name = "script-readers-b44688788969"
 paths = ["tools/scripts/test_consumption_census.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3947,6 +4029,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
   "consumption-census-drift-description",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -3977,7 +4060,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5868043efb7b"
+name = "script-readers-140cfee6196f"
 paths = ["tools/scripts/test_control_profile_downgrade_is_announced.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3990,6 +4073,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "control-profile-downgrade-announced",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4021,7 +4105,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2dbca31eba60"
+name = "script-readers-6059f028c5a4"
 paths = ["tools/scripts/test_core_vellum_direction.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4034,6 +4118,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "core-vellum-direction-negative-contract",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4065,7 +4150,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2aec9ca0687a"
+name = "script-readers-0d7ba3a54dd3"
 paths = ["tools/scripts/test_ctest_coremidi_lock.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4078,6 +4163,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "ctest-coremidi-lock-contract",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4109,7 +4195,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a86746df6720"
+name = "script-readers-bcb60eba642f"
 paths = ["tools/scripts/test_ctest_label_exclusion_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4122,6 +4208,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "ctest-label-exclusion-guard-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4153,7 +4240,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3745038bca88"
+name = "script-readers-7a8a9ac6c01e"
 paths = ["tools/scripts/test_ctest_unique_names_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4166,6 +4253,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "ctest-unique-names-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4197,7 +4285,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8f9e7f42338a"
+name = "script-readers-7768ac020ee0"
 paths = ["tools/scripts/test_date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4210,6 +4298,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "date-sensitive-selftests-tz-matrix-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4241,7 +4330,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0768a889553d"
+name = "script-readers-7352cddb6568"
 paths = ["tools/scripts/test_dawn_binding_census.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4254,6 +4343,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "dawn-binding-census-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4285,7 +4375,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a008c6400178"
+name = "script-readers-0773febcbbe2"
 paths = ["tools/scripts/test_dead_test_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4298,6 +4388,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "dead-test-guard-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4329,7 +4420,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8b8e18060ce5"
+name = "script-readers-3ba86a0284ca"
 paths = ["tools/scripts/test_design_unit_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4342,6 +4433,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "design-unit-boundary-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4373,7 +4465,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-32ba429d0c82"
+name = "script-readers-e0d2ebaa3871"
 paths = ["tools/scripts/test_doxygen_installed_header_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4386,6 +4478,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "doxygen-installed-header-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4417,7 +4510,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a941f768a255"
+name = "script-readers-d42961850dfa"
 paths = ["tools/scripts/test_dsp_capability_registry.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4431,6 +4524,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "cli-dsp-capabilities-dynamics-regression",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "dsp-capability-registry-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4462,7 +4556,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-db24755bd89a"
+name = "script-readers-587eb409e276"
 paths = ["tools/scripts/test_dsp_provenance_audit.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4475,6 +4569,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "dsp-provenance-audit-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4506,7 +4601,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-25634c6fcbc6"
+name = "script-readers-a8e29ef08a8a"
 paths = ["tools/scripts/test_editor_host_acceptance.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4519,6 +4614,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "editor-host-acceptance-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4550,7 +4646,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3aa9dd22de42"
+name = "script-readers-2a56eb56cc84"
 paths = ["tools/scripts/test_example_validation_paths.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4563,6 +4659,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "example-validation-paths",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4594,7 +4691,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e2c0a694f0a8"
+name = "script-readers-9342a21de99f"
 paths = ["tools/scripts/test_examples_build_matrix.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4607,6 +4704,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "examples-build-matrix-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4638,7 +4736,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e18dfa789107"
+name = "script-readers-7496f2a08768"
 paths = ["tools/scripts/test_examples_index_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4651,6 +4749,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "examples-index-guard-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4682,7 +4781,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d540bfda69cb"
+name = "script-readers-38d9322abc95"
 paths = ["tools/scripts/test_examples_manifest_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4695,6 +4794,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "examples-manifest-guard-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4726,7 +4826,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9db3d151fe05"
+name = "script-readers-6d34708d3428"
 paths = ["tools/scripts/test_findskia_arch_assert.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4739,6 +4839,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "findskia-arch-assert-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4770,7 +4871,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9d319e1cf50e"
+name = "script-readers-48ccb4bf24cc"
 paths = ["tools/scripts/test_findskia_windows_arm64_slice.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4783,6 +4884,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "findskia-windows-arm64-slice-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -4814,7 +4916,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dd29d0ab3d30"
+name = "script-readers-e0ea33c32f57"
 paths = ["tools/scripts/test_fleet_snapshot.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4827,6 +4929,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "fleet-snapshot-selftest",
   "gate-common-selftest",
@@ -4858,7 +4961,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a0061f541721"
+name = "script-readers-880f9849dd56"
 paths = ["tools/scripts/test_fold_migration_notes.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4871,6 +4974,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "fold-migration-notes-selftest",
   "gate-common-selftest",
@@ -4902,7 +5006,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d875ea0a852b"
+name = "script-readers-8efc510479a4"
 paths = ["tools/scripts/test_fork_pr_runner_routing.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4915,6 +5019,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "fork-pr-runner-routing",
   "gate-common-selftest",
@@ -4946,7 +5051,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-de484fdfc6a6"
+name = "script-readers-b3ec3a63af17"
 paths = ["tools/scripts/test_format_baseline_diff.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4959,6 +5064,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "format-baseline-diff-selftest",
   "gate-common-selftest",
@@ -4990,7 +5096,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f30c4766de65"
+name = "script-readers-c842328ac3f5"
 paths = ["tools/scripts/test_format_header_view_boundary.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5003,6 +5109,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "format-header-view-boundary-selftest",
   "gate-common-selftest",
@@ -5034,7 +5141,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1cf101f44c45"
+name = "script-readers-9c2eb12ed97d"
 paths = ["tools/scripts/test_foundation_include_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5047,6 +5154,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "foundation-include-lint-negative-contract",
   "gate-common-selftest",
@@ -5078,7 +5186,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-84ddd5f6bd27"
+name = "script-readers-ad14e12ff473"
 paths = ["tools/scripts/test_gallery_visual_diff.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5091,6 +5199,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gallery-diff-selftest",
   "gate-common-selftest",
@@ -5122,7 +5231,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-65ea4fc4854a"
+name = "script-readers-5bd78efd6b1e"
 paths = ["tools/scripts/test_gate_python_imports_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5135,6 +5244,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gate-python-imports-selftest",
@@ -5166,7 +5276,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-627e4e304825"
+name = "script-readers-14f98c674120"
 paths = ["tools/scripts/test_gate_suite_executed.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5179,6 +5289,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gate-suite-executed-selftest",
@@ -5210,7 +5321,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-05c9426336fa"
+name = "script-readers-78d6159bac42"
 paths = ["tools/scripts/test_gates_named_failures.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5223,6 +5334,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-named-failures-selftest",
@@ -5254,7 +5366,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-020594cc8d17"
+name = "script-readers-0cc86f1c1edd"
 paths = ["tools/scripts/test_generated_version_bump_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5267,6 +5379,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "drift-fast-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -5300,7 +5413,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-774cea1ef20f"
+name = "script-readers-53e8fc0b5c6d"
 paths = ["tools/scripts/test_git_read_memo.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5313,6 +5426,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5344,7 +5458,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-911c4b7a7a3b"
+name = "script-readers-efbb94a93367"
 paths = ["tools/scripts/test_git_stdin_pipe_deadlock.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5357,6 +5471,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5388,7 +5503,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5b380a3e72fe"
+name = "script-readers-85554842d90d"
 paths = ["tools/scripts/test_gpu_audio_comparator_v2.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5401,6 +5516,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5432,7 +5548,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fed2f4e4d272"
+name = "script-readers-534e8ded9ecc"
 paths = ["tools/scripts/test_gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5445,6 +5561,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5476,7 +5593,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8ca7f36394ad"
+name = "script-readers-6eb6670a96b7"
 paths = ["tools/scripts/test_gpu_audio_p2_campaign.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5489,6 +5606,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5520,7 +5638,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-041dfbe8925c"
+name = "script-readers-2ae2b0533d2f"
 paths = ["tools/scripts/test_gpu_audio_p2_host_preflight.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5533,6 +5651,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5564,7 +5683,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2e3782fcdf0f"
+name = "script-readers-3b99fed83c6a"
 paths = ["tools/scripts/test_gpu_audio_p4_evidence.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5577,6 +5696,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5608,7 +5728,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e864c886ae16"
+name = "script-readers-0c4d487194e4"
 paths = ["tools/scripts/test_gpu_clean_agent_journey.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5621,6 +5741,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5652,7 +5773,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c133ec8f63a5"
+name = "script-readers-fae5fb200cb2"
 paths = ["tools/scripts/test_gpu_device_link_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5665,6 +5786,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5696,7 +5818,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-90837cddb6e9"
+name = "script-readers-9d55a43cda23"
 paths = ["tools/scripts/test_gpu_dpr_experiment.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5709,6 +5831,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5740,7 +5863,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-78ea09d625a9"
+name = "script-readers-95b88afc0775"
 paths = ["tools/scripts/test_gpu_dpr_pulp_native_adapter.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5753,6 +5876,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5784,7 +5908,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bb1576cfcb08"
+name = "script-readers-bd95b369f81a"
 paths = ["tools/scripts/test_gpu_dpr_v2_evidence.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5797,6 +5921,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5828,7 +5953,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-18563513efa6"
+name = "script-readers-829790800031"
 paths = ["tools/scripts/test_gpu_dpr_web_adapter.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5841,6 +5966,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5872,7 +5998,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a994944922b3"
+name = "script-readers-f129863ecb12"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5885,6 +6011,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5917,7 +6044,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c1361e53a309"
+name = "script-readers-9100584b7e6e"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate_macos.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5930,6 +6057,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -5961,7 +6089,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-432ae9ee2464"
+name = "script-readers-a788df69e0ec"
 paths = ["tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5974,6 +6102,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6005,7 +6134,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-844ac4603fcc"
+name = "script-readers-245cc8e4a461"
 paths = ["tools/scripts/test_gpu_handoff_pin_freshness.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6018,6 +6147,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6049,7 +6179,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f3b7a6ae035e"
+name = "script-readers-3decc237edaf"
 paths = ["tools/scripts/test_gpu_health_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6062,6 +6192,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6093,7 +6224,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8d1457eb475b"
+name = "script-readers-d2e595b89dcc"
 paths = ["tools/scripts/test_gpu_health_read_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6106,6 +6237,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6137,7 +6269,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ef1aa08517ea"
+name = "script-readers-f3408fd96824"
 paths = ["tools/scripts/test_gpu_health_run_attestation.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6150,6 +6282,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6181,7 +6314,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-69f92eff8d62"
+name = "script-readers-db94be4f6a1c"
 paths = ["tools/scripts/test_gpu_probe_acceptance.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6194,6 +6327,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6225,7 +6359,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fe5b1d7fb9c7"
+name = "script-readers-4df90c901062"
 paths = ["tools/scripts/test_gpu_recipe_catalog.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6238,6 +6372,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6269,7 +6404,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4ccfdc5bf511"
+name = "script-readers-f5dd7739e63f"
 paths = ["tools/scripts/test_gpu_test_resource_locks.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6282,6 +6417,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6314,7 +6450,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6a3e25275d8b"
+name = "script-readers-001655470048"
 paths = ["tools/scripts/test_hotspot_edit_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6327,6 +6463,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6358,7 +6495,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9d3d007eebf7"
+name = "script-readers-f35ccf802605"
 paths = ["tools/scripts/test_hydrate_gpu_provenance_commits.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6371,6 +6508,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6402,7 +6540,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f9998f68d10d"
+name = "script-readers-e9fec3764989"
 paths = ["tools/scripts/test_hydrate_real_git.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6415,6 +6553,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6446,7 +6585,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-39f11ad41090"
+name = "script-readers-1e42cbb5c326"
 paths = ["tools/scripts/test_include_boundary.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6459,6 +6598,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6490,7 +6630,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cce6fcd76dca"
+name = "script-readers-c5629093f3b5"
 paths = ["tools/scripts/test_inspect_control_include_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6503,6 +6643,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6534,7 +6675,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f1170b2aac93"
+name = "script-readers-4284dec0acf2"
 paths = ["tools/scripts/test_inspector_truth_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6547,6 +6688,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6578,7 +6720,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-02a389aa92b8"
+name = "script-readers-6f430097134c"
 paths = ["tools/scripts/test_install_sha256sums.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6591,6 +6733,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6622,7 +6765,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fff397d34b68"
+name = "script-readers-395801110283"
 paths = ["tools/scripts/test_install_shipyard_queue_repair.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6635,6 +6778,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6666,7 +6810,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c09717b602df"
+name = "script-readers-f266840093d6"
 paths = ["tools/scripts/test_integrations_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6679,6 +6823,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6710,7 +6855,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4f0826016520"
+name = "script-readers-3e0a4ecf6ac6"
 paths = ["tools/scripts/test_legacy_platform_hosts_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6723,6 +6868,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6754,7 +6900,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0984b9d484e9"
+name = "script-readers-02703049f2c5"
 paths = ["tools/scripts/test_link_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6767,6 +6913,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6798,7 +6945,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bf1be9a140b0"
+name = "script-readers-83b55f900b19"
 paths = ["tools/scripts/test_live_build_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6811,6 +6958,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6842,7 +6990,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-435137859a27"
+name = "script-readers-831275e37be9"
 paths = ["tools/scripts/test_mac_objc_source_list_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6855,6 +7003,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6886,7 +7035,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2312b8d8494d"
+name = "script-readers-fceafb363e5c"
 paths = ["tools/scripts/test_measure_min_os.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6899,6 +7048,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6930,7 +7080,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5a93b66c8aee"
+name = "script-readers-bcf488bfe314"
 paths = ["tools/scripts/test_migration_note_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6943,6 +7093,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -6974,7 +7125,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e3f3cf85182a"
+name = "script-readers-ba8e86af52b1"
 paths = ["tools/scripts/test_minos_registry_absent.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6987,6 +7138,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7018,7 +7170,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-166a1f53b2b1"
+name = "script-readers-1bbc20432bbc"
 paths = ["tools/scripts/test_modules_yaml_dirs_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7031,6 +7183,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7062,7 +7215,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0d0842bce901"
+name = "script-readers-2d53f90b2621"
 paths = ["tools/scripts/test_nm_symbols.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7075,6 +7228,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7106,7 +7260,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-61b0d6d726db"
+name = "script-readers-07055a946a22"
 paths = ["tools/scripts/test_p0_layered_replay_receipt.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7119,6 +7273,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7150,7 +7305,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-756637b80945"
+name = "script-readers-0ac763d591cb"
 paths = ["tools/scripts/test_param_designator_order.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7163,6 +7318,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7194,7 +7350,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c4f5f6ab8544"
+name = "script-readers-33525ab55f6e"
 paths = ["tools/scripts/test_patched_os_name_path_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7207,6 +7363,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7238,7 +7395,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-eaf46e1b0aa8"
+name = "script-readers-84bb167987c4"
 paths = ["tools/scripts/test_pch_wiring_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7251,6 +7408,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7282,7 +7440,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d8611125eefd"
+name = "script-readers-e0007d0ed6ff"
 paths = ["tools/scripts/test_planning_gitlink_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7295,6 +7453,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7326,7 +7485,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f48673615d30"
+name = "script-readers-655476584e5c"
 paths = ["tools/scripts/test_plugin_footprint_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7339,6 +7498,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7370,7 +7530,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-50c195ddfca1"
+name = "script-readers-1164faa21e34"
 paths = ["tools/scripts/test_pr_batch_advisor.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7383,6 +7543,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7414,7 +7575,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-116643cdeadf"
+name = "script-readers-16289b8781de"
 paths = ["tools/scripts/test_pr_check_triage.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7427,6 +7588,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7458,7 +7620,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e75d7b242ae0"
+name = "script-readers-588ca6531414"
 paths = ["tools/scripts/test_pr_fast_tier_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7471,6 +7633,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7502,7 +7665,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b8d8c4590e84"
+name = "script-readers-679a730a591f"
 paths = ["tools/scripts/test_pr_flow_audit.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7515,6 +7678,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7546,7 +7710,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f6a23fa70285"
+name = "script-readers-1c9de8150ef5"
 paths = ["tools/scripts/test_prepush_affected_tests.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7559,6 +7723,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7590,7 +7755,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f0fc0162b150"
+name = "script-readers-e669330b865b"
 paths = ["tools/scripts/test_prepush_claim_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7603,6 +7768,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7634,7 +7800,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3827643b25b8"
+name = "script-readers-50067c1f4d36"
 paths = ["tools/scripts/test_prepush_format_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7647,6 +7813,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7678,7 +7845,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b067bf11ffcb"
+name = "script-readers-e2e133441ea0"
 paths = ["tools/scripts/test_prepush_gate_output.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7691,6 +7858,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7722,7 +7890,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c22a080264d1"
+name = "script-readers-0fc06b7084a5"
 paths = ["tools/scripts/test_prepush_queue_rebase_hint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7735,6 +7903,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7766,7 +7935,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-37ec52f55ed5"
+name = "script-readers-f13243f355e5"
 paths = ["tools/scripts/test_protected_merge_receipt.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7779,6 +7948,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7811,7 +7981,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6e11a7e58fd3"
+name = "script-readers-f5f2965c69ed"
 paths = ["tools/scripts/test_pulp_test_data_cmake.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7824,6 +7994,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7855,7 +8026,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4955afd96fc9"
+name = "script-readers-2c47e6bff533"
 paths = ["tools/scripts/test_pulp_test_group.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7869,6 +8040,7 @@ tests = [
   "clean-worktree-planning-selftest",
   "cmake-test-group-discovery",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7899,7 +8071,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b92a93ff7f25"
+name = "script-readers-8f1d5d9f64cb"
 paths = ["tools/scripts/test_pulp_uninstall.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7912,6 +8084,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7943,7 +8116,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-84f358e1d53d"
+name = "script-readers-b7f3e7799600"
 paths = ["tools/scripts/test_realtime_pool_resource_locks.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7956,6 +8129,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -7987,7 +8161,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-faf408262d8e"
+name = "script-readers-c127c1ac8ce7"
 paths = ["tools/scripts/test_relay_contract_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8000,6 +8174,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8031,7 +8206,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-75ddbd3a9956"
+name = "script-readers-66f3c9151d21"
 paths = ["tools/scripts/test_release_trailer_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8044,6 +8219,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8075,7 +8251,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d6f40fcd8812"
+name = "script-readers-b72c0062e7e7"
 paths = ["tools/scripts/test_render_upward_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8088,6 +8264,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8119,7 +8296,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2a21192b6919"
+name = "script-readers-5f1c7c69e87a"
 paths = ["tools/scripts/test_repo_source_scan.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8132,6 +8309,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8163,7 +8341,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-17fecafeca80"
+name = "script-readers-945bedb1d1f3"
 paths = ["tools/scripts/test_resolve_classify_base.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8176,6 +8354,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8207,7 +8386,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-56a39fdb58db"
+name = "script-readers-4c1ed5e09159"
 paths = ["tools/scripts/test_review_verdict_workflow_sha.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8220,6 +8399,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8251,7 +8431,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e48b4a9c2a08"
+name = "script-readers-69bf2de58097"
 paths = ["tools/scripts/test_run_changed_surface_tests.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8265,6 +8445,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8295,7 +8476,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bdfa60a4e371"
+name = "script-readers-81edf1c6f95c"
 paths = ["tools/scripts/test_runner_topology_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8308,6 +8489,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8339,7 +8521,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-28c7d9a2da2d"
+name = "script-readers-11791e1e3c33"
 paths = ["tools/scripts/test_runner_topology_static.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8352,6 +8534,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8383,7 +8566,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c4245c637371"
+name = "script-readers-fea0c2e3d4b4"
 paths = ["tools/scripts/test_rust_cli_build_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8396,6 +8579,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8427,7 +8611,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-540bd2257c36"
+name = "script-readers-78f10366b34e"
 paths = ["tools/scripts/test_sample_region_catalogs.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8440,6 +8624,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8471,7 +8656,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-702b959d7bdf"
+name = "script-readers-5421610623fa"
 paths = ["tools/scripts/test_schema_drift_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8484,6 +8669,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8515,7 +8701,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-68386c373436"
+name = "script-readers-23e9872e4f3d"
 paths = ["tools/scripts/test_script_argv.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8528,6 +8714,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8559,7 +8746,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5590736d249d"
+name = "script-readers-4d7e677fcc37"
 paths = ["tools/scripts/test_script_inputs_offline.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8572,6 +8759,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8603,7 +8791,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3277b89b1eec"
+name = "script-readers-d167fcae9174"
 paths = ["tools/scripts/test_script_inputs_precheck.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8616,6 +8804,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8647,7 +8836,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-52b08d95f4e9"
+name = "script-readers-4b5a181c230d"
 paths = ["tools/scripts/test_script_inputs_store.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8660,6 +8849,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8691,7 +8881,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-06e4a98c1f3d"
+name = "script-readers-30d680ab579e"
 paths = ["tools/scripts/test_script_test_inputs.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8704,6 +8894,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8735,7 +8926,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-acc9777f3535"
+name = "script-readers-a71ab467e38b"
 paths = ["tools/scripts/test_sdk_capability_handoff.py"]
 tests = [
   "agent-capability-sdk-handoff-selftest",
@@ -8749,6 +8940,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8779,7 +8971,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d5ccd95d8739"
+name = "script-readers-1e5d64729d3f"
 paths = ["tools/scripts/test_sdk_consumer_sweep.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8792,6 +8984,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8823,7 +9016,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f0bb35c7ef1d"
+name = "script-readers-2fcb198ccbc7"
 paths = ["tools/scripts/test_sdk_consumer_update.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8836,6 +9029,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8867,7 +9061,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ce05c9b798f3"
+name = "script-readers-2c03fd6c970a"
 paths = ["tools/scripts/test_sdk_plist_templates_installed.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8880,6 +9074,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8911,7 +9106,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2a0b30288d68"
+name = "script-readers-5d7a7d5e8fc3"
 paths = ["tools/scripts/test_seed_build_dir.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8924,6 +9119,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8955,7 +9151,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-631831bb257d"
+name = "script-readers-88edacf2c8dd"
 paths = ["tools/scripts/test_sequencer_control_skill_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8968,6 +9164,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -8999,7 +9196,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-37c5feff7272"
+name = "script-readers-1c94b152dc40"
 paths = ["tools/scripts/test_setup_bootstrap_plan_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9012,6 +9209,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9043,7 +9241,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-67c6c7fb8828"
+name = "script-readers-4e685eb42d2b"
 paths = ["tools/scripts/test_shared_test_objects_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9056,6 +9254,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9087,7 +9286,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-64f84389f9d8"
+name = "script-readers-f3a5ec75254b"
 paths = ["tools/scripts/test_shipping_macro_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9100,6 +9299,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9132,7 +9332,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1072e8d0f2d8"
+name = "script-readers-823de1a59974"
 paths = ["tools/scripts/test_shipyard_merge_gate_evidence.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9145,6 +9345,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9176,7 +9377,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f80b037467f4"
+name = "script-readers-5d32ad00bd8a"
 paths = ["tools/scripts/test_silent_revert_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9189,6 +9390,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9220,7 +9422,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a511b9ee74c9"
+name = "script-readers-99c561c93963"
 paths = ["tools/scripts/test_skills_doc_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9233,6 +9435,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9264,7 +9467,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-da03fc2b6cd3"
+name = "script-readers-8342832cf7b3"
 paths = ["tools/scripts/test_status_tone_signal_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9277,6 +9480,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9308,7 +9512,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-25d1accb0162"
+name = "script-readers-402d7035e280"
 paths = ["tools/scripts/test_swift_bridge_split_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9321,6 +9525,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9352,7 +9557,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81152d2b3839"
+name = "script-readers-533e3279b988"
 paths = ["tools/scripts/test_tart_home_resolution.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9365,6 +9570,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9396,7 +9602,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d9d95e545413"
+name = "script-readers-d6ae7d973355"
 paths = ["tools/scripts/test_timeline_fixture_coverage_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9409,6 +9615,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9440,7 +9647,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-22057dbbbedb"
+name = "script-readers-d5b39a1e2b08"
 paths = ["tools/scripts/test_tmp_leak_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9453,6 +9660,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9484,7 +9692,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-135874f8cc5b"
+name = "script-readers-40940518f0fb"
 paths = ["tools/scripts/test_tools_registry_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9497,6 +9705,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9528,7 +9737,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-95dbc61f78ea"
+name = "script-readers-5192bb2184cd"
 paths = ["tools/scripts/test_trace_categories_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9541,6 +9750,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9572,7 +9782,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b927b9400e31"
+name = "script-readers-2a967663b623"
 paths = ["tools/scripts/test_trace_frame_cost.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9585,6 +9795,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9616,7 +9827,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8546273b0c42"
+name = "script-readers-09839a06a6f6"
 paths = ["tools/scripts/test_trace_span_category_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9629,6 +9840,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9660,7 +9872,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-55df03941236"
+name = "script-readers-bb88ce571cbb"
 paths = ["tools/scripts/test_ui_free_header_closure.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9673,6 +9885,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9704,7 +9917,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5666672ec00b"
+name = "script-readers-f280dd4b720d"
 paths = ["tools/scripts/test_unbounded_wait_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9717,6 +9930,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9748,7 +9962,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-212f3d9807f1"
+name = "script-readers-c2158e8bc2bf"
 paths = ["tools/scripts/test_undefined_names_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9761,6 +9975,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9792,7 +10007,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-35b2c2d9372b"
+name = "script-readers-4ed750614713"
 paths = ["tools/scripts/test_unregistered_tests_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9805,6 +10020,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9836,7 +10052,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6dd72d747c44"
+name = "script-readers-d27d971285e5"
 paths = ["tools/scripts/test_validate_gpu_audio_trace_captures.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9849,6 +10065,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9880,7 +10097,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ea6f5631b2d2"
+name = "script-readers-ebd3cf668253"
 paths = ["tools/scripts/test_vellum_boundary_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9893,6 +10110,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9924,7 +10142,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4cd132eca27f"
+name = "script-readers-1ac7afe62c9c"
 paths = ["tools/scripts/test_vellum_inheritance_ledger_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9937,6 +10155,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -9968,7 +10187,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f147a54a4395"
+name = "script-readers-128d69d23343"
 paths = ["tools/scripts/test_vellum_resolve.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9981,6 +10200,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10012,7 +10232,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5bad8830b208"
+name = "script-readers-088d0751c097"
 paths = ["tools/scripts/test_vellum_suite_lane.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10025,6 +10245,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10056,7 +10277,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ed3694a42308"
+name = "script-readers-865db19dd51b"
 paths = ["tools/scripts/test_vellum_trusted_merge.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10069,6 +10290,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10100,7 +10322,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-abb0536f6a25"
+name = "script-readers-752280dbd95d"
 paths = ["tools/scripts/test_vellum_ui_drift_report.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10113,6 +10335,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10144,7 +10367,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0c3a3b04c16"
+name = "script-readers-3e745b6a537c"
 paths = ["tools/scripts/test_vellum_version_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10157,6 +10380,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10188,7 +10412,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-909295eb2f73"
+name = "script-readers-05fe9d2ea183"
 paths = ["tools/scripts/test_vellum_view_core_pulp_kept_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10201,6 +10425,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10232,7 +10457,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b1cfc3b1c40b"
+name = "script-readers-7fd0f8cb6649"
 paths = ["tools/scripts/test_vellum_workflow_dispatch.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10245,6 +10470,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10276,7 +10502,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9cde100d4752"
+name = "script-readers-cdb9ebc1dadc"
 paths = ["tools/scripts/test_verify_create_templates.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10289,6 +10515,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "create-templates-verify",
   "flake-exoneration-selftest",
   "gate-common-selftest",
@@ -10320,7 +10547,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9df32c0f3228"
+name = "script-readers-cc910b6b6c46"
 paths = ["tools/scripts/test_verify_gpu_dpr_inconclusive_receipt.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10333,6 +10560,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10364,7 +10592,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cd0cca0fd1f3"
+name = "script-readers-32819fa60925"
 paths = ["tools/scripts/test_verify_gpu_probe_acceptance.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10377,6 +10605,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10408,7 +10637,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-46dacb0c2120"
+name = "script-readers-0d31b81d30e6"
 paths = ["tools/scripts/test_verify_rendered_panel.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10421,6 +10650,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10452,7 +10682,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e703bc8f1b07"
+name = "script-readers-f532b046e7d3"
 paths = ["tools/scripts/test_version_at_land.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10465,6 +10695,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10496,7 +10727,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-37700412cc83"
+name = "script-readers-9d12d6ac2aa3"
 paths = ["tools/scripts/test_view_audio_symbol_floor.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10509,6 +10740,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10540,7 +10772,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b96263804977"
+name = "script-readers-706b653b2474"
 paths = ["tools/scripts/test_web_timeline_source_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10553,6 +10785,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10584,7 +10817,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f585d2a58cd7"
+name = "script-readers-6e10ef32c940"
 paths = ["tools/scripts/test_windows_posix_shims.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10597,6 +10830,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10628,7 +10862,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3ae3534b7897"
+name = "script-readers-e11036f2196c"
 paths = ["tools/scripts/timeline_command_doc_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10641,6 +10875,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10672,7 +10907,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-274e4e4d6b8a"
+name = "script-readers-22fe5c16d08f"
 paths = ["tools/scripts/timeline_engine_dependency_floor_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10685,6 +10920,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10717,7 +10953,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e186b3484e31"
+name = "script-readers-b50191d96355"
 paths = ["tools/scripts/timeline_fixture_coverage_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10730,6 +10966,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10761,7 +10998,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-324b66ee3f58"
+name = "script-readers-01486a67905b"
 paths = ["tools/scripts/token_coverage_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10774,6 +11011,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10805,7 +11043,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-94d170df417d"
+name = "script-readers-290c2223c109"
 paths = ["tools/scripts/token_key_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10818,6 +11056,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10849,7 +11088,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-83d69af763b9"
+name = "script-readers-41d646044c67"
 paths = ["tools/scripts/trace_span_category_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10862,6 +11101,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10893,7 +11133,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9f9fb3a33a89"
+name = "script-readers-b3f256c9fa3f"
 paths = ["tools/scripts/ui_free_header_closure.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10906,6 +11146,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "format-core-public-headers-ui-free-closure",
   "format-reloadable-shell-ui-free-closure",
@@ -10939,7 +11180,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-744673beb22d"
+name = "script-readers-98dde949a689"
 paths = ["tools/scripts/vellum_view_core_pulp_kept_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10952,6 +11193,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -10983,7 +11225,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dd4157210bb8"
+name = "script-readers-e1dfbe0c45f9"
 paths = ["tools/scripts/verify_downstream_consumers.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10996,6 +11238,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11028,7 +11271,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2b7dabf8aad5"
+name = "script-readers-5de34f775e79"
 paths = ["tools/scripts/verify_downstream_consumers_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11041,6 +11284,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11072,7 +11316,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0c18617d71b"
+name = "script-readers-cfa1f7ce9526"
 paths = ["tools/scripts/verify_refactor_baselines.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11085,6 +11329,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11117,7 +11362,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-13f1d30100ce"
+name = "script-readers-a524c7a3cf90"
 paths = ["tools/scripts/verify_refactor_baselines_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11130,6 +11375,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11161,7 +11407,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c8e8ec26c339"
+name = "script-readers-00feac19aec6"
 paths = ["tools/scripts/verify_timeline_launcher_resource_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11174,6 +11420,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11207,7 +11454,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c68972a2724f"
+name = "script-readers-bb86976143ce"
 paths = ["tools/scripts/verify_timeline_live_capture.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11220,6 +11467,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11251,7 +11499,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8afdb668880b"
+name = "script-readers-42b72b581a32"
 paths = ["tools/scripts/verify_timeline_transaction_launcher_complexity.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11264,6 +11512,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11296,7 +11545,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-871bfa34efc1"
+name = "script-readers-1b438cb8c8be"
 paths = ["tools/scripts/verify_wasm_skia_slice.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11309,6 +11558,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11341,7 +11591,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-713de53a0b4d"
+name = "script-readers-b1c9b6ec1db7"
 paths = ["tools/scripts/view_audio_seam_debts.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11354,6 +11604,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11385,7 +11636,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2f50080775fe"
+name = "script-readers-ce98f1eb2c9e"
 paths = ["tools/scripts/web_timeline_source_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11398,6 +11649,7 @@ tests = [
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "flake-exoneration-selftest",
   "gate-common-selftest",
   "gates-preflight-selftest",
@@ -11454,6 +11706,7 @@ tests = [
   "classify-changes-selftest",
   "claude-plugin-command-discovery-selftest",
   "configure-only-selftest",
+  "consumption-census-profiles-selftest",
   "control-product-b-absence",
   "control-product-b-absence-selftest",
   "control-product-b-rust-cli-absence",
@@ -12126,6 +12379,7 @@ tests = [
   "consumption-census-drift",
   "consumption-census-drift-description",
   "consumption-census-negative-contract",
+  "consumption-census-profiles-selftest",
   "consumption-census-schema",
   "ctest-inventory-parity-self-check",
   "ctest-label-exclusion-guard",

@@ -65,7 +65,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -86,8 +88,18 @@ FAMILIES_TEST = "changed-surface-script-families-drift"
 SKIP_EXIT = 77
 CENSUS_TEST = "consumption-census-drift"
 CENSUS_SCRIPT = Path("tools/scripts/consumption_census.py")
+CENSUS_PROFILES_SCRIPT = Path("tools/scripts/census_profiles.py")
+CENSUS_PROFILES_UNAVAILABLE = 3  # census_profiles.EXIT_NOT_CONFIGURABLE
 CENSUS_FILE = "docs/status/consumption-profiles.json"
+CENSUS_SCHEMA = "docs/status/consumption-profiles.schema.json"
+# What a census measurement reads. census_profiles.inputs_digest hashes the same
+# sets (test_census_profiles checks they agree), so a change that moves a cached
+# profile's key is also a change that makes this gate run the census.
 HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".inc")
+CENSUS_CMAKE_SUFFIXES = ("CMakeLists.txt", ".cmake", ".cmake.in")
+COMPILED_SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm")
+CENSUS_INPUT_FILES = (CENSUS_FILE, CENSUS_SCHEMA, CENSUS_SCRIPT.as_posix(), CENSUS_PROFILES_SCRIPT.as_posix(),
+                      "tools/scripts/configure_only.py")
 FAMILIES = HERE / "changed_surface_script_families.py"
 CODEMODEL_QUERY = Path(".cmake") / "api" / "v1" / "query" / "codemodel-v2"
 
@@ -111,11 +123,10 @@ def census_reasons(root: Path, base: str, changed: set[str]) -> list[str]:
 
     The census lists every public header under an exported include root, so a
     header ADDED, DELETED or RENAMED is a reason (an edit to an existing header
-    is not). Any CMake file, the census file and its script can also move it.
+    is not). Any CMake file or template, the census file, its schema, the
+    scripts that measure it and the configure recipe can also move it.
     """
-    reasons = {p for p in changed
-               if p.endswith("CMakeLists.txt") or p.endswith(".cmake")
-               or p in (CENSUS_FILE, CENSUS_SCRIPT.as_posix())}
+    reasons = {p for p in changed if p.endswith(CENSUS_CMAKE_SUFFIXES) or p in CENSUS_INPUT_FILES}
     mb = subprocess.run(["git", "-C", str(root), "merge-base", base, "HEAD"],
                         capture_output=True, text=True, encoding="utf-8")
     anchor = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base
@@ -129,7 +140,42 @@ def census_reasons(root: Path, base: str, changed: set[str]) -> list[str]:
             for path in line.split("\t")[1:]:
                 if path.endswith(HEADER_SUFFIXES) and "/include/" in path:
                     reasons.add(path)
+    # A profile configure records the tracked files CMake read. If one of those files
+    # changes, dispatch the census lane even when it is not itself a CMake manifest.
+    # That record is kept apart from the result cache (a --write clears the cache, not
+    # it); where it is missing for any profile this host records, nothing says which
+    # files a configure reads, so every changed file is treated as one, except compiled
+    # sources and headers, whose content a configure never reads (a header added or
+    # removed is a reason above).
+    proc = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                          capture_output=True, text=True, encoding="utf-8")
+    common = Path(proc.stdout.strip()) if proc.returncode == 0 and proc.stdout.strip() else root / ".git"
+    tracked_inputs: set[str] = set()
+    try:
+        cached = json.loads((common / "pulp-census-verified.json").read_text(encoding="utf-8"))
+        tracked_inputs |= {path for entry in cached.values() if isinstance(entry, dict)
+                           for path in entry.get("inputs", []) if isinstance(path, str)}
+    except (OSError, ValueError, AttributeError):
+        pass
+    covered, complete = census_dependency_coverage(root)
+    tracked_inputs |= covered
+    if not complete:
+        reasons.update(p for p in changed if not p.endswith(COMPILED_SOURCE_SUFFIXES + HEADER_SUFFIXES))
+    else:
+        reasons.update(path for path in changed if path in tracked_inputs)
     return sorted(reasons)
+
+
+def census_dependency_coverage(root: Path) -> tuple[set[str], bool]:
+    """census_profiles.dependency_coverage, or no coverage when that script is absent."""
+    try:
+        import census_profiles  # noqa: PLC0415 (only the census gate needs it)
+    except Exception:  # noqa: BLE001 (a broken or missing checker means no coverage)
+        return set(), False
+    try:
+        return census_profiles.dependency_coverage(root)
+    except Exception:  # noqa: BLE001
+        return set(), False
 
 
 def say(msg: str = "") -> None:
@@ -308,16 +354,68 @@ def check_census(root: Path, build: Path, shown: str) -> int:
     rc, out = run_tool([sys.executable, str(script), "--check", "--build-dir", str(build)], root)
     for line in out.splitlines()[-12:]:
         say(f"  {line}")
-    if rc == 0:
-        return 0
+    if rc in (0, SKIP_EXIT):
+        if rc == SKIP_EXIT:
+            say(f"NOT CHECKED locally: {CENSUS_TEST} (consumption_census.py --check skipped on {shown})")
+        # Only a passing check measured its profile; a skipped one measured nothing,
+        # whatever its output says, so it may not excuse that profile from the siblings.
+        verified = re.search(r"consumption_census_verified=true .*profile=(\S+)", out) if rc == 0 else None
+        return check_other_profiles(root, verified.group(1) if verified else None)
     if rc == 1:
         say("  consumption-census: DRIFT. Regenerate the census from this configured tree and commit it "
             "(stage a new public header first: the header list is read from git's index):")
         say("    " + regen("python3 tools/scripts/consumption_census.py --build-dir {build} --write", shown))
+        say("    or every profile this host can configure, in one command: "
+            "python3 tools/scripts/census_profiles.py --write")
         say(f"    git add {CENSUS_FILE}")
         return 1
-    say(f"NOT CHECKED locally: {CENSUS_TEST} (consumption_census.py --check exited {rc} on {shown})")
-    return 0
+    say(f"  consumption-census: consumption_census.py ended with status {rc}; this is a failure of the check itself")
+    return 1
+
+
+def check_other_profiles(root: Path, verified_key: str | None) -> int:
+    """The census holds one profile per feature set and a configured build verifies one.
+
+    census_profiles.py configures a throwaway tree for each of the others
+    (configure only, governed) and skips any it already verified for these inputs,
+    so a CMake change that left a sibling profile stale fails here and not on the
+    host that happens to configure to it.
+    """
+    script = root / CENSUS_PROFILES_SCRIPT
+    if os.environ.get("PULP_GATES_CENSUS_LOCAL_ONLY") == "1":
+        say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: PULP_GATES_CENSUS_LOCAL_ONLY=1)")
+        return 0
+    # Measuring a sibling profile configures a tree for it, which the opt-out forbids.
+    if os.environ.get("PULP_GATES_NO_CONFIGURE") == "1":
+        say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: PULP_GATES_NO_CONFIGURE=1; "
+            "measuring them configures a tree per profile)")
+        return 0
+    if not script.is_file():
+        # Nothing opted out of the all-profile check, so a missing checker is a failure:
+        # passing here would mean the local profile alone was ever measured.
+        say(f"  consumption-census: {CENSUS_PROFILES_SCRIPT.as_posix()} is missing, so no other profile was "
+            "checked. That is a failure of the check itself.")
+        return 1
+    cmd = [sys.executable, str(script), "--check", "--cached"] + (["--skip", verified_key] if verified_key else [])
+    rc, out = run_tool(cmd, root)
+    for line in out.splitlines()[-16:]:
+        say(f"  {line}")
+    if rc == 0:
+        return 0
+    if rc == 1:
+        say("  consumption-census: DRIFT in a profile this build did not measure (above). Regenerate them all "
+            "and commit the file:")
+        say("    python3 tools/scripts/census_profiles.py --write")
+        say(f"    git add {CENSUS_FILE}")
+        return 1
+    if rc == CENSUS_PROFILES_UNAVAILABLE:
+        say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: this host cannot measure them; the lines above name them)")
+        return 0
+    # Status 2 (an internal error), an interpreter failure, a signal (negative) or anything unexpected is
+    # a failure of the check, not a reason to skip it.
+    say(f"  consumption-census: census_profiles.py ended with status {rc}, which is not a verdict "
+        "(0 current, 1 drift, 3 this host cannot measure). That is a failure of the check itself:")
+    return 1
 
 
 def check_selftest_manifest(root: Path, build: Path, shown: str) -> int:
