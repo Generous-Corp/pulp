@@ -1995,7 +1995,14 @@ def repair_unique_installed_module_identities(
             owners.setdefault(model, []).append(plugin)
 
     repairs: list[str] = []
-    for module in patch.get("modules") or []:
+    if not isinstance(patch, dict):
+        return repairs
+    modules = patch.get("modules")
+    if not isinstance(modules, list):
+        return repairs
+    for module in modules:
+        if not isinstance(module, dict):
+            continue
         plugin = module.get("plugin")
         model = module.get("model")
         if not isinstance(plugin, str) or not isinstance(model, str):
@@ -2009,6 +2016,8 @@ def repair_unique_installed_module_identities(
             continue
         replacement = candidates[0]
         if allowed_plugins is not None and replacement not in allowed_plugins:
+            continue
+        if (replacement, model) in protected:
             continue
         module["plugin"] = replacement
         repairs.append(f"{plugin}/{model} → {replacement}/{model}")

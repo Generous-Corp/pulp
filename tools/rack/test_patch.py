@@ -107,6 +107,28 @@ def check_identity_repair() -> tuple:
         print(f"  WRONG  exclusive request was bypassed: {repairs}, {exclusive}")
     else:
         print("  ok     exclusive maker repair cannot introduce another plugin")
+    # A repair may not land on a protected (absent/decreasing) identity.
+    landing = {"modules": [{"plugin": "Befaco", "model": "Syncro"}]}
+    repairs = P.repair_unique_installed_module_identities(
+        landing, {"CVfunk": {"modules": {"Syncro": {}}}},
+        {("CVfunk", "Syncro")})
+    ran += 1
+    if repairs or landing["modules"][0]["plugin"] != "Befaco":
+        bad += 1
+        print(f"  WRONG  repair landed on a protected identity: {repairs}, {landing}")
+    else:
+        print("  ok     repair cannot land on a protected identity")
+
+    # Malformed model output is left for identity_type_errors to reject.
+    ran += 1
+    try:
+        for junk in ([], None, {"modules": None}, {"modules": [None, 3, "x"]}):
+            P.repair_unique_installed_module_identities(
+                junk, {"CVfunk": {"modules": {"Syncro": {}}}})
+        print("  ok     malformed patches do not crash identity repair")
+    except Exception as exc:  # noqa: BLE001
+        bad += 1
+        print(f"  WRONG  identity repair raised on malformed patch: {exc!r}")
     return bad, ran
 
 
