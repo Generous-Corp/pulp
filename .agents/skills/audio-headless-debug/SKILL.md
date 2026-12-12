@@ -148,6 +148,64 @@ rm -rf ~/Library/Caches/AudioUnitCache; killall -9 AudioComponentRegistrar
 This is the tool to reach for whenever someone says "can we automate this
 instead of me testing in Logic." It works on any Pulp AU plugin.
 
+## Every host probe calls the shared launch guard
+
+A probe binary that hosts a plug-in (an AU/CLAP/VST3 loader, an editor-open
+or dlopen timer) must call `PULP_PROBE_GUARD();` first in `main()` and
+`#include "pulp_probe_guard.h"` (`tools/probe-guard/`; link the
+`pulp-probe-guard` target, or pass `-I tools/probe-guard` to a hand build).
+macOS charges a process's privacy requests to its responsible process. When
+that is the probe itself, an ad-hoc probe touching `/Volumes/*` shows Daniel
+"would like to access files on a removable volume" again after every rebuild.
+That happened on m5s on 2026-12-04 and twice on 2026-12-05, the last time from
+a new probe that had no guard.
+
+The guard asks the OS for the probe's actual responsible process
+(`responsibility_get_pid_responsible_for_pid`), not the parent chain. It exits
+77 when the probe is its own responsible process or when the OS gives no
+answer, and otherwise runs only when:
+
+- the responsible process is cmux, which holds the fleet's grants; or
+- `PULP_PROBE_UNATTENDED=1` came from a ctest `ENVIRONMENT` property (CI's VM
+  runners and the build gates start ctest over ssh, where nobody watches).
+  `PULP_TEST_OFFSCREEN` does not waive it, and neither marker waives a
+  self-responsible probe.
+
+There is no override for a probe that is its own responsible process, and the
+lint (`tools/scripts/probe_guard_lint.py`, ctest `probe-guard-lint`) fails any
+file that names one. It also fails a C, C++ or Objective-C source under
+`tools/` that defines `main()` and has `probe` in its file name or in any
+directory of its path (or lives in `tools/editor-open/`) unless
+`PULP_PROBE_GUARD();` is the first statement of `main()`. A guard named in a
+comment or a string, placed after other code, or redefined with `#define` or
+`#undef` does not count, and `tools/probe-guard/pulp_probe_guard.h` must be the
+only file of that name in the repository. The `pulp` CLI's own tools
+(`tools/cli/`) and the SDK smoke programs are exempt, with reasons in the lint.
+
+**The guard cannot protect a probe binary that itself sits on `/Volumes/*`.**
+When such a binary is launched self-responsibly (under `lldb --`, by
+`xctrace --launch`, detached from ssh), dyld asks for Removable Volumes while
+opening the executable, before `main()` runs, so the dialog appears anyway
+(m5s, 2026-12-05). Never launch a probe that way at all, and prove the guard's
+refusal with a test binary on the internal disk (`$TMPDIR`), never one in a
+`/Volumes` build directory.
+
+**If your probe exits 77, do not look for a way around it.** Use one of these:
+
+- **Register it as a ctest** with `ENVIRONMENT "PULP_PROBE_UNATTENDED=1"` and run
+  it through `ctest`.
+- **Time a `dlopen` from Python**: `python3` with `ctypes.CDLL(path)` and
+  `time.perf_counter()` around it. A signed interpreter run from the shell
+  answers to cmux, and nothing new needs a grant.
+- **Stage the probe's inputs off the removable volume**: copy the bundle or data
+  to the internal disk (`$TMPDIR` or `~/Code/...`), so no file under `/Volumes/*`
+  is touched.
+- **Debug or profile a probe** by starting it as a foreground child of the cmux
+  shell and attaching: `lldb -p <pid>`, or `xcrun xctrace record --attach <pid>`.
+  `lldb -- probe` and `xctrace record --launch -- probe` both make the probe its
+  own responsible process (the 2026-12-05 dialogs came from `xctrace --launch`),
+  as does running it over ssh or detached from an ssh session.
+
 ## Step 0 — check the crash logs BEFORE any bisect
 
 In Logic, multiple AUs share one `AUHostingServiceXPC` process. If touching

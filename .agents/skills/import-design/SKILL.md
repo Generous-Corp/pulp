@@ -1889,6 +1889,10 @@ so the trap is self-documenting — but the note is a signpost, not a fix: still
 build-gpu/tools/import-design/pulp-svg-probe faithful.svg out.png 1356 781
 python3 tools/figma-import/verify_region.py source.png out.png 80 9.0   # → ~1.08/255 = 1:1
 ```
+`pulp-svg-probe` calls the shared probe launch guard, so run it from a cmux shell
+(not under lldb or over ssh), or it exits 77 rather than risk a Removable
+Volumes prompt for a file under `/Volumes/*`; see the audio-headless-debug
+skill's launch-guard section for the alternatives.
 This is how Musical Typing was proven 1:1 (1.08/255 vs the design). Pulp's
 SkSVGDOM **does** render Figma's effects-heavy SVG (67 filters, 61 masks)
 faithfully — the export and the SkSVGDOM render are both fine; only the

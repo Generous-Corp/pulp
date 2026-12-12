@@ -36,6 +36,7 @@ if(APPLE AND TARGET pulp-host)
     add_executable(pulp-au-instrument-probe host-probe/au_instrument_probe.cpp)
     target_link_libraries(pulp-au-instrument-probe
         PRIVATE
+            pulp-probe-guard
             pulp::host
             pulp::audio
             pulp::midi
@@ -52,6 +53,7 @@ if(APPLE AND TARGET pulp-host)
     add_executable(pulp-au-effect-ab host-probe/au_effect_ab.cpp)
     target_link_libraries(pulp-au-effect-ab
         PRIVATE
+            pulp-probe-guard
             pulp::host
             pulp::audio
             pulp::midi
