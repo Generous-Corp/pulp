@@ -44,6 +44,32 @@ class PulpLockTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "repeated JSON key"):
                 pulp_lock.load(path)
 
+    def run_cmake_reader(self, text: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / "pulp.lock"
+            lock_path.write_text(text, encoding="utf-8")
+            return subprocess.run(["cmake", f"-DPULP_VELLUM_LOCK_FILE={lock_path}", "-P", str(LOCK_READER)],
+                                  capture_output=True, text=True, encoding="utf-8", check=False)
+
+    def test_cmake_reader_rejects_repeated_keys(self) -> None:
+        text = LOCK_FILE.read_text(encoding="utf-8")
+        control = self.run_cmake_reader(text)  # same names in sibling objects are fine
+        self.assertEqual(control.returncode, 0, control.stderr)
+        digest = self.lock["vellum"]["sdk"]["darwin-arm64"]["digest"]
+        cases = {
+            # Each repeat carries the value the first copy has, so the earlier
+            # reader accepted all of them.
+            "nested": text.replace(f'"digest": "{digest}",', f'"digest": "{digest}", "digest": "{digest}",', 1),
+            "top level": text.replace('"schema": "pulp.lock.v2",', '"schema": "pulp.lock.v2", "schema": "pulp.lock.v2",', 1),
+            "platform entry": text.replace('"darwin-arm64": {', '"darwin-arm64": {}, "darwin-arm64": {', 1),
+        }
+        for label, repeated in cases.items():
+            with self.subTest(label):
+                self.assertNotEqual(repeated, text)
+                result = self.run_cmake_reader(repeated)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("repeats the key", result.stderr)
+
     def test_missing_field_fails_closed(self) -> None:
         lock = copy.deepcopy(self.lock)
         del lock["vellum"]["sdk"]["darwin-arm64"]["digest"]
