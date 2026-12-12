@@ -469,6 +469,8 @@ pr-check-triage-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 pr-fast-tier-contract	runs-fine	test/cmake/pr_fast_tests.cmake	-
 pr-fast-tier-selftest	runs-fine	test/cmake/pr_fast_tests.cmake	-
 pr-flow-audit-selftest	runs-fine	test/cmake/quality_tests.cmake	-
+probe-guard-lint	runs-fine	test/cmake/quality_tests.cmake	-
+probe-guard-lint-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 process-timing-public-consumer	runs-fine	test/cmake/process_timing_tests.cmake	-
 project-package-compile-out	runs-fine	test/cmake/project_package_tests.cmake	-
 project-package-mutation-control	runs-fine	test/cmake/project_package_tests.cmake	-

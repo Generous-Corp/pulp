@@ -8,12 +8,12 @@
     "ios-simulator-arm64": 28,
     "linux-arm64": 114,
     "linux-x64": 114,
-    "unspecified": 3662,
+    "unspecified": 3663,
     "wasm32": 18,
     "windows-arm64": 143,
     "windows-x64": 143
   },
-  "full_inventory_sha256": "c177e08386f6afcd943c98559e8824b653065701607a9267dbc76c55917e7f3e",
+  "full_inventory_sha256": "b822167dd0fe29d27613b0b9fd952377cdc291dfd49b218572bae78de759996f",
   "generate_full_inventory": "python3 tools/scripts/pulp_ui_deletion_inventory.py",
   "legacy_host_deletion_paths_by_platform": {
     "android-arm64-v8a": 8,
@@ -66,7 +66,7 @@
     },
     "tools/import-design": {
       "blocking_edges": 0,
-      "consumer_edges": 352,
+      "consumer_edges": 353,
       "deletion_paths": 232
     }
   }

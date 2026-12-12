@@ -775,6 +775,8 @@ add_subdirectory(ship)
 # above), so the tool follows its own consumers — tools/cli, tools/mcp, and the
 # test suite are all NOT IOS — rather than becoming a consumerless target that
 # fails the iPhoneSimulator configure on a missing pulp::host.
+# Header-only launch guard every host probe links (tools/probe-guard).
+add_subdirectory(tools/probe-guard)
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tools/audio)
     # The RT allocation probe for SDK consumers' tests (Pulp::rt-allocation-probe).
