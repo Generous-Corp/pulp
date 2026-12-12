@@ -21,8 +21,12 @@ import tempfile
 from core_vellum_direction import cmake_commands, first_cmake_argument, strip_cmake_comments
 
 ROOT = Path(__file__).resolve().parents[2]
+# Whole repository paths, written out so the ctest input generator sees every file
+# the audit reads.
 LEDGER = Path("integrations/pulp-vellum/cmake")
-DATA = LEDGER / "vellum-mode-ledger-windows.tsv"
+DATA = Path("integrations/pulp-vellum/cmake/vellum-mode-ledger-windows.tsv")
+IN_TREE = Path("integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
+IN_TREE_TESTS = Path("integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake")
 PARSE_ONLY = set("""
     if elseif else endif foreach endforeach while endwhile break continue
     function endfunction macro endmacro return include_guard set unset list
@@ -150,12 +154,12 @@ def ledger_entries(root):
         item.split("|")[0]: item.split("|")[1:]
         for name in ("PULP_VELLUM_IN_TREE_RETIRED_TESTS",
                      "PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS")
-        for item, _ in cmake_list(root / LEDGER / "PulpVellumUiInTreeTests.cmake", name)
+        for item, _ in cmake_list(root / IN_TREE_TESTS, name)
     }
 
 
 def target_names(root):
-    source = root / LEDGER / "PulpVellumUiInTree.cmake"
+    source = root / IN_TREE
     unbuilt = {
         item.split("|")[0]
         for item, _ in cmake_list(source, "PULP_VELLUM_IN_TREE_UNBUILT_TARGETS")
@@ -165,7 +169,7 @@ def target_names(root):
     }
     default_only = {
         item or bare for item, bare in cmake_list(
-            root / LEDGER / "PulpVellumUiInTreeTests.cmake",
+            root / IN_TREE_TESTS,
             "PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS",
         )
     }
@@ -250,7 +254,7 @@ def registration_trace(root, *, vellum):
             'set(PULP_TEST_STANDALONE ' + ("pulp::standalone-contract)" if vellum else "pulp::standalone)"),
             'set(SKIA_INCLUDE_DIRS "${CMAKE_BINARY_DIR}/skia")\n'
             'file(MAKE_DIRECTORY "${SKIA_INCLUDE_DIRS}/dawn")',
-            f'include("{(root / LEDGER / "PulpVellumUiInTreeTests.cmake").as_posix()}")',
+            f'include("{(root / IN_TREE_TESTS).as_posix()}")',
             r'''foreach(entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
                 string(REGEX REPLACE "\\|.*$" "" name "${entry}")
                 set("_audit_retired_${name}" "${entry}")

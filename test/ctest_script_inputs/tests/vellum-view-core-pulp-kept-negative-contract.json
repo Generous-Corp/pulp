@@ -14,6 +14,9 @@
    "core/view/src/plugin_frame_renderer.cpp",
    "core/view/src/plugin_view_host_stub.cpp",
    "core/view/src/view.cpp",
+   "integrations/legacy-platform-hosts/ios/src/plugin_view_host_ios.mm",
+   "integrations/legacy-platform-hosts/linux/src/plugin_view_host_linux.cpp",
+   "integrations/legacy-platform-hosts/win/src/plugin_view_host_win.cpp",
    "tools/scripts/test_vellum_view_core_pulp_kept_check.py",
    "tools/scripts/vellum_d3_units.json"
   ],

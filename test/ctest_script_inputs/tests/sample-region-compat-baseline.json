@@ -827,6 +827,7 @@
    "external/miniz/miniz_zip.c",
    "external/pugixml/pugixml.cpp",
    "external/tweetnacl/tweetnacl.c",
+   "integrations/legacy-platform-hosts/win/src/accessibility_win_fragment_topology.cpp",
    "test/fixtures/sample-region-compat",
    "test/sample_region_compat/CMakeLists.txt",
    "test/sample_region_compat/README.md",

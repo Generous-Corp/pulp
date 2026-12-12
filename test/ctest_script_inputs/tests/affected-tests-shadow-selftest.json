@@ -4,6 +4,9 @@
   "entry": "tools/ci/test_affected_tests_shadow.py",
   "inputs": [
    "docs/status",
+   "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake",
+   "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
+   "integrations/pulp-vellum/cmake/vellum-mode-ledger-windows.tsv",
    "test/ctest_script_inputs",
    "tools/ci/affected_tests_shadow.py",
    "tools/ci/codemodel_digest.py",
