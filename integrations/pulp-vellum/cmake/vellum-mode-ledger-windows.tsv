@@ -188,6 +188,7 @@ consumption-census-contract-control-note	runs-fine	test/cmake/consumption_census
 consumption-census-drift	already-retired	test/cmake/consumption_census_tests.cmake	sdk-census
 consumption-census-drift-description	runs-fine	test/cmake/consumption_census_tests.cmake	-
 consumption-census-negative-contract	already-retired	test/cmake/consumption_census_tests.cmake	sdk-census
+consumption-census-profiles-selftest	runs-fine	test/cmake/consumption_census_tests.cmake	-
 consumption-census-schema	runs-fine	test/cmake/consumption_census_tests.cmake	-
 control-authoring-examples	runs-fine	test/cmake/quality_tests.cmake	-
 control-product-b-absence	runs-fine	test/cmake/quality_tests.cmake	-
