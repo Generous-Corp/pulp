@@ -14299,3 +14299,12 @@ posted on every merge.
 ## Commit IDs are 40 or 64 hex
 
 The workflows that check a merge, base, head or review-verdict commit (`build.yml`, `macos-ci-arm-refusal.yml`, `macos-tier-record.yml`, `review-verdict.yml`, `wclap-cloudflare.yml`) accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+### Manual diagnosis jobs in `cross-platform-check.yml`
+
+The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted
+`ubuntu-24.04`. A job in a scheduled workflow still needs the schedule fork guard even
+when its own condition cannot match a schedule, because the guard check reads the job
+entry, not its logic. Its governed build line is counted by
+`tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake
+--build` line to this workflow means updating that count.
