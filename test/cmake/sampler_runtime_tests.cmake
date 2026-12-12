@@ -262,10 +262,30 @@ pulp_add_test_suite(pulp-test-signal-graph-latency-semantics GROUP pulp-test-gro
 pulp_add_test_suite(pulp-test-graph-rt-report
     SOURCES test_graph_rt_report.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::host pulp::format pulp::graph pulp::audio)
+pulp_add_test_suite(pulp-test-graph-mixer-topology
+    LIBRARIES pulp::host
+    PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool)
+target_compile_definitions(pulp-test-graph-mixer-topology
+    PRIVATE PULP_GRAPH_RUNTIME_WORKER_POOL_TEST_HOOKS=1)
+
 pulp_add_test_suite(pulp-test-signal-graph-executor-parity
     SOURCES test_signal_graph_executor_parity.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::host pulp::format pulp::graph
     PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool)
+pulp_add_test_suite(pulp-test-signal-graph-mixer-parallel
+    LIBRARIES pulp::host pulp::format pulp::graph pulp::audio
+    TEST_SPEC "~[bench]"
+    PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool)
+target_compile_definitions(pulp-test-signal-graph-mixer-parallel
+    PRIVATE PULP_GRAPH_RUNTIME_WORKER_POOL_TEST_HOOKS=1
+    PULP_TEST_MIXER_GRAPH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mixer-routing.pulpgraph")
+pulp_test_data(pulp-test-signal-graph-mixer-parallel
+    PATHS test/fixtures/mixer-routing.pulpgraph)
+catch_discover_tests(pulp-test-signal-graph-mixer-parallel
+    TEST_SPEC "[bench]"
+    TEST_PREFIX "bench::"
+    PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool
+    LABELS bench)
 # SignalGraph's multi-path routing renders an arithmetic oracle bit-exactly on
 # the legacy walk, the routed serial path, and the routed parallel path, and the
 # paths stay independent across block partitionings and an aborted swap edit.

@@ -1,0 +1,9 @@
+{
+  "domain": "playback",
+  "source": "core/playback/include/pulp/playback/metronome.hpp",
+  "fingerprint": "sha256:2531540f18375e3cf4c4f4ea3ff1862d472bf55c943543258cd7235e48a10f82",
+  "include": "pulp/playback/metronome.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Transport scheduling and monitor rendering for a caller-owned output route."
+}

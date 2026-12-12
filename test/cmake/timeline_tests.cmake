@@ -133,6 +133,8 @@ pulp_add_test_suite(pulp-test-playback-transport
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
     LIBRARIES pulp::playback pulp::format ${CMAKE_DL_LIBS}
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_add_test_suite(pulp-test-playback-metronome
+    LIBRARIES pulp::playback pulp::host)
 pulp_add_test_suite(pulp-test-playback-capture-engine
     SOURCES test_playback_capture_engine.cpp test_playback_recording_commit.cpp
         test_playback_automation_recording.cpp
@@ -226,6 +228,18 @@ pulp_add_test_suite(pulp-test-playback-audio-renderer
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
     LIBRARIES pulp::playback pulp::audio-analysis pulp::audio pulp::timeline pulp::timebase
         pulp::runtime pulp::native-components ${CMAKE_DL_LIBS}
+    COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_add_test_suite(pulp-test-playback-continuous-host-clock
+    SOURCES test_playback_continuous_host_clock.cpp
+        $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
+        $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
+    LIBRARIES pulp::playback pulp::format pulp::audio-analysis pulp::native-components ${CMAKE_DL_LIBS}
+    COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_add_test_suite(pulp-test-playback-host-callback-continuity
+    SOURCES test_playback_host_callback_continuity.cpp
+        $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
+        $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
+    LIBRARIES pulp::playback pulp::audio-analysis pulp::native-components ${CMAKE_DL_LIBS}
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
 pulp_add_test_suite(pulp-test-playback-automation-cursor
     SOURCES test_playback_automation_cursor.cpp
@@ -414,6 +428,25 @@ pulp_add_test_suite(pulp-test-timeline-offline-renderer
     SOURCES test_timeline_offline_renderer.cpp
     LIBRARIES pulp::host pulp::sequence
     PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool)
+
+pulp_add_test_suite(pulp-test-timeline-monitor-session
+    SOURCES test_timeline_monitor_session.cpp
+    LIBRARIES pulp::host
+    PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool)
+
+add_test(NAME cmake-installed-monitor-click-consumer
+    COMMAND ${CMAKE_COMMAND}
+        "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+        "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+        "-DPULP_PARENT_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+        "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+        "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+        "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
+        "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${PULP_INSTRUMENTATION_CXX_FLAGS}"
+        "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${PULP_INSTRUMENTATION_LINKER_FLAGS}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/test_installed_monitor_click_consumer.cmake")
 
 pulp_add_test_suite(pulp-test-timeline-graph-binding
     SOURCES test_timeline_graph_binding.cpp

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.24)
+project(PulpMonitorClickConsumer LANGUAGES CXX)
+find_package(Pulp REQUIRED COMPONENTS host)
+add_executable(monitor-click-consumer main.cpp)
+target_compile_features(monitor-click-consumer PRIVATE cxx_std_20)
+target_link_libraries(monitor-click-consumer PRIVATE Pulp::host)
