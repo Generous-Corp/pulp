@@ -164,7 +164,7 @@ float stimulus(const char* role, int i, int input_index, bool transition_audio =
     // Every jack still receives a useful bipolar volt, without assuming that
     // input zero is the signal and every later CV is modulation; manifests do
     // not require that ordering.
-    const int phased_sample = i + input_index * 4096;
+    const int phased_sample = i + input_index * 2048;
     return ((phased_sample / 8192) % 2) ? 1.0f : -1.0f;
 }
 
@@ -379,8 +379,14 @@ int main() {
         // its high half and create a false "no events" failure.
         auto st = run(*m, 2.5f,
                       !forge_require_clock_contract() && m->getNumInputs() > 0);
-        auto transition_st =
-            run(*m, 2.5f, !forge_require_clock_contract() && m->getNumInputs() > 0, -1, true, true);
+        // The transition probe is an independent fresh run: module state from
+        // the baseline run must not leak into it.
+        rack::engine::Module* transition_module = forge_make_module();
+        reset_params(*transition_module);
+        auto transition_st = run(*transition_module, 2.5f,
+                                 !forge_require_clock_contract() && m->getNumInputs() > 0, -1,
+                                 true, true);
+        delete transition_module;
         for (int o = 0; o < m->getNumOutputs(); ++o) {
             const auto& s = st[o];
             const auto& transition = transition_st[o];
@@ -415,7 +421,7 @@ int main() {
                     }
                     return levels_ok && saw_low && saw_high && transitions >= 2;
                 };
-                if (!obeys_gate_contract(s) && !obeys_gate_contract(transition))
+                if (!obeys_gate_contract(s) || !obeys_gate_contract(transition))
                     fail(nm + " declared " + role +
                          " but did not produce repeated low/high events");
                 else
@@ -426,7 +432,10 @@ int main() {
             for (char& c : declared_name)
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (declared_name.find("phase") != std::string::npos) {
-                if (s.min < -0.05 || s.max > 10.05 || s.max - s.min < 1.0)
+                auto phase_ok = [](const Trace& t) {
+                    return !(t.min < -0.05 || t.max > 10.05 || t.max - t.min < 1.0);
+                };
+                if (!phase_ok(s) || !phase_ok(transition))
                     fail(nm + " named Phase must move across a useful part of 0..10 V");
                 else
                     pass(nm + " obeys the moving 0..10 V phase contract");

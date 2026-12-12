@@ -172,6 +172,36 @@ int forge_width_param() { return -1; }
 int forge_reset_input() { return -1; }
 '''
 
+BASELINE_INTERMEDIATE_GATE_FIXTURE = r'''
+#include <rack.hpp>
+
+// Emits an intermediate 5 V on the sine baseline stimulus but exact 0/10 V
+// for the held +/-5 V transition stimulus. Every probe must satisfy the
+// declared Gate contract, not just one of them.
+struct IntermediateGate final : rack::engine::Module {
+    enum { AUDIO_INPUT, INPUTS };
+    enum { GATE_OUTPUT, OUTPUTS };
+    IntermediateGate() { config(0, INPUTS, OUTPUTS, 0); }
+    void process(const ProcessArgs&) override {
+        const float v = inputs[AUDIO_INPUT].getVoltage();
+        outputs[GATE_OUTPUT].setVoltage(v >= 4.99f ? 10.f : (v <= -4.99f ? 0.f : 5.f));
+    }
+};
+
+rack::engine::Module* forge_make_module() { return new IntermediateGate; }
+const char* forge_module_slug() { return "INTERMEDIATEGATE"; }
+bool forge_module_is_generator() { return false; }
+const char* forge_input_role(int) { return "Audio"; }
+const char* forge_output_role(int) { return "Gate"; }
+const char* forge_output_name(int) { return "Gate"; }
+bool forge_require_clock_contract() { return false; }
+int forge_clock_output() { return -1; }
+int forge_phase_output() { return -1; }
+int forge_rate_param() { return -1; }
+int forge_width_param() { return -1; }
+int forge_reset_input() { return -1; }
+'''
+
 
 class ClockBehaviourGate(unittest.TestCase):
     @classmethod
@@ -199,6 +229,11 @@ class ClockBehaviourGate(unittest.TestCase):
             return subprocess.run(
                 [str(executable)], capture_output=True, text=True, timeout=30,
                 env=dict(os.environ, DYLD_LIBRARY_PATH=str(SDK)))
+
+    def test_gate_must_obey_contract_on_every_probe(self) -> None:
+        result = self.run_fixture(fixture_source=BASELINE_INTERMEDIATE_GATE_FIXTURE)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("did not produce repeated low/high events", result.stdout + result.stderr)
 
     def test_complete_clock_passes(self) -> None:
         result = self.run_fixture()
