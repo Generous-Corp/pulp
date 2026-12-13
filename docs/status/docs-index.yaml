@@ -3,6 +3,11 @@
 
 docs:
   # About
+  - slug: vision
+    path: concepts/vision.md
+    kind: concept
+    summary: Moved; points to the overview, design decisions and VISION.md
+
   - slug: overview
     path: concepts/overview.md
     kind: concept

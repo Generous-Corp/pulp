@@ -81,5 +81,3 @@ feature.
 - [How it works](architecture.md): threads, layers and the hard problems
 - [Design decisions](decisions.md)
 - [Getting started](../guides/getting-started.md)
-</content>
-</invoke>

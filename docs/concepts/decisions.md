@@ -37,15 +37,18 @@ the host. CLAP and VST3 share this decision.
 **Why.** Inferring the source from whether a gesture was open echoed host
 automation back to the host.
 **Cost.** More plumbing in each adapter.
+Code: `core/format/include/pulp/format/host_parameter_edit.hpp`.
 
 ## Real-time safety enforced in test builds
 
 **Decision.** Test builds intercept allocation and locks and abort inside a
 no-allocation scope.
-**Why.** Regressions fail a test on every pull request, with no cost in release
-builds.
+**Why.** A regression fails a test instead of glitching a session, and release
+builds pay nothing.
 **Cost.** Release builds carry no guard, so coverage depends on tests reaching
 each path.
+Code: `test/native_components/rt_intercept_test_support.cpp`,
+`core/runtime/include/pulp/runtime/scoped_no_alloc.hpp`.
 
 ## Fail-closed hot reload
 
@@ -53,6 +56,7 @@ each path.
 fingerprint and parameter contract match.
 **Why.** A bad rebuild never reaches the audio thread.
 **Cost.** Changing parameters or latency needs a full reload.
+Code: `core/format/include/pulp/format/reload/reloadable_shell_core.hpp`.
 
 ## Baked graphs carry plans, never code
 
@@ -60,11 +64,14 @@ fingerprint and parameter contract match.
 parsed. Custom node code comes from the host's registry.
 **Why.** Loading a baked file cannot run foreign code.
 **Cost.** The host must ship the same node pack and version.
+Code: `core/host/include/pulp/host/baked_codec.hpp`,
+`core/host/include/pulp/host/baked_graph_processor.hpp`.
 
 ## Measurements state their floor
 
-**Decision.** Every analyzer documents what it cannot detect, and gates stay
-above that floor, proven with a negative control.
+**Decision.** The project's test rules ask each analyzer to state what it
+cannot detect, keep gates above that floor, and prove the floor with a negative
+control. `tools/scripts/confirm_failure.sh` runs the control for a fix.
 **Why.** A gate that cannot see the defect is worse than no gate, because it
 passes silently.
 **Cost.** More test code, and advisory tools such as the Audio Quality Lab
@@ -106,5 +113,3 @@ Pulp's own CI and release tooling is separate, and you do not need it to use
 Pulp. The projects that informed Pulp's design are credited in
 [NOTICE.md](https://github.com/Generous-Corp/pulp/blob/main/NOTICE.md) and on
 the [licensing page](../reference/licensing.md).
-</content>
-</invoke>

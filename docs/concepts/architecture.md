@@ -128,10 +128,11 @@ never reaches the audio thread.
 Code: `core/format/include/pulp/format/reload/reloadable_shell_core.hpp`.
 
 **Baked graphs carry plans, never code.** A `.pulpbake` file holds the inputs
-to a graph plan, which is recompiled deterministically on load. Custom nodes
+to a graph plan, which `prepare()` recompiles deterministically. Custom nodes
 are looked up in the host's registry by type and version. The parser only runs
 after the file's Ed25519 signature verifies.
-Code: `core/host/include/pulp/host/baked_codec.hpp`.
+Code: `core/host/include/pulp/host/baked_codec.hpp`,
+`core/host/include/pulp/host/baked_graph_processor.hpp`.
 
 **Oversampling is measured, not assumed.** The default polyphase IIR and the
 linear-phase FIR are tested below -100 dB of aliasing with least-squares tone
@@ -147,10 +148,9 @@ Code: `core/timeline/include/pulp/timeline/transaction.hpp`,
 `core/timeline/include/pulp/timeline/file_journal.hpp`,
 `core/timeline/include/pulp/timeline/schema_registry.hpp`.
 
-**Measurements prove their own floor.** A check that cannot see a defect passes
-silently, so each analyzer states its detection floor and is tested against a
-negative control with the defect removed. `tools/scripts/confirm_failure.sh`
-breaks a fix and confirms its test fails.
-Code: `test/support/audio_contracts.cpp`, `tools/scripts/confirm_failure.sh`.
-</content>
-</invoke>
+**A passing test has to be able to fail.** A check that cannot see a defect
+passes silently. The project's test rules ask for a negative control on every
+absence claim and a stated detection floor for each audio measurement.
+`tools/scripts/confirm_failure.sh` automates the control for a fix: it breaks
+the fix, rebuilds, and reports whether the test failed.
+Code: `tools/scripts/confirm_failure.sh`, `tools/scripts/test_confirm_failure.sh`.

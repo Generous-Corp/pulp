@@ -40,5 +40,3 @@ proposal to change direction should say which of the points above it changes.
 - [Overview](docs/concepts/overview.md) and [How it works](docs/concepts/architecture.md)
 - [Design decisions](docs/concepts/decisions.md)
 - [NOTICE.md](NOTICE.md), including the projects that informed Pulp's design
-</content>
-</invoke>

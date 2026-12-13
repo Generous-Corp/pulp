@@ -51,8 +51,9 @@ or behavior may change. Parameters, state and the runtime are stable. The
 ## What you get
 
 - **Test without a DAW.** Processors render offline through a headless host,
-  editors are driven and captured headlessly, and every format has an
-  automated load test. [Testing](guides/testing.md)
+  and editors are driven and captured headlessly. `pulp validate` runs
+  whichever host validators are installed (auval, pluginval, clap-validator).
+  [Testing](guides/testing.md)
 - **Measure audio.** Seeded test signals, THD and THD+N, frequency response,
   and least-squares tone fitting that checks aliasing below -100 dB, all as
   ordinary tests. [Measurement harnesses](guides/measurement-harnesses.md)
@@ -61,12 +62,15 @@ or behavior may change. Parameters, state and the runtime are stable. The
   Quality Lab show where they differ. [Audio Quality Lab](guides/audio-quality-lab.md)
 - **Perfetto tracing.** `pulp build --trace` makes a traced build that writes a
   `.pftrace` for ui.perfetto.dev. Default builds contain no tracing code, and
-  `pulp ship` refuses to sign a traced build. [Tracing](guides/tracing.md)
+  `pulp ship` refuses a traced build unless you pass `--allow-tracing`.
+  [Tracing](guides/tracing.md)
 - **Design import.** `pulp import-design` turns Figma, HTML, Claude Design,
   Stitch, v0, Pencil and React exports into native UI code, then compares the
   native render with the source. [Importing designs](guides/importing-designs.md)
-- **DSP hot reload.** Build a plugin as reloadable, then rebuild its processor
-  and swap it into the running plugin with a short crossfade. [DSP hot reload](guides/dsp-hot-reload.md)
+- **DSP hot reload.** Build a plugin's DSP as a reload library with
+  `pulp_add_reload_logic()`. A rebuilt library swaps into the running plugin
+  with a 12 ms crossfade when its reload ABI, build fingerprint and parameter
+  contract match. [DSP hot reload](guides/dsp-hot-reload.md)
 
 ## Reference
 
@@ -80,5 +84,3 @@ or behavior may change. Parameters, state and the runtime are stable. The
 Example plugins will be published separately. Until then, start from the
 templates `pulp create` generates. Report bugs and ask questions in
 [GitHub issues](https://github.com/Generous-Corp/pulp/issues).
-</content>
-</invoke>
