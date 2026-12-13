@@ -44,6 +44,10 @@ def scan_text(text: str) -> list[tuple[int, str]]:
     # Comments and literals are blanked first, so a spelling split by a comment
     # or by whitespace (even across lines) is matched on the remaining text.
     stripped = _STRIP.sub(_blank, text)
+    # C++ translation phase 2 removes a backslash-newline pair before tokens
+    # are formed. Model that phase so a banned spelling cannot hide across a
+    # physical line boundary (for example ``std\\\n::\\\njthread``).
+    stripped = re.sub(r"\\\r?\n", "", stripped)
     hits = []
     for found in BANNED.finditer(stripped):
         line = stripped.count("\n", 0, found.start()) + 1
@@ -109,6 +113,7 @@ class SelfTest(unittest.TestCase):
     def test_spaced_and_commented_spellings_are_flagged(self):
         for snippet in ("std :: jthread t;", "std /*c*/ :: /*c*/ jthread t;",
                         "std::\n    jthread t;", "std // c\n :: stop_token s;",
+                        "std\\\n::\\\njthread t;", "#include <stop_\\\ntoken>",
                         "::std::jthread t;", "std\t::\tstop_source s;"):
             with self.subTest(snippet=snippet):
                 self.assertEqual(len(scan_text(snippet)), 1, snippet)
@@ -185,16 +190,24 @@ class SelfTest(unittest.TestCase):
             self.assertIn("test/link.cpp", out.getvalue())
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["--bogus"]), 2)
+                self.assertEqual(main(["--selftest", "--bogus"]), 2)
                 self.assertEqual(main([str(root / "absent")]), 2)
 
 
 def main(argv: list[str]) -> int:
     if "--selftest" in argv:
+        if argv != ["--selftest"]:
+            extra = next((arg for arg in argv if arg != "--selftest"), "")
+            print(f"unexpected argument with --selftest: {extra}", file=sys.stderr)
+            return 2
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(SelfTest)
         return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
     unknown = [a for a in argv if a.startswith("-")]
     if unknown:
         print(f"unknown option: {unknown[0]}", file=sys.stderr)
+        return 2
+    if len(argv) > 1:
+        print(f"unexpected argument: {argv[1]}", file=sys.stderr)
         return 2
     args = list(argv)
     root = Path(args[0]) if args else Path(__file__).resolve().parents[2]
