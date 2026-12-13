@@ -2953,7 +2953,11 @@ Python tool scripts and skill docs select through generated families.
 `test/ctest_script_inputs/` (each script-driven ctest's entry and the
 inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
-`.shipyard/changed-surface-families.toml`, which the selection names as its
+`.shipyard/changed-surface-families.toml`. Each such family is named after
+its first script (`script-readers-<stem>`), so a change to a script's readers
+edits that family's `tests` list instead of renaming it, and concurrent pull
+requests that add different scripts merge without a conflict in the file.
+The selection names that file as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
 policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
 the generator writes TOML shards under that directory. Each shard holds

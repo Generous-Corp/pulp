@@ -3882,7 +3882,10 @@ and each one fails a different check on the PR head if it is hand-edited:
 compares each entry's TIMEOUT, RESOURCE_LOCK and argv to the registration), and
 the changed-surface script families file `.shipyard/changed-surface-families.toml`
 (`changed-surface-script-families-drift`, which must map every new script and
-list every new reader of `.agents/skills/*/SKILL.md`). When the selector sets
+list every new reader of `.agents/skills/*/SKILL.md`). Reader families are named after
+their first script (`script-readers-<stem>`), not a hash of their readers, so a
+new reader edits one `tests` list and two PRs adding different scripts merge
+cleanly; if the file still conflicts, regenerate it rather than resolving by hand. When the selector sets
 `families_dir = .shipyard/changed-surface-families`, the generator writes sharded
 TOML files under that directory (each under 1,000 lines and 60,000 bytes) and
 refuses a legacy file beside it; the planner must support `families_dir` before

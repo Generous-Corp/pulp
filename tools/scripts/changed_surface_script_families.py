@@ -68,7 +68,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 HERE = Path(__file__).resolve().parent
@@ -344,7 +344,11 @@ def generate(root: Path, tests: list[dict], model: inventory.CodeModel) -> list[
     skill_docs = [p for p in tracked if SKILL_DOC_RE.match(p)]
     families: list[dict[str, Any]] = []
     for readers, paths in sorted(groups.items(), key=lambda item: item[1][0]):
-        families.append(_family(f"script-readers-{_digest(readers)}", paths, list(readers), products))
+        families.append(_family(reader_family_name(paths), paths, list(readers), products))
+    names = [family["name"] for family in families]
+    if len(names) != len(set(names)):
+        raise GenerationError("two script reader groups share a first script stem: "
+                              + ", ".join(sorted({n for n in names if names.count(n) > 1})))
     if skill_docs and skill_readers and not skill_readers & blocked_readers:
         families.append(_family("agent-skill-docs", [SKILL_DOC_PATTERN], sorted(skill_readers), products))
 
@@ -386,6 +390,16 @@ def environment_bound(tests: list[dict]) -> set[str]:
         if props.get("RESOURCE_LOCK") or ENVIRONMENT_LABELS & set(labels):
             bound.add(test["name"])
     return bound
+
+
+def reader_family_name(paths: Iterable[str]) -> str:
+    """Name a reader group after its first script, never after its readers.
+
+    Adding or removing a reader then edits only the family's `tests` list. A
+    name derived from the reader set renamed the family instead, and that
+    rename conflicted with any concurrent change that inserted a family next
+    to it. Groups partition the top-level scripts, so the name is unique."""
+    return "script-readers-" + PurePosixPath(min(paths)).stem
 
 
 def _digest(readers: Iterable[str]) -> str:
