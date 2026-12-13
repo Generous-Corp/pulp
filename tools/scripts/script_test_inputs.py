@@ -263,7 +263,8 @@ def stale_build_reason(build_dir: Path | None, root: Path | None) -> str | None:
         for rel in rels:
             # These are the outputs being regenerated; their fresh mtime must
             # not make the configure appear stale on the next check.
-            if store.is_store_path(rel) or rel == ".shipyard/changed-surface-families.toml":
+            if (store.is_store_path(rel) or rel == ".shipyard/changed-surface-families.toml"
+                    or rel.startswith(".shipyard/changed-surface-families/")):
                 continue
             path = root / rel
             try:

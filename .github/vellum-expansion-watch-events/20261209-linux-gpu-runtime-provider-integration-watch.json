@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261209-linux-gpu-runtime-provider-integration-watch",
+  "created_at": "2026-12-09T09:46:54Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Pulp-owned integration in core/render/CMakeLists.txt selects bare ELF symbols for both GPU-runtime linker anchors and retains Darwin underscore spelling. Linux GPU-runtime activation remains disabled. Renderer, GPU-runtime and package authority stay with their current owners, and the integration contract keeps its existing scope.",
+  "tests": [
+    "cmake -P test/cmake/test_pulp_gpu_runtime_anchors.cmake",
+    "cmake -DPULP_RENDER_CMAKE=<exact-base or single-anchor control> -P test/cmake/test_pulp_gpu_runtime_anchors.cmake (expected failure for the base on Linux, each underscore mutation on Linux and each bare-symbol mutation on Darwin)",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

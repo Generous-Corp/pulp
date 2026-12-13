@@ -2949,7 +2949,13 @@ inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
 `.shipyard/changed-surface-families.toml`, which the selection names as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
-policy path), plus `agent-skill-docs` for
+policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
+the generator writes TOML shards under that directory. Each shard holds
+fewer than 1,000 lines and 60,000 bytes. The output requires one source
+setting and rejects a legacy file beside the directory. Use a Shipyard
+planner that supports `families_dir` before switching the selector.
+
+The generator also emits `agent-skill-docs` for
 `.agents/skills/*/SKILL.md` and a `script-surface-whole-tree` family that adds
 the drift, lint, registry, sync, guard, census, inventory and probe tests to
 any of those changes. A `script-surface-environment-bound` family likewise

@@ -7001,6 +7001,10 @@ tells generated panels not to use them — hand-authored panels and other lanes
 consume the same pack. A component existing in the stylesheet is not permission
 for the generated lane to use it.
 
+## Browser-capture integration width
+
+`tools/import-design/browser_capture/run_integration.mjs` sizes how many real-Chrome integration files run at once: one per `CORES_PER_BROWSER` (3) guest cores, further bounded by the declared memory lease. Four browsers on the 8-core merge-group runner starved a resize-sensitive capture past its deadline, so do not raise the width to "use idle cores"; a capture timeout on a wide runner is a width problem before it is a code problem.
+
 ## Native-import gotchas
 
 Non-obvious rules in the import + native-codegen path. Each cost a real
