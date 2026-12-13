@@ -356,6 +356,10 @@ std::optional<Batch> replay(const Plan& plan, const std::string& data, std::stri
             auto kind = text(member(v, "kind"));
             auto id = small_int(member(v, "chunk"));
             if (kind == "begin") {
+                // A resume begins a new chunk after an interrupted one; the superseded chunk is
+                // never sealed, so mark it interrupted explicitly (it contributes no samples).
+                if (open && !batch.chunks.empty())
+                    batch.chunks.back().status = "interrupted";
                 if (id != static_cast<int>(batch.chunks.size()))
                     throw std::invalid_argument("chunk sequence mismatch");
                 Chunk c;
