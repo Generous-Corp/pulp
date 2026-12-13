@@ -1,207 +1,41 @@
-# Examples
+# Examples in the source tree
 
-Pulp's curated example guide covers the core plugin gallery, selected standalone
-apps, and source-only DSP lanes. The broader `examples/` tree also contains
-subsystem demos and platform-specific proof projects; use each example's local
-README or subsystem guide for those specialized workflows.
+The `examples/` directory holds projects that Pulp's own build and tests use.
+Each one proves a format adapter, a DSP lane or an SDK workflow end to end.
+[`examples/README.md`](https://github.com/Generous-Corp/pulp/blob/main/examples/README.md)
+lists every one with its purpose.
 
-All examples live under `examples/`.
+They are test fixtures, not starter projects. To start a plugin, use the
+templates `pulp create` generates; see [Getting Started](getting-started.md).
+Example plugins for users will be published separately.
 
-## Creative Timeline Engine
+## Timeline
 
-**Path**: `examples/timeline-phase1/`
+`examples/timeline-phase1/` has three worked arrangements: decoded audio
+playback, an editable step pattern, and multitrack graph routing with
+automation, tempo and meter changes, and plugin delay compensation. The
+[Timeline examples page](../examples/timeline-phase1.md) has the build,
+headless-run and validation commands. `examples/timeline-session/` covers clip
+launching and a full project; see [Timeline session](../examples/timeline-session.md).
+SDK users should pair these with the [Timeline SDK guide](timeline-sdk.md) and
+the standalone `examples/timeline-sdk-consumer/` project.
 
-**Type**: Headless / Standalone validation
+[`examples/timeline-plugin-proof/`](../examples/timeline-plugin-proof.md) is a
+loadable plugin that owns a `DocumentSession`. It submits editor intents through
+`SequencerUiHost`, persists canonical Timeline JSON as plugin state, embeds
+`PianoRollView`, and rebinds every open view after edits, undo and state
+restore.
 
-**Purpose**: Three worked arrangements covering decoded audio playback, an
-editable step pattern, and multitrack graph routing with automation, tempo/meter
-changes, and plugin-delay compensation.
+## Sampler
 
-See the [Timeline examples guide](../examples/timeline-phase1.md) for build,
-headless-run, and validation commands. External SDK consumers should pair it
-with the [Timeline SDK guide](timeline-sdk.md) and the standalone
-`examples/timeline-sdk-consumer/` project.
+`examples/PulpSampler/` is an eight-voice sampler with bounded file streaming,
+loops, selectable interpolation, streamed mips and data-defined Sample Heritage
+profiles. Read the [sampler playback chooser](sampler-playback.md) before
+reusing its shared paged design for a simpler product. The
+[PulpSampler page](../examples/pulp-sampler.md) documents the Heritage profile
+format. Pulp ships no named profiles.
 
-For the loadable-plugin boundary, see
-[`examples/timeline-plugin-proof/`](../examples/timeline-plugin-proof.md). It
-owns a `DocumentSession`, submits editor intents through `SequencerUiHost`, and
-persists canonical Timeline JSON as plugin-owned state. Its native editor embeds
-`PianoRollView`, lowers insert/move/resize gestures through `NoteEditIntentHost`,
-and rebinds every open view after submissions, undo, and state restore.
-
-## PulpGain
-
-**Path**: `examples/pulp-gain/`
-**Type**: Effect
-**Formats**: VST3, AU v2, AUv3, CLAP, Standalone, optional AAX
-**Purpose**: The simplest possible plugin. A gain knob. Validates that the build system works, format entry points are correct, and audio passes through.
-
-Features:
-- Single gain parameter (dB)
-- Default VST3, CLAP, and Standalone targets; AU v2/AUv3 on Apple; optional AAX on macOS/Windows
-- Golden-file audio test
-- Includes `Info.plist.au`, `Info.plist.vst3`, `moduleinfo.json`
-
-## PulpTone
-
-**Path**: `examples/pulp-tone/`
-**Type**: Instrument
-**Formats**: VST3, AU v2, CLAP, Standalone
-**Purpose**: A simple oscillator synth with MIDI input. Validates audio I/O, MIDI processing, and the instrument plugin path.
-
-Features:
-- Sine/saw/square oscillators
-- MIDI note input
-- Multiple format targets
-
-## PulpEffect
-
-**Path**: `examples/pulp-effect/`
-**Type**: Effect
-**Formats**: VST3, AU v2, CLAP
-**Purpose**: A filter effect with cutoff, resonance, and mix parameters. Validates parameter automation and state save/load across formats.
-
-Features:
-- Multi-parameter processing
-- State serialization
-- Format adapter validation
-
-## PulpCompressor
-
-**Path**: `examples/pulp-compressor/`
-**Type**: Effect
-**Formats**: VST3, AU v2, CLAP
-**Purpose**: A dynamics processor. Validates the sidechain API, multi-bus routing, and more complex DSP.
-
-Features:
-- Threshold, ratio, attack, release parameters
-- Sidechain input support
-- Envelope follower and gain reduction
-
-## PulpDrums
-
-**Path**: `examples/PulpDrums/`
-**Type**: MIDI Effect
-**Formats**: CLAP
-**Purpose**: A generative drum sequencer. The first example using MIDI output. Validates MIDI effect processing.
-
-Features:
-- Four tracks (kick, snare, hi-hat, clap)
-- Density, velocity, pattern, and randomize controls
-- Pattern generation
-- MIDI output
-
-## PulpSynth
-
-**Path**: `examples/PulpSynth/`
-**Type**: Instrument
-**Formats**: CLAP
-**Purpose**: A macro oscillator synthesizer. Validates polyphonic instrument processing and more complex parameter layouts.
-
-Features:
-- Multiple oscillator models
-- Modulation parameters
-- Polyphonic voice handling
-
-## PulpSampler
-
-**Path**: `examples/PulpSampler/`
-**Type**: Instrument
-**Formats**: CLAP
-**Purpose**: A production-shaped sampler with MIDI triggering, ADSR, pitch,
-loop/reverse playback, selectable interpolation, bounded file streaming, and
-an optional data-defined Sample Heritage chain. Validates transactional
-off-thread mono/stereo publication, multi-voice playback, starvation handling,
-streamed mip selection, and parameter/profile/runtime-state round-trips.
-
-Features:
-- Off-thread mono/stereo resident loading and strict ranged WAV/AIFF streaming
-- MIDI note triggering with velocity
-- ADSR, pitch, loop, reverse, and interpolation controls
-- Eight-voice polyphony with bounded starvation fades
-- Resident and persisted streamed octave mips with ratio-tracking sinc fallback
-- Checked streaming-memory configuration plus typed prepare/load and coherent
-  combined diagnostics
-- Strict schema-v3 Heritage profiles with per-voice machine-domain, clock,
-  pitch-family, converter, live cyclic, hold/filter/color, post-mix bus, and
-  separately committed offline record-domain blocks
-- Transactional clock/rate/resource rebind, demand-aware streaming admission,
-  deterministic runtime continuation, canonical profile import/export, and
-  analytic CLI rendering
-
-See the [sampler playback chooser](sampler-playback.md) before reusing its
-shared paged architecture for a simpler sequential or resident product.
-The [full PulpSampler guide](../examples/pulp-sampler.md) documents the Heritage
-format and links the public profile-authoring skill and prompt. Pulp ships no
-named profiles; captures and listening are optional profile-calibration
-evidence rather than SDK release gates.
-
-## PulpTempoSampler
-
-**Path**: `examples/PulpTempoSampler/`
-**Type**: Instrument
-**Formats**: VST3, AU v2, CLAP, Standalone
-**Purpose**: Demonstrates offline tempo matching followed by lock-free,
-matched-generation resident sample and slice publication.
-
-Features:
-- Bar-exact tempo policy over offline `OfflineStretch` rendering
-- Strongest-confidence onset slicing through `SlicePointAnalyzer`
-- Root-relative slice and chromatic pitch mapping through `SampleKeyMap`
-- Product-specific fixed voice stealing, sustain, loop re-engagement, panic,
-  gate/play-through behavior, and dynamic `signal::Adsr`
-- Stable parameter identities and plugin-state schema v2
-
-See the [full example guide](../examples/pulp-tempo-sampler.md).
-Its `signal::OfflineStretch` path is conventional offline tempo matching, not
-the intentional fixed/adaptive cyclic mechanism in a Heritage profile.
-
-## PulpPluck
-
-**Path**: `examples/pulp-pluck/`
-**Type**: Instrument
-**Formats**: VST3, AU v2, CLAP
-**Purpose**: A Karplus-Strong plucked-string synthesizer. Validates the
-instrument plugin path with a compact physical-modeling processor that also
-feeds the web demo lane.
-
-Features:
-- Plucked-string synthesis
-- MIDI note input
-- Decay, brightness, and volume parameters
-- Native plugin targets plus WAM demo reuse
-
-## PulpMultiOut
-
-**Path**: `examples/pulp-multi-out/`
-**Type**: Instrument
-**Formats**: VST3, AU v2 (aumu), CLAP
-**Purpose**: An 8-voice synth that renders each voice to its OWN stereo output
-bus (1 main + 7 aux). Demonstrates the multi-bus output path — the AU v2 adapter
-turns the descriptor's eight output buses into eight AU output elements, so a DAW
-lists the aux outputs and routes each voice to its own mixer channel.
-
-Features:
-- Eight stereo output buses addressed by index via `process(ProcessBuffers&)`
-- Round-robin voice assignment from incoming MIDI notes
-- `auval`-validated multi-output aumu; headless routing + bus-contract tests
-- See `docs/guides/multi-bus-audio.md` for the multi-bus contract and the manual
-  DAW bus-visibility checklist
-
-## UI Preview
-
-**Path**: `examples/ui-preview/`
-**Type**: Standalone application (not a plugin)
-**Purpose**: A standalone app for testing the view/widget system and GPU rendering pipeline without building a full plugin.
-
-## Additional CMake-Backed Examples
-
-`examples/CMakeLists.txt` includes more shipped targets than the curated plugin
-gallery above. Current examples include PulpMpeSynth,
-ViewBridge, Audio Inspector, Plugin Host, Stream, SDF, WebView, Three.js, and iOS
-AUv3 demos. Some are gated by platform, optional dependencies, or feature flags.
-
-## FAUST Examples
+## Faust
 
 These examples validate the checked-in part of the current Faust lane:
 Pulp-owned reference DSP implementations, `FaustProcessor<T>` wrapping, and
@@ -231,7 +65,7 @@ expected filter behavior.
 **Purpose**: Modulation effect example. Validates another non-trivial reference
 DSP shape through `FaustProcessor<T>`.
 
-## Cmajor Example
+## Cmajor
 
 This example validates the current Cmajor support lane in its truthful scope:
 source-owned patch files plus an external-toolchain helper. It is **not** built
@@ -245,7 +79,7 @@ runtime.
 **Purpose**: Minimal patch for validating Pulp's MIT-safe Cmajor workflow:
 patch/source structure, helper diagnostics, and user-supplied `cmaj` codegen.
 
-## JSFX Examples
+## JSFX
 
 These examples validate Pulp's current bounded JSFX lane: source-only `.jsfx`
 files plus explicit subset validation. They do **not** imply a bundled REAPER
@@ -272,41 +106,23 @@ processing shape.
 **Purpose**: Memory-based delay idiom validating `@block` + `@sample` style in
 the bounded subset.
 
-## Building Examples
+## Building and testing
 
-CMake-backed examples in the root example graph build as part of the main build
-when their platform and option gates are satisfied. Source-only Cmajor and JSFX
-examples use the lane-specific validators below.
+The example projects are off in a default configure. Turn them on with
+`./setup.sh --examples` or `-DPULP_BUILD_EXAMPLES=ON`. Source-only Cmajor and
+JSFX examples are checked by their own tools instead.
 
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-```
+Each plugin example has a test file that runs its processor through the
+headless host. Run one example's tests with `ctest --test-dir build -R <name>`.
 
-To build a specific example:
-
-```bash
-cmake --build build --target PulpGain_VST3
-cmake --build build --target PulpTone_Standalone
-```
-
-## Testing Examples
-
-Each plugin example includes a test file (`test_pulp_*.cpp`) that exercises the processor through the headless host:
-
-```bash
-pulp test -R PulpGain
-pulp test -R PulpTone
-```
-
-For the FAUST lane specifically:
+Faust:
 
 ```bash
 cmake --build build --target pulp-faust-gain-test pulp-faust-filter-test pulp-faust-tremolo-test -j8
 ctest --test-dir build --output-on-failure -R Faust
 ```
 
-For the Cmajor external lane specifically:
+Cmajor:
 
 ```bash
 python3 tools/scripts/cmajor_external.py doctor \
@@ -314,7 +130,7 @@ python3 tools/scripts/cmajor_external.py doctor \
 python3 -m unittest tools/scripts/test_cmajor_external.py
 ```
 
-For the JSFX bounded lane specifically:
+JSFX:
 
 ```bash
 python3 tools/scripts/jsfx_subset.py doctor --file examples/jsfx-gain/PulpJsfxGain.jsfx

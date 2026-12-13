@@ -226,6 +226,41 @@ class BundleVellumSdkTests(unittest.TestCase):
         with self.assertRaisesRegex(bundle.vellum_release.Refusal, "differ from the anchored staging manifest"):
             bundle.select(**args)
 
+    def test_a_cached_staging_tolerates_only_interpreter_bytecode(self):
+        prefix_root = self.root / "share-vellum"
+        cache = self.root / "cache"
+        cache.mkdir()
+        shutil.copy(self.archive, cache / "vellum-sdk.tar.gz")
+        args = dict(selection="pinned", lock_path=self.lock, cache_dir=cache, prefix_root=prefix_root,
+                    prefix=None, platform="darwin-arm64", integrations=self.integration)
+        bundle.select(**args)
+        staged = prefix_root / "v0.2.0/share/pulp/vellum-sdk/0.2.0"
+        refused = "differ from the anchored staging manifest"
+
+        # Python run on a staged script without -B leaves this behind.
+        cached = staged / "__pycache__"
+        cached.mkdir()
+        (cached / "vellum_cli.cpython-314.pyc").write_bytes(b"\x00bytecode")
+        self.assertEqual(bundle.select(**args)["source"], "cache")
+
+        for path, data, label in (
+            (cached / "extra.py", b"print(1)\n", "non-bytecode file inside __pycache__"),
+            (staged / "stray.pyc", b"\x00", ".pyc outside __pycache__"),
+            (staged / "stray.txt", b"x", "other extra file"),
+        ):
+            path.write_bytes(data)
+            with self.subTest(label), self.assertRaisesRegex(bundle.vellum_release.Refusal, refused):
+                bundle.select(**args)
+            path.unlink()
+        self.assertEqual(bundle.select(**args)["source"], "cache")  # control: strays gone
+
+        script = staged / "vellum_cli.py"
+        original = script.read_bytes()
+        script.write_bytes(original + b"# changed\n")
+        with self.assertRaisesRegex(bundle.vellum_release.Refusal, refused):
+            bundle.select(**args)
+        script.write_bytes(original)
+
     def make_archive(self, name: str, members: dict[str, bytes]) -> tuple[Path, str]:
         archive = self.root / name
         with tarfile.open(archive, "w:gz") as tar:
