@@ -7,12 +7,16 @@
   "paths": [
     "core/view/include/pulp/view/widgets.hpp",
     "core/view/src/design_import_native_common.cpp",
-    "core/view/src/widgets/visualizers.cpp"
+    "core/view/src/widgets/visualizers.cpp",
+    "core/view/platform/mac/screenshot_mac.mm"
   ],
   "vellum_inherits": false,
   "rationale": "Corrects vertical orientation for browser capture assets in the current Pulp native materializer. Vellum framework authority remains unchanged.",
   "supersedes": ["20261213-claude-project-component-import"],
   "vellum_needs_basis": "not_applicable",
   "vellum_needs_reason": "This Pulp PR is a consumer-side compatibility fix for the current SDK and does not transfer or re-export framework authority into Vellum.",
-  "covers_commits": ["5093e7a93840376375f17e65e69e0614e72e1f83"]
+  "covers_commits": [
+    "5093e7a93840376375f17e65e69e0614e72e1f83",
+    "203bb925a0e86f3032a77e20d54f3bc52dbad21a"
+  ]
 }
