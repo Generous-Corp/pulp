@@ -11,6 +11,12 @@ only when it is narrow: at most eight test executables, and no regeneration of
 stale warm directory rebuilds far more than the diff reaches, and the step then
 adds no rebuilt-binary tests and logs why.
 
+The affected-test step runs whenever the build succeeded, even if the fast
+deterministic tier or the merge-queue ejection guards failed before it, so a
+single run reports both sets of failures and the check fails if either does.
+It is skipped when the build did not succeed or the run was cancelled. The
+merge-group lane keeps `--stop-on-failure` and is unchanged.
+
 The macOS retarget lane keeps the untrusted-runner boundary for contributor
 code and invokes `tools/ci/governed-build.sh` inside that namespace for its
 build. This preserves the lane's runner isolation while applying the same

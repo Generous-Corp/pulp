@@ -14339,3 +14339,11 @@ entry, not its logic. Its governed build line is counted by
 ## workflow-lint scope and verdict run the default branch's helper
 
 The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the default branch into `trusted-workflow/` and run `workflow_lint_scope.py` from there, so a PR that edits the scope helper cannot make the required check skip itself. `test_workflow_lint.py` asserts both jobs keep that checkout and never call the helper by its candidate path.
+
+- **The affected-test step runs after a fast-tier failure.** In `build.yml`,
+  `Test what this pull request reaches (pull request head)` has
+  `!cancelled() && steps.build.outcome == 'success'`, so a red fast tier or
+  ejection guard no longer hides the failures of the tests the diff reaches;
+  one run shows both and the check fails if either does. It stays skipped when
+  the build itself failed. The merge-group `--stop-on-failure` is deliberate and
+  unchanged.
