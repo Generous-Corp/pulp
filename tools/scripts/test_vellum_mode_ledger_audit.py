@@ -124,6 +124,36 @@ cmake_language(DEFER DIRECTORY "${{CMAKE_SOURCE_DIR}}" CALL register_late)
             self.assertFalse(marker.exists(), "a deferred foreign command ran on the audit host")
             self.assertEqual(rows, {"late": "runs-fine"})
 
+    def test_top_level_foreign_commands_in_the_ledger_are_not_executed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / LEDGER).mkdir(parents=True)
+            for name in ("PulpVellumUiInTree.cmake", "PulpVellumUiInTreeTests.cmake"):
+                shutil.copyfile(ROOT / LEDGER / name, root / LEDGER / name)
+            (root / "test/cmake").mkdir(parents=True)
+            (root / "test/CMakeLists.txt").write_text(
+                'include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fixture.cmake")\n', encoding="utf-8")
+            (root / "test/cmake/fixture.cmake").write_text("""
+pulp_test_retired_in_vellum_mode(import-layout-parity-gate retired)
+if(NOT retired)
+    add_test(NAME import-layout-parity-gate COMMAND python)
+endif()
+add_test(NAME plain COMMAND python)
+""", encoding="utf-8")
+            spawned = root / "spawned.marker"
+            written = root / "written.marker"
+            ledger = root / LEDGER / "PulpVellumUiInTreeTests.cmake"
+            ledger.write_text(ledger.read_text(encoding="utf-8") + f"""
+execute_process(COMMAND "{sys.executable}" -c "open(r'{spawned}', 'w').close()")
+file(WRITE "{written}" x)
+""", encoding="utf-8")
+            rows = {name: status for name, status, _, _ in audit(root)}
+            self.assertFalse(spawned.exists(), "execute_process in the ledger ran on the audit host")
+            self.assertFalse(written.exists(), "file(WRITE) in the ledger ran on the audit host")
+            # The ledger's data and retirement function still reach the replay.
+            self.assertEqual(rows, {"import-layout-parity-gate": "already-retired",
+                                    "plain": "runs-fine"})
+
 
 if __name__ == "__main__":
     unittest.main()

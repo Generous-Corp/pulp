@@ -223,6 +223,19 @@ def project_registration(command, body, local_functions):
     return ""
 
 
+def defined_functions(calls):
+    return {first_cmake_argument(body).lower() for _, command, body in calls
+            if command.lower() in {"function", "macro"}}
+
+
+def project_file(calls, local_functions=None):
+    """Project one PR-controlled CMake file; by default it may call only its own functions."""
+    local_functions = defined_functions(calls) if local_functions is None else local_functions
+    return "\n".join(filter(None, (
+        project_registration(command.lower(), body, local_functions) for _, command, body in calls
+    )))
+
+
 def registration_trace(root, *, vellum):
     raw_files = [root / "test/CMakeLists.txt", *sorted((root / "test/cmake").rglob("*.cmake"))]
     manifests = {
@@ -258,7 +271,7 @@ def registration_trace(root, *, vellum):
             'set(PULP_TEST_STANDALONE ' + ("pulp::standalone-contract)" if vellum else "pulp::standalone)"),
             'set(SKIA_INCLUDE_DIRS "${CMAKE_BINARY_DIR}/skia")\n'
             'file(MAKE_DIRECTORY "${SKIA_INCLUDE_DIRS}/dawn")',
-            f'include("{(root / IN_TREE_TESTS).as_posix()}")',
+            'include("vellum-ledger.cmake")',
             r'''foreach(entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
                 string(REGEX REPLACE "\\|.*$" "" name "${entry}")
                 set("_audit_retired_${name}" "${entry}")
@@ -276,6 +289,10 @@ def registration_trace(root, *, vellum):
 
         ]
         (work / "CMakeLists.txt").write_text("\n".join(facts), encoding="utf-8")
+        # The ledger is PR-controlled too, so it is projected like the manifests rather
+        # than included: only its lists, control flow and its own functions survive.
+        (work / "vellum-ledger.cmake").write_text(project_file(read_commands(root / IN_TREE_TESTS)),
+                                                  encoding="utf-8")
         sources = {}
         for source, calls in manifests.items():
             relative = source.relative_to(root)
