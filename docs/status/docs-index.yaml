@@ -57,7 +57,17 @@ docs:
   - slug: getting-started
     path: guides/getting-started.md
     kind: guide
-    summary: Build your first plugin step by step
+    summary: Install the CLI, create an effect plugin, run and validate it
+
+  - slug: first-parameter
+    path: guides/first-parameter.md
+    kind: guide
+    summary: Add a parameter, read it in process(), and bind a knob to it
+
+  - slug: test-without-a-daw
+    path: guides/test-without-a-daw.md
+    kind: guide
+    summary: Headless processor tests, format validators, and offline renders
 
   - slug: choosing-your-ui
     path: getting-started/choosing-your-ui.md
@@ -67,7 +77,7 @@ docs:
   - slug: build
     path: guides/build.md
     kind: guide
-    summary: Build requirements, options, and platform notes
+    summary: Build Pulp from source, its options, and the Vellum SDK setup
 
   - slug: mise
     path: guides/mise.md
@@ -503,6 +513,11 @@ docs:
     path: guides/web-plugins.md
     kind: guide
     summary: WAMv2 and WebCLAP web plugin formats — build helpers, host harnesses, and browser-host status
+
+  - slug: scripted-editors
+    path: guides/scripted-editors.md
+    kind: guide
+    summary: JavaScript editors with UI_SCRIPT, hot reload in the standalone host, and themes
 
   - slug: from-react-css
     path: guides/from-react-css.md
