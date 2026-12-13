@@ -135,6 +135,16 @@ def failing_step_lines(lines: list[str]) -> list[str]:
     return lines[start:end + 1]
 
 
+def missing_tool(log_text: str) -> str | None:
+    """The failing step's `<tool>: command not found` line, or None.
+
+    Only the failing step counts: an earlier step may probe for an optional
+    tool and carry on without it.
+    """
+    first = failing_step_error(log_text)
+    return first if _COMMAND_NOT_FOUND.match(first) else None
+
+
 def failing_step_error(log_text: str) -> str:
     """The first specific error inside the failing step, or "".
 
@@ -284,6 +294,8 @@ class Diagnosis:
         same way. Without that confirmation a mismatch could be a truncated
         download, which a re-run can fix.
         """
+        if self.cause == MISSING_TOOL:
+            return True
         return self.cause == DIGEST_MISMATCH and bool(
             self.details.get("upstream_confirms")
         )

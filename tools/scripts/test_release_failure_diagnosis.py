@@ -600,7 +600,7 @@ class FailingStepWithoutAnErrorToken(unittest.TestCase):
         self.assertIn("`unzip`", diag.fix[0])
         self.assertIn("`./setup.sh` line 789", diag.fix[0])
         self.assertIn("cut a new tag", diag.fix[1])
-        self.assertFalse(diag.tag_immutable, "classification alone does not open the circuit")
+        self.assertTrue(diag.tag_immutable, "the tag's script is frozen; a re-run cannot help")
 
     def test_the_strict_step_scan_sees_the_refusal_too(self) -> None:
         # Two identical package failures compare on this, so a missing tool
