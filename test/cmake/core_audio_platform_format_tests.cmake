@@ -87,7 +87,8 @@ pulp_add_test_suite(pulp-test-format-registry-limits GROUP pulp-test-group-cap-a
 # expectation table live in test/support/audio_decoder_corpus*.hpp.
 pulp_add_test_suite(pulp-test-audio-decoder-corpus LIBRARIES pulp::audio
     SOURCES test_audio_decoder_corpus.cpp test_audio_decoder_corpus_wav.cpp
-        test_audio_decoder_corpus_mp3.cpp test_audio_decoder_corpus_flac_ogg.cpp
+        test_audio_decoder_corpus_mp3.cpp test_audio_decoder_corpus_mp3_strict.cpp
+        test_audio_decoder_corpus_flac_ogg.cpp
     LABELS fuzz audio)
 pulp_test_data(pulp-test-audio-decoder-corpus PATHS test/fixtures/fuzz/audio-decoder)
 
@@ -140,6 +141,10 @@ pulp_add_test_suite(pulp-test-impulse-response GROUP pulp-test-group-cap-audio
 pulp_add_test_suite(pulp-test-audio LIBRARIES pulp::audio
     TEST_SPEC "~[hardware]"
     PROPERTIES PROCESSORS 8)
+
+pulp_add_test_suite(pulp-test-external-source GROUP pulp-test-group-cap-audio
+    SOURCES test_external_source.cpp
+    LIBRARIES pulp::audio)
 pulp_scaled_test_timeout(_pulp_audio_hardware_timeout 120)
 catch_discover_tests(pulp-test-audio
     TEST_SPEC "[hardware]"

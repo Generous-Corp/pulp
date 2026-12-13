@@ -226,7 +226,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         with self.assertRaisesRegex(bundle.vellum_release.Refusal, "differ from the anchored staging manifest"):
             bundle.select(**args)
 
-    def test_a_cached_staging_tolerates_only_interpreter_bytecode(self):
+    def test_a_cached_staging_loses_interpreter_bytecode_and_nothing_else(self):
         prefix_root = self.root / "share-vellum"
         cache = self.root / "cache"
         cache.mkdir()
@@ -240,20 +240,29 @@ class BundleVellumSdkTests(unittest.TestCase):
         # Python run on a staged script without -B leaves this behind.
         cached = staged / "__pycache__"
         cached.mkdir()
-        (cached / "vellum_cli.cpython-314.pyc").write_bytes(b"\x00bytecode")
+        pyc = cached / "vellum_cli.cpython-314.pyc"
+        pyc.write_bytes(b"\x00bytecode")
         self.assertEqual(bundle.select(**args)["source"], "cache")
+        self.assertFalse(pyc.exists(), "the bytecode is removed, not tolerated")
+        self.assertFalse(cached.exists())
 
         for path, data, label in (
-            (cached / "extra.py", b"print(1)\n", "non-bytecode file inside __pycache__"),
+            (staged / "__pycache__" / "extra.py", b"print(1)\n", "non-bytecode file inside __pycache__"),
             (staged / "stray.pyc", b"\x00", ".pyc outside __pycache__"),
             (staged / "stray.txt", b"x", "other extra file"),
         ):
+            path.parent.mkdir(exist_ok=True)
             path.write_bytes(data)
             with self.subTest(label), self.assertRaisesRegex(bundle.vellum_release.Refusal, refused):
                 bundle.select(**args)
             path.unlink()
+            if path.parent.name == "__pycache__":
+                path.parent.rmdir()
         self.assertEqual(bundle.select(**args)["source"], "cache")  # control: strays gone
 
+        # Bytecode beside a refused file does not rescue the staging.
+        cached.mkdir()
+        (cached / "vellum_cli.cpython-314.pyc").write_bytes(b"\x00")
         script = staged / "vellum_cli.py"
         original = script.read_bytes()
         script.write_bytes(original + b"# changed\n")
