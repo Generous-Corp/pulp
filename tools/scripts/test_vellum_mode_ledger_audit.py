@@ -10,8 +10,8 @@ import unittest
 from unittest import mock
 
 import vellum_mode_ledger_audit
-from vellum_mode_ledger_audit import (LEDGER, ROOT, assert_projection_closed, audit, graph,
-                                      registration_trace, render)
+from vellum_mode_ledger_audit import (DATA, LEDGER, ROOT, assert_projection_closed, audit, graph,
+                                      registration_trace, render, snapshot_is_current)
 
 
 def checkout_with(directory, fixture):
@@ -57,7 +57,35 @@ class WindowsLedgerAuditTest(unittest.TestCase):
         self.assertEqual(listing.returncode, 0, listing.stderr)
         self.assertEqual(listing.stdout, render(self.rows))
         self.assertEqual(run("--check").returncode, 0)
-        self.assertNotEqual(run("--write").returncode, 0)
+
+    def test_checked_in_snapshot_exists_and_matches_the_audit(self):
+        self.assertTrue((ROOT / DATA).exists(), f"missing checked-in snapshot {DATA}")
+        self.assertTrue(snapshot_is_current(ROOT, self.rows))
+
+    def test_stale_or_missing_snapshot_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertFalse(snapshot_is_current(root, self.rows))
+            (root / DATA).parent.mkdir(parents=True)
+            (root / DATA).write_text(render(self.rows), encoding="utf-8")
+            self.assertTrue(snapshot_is_current(root, self.rows))
+            (root / DATA).write_text(render(self.rows) + "stale\t\t\t\n", encoding="utf-8")
+            self.assertFalse(snapshot_is_current(root, self.rows))
+
+    def test_inventory_is_the_same_with_and_without_node_dependencies(self):
+        gate = ('if(EXISTS "${CMAKE_SOURCE_DIR}/tools/import-design/jsx-runtime/'
+                'node_modules/esbuild/package.json")\n'
+                '    add_test(NAME node-gated COMMAND python)\nendif()\n'
+                'add_test(NAME plain COMMAND python)\n')
+        with tempfile.TemporaryDirectory() as directory:
+            root = checkout_with(directory, gate)
+            without = audit(root)
+            package = root / "tools/import-design/jsx-runtime/node_modules/esbuild/package.json"
+            package.parent.mkdir(parents=True)
+            package.write_text("{}", encoding="utf-8")
+            with_deps = audit(root)
+        self.assertEqual(without, with_deps)
+        self.assertIn("node-gated", {name for name, *_ in without})
 
     def test_windows_inventory_has_both_control_and_affected_suites(self):
         self.assertEqual(self.by_name["pulp-test-native-gl-surface-win32"], "runs-fine")
