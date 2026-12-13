@@ -344,6 +344,7 @@ TEST_CASE("Standalone dual-device input owns a separate lifecycle",
     output_device->invoke({}, 4096);
     REQUIRE(output_device->last_output().size() == 8192);
     CHECK(output_device->last_output()[0] == Catch::Approx(0.25f));
+    CHECK(output_device->last_output()[4096] == Catch::Approx(0.25f));
     output_device->invoke({}, 4097);
     REQUIRE(output_device->last_output().size() == 8194);
     CHECK(output_device->last_output()[0] == 0.0f);
