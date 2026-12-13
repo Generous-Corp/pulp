@@ -3882,7 +3882,10 @@ and each one fails a different check on the PR head if it is hand-edited:
 compares each entry's TIMEOUT, RESOURCE_LOCK and argv to the registration), and
 the changed-surface script families file `.shipyard/changed-surface-families.toml`
 (`changed-surface-script-families-drift`, which must map every new script and
-list every new reader of `.agents/skills/*/SKILL.md`). When the selector sets
+list every new reader of `.agents/skills/*/SKILL.md`). Reader families are named after
+their first script (`script-readers-<stem>`), not a hash of their readers, so a
+new reader edits one `tests` list and two PRs adding different scripts merge
+cleanly; if the file still conflicts, regenerate it rather than resolving by hand. When the selector sets
 `families_dir = .shipyard/changed-surface-families`, the generator writes sharded
 TOML files under that directory (each under 1,000 lines and 60,000 bytes; reader
 families spread over `SHARD_BUCKETS` stable hash buckets, and
@@ -5268,6 +5271,13 @@ tools/scripts/host_vitals.sh --json     # machine-readable
   validated (e.g. via `shipyard pr`), push with `PULP_SKIP_DIFF_COVER=1 git push`
   and it completes in seconds. (Learned 2026-07-07 after ~an hour lost mis-blaming
   MTU/SSH for a diff-cover build during a deps-bump push.)
+  A push that only merges `origin/main` into the head the remote already holds
+  skips that build on its own: `tools/scripts/prepush_merge_only_push.py` needs
+  every new commit to be a merge of main whose `git merge-tree` of its parents
+  is clean and equals the commit's own tree, reached from the previously pushed
+  head by first parents. The hook prints `DIFF COVERAGE BUILD SKIPPED:
+  merge-only push`. A hand-edited merge, a conflict resolution, any other
+  commit, or any detection error runs the full build; CI still runs coverage.
   On a tartci gate host (m3, `TARTCI_ROLE` not `light`) the hook refuses the
   build and reports `diff coverage: NOT CHECKED`; that refusal is never what
   blocks the push (with `PULP_SKIP_DIFF_COVER=1` or
@@ -14335,3 +14345,11 @@ entry, not its logic. Its governed build line is counted by
 ## workflow-lint scope and verdict run the default branch's helper
 
 The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the default branch into `trusted-workflow/` and run `workflow_lint_scope.py` from there, so a PR that edits the scope helper cannot make the required check skip itself. `test_workflow_lint.py` asserts both jobs keep that checkout and never call the helper by its candidate path.
+
+- **The affected-test step runs after a fast-tier failure.** In `build.yml`,
+  `Test what this pull request reaches (pull request head)` has
+  `!cancelled() && steps.build.outcome == 'success'`, so a red fast tier or
+  ejection guard no longer hides the failures of the tests the diff reaches;
+  one run shows both and the check fails if either does. It stays skipped when
+  the build itself failed. The merge-group `--stop-on-failure` is deliberate and
+  unchanged.

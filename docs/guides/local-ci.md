@@ -11,6 +11,12 @@ only when it is narrow: at most eight test executables, and no regeneration of
 stale warm directory rebuilds far more than the diff reaches, and the step then
 adds no rebuilt-binary tests and logs why.
 
+The affected-test step runs whenever the build succeeded, even if the fast
+deterministic tier or the merge-queue ejection guards failed before it, so a
+single run reports both sets of failures and the check fails if either does.
+It is skipped when the build did not succeed or the run was cancelled. The
+merge-group lane keeps `--stop-on-failure` and is unchanged.
+
 The macOS retarget lane keeps the untrusted-runner boundary for contributor
 code and invokes `tools/ci/governed-build.sh` inside that namespace for its
 build. This preserves the lane's runner isolation while applying the same
@@ -2947,7 +2953,11 @@ Python tool scripts and skill docs select through generated families.
 `test/ctest_script_inputs/` (each script-driven ctest's entry and the
 inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
-`.shipyard/changed-surface-families.toml`, which the selection names as its
+`.shipyard/changed-surface-families.toml`. Each such family is named after
+its first script (`script-readers-<stem>`), so a change to a script's readers
+edits that family's `tests` list instead of renaming it, and concurrent pull
+requests that add different scripts merge without a conflict in the file.
+The selection names that file as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
 policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
 the generator writes TOML shards under that directory. Each shard holds
