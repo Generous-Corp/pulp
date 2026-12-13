@@ -695,6 +695,11 @@ void StandaloneApp::render_audio_block(
 }
 
 bool StandaloneApp::start() {
+    if (!config_.audio_input_device_id.empty() &&
+        config_.audio_input_device_id == config_.audio_device_id) {
+        runtime::log_error("Standalone: input and output devices must differ to prevent feedback");
+        return false;
+    }
     if (!tracing_.attached())
         tracing_ = runtime::ScopedTracingAttachment{};
     // Create the processor once and reuse it across audio reconfigurations
@@ -847,8 +852,7 @@ bool StandaloneApp::start() {
             return false;
         }
         external_input_storage_.assign(
-            channels,
-            std::vector<float>(static_cast<std::size_t>(std::max(config_.buffer_size, 1)), 0.0f));
+            channels, std::vector<float>(static_cast<std::size_t>(max_callback_block_), 0.0f));
         external_input_ptrs_.resize(channels);
         if (!audio_input_device_->start([this](const auto& in, auto&, const auto&) {
                 external_input_handoff_.push(in, in.num_samples());

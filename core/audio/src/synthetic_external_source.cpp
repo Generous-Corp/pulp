@@ -141,6 +141,9 @@ SyntheticExternalSourceProvider::open(const ExternalSourceSelector& selector,
             return false;
         if (selector.kind && *selector.kind != descriptor.kind)
             return false;
+        if (selector.application_id &&
+            (!descriptor.application_id || *selector.application_id != *descriptor.application_id))
+            return false;
         return true;
     };
     if (!matches(descriptors.front())) {

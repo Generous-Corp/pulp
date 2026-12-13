@@ -70,6 +70,12 @@ TEST_CASE("synthetic external source rejects unmatched selectors and invalid opt
     REQUIRE_FALSE(missing.has_value());
     REQUIRE(missing.error().code == ExternalSourceErrorCode::invalid_selector);
 
+    auto application = provider.open(
+        ExternalSourceSelector{.application_id = std::string("com.example.player")},
+        ExternalSourceOpenOptions{});
+    REQUIRE_FALSE(application.has_value());
+    REQUIRE(application.error().code == ExternalSourceErrorCode::invalid_selector);
+
     auto invalid = provider.open(ExternalSourceSelector{},
                                  ExternalSourceOpenOptions{.requested_sample_rate = 0.0});
     REQUIRE_FALSE(invalid.has_value());
