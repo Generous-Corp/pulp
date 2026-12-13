@@ -111,6 +111,52 @@ add_test(NAME plain COMMAND python)
             rows = {name: status for name, status, _, _ in audit(root)}
             self.assertEqual(rows["import-layout-parity-gate"], "needs-ledger")
 
+    def audit_fixture(self, registration, extra_files=()):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / LEDGER).mkdir(parents=True)
+        for name in ("PulpVellumUiInTree.cmake", "PulpVellumUiInTreeTests.cmake"):
+            shutil.copyfile(ROOT / LEDGER / name, root / LEDGER / name)
+        (root / "test/cmake").mkdir(parents=True)
+        (root / "test/CMakeLists.txt").write_text(
+            'include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fixture.cmake")\n', encoding="utf-8")
+        (root / "test/cmake/fixture.cmake").write_text(registration, encoding="utf-8")
+        return root
+
+    def test_deferred_call_to_an_undefined_function_is_not_run(self):
+        marker = Path(tempfile.gettempdir()) / "vellum-audit-defer-marker"
+        marker.unlink(missing_ok=True)
+        root = self.audit_fixture(
+            'cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL execute_process '
+            f'COMMAND "${{CMAKE_COMMAND}}" -E touch {marker.as_posix()})\n')
+        self.addCleanup(marker.unlink, missing_ok=True)
+        audit(root)
+        self.assertFalse(marker.exists(), "the audit ran a command named by the audited tree")
+
+    def test_deferred_call_to_a_manifest_function_is_still_audited(self):
+        root = self.audit_fixture(
+            'function(register_late)\n    add_test(NAME late COMMAND python)\nendfunction()\n'
+            'cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL register_late)\n')
+        self.assertEqual({name for name, *_ in audit(root)}, {"late"})
+
+    def test_fragment_include_cannot_leave_the_generated_directory(self):
+        marker = Path(tempfile.gettempdir()) / "vellum-audit-include-marker"
+        marker.unlink(missing_ok=True)
+        outside = Path(tempfile.gettempdir()) / "vellum-audit-outside.cmake"
+        outside.write_text(f'file(WRITE "{marker.as_posix()}" x)\n', encoding="utf-8")
+        self.addCleanup(outside.unlink, missing_ok=True)
+        self.addCleanup(marker.unlink, missing_ok=True)
+        root = self.audit_fixture(
+            f'set(_pulp_test_fragment "{outside.as_posix()}")\n'
+            'include("${_pulp_test_fragment}")\n'
+            'add_test(NAME plain COMMAND python)\n')
+        try:
+            audit(root)
+        except RuntimeError:
+            pass
+        self.assertFalse(marker.exists(), "the harness executed a file outside its work tree")
+
 
 if __name__ == "__main__":
     unittest.main()

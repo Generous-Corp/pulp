@@ -132,6 +132,10 @@ function(_audit_retire_block out)
 endfunction()
 function(_audit_registered)
 endfunction()
+macro(_audit_include_fragment _audit_dir _audit_path)
+    get_filename_component(_audit_fragment_name "${_audit_path}" NAME)
+    include("${_audit_dir}/${_audit_fragment_name}")
+endmacro()
 macro(_audit_find_program _audit_out)
     set(${_audit_out} "${_audit_out}")
 endmacro()
@@ -178,14 +182,20 @@ def target_names(root):
     return unbuilt, skipped | default_only | {"pulp-render", "pulp-timeline-view"}
 
 
-def project_registration(command, body, local_functions):
-    """Keep control flow and record registration inputs without side effects."""
+def project_registration(command, body, local_functions, fragment_dir):
+    """Keep control flow and record registration inputs without side effects.
+
+    The audited tree is untrusted pull-request CMake, so nothing it names is
+    executed unchecked: a deferred call is kept only when it targets a function the
+    manifests define (whose bodies are projected too) and is otherwise dropped, and a fragment include is resolved
+    to a file inside the generated fragment directory by its basename alone.
+    """
     if command == "include":
         arg = first_cmake_argument(body)
         if re.search(r'(?:/cmake/|CURRENT_LIST_DIR\}/)[^/]+\.cmake$', arg):
             return f'include("${{CMAKE_CURRENT_LIST_DIR}}/{Path(arg).name}" OPTIONAL)'
         if arg == "${_pulp_test_fragment}":
-            return f'include("{arg}")'
+            return f'_audit_include_fragment("{fragment_dir.as_posix()}" "{arg}")'
     elif command == "file":
         if first_cmake_argument(body) == "GLOB" and "fragments/*.cmake" in body:
             return 'file(GLOB _pulp_test_fragments "${CMAKE_CURRENT_LIST_DIR}/fragments/*.cmake")'
@@ -193,6 +203,9 @@ def project_registration(command, body, local_functions):
             return f"file({body})"
     elif command == "cmake_language":
         if match := re.match(r'\s*DEFER\s+DIRECTORY\s+"?\$\{\w+\}"?\s+CALL\s+(.*)', body, re.S):
+            callee = match[1].split(None, 1)[0].strip('"').lower()
+            if callee not in local_functions and not callee.startswith("_audit_"):
+                return ""
             return f"cmake_language(DEFER CALL {match[1]})"
     elif command in {"get_property", "set_property"}:
         if "GLOBAL PROPERTY" in " ".join(body.split()):
@@ -286,7 +299,7 @@ def registration_trace(root, *, vellum):
             next_line = 1
             for _, command, body in calls:
                 command = command.lower()
-                statement = project_registration(command, body, local_functions)
+                statement = project_registration(command, body, local_functions, work / "fragments")
                 if statement:
                     lines[next_line] = command
                     output.append(statement)
