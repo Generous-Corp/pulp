@@ -67,6 +67,7 @@ def problems(root: Path, entries: list[tuple[str, str | None]]) -> list[str]:
     return found
 
 
+_FENCE = re.compile(r"^(`{3,}|~{3,})")
 _DELIMITER = re.compile(r"^\|(\s*:?-+:?\s*\|)+$")
 
 
@@ -84,8 +85,9 @@ def _table_rows(lines: list[str]) -> set[int]:
 
     for number, line in enumerate(lines, start=1):
         stripped = line.strip()
-        marker = stripped[:3] if stripped.startswith(("```", "~~~")) else ""
-        if marker and (not fence or marker == fence):
+        opener = _FENCE.match(stripped)
+        marker = opener.group(1) if opener else ""
+        if marker and (not fence or (marker[0] == fence[0] and len(marker) >= len(fence))):
             flush()
             fence = "" if fence else marker
         elif not fence and len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|"):

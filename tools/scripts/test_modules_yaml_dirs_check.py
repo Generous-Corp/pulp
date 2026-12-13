@@ -143,6 +143,12 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(len(found), 1)
 
+    def test_longer_fence_is_not_closed_by_a_shorter_one(self) -> None:
+        text = "````\n```\n|---|\n| " + "x" * 600 + " |\n````\n"
+        rc, found = self.run_with_reference(text)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
     def test_missing_reference_manifest_fails(self) -> None:
         self.modules.write_text(MODULES, encoding="utf-8")
         missing = self.root / "nope.md"
