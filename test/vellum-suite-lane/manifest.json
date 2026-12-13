@@ -862,9 +862,6 @@
   "pulp-test-plugin-view-host-design-viewport": {
    "disposition": "triage-pending"
   },
-  "pulp-test-plugin-view-host-factory": {
-   "disposition": "triage-pending"
-  },
   "pulp-test-plugin-view-hover-macos": {
    "disposition": "triage-pending"
   },

@@ -142,19 +142,21 @@ def read_commands(path):
     return cmake_commands(strip_cmake_comments(path.read_text(encoding="utf-8")))
 
 
-def cmake_list(path, name):
+def cmake_list(path, name, *, optional=False):
     for _, command, body in read_commands(path):
         if command.lower() == "set" and first_cmake_argument(body) == name:
             return re.findall(r'"([^"]+)"|([^\s"]+)', body)[1:]
+    if optional:
+        return []
     raise ValueError(f"{path}: missing {name}")
 
 
 def ledger_entries(root):
     return {
         item.split("|")[0]: item.split("|")[1:]
-        for name in ("PULP_VELLUM_IN_TREE_RETIRED_TESTS",
-                     "PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS")
-        for item, _ in cmake_list(root / IN_TREE_TESTS, name)
+        for name, optional in (("PULP_VELLUM_IN_TREE_RETIRED_TESTS", False),
+                               ("PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS", True))
+        for item, _ in cmake_list(root / IN_TREE_TESTS, name, optional=optional)
     }
 
 
