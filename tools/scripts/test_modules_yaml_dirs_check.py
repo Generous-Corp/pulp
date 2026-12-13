@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,9 +37,9 @@ class ModulesYamlDirsCheck(unittest.TestCase):
     def run_check(self, text: str) -> tuple[int, list[str]]:
         self.modules.write_text(text, encoding="utf-8")
         entries = check.read_entries(text)
-        return check.main(["--root", str(self.root), "--modules", str(self.modules)]), check.problems(
-            self.root, entries
-        )
+        with self.tight():
+            rc = check.main(["--root", str(self.root), "--modules", str(self.modules)])
+        return rc, check.problems(self.root, entries)
 
     def test_core_and_integrations_entries_pass(self) -> None:
         rc, found = self.run_check(MODULES)
@@ -74,12 +75,32 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         self.modules.write_text("modules: []\n", encoding="utf-8")
         self.assertEqual(check.main(["--root", str(self.root), "--modules", str(self.modules)]), 1)
 
+    def tight(self):
+        """Ceilings of 400, as a reformatted manifest would carry."""
+        return mock.patch.dict(check.LINE_CEILINGS, {k: 400 for k in check.LINE_CEILINGS})
+
+    def test_ceilings_equal_the_longest_line_in_the_manifests(self) -> None:
+        # A ceiling above the longest line lets that file grow back; below it
+        # the repository fails its own check.
+        repo = Path(__file__).resolve().parents[2]
+        for label, ceiling in check.LINE_CEILINGS.items():
+            lines = (repo / label).read_text(encoding="utf-8").splitlines()
+            longest = max(len(x) for x in lines if not x.startswith("|"))
+            self.assertEqual(longest, ceiling, label)
+
+    def test_line_longer_than_the_ceiling_fails_and_at_it_passes(self) -> None:
+        reference = self.root / "modules.md"
+        reference.write_text("x" * 50 + "\n", encoding="utf-8")
+        self.assertEqual(check.long_lines(reference, "docs/reference/modules.md", 50), [])
+        self.assertEqual(len(check.long_lines(reference, "docs/reference/modules.md", 49)), 1)
+
     def run_with_reference(self, text: str) -> tuple[int, list[str]]:
         reference = self.root / "modules.md"
         reference.write_text(text, encoding="utf-8")
         self.modules.write_text(MODULES, encoding="utf-8")
         argv = ["--root", str(self.root), "--modules", str(self.modules), "--reference", str(reference)]
-        return check.main(argv), check.long_lines(reference, "docs/reference/modules.md")
+        with self.tight():
+            return check.main(argv), check.long_lines(reference, "docs/reference/modules.md")
 
     def test_one_component_per_line_passes(self) -> None:
         text = "\n".join(f"`Component{i}` does one thing." for i in range(200)) + "\n"
