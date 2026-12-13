@@ -167,6 +167,18 @@ bool pump(GlSurface& surface, Display* host, const std::function<bool()>& done,
     return done();
 }
 
+bool saw_visibility_since(const std::vector<SurfaceEvent>& events, std::size_t start,
+                          bool window_visible, bool minimized, bool in_window) {
+    for (std::size_t i = start; i < events.size(); ++i) {
+        if (events[i].kind == SurfaceEventKind::visibility_changed &&
+            events[i].visibility.window_visible == window_visible &&
+            events[i].visibility.minimized == minimized &&
+            events[i].visibility.in_window == in_window)
+            return true;
+    }
+    return false;
+}
+
 std::size_t open_descriptors() {
     std::size_t count = 0;
     if (DIR* dir = opendir("/proc/self/fd")) {
@@ -281,21 +293,19 @@ TEST_CASE("mapping and unmapping updates the on-screen state", "[native][gl-surf
     std::vector<SurfaceEvent> events;
     surface->set_listener([&](const SurfaceEvent& e) { events.push_back(e); });
 
+    const auto before_unmap = events.size();
     XUnmapWindow(conn.display, host.window);
     XSync(conn.display, False);
     REQUIRE(pump(*surface, conn.display, [&] {
-        return !events.empty() && events.back().kind == SurfaceEventKind::visibility_changed &&
-               !events.back().visibility.window_visible;
+        return saw_visibility_since(events, before_unmap, false, true, true);
     }));
-    REQUIRE(events.back().visibility.minimized);
 
+    const auto before_map = events.size();
     XMapWindow(conn.display, host.window);
     XSync(conn.display, False);
     REQUIRE(pump(*surface, conn.display, [&] {
-        return events.back().kind == SurfaceEventKind::visibility_changed &&
-               events.back().visibility.window_visible;
+        return saw_visibility_since(events, before_map, true, false, true);
     }));
-    REQUIRE(events.back().visibility.in_window);
 }
 
 TEST_CASE("a parent that does not exist is refused without ending the process",
