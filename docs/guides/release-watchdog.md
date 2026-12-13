@@ -213,7 +213,19 @@ classified, no tag-immutable circuit could open, and every incident entry read
 "no error line". A fetch failure is printed in the reconciler's run output,
 never swallowed. The first error is taken from the failing step
 (`##[group]Run …` up to `##[error]Process completed`) before the whole log,
-because earlier steps can print error-shaped lines and still succeed.
+because earlier steps can print error-shaped lines and still succeed. When the
+failing step is known but prints nothing error-shaped, its last output line is
+the first error and the rest of the log is not searched. The script source the
+runner echoes at the top of each step (up to its `##[endgroup]`) is never
+quoted: a heredoc holding `::error::` there is code, not output. A shell's
+`<tool>: command not found` is classified as a tool missing from the runner
+image, and it is tag-immutable like a compile error: the tag's script is frozen,
+so the circuit opens at once instead of re-dispatching. Only the failing step
+counts, since an earlier step may probe for an optional tool and carry on.
+Hosted images change without a Pulp commit, so the incident says to fix the
+script on main and cut a new tag. v1.288.4 to v1.290.0 failed Windows
+Bootstrap on `unzip: command not found` while the incident quoted an unrelated
+`repeated JSON key` line from an earlier step.
 
 **One issue per stall episode.** A stall opens a new issue titled
 `Release stalled: <oldest unresolved tag> unpublished (<date>)`. Later sweeps
@@ -590,7 +602,12 @@ Before `auto-release.yml` creates an SDK tag, `windows_cli_release_precheck.py`
 walks main's first-parent history back from the tagged commit (commits that
 touched those trees, and the up-to-four a merge-queue batch can push above one)
 and reads the newest verdict. A failure withholds the `vX.Y.Z` tag (the plugin
-tag is never held), with an `SDK tag withheld` annotation and step summary
+tag is never held). So does a commit with no decisive verdict whose
+`Windows CLI compile (MSVC)` job failed or timed out: it died before the build
+step, in bootstrap or setup, and the release's Windows legs run those same steps
+on the same image. A cancelled job, or one the scope job skipped, is looked
+through. Without this, a hosted image that dropped `unzip` let v1.288.4 through
+v1.290.0 be tagged into a Windows bootstrap failure. A withheld tag comes with an `SDK tag withheld` annotation and step summary
 naming the failing run. It reads check runs (`checks: read`), so
 `auto-release.yml` still holds no `actions` scope and cannot cancel anything. The version stays untagged,
 which Layer 3 reports, and the first push to `main` after a clean compile tags

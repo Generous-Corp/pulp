@@ -491,9 +491,37 @@ class ShellRootVariableTests(unittest.TestCase):
         # Only the read made while ROOT named the checkout is an input.
         self.assertEqual(got, ["setup.sh"])
 
+    def test_listed_reference_pages_are_inputs(self) -> None:
+        page = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, page, "x\n")
+        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\n'
+                          f'cat "$R/{page}" "$R/docs/guides/planted.md"\n')
+        self.assertEqual(got, [page])
+
+    def test_listed_reference_page_named_by_a_python_literal_is_an_input(self) -> None:
+        page = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, page, "x\n")
+        entry = write(self.root, "tools/scripts/test_lit.py",
+                      f"A = '{page}'\nB = 'docs/guides/planted.md'\n")
+        rec = sti.inputs_for({"name": "lit", "command": [sys.executable, str(entry)], "properties": []},
+                             self.root, tracked=set())
+        self.assertEqual(rec["inputs"], [page, "tools/scripts/test_lit.py"])
+
     def test_prose_docs_are_not_inputs(self) -> None:
         got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/docs/guides/planted.md"\n')
         self.assertEqual(got, [])
+
+    def test_enforced_reference_doc_is_an_input(self) -> None:
+        doc = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, doc, "x\n")
+        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/' + doc + '"\n')
+        self.assertEqual(got, [doc])
+        # A Python script quoting the same path declares it too; other prose docs stay out.
+        entry = write(self.root, "tools/scripts/test_lit.py",
+                      "REF = '" + doc + "'\nOTHER = 'docs/guides/planted.md'\n")
+        rec = sti.inputs_for({"name": "lit", "command": ["python3", str(entry)], "properties": []},
+                             self.root, tracked=set())
+        self.assertEqual([p for p in rec["inputs"] if p.startswith("docs/")], [doc])
 
 
 class WrappedCommandTests(unittest.TestCase):

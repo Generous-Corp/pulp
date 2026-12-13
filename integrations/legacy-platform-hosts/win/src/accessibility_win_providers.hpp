@@ -98,10 +98,9 @@ private:
 // ── Per-widget fragment provider ──────────────────────────────────────────
 
 class PulpFragmentProvider final : public IRawElementProviderSimple,
-                                    public IRawElementProviderFragment,
-                                    public IRangeValueProvider,
-                                    public IValueProvider {
-public:
+                                   public IRawElementProviderFragment,
+                                   public IRangeValueProvider {
+  public:
     PulpFragmentProvider(UiaSession* session, UiaFragmentNode node)
         : session_(session), node_(node) {}
 
@@ -176,7 +175,7 @@ public:
                 *ppv = static_cast<IRangeValueProvider*>(this);
             } else if (riid == __uuidof(IValueProvider) &&
                        supports_value(call.view())) {
-                *ppv = static_cast<IValueProvider*>(this);
+                *ppv = &value_provider_;
             } else {
                 *ppv = nullptr;
                 return E_NOINTERFACE;
@@ -220,7 +219,7 @@ public:
             AddRef();
         } else if (patternId == UIA_ValuePatternId &&
                    supports_value(call.view())) {
-            *pRetVal = static_cast<IValueProvider*>(this);
+            *pRetVal = &value_provider_;
             AddRef();
         }
         return S_OK;
@@ -260,10 +259,10 @@ public:
     IFACEMETHODIMP SetValue(double val) override {
         Call call(*this);
         if (!call) return UIA_E_ELEMENTNOTAVAILABLE;
-        // Only claim the write when the pattern is actually advertised —
-        // is_read_only() below must agree with what this returns.
-        if (auto* vif = value_iface(call.view());
-            vif && uia::role_supports_value(role_or_none(call.view()))) {
+        auto* view = call.view();
+        if (!is_enabled(view))
+            return UIA_E_ELEMENTNOTENABLED;
+        if (auto* vif = writable_range_iface(view)) {
             vif->set_current_value(val);
             return S_OK;
         }
@@ -279,18 +278,10 @@ public:
     }
     IFACEMETHODIMP get_IsReadOnly(BOOL* pRetVal) override {
         if (!pRetVal) return E_POINTER;
-        // IsReadOnly means exactly "SetValue will fail". uia::is_read_only()
-        // is the shared predicate both SetValue overloads are written against;
-        // the old proxy (supports_value()) reported "editable" for a
-        // TextEditor whose SetValue then returned UIA_E_NOTSUPPORTED, and for
-        // a Knob with no value interface at all.
         Call call(*this);
         if (!call) return UIA_E_ELEMENTNOTAVAILABLE;
-        *pRetVal = uia::is_read_only(role_or_none(call.view()),
-                                     value_iface(call.view()) != nullptr,
-                                     editable_text_iface(call.view()) != nullptr)
-                       ? VARIANT_TRUE
-                       : VARIANT_FALSE;
+        auto* view = call.view();
+        *pRetVal = is_enabled(view) && writable_range_iface(view) ? FALSE : TRUE;
         return S_OK;
     }
     IFACEMETHODIMP get_Maximum(double* pRetVal) override {
@@ -326,48 +317,80 @@ public:
         return S_OK;
     }
 
-    // IValueProvider
-    // (SetValue collides by name with IRangeValueProvider::SetValue but
-    // has a BSTR signature; declare it explicitly to disambiguate.)
-    IFACEMETHODIMP SetValue(LPCWSTR val) override {
-        // Route the edit into the View's text interface (TextEditor). Without
-        // this every Narrator edit was rejected while get_IsReadOnly claimed
-        // the field was editable.
-        Call call(*this);
-        if (!call) return UIA_E_ELEMENTNOTAVAILABLE;
-        auto* tif = editable_text_iface(call.view());
-        if (!tif || !val) return UIA_E_NOTSUPPORTED;
-        const int len = WideCharToMultiByte(CP_UTF8, 0, val, -1, nullptr, 0,
-                                            nullptr, nullptr);
-        if (len <= 0) return UIA_E_NOTSUPPORTED;
-        std::string utf8(static_cast<size_t>(len), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, val, -1, utf8.data(), len, nullptr,
-                            nullptr);
-        utf8.pop_back();  // discard the terminator written by the -1 input form
-        tif->set_text(utf8);
-        return S_OK;
+    View* view() const {
+        return node_.view;
     }
-    IFACEMETHODIMP get_Value(BSTR* pRetVal) override {
-        if (!pRetVal) return E_POINTER;
-        *pRetVal = nullptr;
-        Call call(*this);
-        if (!call) return UIA_E_ELEMENTNOTAVAILABLE;
-        if (View* v = call.view()) {
-            // Shared resolver: value interface → text interface → access_value.
-            // Returning a NULL BSTR (what the text-interface-less path used to
-            // do for every TextEditor) makes Narrator read nothing at all.
-            const std::string value = accessibility_value_string(*v);
-            if (!value.empty()) *pRetVal = make_bstr(value);
+
+  private:
+    // Value reports a display string for numeric controls. Give its
+    // IsReadOnly a separate vtable entry while sharing the fragment's COM identity.
+    class ValueProvider final : public IValueProvider {
+      public:
+        explicit ValueProvider(PulpFragmentProvider& provider) : provider_(provider) {}
+
+        IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+            return provider_.QueryInterface(riid, ppv);
         }
-        return S_OK;
+        IFACEMETHODIMP_(ULONG) AddRef() override {
+            return provider_.AddRef();
+        }
+        IFACEMETHODIMP_(ULONG) Release() override {
+            return provider_.Release();
+        }
+
+        IFACEMETHODIMP SetValue(LPCWSTR val) override {
+            Call call(provider_);
+            if (!call)
+                return UIA_E_ELEMENTNOTAVAILABLE;
+            auto* view = call.view();
+            if (!is_enabled(view))
+                return UIA_E_ELEMENTNOTENABLED;
+            auto* tif = editable_text_iface(view);
+            if (!tif || !val)
+                return UIA_E_NOTSUPPORTED;
+            const int len = WideCharToMultiByte(CP_UTF8, 0, val, -1, nullptr, 0, nullptr, nullptr);
+            if (len <= 0)
+                return UIA_E_NOTSUPPORTED;
+            std::string utf8(static_cast<size_t>(len), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, val, -1, utf8.data(), len, nullptr, nullptr);
+            utf8.pop_back(); // discard the terminator written by the -1 input form
+            tif->set_text(utf8);
+            return S_OK;
+        }
+
+        IFACEMETHODIMP get_Value(BSTR* pRetVal) override {
+            if (!pRetVal)
+                return E_POINTER;
+            *pRetVal = nullptr;
+            Call call(provider_);
+            if (!call)
+                return UIA_E_ELEMENTNOTAVAILABLE;
+            if (View* v = call.view()) {
+                const std::string value = accessibility_value_string(*v);
+                if (!value.empty())
+                    *pRetVal = make_bstr(value);
+            }
+            return S_OK;
+        }
+
+        IFACEMETHODIMP get_IsReadOnly(BOOL* pRetVal) override {
+            if (!pRetVal)
+                return E_POINTER;
+            Call call(provider_);
+            if (!call)
+                return UIA_E_ELEMENTNOTAVAILABLE;
+            auto* view = call.view();
+            *pRetVal = is_enabled(view) && editable_text_iface(view) ? FALSE : TRUE;
+            return S_OK;
+        }
+
+      private:
+        PulpFragmentProvider& provider_;
+    };
+
+    static bool is_enabled(View* view) {
+        return view && view->effectively_enabled() && view->access_disabled() != "true";
     }
-    // IValueProvider::get_IsReadOnly shares the same name/signature as
-    // the IRangeValueProvider one above; a single override satisfies
-    // both vtables.
-
-    View* view() const { return node_.view; }
-
-private:
     static View::AccessRole role_or_none(View* view) {
         return view ? view->access_role() : View::AccessRole::none;
     }
@@ -389,6 +412,9 @@ private:
             ? dynamic_cast<AccessibilityValueInterface*>(view)
             : nullptr;
     }
+    static AccessibilityValueInterface* writable_range_iface(View* view) {
+        return uia::range_value_is_writable(role_or_none(view)) ? value_iface(view) : nullptr;
+    }
     static AccessibilityTextInterface* text_iface(View* view) {
         return view
             ? dynamic_cast<AccessibilityTextInterface*>(view)
@@ -406,6 +432,7 @@ private:
     std::shared_ptr<void> retired_owner_;
     UiaSession* session_;
     UiaFragmentNode node_;
+    ValueProvider value_provider_{*this};
 };
 
 // ── Root host provider (also the fragment root) ───────────────────────────

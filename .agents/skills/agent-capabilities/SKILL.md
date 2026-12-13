@@ -2195,6 +2195,11 @@ and changes no installed capability key. Run
 `python3 tools/docs_generate.py generate` so the generated limitations block
 follows the matrix, and do not touch the capability manifest for it.
 
+The Docs column of `capabilities.md` links a guide or reference page, never an
+example plugin page. The docs no longer carry per-example showcase pages, so a
+capability that an in-tree example demonstrates links the guide that explains
+the capability (for the GPU audio rows, `guides/gpu-audio-sdk.md`).
+
 ## Editing `processor.hpp` needs a fingerprint refresh in the catalog-performance script
 
 `tools/scripts/agent_capability_catalog_performance.py` pins

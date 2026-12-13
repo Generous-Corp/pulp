@@ -141,6 +141,10 @@ pulp_add_test_suite(pulp-test-impulse-response GROUP pulp-test-group-cap-audio
 pulp_add_test_suite(pulp-test-audio LIBRARIES pulp::audio
     TEST_SPEC "~[hardware]"
     PROPERTIES PROCESSORS 8)
+
+pulp_add_test_suite(pulp-test-external-source GROUP pulp-test-group-cap-audio
+    SOURCES test_external_source.cpp
+    LIBRARIES pulp::audio)
 pulp_scaled_test_timeout(_pulp_audio_hardware_timeout 120)
 catch_discover_tests(pulp-test-audio
     TEST_SPEC "[hardware]"

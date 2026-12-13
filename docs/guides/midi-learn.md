@@ -158,4 +158,4 @@ must outlive the undo history.
 over raw bytes, so a widget, a test or another subsystem can use them without
 running audio.
 
-The [MidiLearnDemo example](../examples/midi-learn-demo.md) wires all of this into a small plug-in.
+The `examples/midi-learn-demo/` project in the source tree wires all of this into a small plug-in.

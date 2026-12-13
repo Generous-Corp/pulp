@@ -213,25 +213,14 @@ TEST_CASE("a text field with no text source exposes no Value pattern",
     REQUIRE_FALSE(exposes_value(R::meter, true, true, true));
 }
 
-TEST_CASE("IsReadOnly means SetValue will succeed", "[a11y][uia]") {
+TEST_CASE("only adjustable roles allow numeric range writes", "[a11y][uia]") {
     using R = View::AccessRole;
-    // The contradiction this fixes: text_field advertised Value and reported
-    // IsReadOnly = FALSE ("editable") while IValueProvider::SetValue
-    // unconditionally returned UIA_E_NOTSUPPORTED.
-    REQUIRE(is_read_only(R::text_field, false, /*editable_text=*/false));
-    REQUIRE_FALSE(is_read_only(R::text_field, false, /*editable_text=*/true));
-    // A read-only TextEditor (read_only = true → is_editable() false).
-    REQUIRE(is_read_only(R::text_field, false, false));
-    // A slider with a value interface is writable; without one it is not
-    // (SetValue(double) returns UIA_E_NOTSUPPORTED with no interface).
-    REQUIRE_FALSE(is_read_only(R::slider, /*value_iface=*/true, false));
-    REQUIRE(is_read_only(R::slider, false, false));
-    // A meter / progress bar carries a value interface but no Value pattern:
-    // read-only, exactly as SetValue(double) behaves for it.
-    REQUIRE(is_read_only(R::meter, true, false));
-    REQUIRE(is_read_only(R::progress_bar, true, false));
-    // A plain group is read-only.
-    REQUIRE(is_read_only(R::group, false, false));
+    REQUIRE(range_value_is_writable(R::slider));
+    REQUIRE(range_value_is_writable(R::scroll_bar));
+    REQUIRE_FALSE(range_value_is_writable(R::meter));
+    REQUIRE_FALSE(range_value_is_writable(R::progress_bar));
+    REQUIRE_FALSE(range_value_is_writable(R::text_field));
+    REQUIRE_FALSE(range_value_is_writable(R::group));
 }
 
 TEST_CASE("mapping tables are constexpr-usable", "[a11y][uia]") {
@@ -267,10 +256,7 @@ TEST_CASE("range-value patterns gate the IRangeValueProvider fragment",
     REQUIRE_FALSE(role_supports_range_value(View::AccessRole::none));
 }
 
-TEST_CASE("value pattern gates the IValueProvider fragment (writable range)",
-          "[a11y][uia]") {
-    // Slider is writable (Value + RangeValue); meter is read-only progress
-    // (RangeValue only). This is the IsReadOnly discriminator.
+TEST_CASE("slider can expose its display string through Value", "[a11y][uia]") {
     REQUIRE(role_supports_value(View::AccessRole::slider));
     REQUIRE_FALSE(role_supports_value(View::AccessRole::meter));
     REQUIRE_FALSE(role_supports_value(View::AccessRole::toggle));
