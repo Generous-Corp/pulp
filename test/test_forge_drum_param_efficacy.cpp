@@ -251,39 +251,39 @@ void require_every_control_moves_audio(EngineId engine) {
 
 } // namespace
 
+// One list drives both the generated test cases and the coverage guard below, so
+// the two cannot disagree.
+#define PULP_DRUM_EFFICACY_ENGINES(X) \
+    X("kick.oscillator", EngineId::kick_oscillator) \
+    X("kick.resonant", EngineId::kick_resonant) \
+    X("kick.circuit", EngineId::kick_circuit) \
+    X("snare", EngineId::snare) \
+    X("hat", EngineId::hat) \
+    X("clap", EngineId::clap) \
+    X("tom.generic", EngineId::tom_generic) \
+    X("tom.simmons", EngineId::tom_simmons) \
+    X("cymbal.comb", EngineId::cymbal_comb) \
+    X("membrane.modal", EngineId::membrane_modal) \
+    X("string.karplus-strong", EngineId::string_karplus_strong) \
+    X("zap.cz", EngineId::zap_cz) \
+    X("fm2", EngineId::fm2) \
+    X("fm6", EngineId::fm6) \
+    X("fm8", EngineId::fm8)
+
 #define PULP_DRUM_EFFICACY_CASE(engine_name, engine_id)                                      \
     TEST_CASE("Every declared drum control can move the rendered audio: " engine_name,        \
               "[forge-drum][contract][parity]") {                                            \
         require_every_control_moves_audio(engine_id);                                        \
     }
 
-PULP_DRUM_EFFICACY_CASE("kick.oscillator", EngineId::kick_oscillator)
-PULP_DRUM_EFFICACY_CASE("kick.resonant", EngineId::kick_resonant)
-PULP_DRUM_EFFICACY_CASE("kick.circuit", EngineId::kick_circuit)
-PULP_DRUM_EFFICACY_CASE("snare", EngineId::snare)
-PULP_DRUM_EFFICACY_CASE("hat", EngineId::hat)
-PULP_DRUM_EFFICACY_CASE("clap", EngineId::clap)
-PULP_DRUM_EFFICACY_CASE("tom.generic", EngineId::tom_generic)
-PULP_DRUM_EFFICACY_CASE("tom.simmons", EngineId::tom_simmons)
-PULP_DRUM_EFFICACY_CASE("cymbal.comb", EngineId::cymbal_comb)
-PULP_DRUM_EFFICACY_CASE("membrane.modal", EngineId::membrane_modal)
-PULP_DRUM_EFFICACY_CASE("string.karplus-strong", EngineId::string_karplus_strong)
-PULP_DRUM_EFFICACY_CASE("zap.cz", EngineId::zap_cz)
-PULP_DRUM_EFFICACY_CASE("fm2", EngineId::fm2)
-PULP_DRUM_EFFICACY_CASE("fm6", EngineId::fm6)
-PULP_DRUM_EFFICACY_CASE("fm8", EngineId::fm8)
+PULP_DRUM_EFFICACY_ENGINES(PULP_DRUM_EFFICACY_CASE)
 
-// The per-engine cases above are an explicit list, so a newly available engine
-// must not slip past them unexercised.
+// A newly available engine must not slip past the cases above unexercised.
 TEST_CASE("Every available drum engine has a control-efficacy case",
           "[forge-drum][contract][parity]") {
-    const std::vector<EngineId> covered = {
-        EngineId::kick_oscillator, EngineId::kick_resonant, EngineId::kick_circuit,
-        EngineId::snare,           EngineId::hat,           EngineId::clap,
-        EngineId::tom_generic,     EngineId::tom_simmons,   EngineId::cymbal_comb,
-        EngineId::membrane_modal,  EngineId::string_karplus_strong,
-        EngineId::zap_cz,          EngineId::fm2,           EngineId::fm6,
-        EngineId::fm8};
+#define PULP_DRUM_EFFICACY_ID(engine_name, engine_id) engine_id,
+    const std::vector<EngineId> covered = {PULP_DRUM_EFFICACY_ENGINES(PULP_DRUM_EFFICACY_ID)};
+#undef PULP_DRUM_EFFICACY_ID
     std::size_t available = 0;
     for (const auto& metadata : pulp::signal::drum::engine_registry) {
         if (!metadata.available || drum::make_drum_node(metadata.id).type_id.empty())
