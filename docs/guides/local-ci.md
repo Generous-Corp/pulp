@@ -1885,8 +1885,12 @@ empty, and a commit shared by two pull requests counts as none), never a pull
 request in this group, never a run whose head already carries a group pull
 request's head, never a pull request whose own diff touches the test, and
 never a merge-group run (a broken entry fails every group it joins under a
-different tip); passed in main's tip gate run by name (its `ctest.junit.xml`, so a test
-new in the group never qualifies); is not `pr-fast` or drift-fast; is not
+different tip); passed by name in the gate run of the group's own base commit
+(`merge_group.base_sha`, its `ctest.junit.xml`, so a test new in the group never
+qualifies; when that gate executed nothing, the newest first-parent ancestor
+within 10 commits and 24 hours of commit time whose macOS suite ran (a commit with no macOS suite context
+reads as not run), recorded as `main_sha` and
+`main_distance`); is not `pr-fast` or drift-fast; is not
 touched by the group (its name in a changed file, or a changed declared input
 or command path, from `compare/main...<sha>`, unread when truncated); and is
 not a build failure (a "not run" test other than a deliberate skip, or

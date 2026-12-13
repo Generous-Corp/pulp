@@ -14,8 +14,12 @@ when ALL of these hold for EVERY failing test:
 - it failed on 2 or more OTHER pull requests in the last 24 h, counted by pull
   request number from their own head runs (`pull_request` runs whose base is
   main), never counting a pull request that is part of this group;
-- it PASSED in main's latest validated gate run (its JUnit report names it as
-  run and passed), so a test new in this group is never excused;
+- it PASSED in the gate run of the group's own base commit (its JUnit report
+  names it as run and passed), so a test new in this group is never excused.
+  The base is main or the group ahead in the queue; when its gate did not
+  execute the suite (a skip-safe group, receipt reuse, still running), the
+  newest first-parent ancestor within 10 commits and 24 h whose gate did is
+  read instead, and the commit read is recorded;
 - it is not deterministic: never a `pr-fast` test or a drift check named in
   `tools/ci/drift_fast.json`;
 - it is not touched by the group: its name does not appear in a file the group
@@ -56,6 +60,7 @@ retry pass, with zero false excusals; any false excusal resets the count.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
 import io
 import json
@@ -502,7 +507,7 @@ def independence_check(repo: str, scope: "Scope", source_root: Path,
 
 
 # --------------------------------------------------------------------------
-# main: the latest validated gate run, read per test.
+# main: the group base's validated gate run, read per test.
 # --------------------------------------------------------------------------
 
 
@@ -511,6 +516,10 @@ class MainPasses:
     run_id: str | None
     passed: frozenset[str]
     reason: str = ""
+    # The commit whose gate was read, and how many first-parent steps back from
+    # the commit judged it is (0 = that commit itself).
+    sha: str = ""
+    distance: int = 0
 
     @property
     def read(self) -> bool:
@@ -532,26 +541,92 @@ def read_artifact_member(repo: str, run_id: str, artifact: str, member: str) -> 
         return None
 
 
-def main_passes(repo: str, observe_fn=None, junit_fn=None) -> MainPasses:
-    """The tests main's tip gate run executed and passed; unread unless the report was read."""
-    observe_fn = observe_fn or (lambda r: bpd.observe_main(r)[0])
+def suite_executed(obs) -> bool:
+    """The commit's macOS suite ran and reported, whatever its other contexts say."""
+    if obs is None or not obs.is_evidence or obs.execution != bpd.EXECUTED:
+        return False
+    # No suite context means the suite's state is unknown, never that it ran:
+    # the observation's own run_id could then be another workflow's.
+    suite = next((c for c in obs.contexts if c.is_suite), None)
+    return suite is not None and (suite.execution == bpd.EXECUTED and bool(suite.run_id)
+                                  and suite.conclusion in ("success", "failure"))
+
+
+def suite_run_id(obs) -> str | None:
+    """The run whose `macos` job ran the suite. An observation's own run_id is the
+    first red context's run, which can belong to another workflow."""
+    suite = next((c for c in obs.contexts if c.is_suite), None)
+    return (suite.run_id if suite is not None else None) or None
+
+
+def observe_base(repo: str, base_sha: str, head_obs_fn=None, walk_fn=None):
+    """(observation, sha, distance) for the group's own base commit.
+
+    The base is what the group is built on: main, or the head of the group
+    ahead of it in the queue. Its gate is the evidence, never main's current
+    tip, which can be a version bump or a skip-safe group that ran nothing, or
+    a later commit the group never contained. When the base's gate did not
+    execute the suite (receipt reuse, a skip-safe group, still running, or a
+    red context elsewhere ended the run first), walk FIRST-PARENT back from
+    it, at most `fes.MAIN_LOOKBACK` commits and `WINDOW_HOURS` hours of
+    commit time before the base, to the newest commit whose macOS suite ran
+    and reported. None when nothing within those bounds ran it.
+    """
+    head_obs_fn = head_obs_fn or bpd.observe_main_by_head_sha
+
+    def executed_only(r, sha):
+        seen = head_obs_fn(r, sha)
+        return seen if suite_executed(seen) else None
+    walk_fn = walk_fn or (lambda r, sha: fes._walk_first_parent(
+        r, fes.MAIN_LOOKBACK, WINDOW_HOURS, lambda _r: sha, None, executed_only))
+    obs = head_obs_fn(repo, base_sha)
+    if suite_executed(obs):
+        return obs, base_sha, 0
+    found = walk_fn(repo, base_sha)
+    if found is None:
+        return None
+    sha, distance, earlier = found
+    return earlier, sha, distance
+
+
+def main_passes(repo: str, observe_fn=None, junit_fn=None, base_sha: str = "",
+                base_fn=None) -> MainPasses:
+    """The tests the group's base gate run executed and passed; unread unless the report was read.
+
+    With `base_sha` the evidence is the base's own gate (see `observe_base`);
+    without one it is main's current tip, read as before.
+    """
     junit_fn = junit_fn or (lambda r, rid: read_artifact_member(
         r, rid, f"{bpd.CTEST_ARTIFACT_PREFIX}macos", MAIN_JUNIT_MEMBER))
-    obs = observe_fn(repo)
-    if obs is None:
-        return MainPasses(None, frozenset(), "no merge-group run observed main's tip")
-    if not obs.is_evidence:
-        return MainPasses(obs.run_id, frozenset(), "main's gate did not execute the suite")
+    if base_sha:
+        found = (base_fn or observe_base)(repo, base_sha)
+        if found is None:
+            return MainPasses(None, frozenset(), f"no gate within {fes.MAIN_LOOKBACK} first-parent commits / "
+                                                 f"{WINDOW_HOURS} h of the group base {base_sha[:12]} "
+                                                 "executed the suite")
+        obs, sha, distance = found
+        if not suite_executed(obs):
+            return MainPasses(None, frozenset(), f"the macOS suite context of {sha[:12]} is missing "
+                                                 "or did not run", sha=sha, distance=distance)
+        obs = dataclasses.replace(obs, run_id=suite_run_id(obs) or "")
+    else:
+        obs = (observe_fn or (lambda r: bpd.observe_main(r)[0]))(repo)
+        if obs is None:
+            return MainPasses(None, frozenset(), "no merge-group run observed main's tip")
+        if not obs.is_evidence:
+            return MainPasses(obs.run_id, frozenset(), "main's gate did not execute the suite")
+        sha, distance = obs.head_sha, 0
+    where = {"sha": sha, "distance": distance}
     blob = junit_fn(repo, obs.run_id)
     if not blob:
-        return MainPasses(obs.run_id, frozenset(), "main's JUnit report could not be read")
+        return MainPasses(obs.run_id, frozenset(), "main's JUnit report could not be read", **where)
     try:
         passed = passed_names_from_junit_bytes(blob)
     except ET.ParseError:
-        return MainPasses(obs.run_id, frozenset(), "main's JUnit report is not XML")
+        return MainPasses(obs.run_id, frozenset(), "main's JUnit report is not XML", **where)
     if not passed:
-        return MainPasses(obs.run_id, frozenset(), "main's JUnit report names no passing test")
-    return MainPasses(obs.run_id, frozenset(passed))
+        return MainPasses(obs.run_id, frozenset(), "main's JUnit report names no passing test", **where)
+    return MainPasses(obs.run_id, frozenset(passed), **where)
 
 
 # --------------------------------------------------------------------------
@@ -601,7 +676,8 @@ def verdict(ev: Evidence, min_other_prs: int = MIN_OTHER_PRS) -> dict:
             "deterministic test (pr-fast or drift check)" if name in ev.deterministic else
             f"touched by this change: {ev.touched[name]}" if name in ev.touched else
             f"build failure: {ev.report.build_failures[name]}" if name in ev.report.build_failures else
-            "did not pass on main's tip (failing there, or new)" if ev.main.read and name not in ev.main.passed else
+            "did not pass on main (the group base's gate; failing there, or new)"
+            if ev.main.read and name not in ev.main.passed else
             f"main evidence unread: {ev.main.reason}" if not ev.main.read else
             f"failed on {len(prs)} other pull request(s), needs {min_other_prs}" if len(prs) < min_other_prs else
             ""
@@ -609,7 +685,8 @@ def verdict(ev: Evidence, min_other_prs: int = MIN_OTHER_PRS) -> dict:
         tests[name] = {"excused": not why, "other_prs": prs, "reason": why or "OCCURS_ON_OTHER_CLS"}
     excused = not run_reasons and bool(tests) and all(t["excused"] for t in tests.values())
     return {"excused": excused, "run_reasons": run_reasons, "tests": tests,
-            "main_run_id": ev.main.run_id, "group_prs": sorted(ev.scope.prs)}
+            "main_run_id": ev.main.run_id, "main_sha": ev.main.sha, "main_distance": ev.main.distance,
+            "group_prs": sorted(ev.scope.prs)}
 
 
 # --------------------------------------------------------------------------
@@ -792,7 +869,7 @@ def collect_evidence(a: argparse.Namespace, report: RunReport, selected: dict | 
                                                            script_inputs, commands),
                             min_other_prs=a.min_other_prs)
              if scope.read else {})
-    return {"scope": scope, "by_pr": by_pr, "main": main_passes(a.repo),
+    return {"scope": scope, "by_pr": by_pr, "main": main_passes(a.repo, base_sha=a.base_sha),
             "script_inputs": script_inputs, "commands": commands}
 
 
@@ -802,6 +879,9 @@ def build_parser() -> argparse.ArgumentParser:
     g = sub.add_parser("gate", help="judge a failed merge-group ctest run")
     g.add_argument("--repo", required=True)
     g.add_argument("--merge-sha", required=True)
+    g.add_argument("--base-sha", default=os.environ.get("TRUSTED_BASE_SHA", ""),
+                   help="the merge group's base commit, whose gate is the passing evidence "
+                        "(default $TRUSTED_BASE_SHA; empty reads main's tip)")
     g.add_argument("--ctest-exit", type=int, required=True)
     g.add_argument("--build-dir", required=True)
     g.add_argument("--source-root", required=True)
