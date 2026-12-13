@@ -495,6 +495,8 @@ pulp-host-link-edges-negative-control	runs-fine	test/cmake/host_link_edge_tests.
 pulp-inspect-runtime-eval-archive-boundary	runs-fine	test/cmake/view_widget_bridge_tests.cmake	-
 pulp-lock-selftest	runs-fine	test/cmake/tool_script_selftests.cmake	-
 pulp-lock-update-selftest	runs-fine	test/cmake/tool_script_selftests.cmake	-
+pulp-materialized-runtime-conformance	runs-fine	test/cmake/design_import_tool_cli_tests.cmake	-
+pulp-materialized-runtime-node-dependencies	runs-fine	test/cmake/design_import_tool_cli_tests.cmake	-
 pulp-mcp-binary-smoke	runs-fine	test/cmake/cmake_smoke_tests.cmake	-
 pulp-motion-frame-stamp-decode-cpp-frames	already-retired	test/cmake/motion_tests.cmake	pulp-ui
 pulp-motion-frame-stamp-decode-selftest	runs-fine	test/cmake/motion_tests.cmake	-
@@ -2129,6 +2131,7 @@ trace-span-category-lint-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 transient-interaction-trace-budget-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 trigger-admission-public-consumer	runs-fine	test/cmake/g5_trigger_admission_tests.cmake	-
 trigger-runtime-public-consumer	runs-fine	test/cmake/g5_trigger_runtime_tests.cmake	-
+uia-provider-contract	runs-fine	test/cmake/view_host_tests.cmake	-
 unbounded-wait-lint-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 unregistered-tests-check	runs-fine	test/cmake/quality_tests.cmake	-
 unregistered-tests-check-selftest	runs-fine	test/cmake/quality_tests.cmake	-
