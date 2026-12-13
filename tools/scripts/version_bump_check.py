@@ -141,6 +141,36 @@ from version_bump_render import (
 )
 
 
+# ── Overrides that cannot take effect ──────────────────────────────────
+
+
+def ignored_override_notes(verdicts, changed: list[str]) -> list[str]:
+    """Explain each `Version-Bump: <surface>=<level>` the range carries for a
+    surface it does not touch.
+
+    `assess_surfaces` deliberately ignores such an override, so no unrelated
+    surface gets rubber-stamped. Before this note the override disappeared
+    with no output, and a trailer added to republish the SDK after a
+    `setup.sh`-only fix assigned nothing. The note is advisory only; it never
+    changes the verdict or the exit status.
+    """
+    notes: list[str] = []
+    for verdict in verdicts:
+        level = verdict.trailer_override
+        if level not in ("patch", "minor", "major"):
+            continue
+        surface = verdict.surface
+        if any(_matches_any(path, surface.trigger_paths) for path in changed):
+            continue
+        notes.append(
+            f"Version-Bump: {surface.name}={level} is ignored: the diff touches "
+            f"none of the `{surface.name}` trigger_paths in versioning.json, and "
+            "an override only applies to a surface the change touches. No "
+            f"`{surface.name}` version will be assigned from this trailer."
+        )
+    return notes
+
+
 # ── PR/commit fix/feat-needs-bump check ────────────────────────────────
 
 
@@ -1072,6 +1102,8 @@ def main(argv: list[str]) -> int:
     changed = filter_generated(changed, cfg.generated_globs)
 
     verdicts = assess_surfaces(cfg, changed, args.base, args.head, root)
+    for note in ignored_override_notes(verdicts, changed):
+        print(f"warning: {note}", file=sys.stderr)
 
     if args.mode == "apply":
         # Model B (post_merge_assignment): PRs must not write version files —

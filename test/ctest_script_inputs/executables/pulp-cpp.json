@@ -144,6 +144,7 @@
    "tools/cli/cmd_audio_render.cpp",
    "tools/cli/cmd_bake.cpp",
    "tools/cli/cmd_config.cpp",
+   "tools/cli/cmd_create.cpp",
    "tools/cli/cmd_design_subcommands.cpp",
    "tools/cli/cmd_doctor.cpp",
    "tools/cli/cmd_graph.cpp",

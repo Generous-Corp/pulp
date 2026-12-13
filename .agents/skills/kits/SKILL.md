@@ -152,3 +152,5 @@ The design-import `pulp ui build/check` command emits and verifies an owned UI
 source snapshot with a deterministic manifest. It is a source/build contract,
 not a kit package; keep its output validation and clean-output lint separate
 from kit installation and mutation.
+
+`docs/reference/cli.md` also documents `pulp create`, which initializes the generated standalone project as a SHA-256 Git repository. That repository setup is unrelated to kit manifests or kit application.

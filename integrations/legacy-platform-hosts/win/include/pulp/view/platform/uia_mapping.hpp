@@ -221,18 +221,10 @@ constexpr bool exposes_value(View::AccessRole role,
            (has_value_interface || has_text_interface || has_value_string);
 }
 
-/// IsReadOnly must mean exactly "SetValue will fail". The provider can write
-/// through an AccessibilityValueInterface (on a role that advertises Value —
-/// a meter is read-only by role) or through an editable
-/// AccessibilityTextInterface. Anything else is read-only. Reporting
-/// VARIANT_FALSE ("editable") while SetValue returns UIA_E_NOTSUPPORTED told
-/// Narrator the field was editable and then rejected every edit.
-constexpr bool is_read_only(View::AccessRole role,
-                            bool has_value_interface,
-                            bool has_editable_text_interface) {
-    const bool writable_value =
-        has_value_interface && role_supports_value(role);
-    return !(writable_value || has_editable_text_interface);
+/// Sliders and scroll bars have adjustable ranges. Gauges expose their range
+/// for reading only.
+constexpr bool range_value_is_writable(View::AccessRole role) {
+    return role_supports_range_value(role) && role_supports_value(role);
 }
 
 // ── Per-widget fragment runtime IDs ───────────────────────────────────

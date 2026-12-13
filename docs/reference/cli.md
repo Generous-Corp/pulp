@@ -36,6 +36,8 @@ pulp create "My FX" --no-build                     # scaffold only, skip build
 pulp create "My FX" --no-interactive               # CI/scripting mode (no prompts)
 ```
 
+Standalone projects initialize a local SHA-256 Git repository with one initial commit by default. Use `--no-git` for a scaffold without Git, or `--object-format sha1` when interoperating with SHA-1 tooling. In-tree examples never initialize a repository. To publish a generated project, create the GitHub repository with `gh api user/repos -f name=<project> -f private=true -f hash_algorithm=sha256`, then add its remote and push `main`; GitHub must create the remote as SHA-256 because a SHA-1 repository rejects a SHA-256 push.
+
 Available types: `effect` (default), `instrument`, `app`, `bare`. Built-in templates are in `tools/templates/<type>/`.
 
 With `--manufacturer Acme`, a project named `My FX` gets the bundle ID `com.acme.my_fx`. Without `--manufacturer`, the manufacturer display name is `CHANGE-ME`, the bundle ID is `com.example.my_fx`, and the four-character manufacturer code comes from the project class name. Set `--manufacturer` before shipping.
