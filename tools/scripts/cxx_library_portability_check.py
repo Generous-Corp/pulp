@@ -30,7 +30,8 @@ BANNED = re.compile(r"\bstd::(?:jthread|stop_token|stop_source|stop_callback|nos
                     r"|#\s*include\s*<stop_token>")
 
 _STRIP = re.compile(
-    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|(?<![0-9A-Za-z_])'(?:\\.|[^'\\\n])*'", re.S)
+    r"(?<![0-9A-Za-z_])(?:u8|u|U|L)?R\"(?P<delim>[^()\\\s]{0,16})\(.*?\)(?P=delim)\""
+    r"|//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|(?<![0-9A-Za-z_])'(?:\\.|[^'\\\n])*'", re.S)
 
 
 def _blank(match: re.Match) -> str:
@@ -87,6 +88,18 @@ class SelfTest(unittest.TestCase):
                         "FrameReaderStopToken stop_token;", "my::jthread j;"):
             with self.subTest(snippet=snippet):
                 self.assertEqual(scan_text(snippet), [], snippet)
+
+    def test_flags_stop_callback_and_nostopstate(self):
+        for snippet in ("std::stop_callback cb(tok, fn);", "auto s = std::nostopstate;"):
+            with self.subTest(snippet=snippet):
+                self.assertTrue(scan_text(snippet), snippet)
+
+    def test_raw_strings_are_ignored_even_with_embedded_quotes(self):
+        raw = 'auto s = R"x(say "hi" std::jthread )x"; std::thread t;'
+        self.assertEqual(scan_text(raw), [])
+        multi = 'auto s = R"(\n"quoted"\nstd::jthread\n)";\nstd::jthread real;\n'
+        self.assertEqual(scan_text(multi), [(5, "std::jthread")])
+        self.assertEqual(scan_text('auto s = u8R"(a " std::stop_token)";'), [])
 
     def test_digit_separators_do_not_hide_later_code(self):
         # 1'000 is a digit separator, not the start of a char literal.
