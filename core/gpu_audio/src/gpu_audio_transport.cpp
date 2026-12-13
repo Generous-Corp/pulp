@@ -369,8 +369,8 @@ bool GpuAudioTransport::prepare(GpuAudioNode* node, const Config& config) {
             wake_on_write_ && realtime_gpu_set_notifier_ != nullptr &&
             realtime_gpu_set_notifier_(realtime_gpu_context_,
                                        {&GpuAudioTransport::notify_worker, this});
-        poll_interval_ = worker_fallback_interval(desc.sample_rate, block_size_,
-                                                  completion_notifier_installed_);
+        poll_interval_ =
+            worker_fallback_interval(desc.sample_rate, block_size_, completion_notifier_installed_);
         worker_running_.store(true, std::memory_order_release);
         worker_ = std::thread([this] { worker_loop(); });
     }
@@ -383,8 +383,9 @@ bool GpuAudioTransport::prepare(GpuAudioNode* node, const Config& config) {
     return true;
 }
 
-std::chrono::microseconds GpuAudioTransport::worker_fallback_interval(
-    double sample_rate, std::uint32_t block_size, bool completion_notifier) noexcept {
+std::chrono::microseconds
+GpuAudioTransport::worker_fallback_interval(double sample_rate, std::uint32_t block_size,
+                                            bool completion_notifier) noexcept {
     const double block_us =
         (sample_rate > 0) ? (1.0e6 * static_cast<double>(block_size) / sample_rate) : 800.0;
     long iv = static_cast<long>(completion_notifier ? block_us : block_us / 4.0);

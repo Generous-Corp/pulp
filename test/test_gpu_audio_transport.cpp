@@ -3204,8 +3204,8 @@ TEST_CASE("GpuAudioTransport coalesces completion wakes instead of spinning",
     // The worker's fallback wait comes from the transport's own cadence rule,
     // so the bound below follows it (a long block is capped, and the cap is
     // shorter than one block here).
-    const auto fallback_interval = GpuAudioTransport::worker_fallback_interval(
-        48000.0, kBlock, /*completion_notifier=*/true);
+    const auto fallback_interval =
+        GpuAudioTransport::worker_fallback_interval(48000.0, kBlock, /*completion_notifier=*/true);
 
     // Park the worker inside a service step, then land every post while it is
     // held. No wait can consume a post in between, so all of them are pending
