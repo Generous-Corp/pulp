@@ -1,0 +1,53 @@
+// Load-relative "did a parameter change stall the render thread?" check.
+//
+// An absolute wall-clock budget (worst render call < one quantum) measures the
+// CI machine's scheduler as much as the plugin: a shared runner preempts a
+// process for several milliseconds at random, so the same code passes and fails
+// on identical audio. This check asks the question the budget stood in for: does
+// a parameter change make the render thread run long?
+//
+// A stall is a render call that takes far longer than this run's own typical
+// call, so a uniformly slow or busy machine scales the threshold with it. A
+// blocking rebuild stalls the call that follows every change; scheduler noise
+// lands on unrelated calls. The verdict therefore counts the changes whose
+// following window of calls contains a stall, not the single worst call.
+
+/** Median of a non-empty array of numbers. */
+export function median(values) {
+  const s = Array.from(values).sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
+}
+
+/**
+ * @param {number[]} durationsMs  wall time of each render call, in call order
+ * @param {number[]} triggerCalls indices of the first call made after each change
+ * @param {object}   [opts]
+ * @param {number}   [opts.stallFactor=8]    a call is a stall above this many medians
+ * @param {number}   [opts.minStallMs=0]     floor under the threshold (e.g. one quantum)
+ * @param {number}   [opts.window=4]         calls after a change that the change owns
+ * @param {number}   [opts.maxAffectedFraction=0.5] changes allowed to own a stall
+ * @returns {{ok:boolean, medianMs:number, thresholdMs:number, triggers:number,
+ *            affected:number, worstMs:number}}
+ */
+export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
+  const { stallFactor = 8, minStallMs = 0, window = 4, maxAffectedFraction = 0.5 } = opts;
+  if (!durationsMs.length || !triggerCalls.length) {
+    throw new Error("judgeRenderStalls needs at least one render call and one trigger");
+  }
+  const medianMs = median(durationsMs);
+  const thresholdMs = Math.max(stallFactor * medianMs, minStallMs);
+  let affected = 0;
+  for (const start of triggerCalls) {
+    const end = Math.min(start + window, durationsMs.length);
+    for (let i = start; i < end; i++) {
+      if (durationsMs[i] > thresholdMs) { affected++; break; }
+    }
+  }
+  let worstMs = 0;
+  for (const d of durationsMs) worstMs = Math.max(worstMs, d);
+  return {
+    ok: affected <= maxAffectedFraction * triggerCalls.length,
+    medianMs, thresholdMs, triggers: triggerCalls.length, affected, worstMs,
+  };
+}

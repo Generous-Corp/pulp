@@ -293,6 +293,10 @@ jobs:
           # runner drives the WebCLAP module below, so the two ABIs are held to
           # one set of assertions.
           node superconvolver_runner.mjs build/SuperConvolver.wasm
+          # The load-relative render-stall verdict that runner uses, on synthetic
+          # timings: ignores a busy runner and scheduler spikes, fails a blocking
+          # rebuild.
+          node render_stall_budget.test.mjs
 
       - name: WAMv2 browser fixture (headless Chrome)
         working-directory: examples/web-demos/wasm-build

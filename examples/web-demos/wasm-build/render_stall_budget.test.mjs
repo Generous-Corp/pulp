@@ -1,0 +1,73 @@
+// Synthetic checks for render_stall_budget.mjs: the verdict must ignore a busy
+// machine and scheduler noise, and must still fail on a blocking rebuild.
+//
+// Usage: node render_stall_budget.test.mjs
+
+import { judgeRenderStalls } from "./render_stall_budget.mjs";
+
+let failed = 0;
+const check = (name, ok, detail = "") => {
+  console.log(`  ${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : "  " + detail}`);
+  if (!ok) failed++;
+};
+
+// Same shape as the runner's Size sweep: 41 changes, 24 calls each.
+const STEPS = 41, CALLS = 24, QUANTUM_MS = 2.667;
+let seed = 12345;
+const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+
+function sweep({ scale = 1, noise = 0, blockingMs = 0 }) {
+  const d = [], triggers = [];
+  for (let s = 0; s < STEPS; s++) {
+    triggers.push(d.length);
+    for (let b = 0; b < CALLS; b++) {
+      let t = (0.25 + 0.05 * rand()) * scale;
+      if (b === 0 && blockingMs) t += blockingMs * scale;      // rebuild in one callback
+      if (rand() < noise) t += (4 + 8 * rand());                // scheduler preemption, ms
+      d.push(t);
+    }
+  }
+  return [d, triggers];
+}
+const judge = (d, t) => judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS });
+
+{
+  const [d, t] = sweep({});
+  check("quiet machine, sliced rebuild passes", judge(d, t).ok);
+}
+{
+  const [d, t] = sweep({ scale: 6 });
+  const v = judge(d, t);
+  check("machine 6x slower across the board still passes", v.ok, JSON.stringify(v));
+}
+{
+  const [d, t] = sweep({ noise: 0.03 });
+  const v = judge(d, t);
+  check("3% random preemption spikes (4-12 ms) do not fail", v.ok, JSON.stringify(v));
+}
+{
+  const [d, t] = sweep({ blockingMs: 15 });
+  const v = judge(d, t);
+  check("blocking 15 ms rebuild fails on a quiet machine", !v.ok, JSON.stringify(v));
+}
+{
+  const [d, t] = sweep({ scale: 6, blockingMs: 15, noise: 0.03 });
+  const v = judge(d, t);
+  check("blocking rebuild still fails on a loaded, noisy machine", !v.ok, JSON.stringify(v));
+}
+{
+  const [d, t] = sweep({ blockingMs: 15 });
+  const legacy = Math.max(...d) < QUANTUM_MS;
+  check("control: the absolute budget this replaces also fails the blocking case", !legacy);
+  const [d2, t2] = sweep({ noise: 0.03 });
+  check("control: the absolute budget fails a sliced rebuild under noise (the flake)",
+        !(Math.max(...d2) < QUANTUM_MS));
+}
+{
+  let threw = false;
+  try { judgeRenderStalls([], []); } catch { threw = true; }
+  check("empty input is refused rather than read as a pass", threw);
+}
+
+if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
+console.log("render_stall_budget: all checks passed");

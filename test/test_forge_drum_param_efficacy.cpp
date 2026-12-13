@@ -218,37 +218,79 @@ std::vector<Setting> enabling_context(EngineId engine, pulp::state::ParamID id) 
     return context;
 }
 
+/// One engine's controls. Each engine is its own test case, so each gets its own
+/// ctest timeout and a failure or slowdown names the engine instead of burning
+/// one shared budget across every engine (slow instrumented builds multiply the
+/// per-render cost by the whole catalog).
+void require_every_control_moves_audio(EngineId engine) {
+    const auto type = drum::make_drum_node(engine);
+    REQUIRE_FALSE(type.type_id.empty());
+
+    for (const auto& parameter : type.baked_params) {
+        const auto context = enabling_context(engine, parameter.id);
+        auto baseline_settings = context;
+        baseline_settings.push_back({parameter.id, parameter.default_value});
+        const auto baseline = render_hits(type, baseline_settings);
+
+        bool moved = false;
+        for (const float candidate : probe_values(parameter)) {
+            auto probe_settings = context;
+            probe_settings.push_back({parameter.id, candidate});
+            if (differs(baseline, render_hits(type, probe_settings))) {
+                moved = true;
+                break;
+            }
+        }
+
+        INFO("engine=" << type.type_id << " param=" << parameter.id
+                       << " min=" << parameter.min_value << " max=" << parameter.max_value
+                       << " default=" << parameter.default_value);
+        CHECK(moved);
+    }
+}
+
 } // namespace
 
-TEST_CASE("Every declared drum control can move the rendered audio",
-          "[forge-drum][contract][parity]") {
-    for (const auto& metadata : pulp::signal::drum::engine_registry) {
-        if (!metadata.available)
-            continue;
-        const auto type = drum::make_drum_node(metadata.id);
-        if (type.type_id.empty())
-            continue;
-
-        for (const auto& parameter : type.baked_params) {
-            const auto context = enabling_context(metadata.id, parameter.id);
-            auto baseline_settings = context;
-            baseline_settings.push_back({parameter.id, parameter.default_value});
-            const auto baseline = render_hits(type, baseline_settings);
-
-            bool moved = false;
-            for (const float candidate : probe_values(parameter)) {
-                auto probe_settings = context;
-                probe_settings.push_back({parameter.id, candidate});
-                if (differs(baseline, render_hits(type, probe_settings))) {
-                    moved = true;
-                    break;
-                }
-            }
-
-            INFO("engine=" << type.type_id << " param=" << parameter.id
-                           << " min=" << parameter.min_value << " max=" << parameter.max_value
-                           << " default=" << parameter.default_value);
-            CHECK(moved);
-        }
+#define PULP_DRUM_EFFICACY_CASE(engine_name, engine_id)                                      \
+    TEST_CASE("Every declared drum control can move the rendered audio: " engine_name,        \
+              "[forge-drum][contract][parity]") {                                            \
+        require_every_control_moves_audio(engine_id);                                        \
     }
+
+PULP_DRUM_EFFICACY_CASE("kick.oscillator", EngineId::kick_oscillator)
+PULP_DRUM_EFFICACY_CASE("kick.resonant", EngineId::kick_resonant)
+PULP_DRUM_EFFICACY_CASE("kick.circuit", EngineId::kick_circuit)
+PULP_DRUM_EFFICACY_CASE("snare", EngineId::snare)
+PULP_DRUM_EFFICACY_CASE("hat", EngineId::hat)
+PULP_DRUM_EFFICACY_CASE("clap", EngineId::clap)
+PULP_DRUM_EFFICACY_CASE("tom.generic", EngineId::tom_generic)
+PULP_DRUM_EFFICACY_CASE("tom.simmons", EngineId::tom_simmons)
+PULP_DRUM_EFFICACY_CASE("cymbal.comb", EngineId::cymbal_comb)
+PULP_DRUM_EFFICACY_CASE("membrane.modal", EngineId::membrane_modal)
+PULP_DRUM_EFFICACY_CASE("string.karplus-strong", EngineId::string_karplus_strong)
+PULP_DRUM_EFFICACY_CASE("zap.cz", EngineId::zap_cz)
+PULP_DRUM_EFFICACY_CASE("fm2", EngineId::fm2)
+PULP_DRUM_EFFICACY_CASE("fm6", EngineId::fm6)
+PULP_DRUM_EFFICACY_CASE("fm8", EngineId::fm8)
+
+// The per-engine cases above are an explicit list, so a newly available engine
+// must not slip past them unexercised.
+TEST_CASE("Every available drum engine has a control-efficacy case",
+          "[forge-drum][contract][parity]") {
+    const std::vector<EngineId> covered = {
+        EngineId::kick_oscillator, EngineId::kick_resonant, EngineId::kick_circuit,
+        EngineId::snare,           EngineId::hat,           EngineId::clap,
+        EngineId::tom_generic,     EngineId::tom_simmons,   EngineId::cymbal_comb,
+        EngineId::membrane_modal,  EngineId::string_karplus_strong,
+        EngineId::zap_cz,          EngineId::fm2,           EngineId::fm6,
+        EngineId::fm8};
+    std::size_t available = 0;
+    for (const auto& metadata : pulp::signal::drum::engine_registry) {
+        if (!metadata.available || drum::make_drum_node(metadata.id).type_id.empty())
+            continue;
+        ++available;
+        INFO("engine=" << metadata.name);
+        CHECK(std::find(covered.begin(), covered.end(), metadata.id) != covered.end());
+    }
+    CHECK(available == covered.size());
 }
