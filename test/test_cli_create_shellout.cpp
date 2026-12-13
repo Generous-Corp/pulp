@@ -377,6 +377,18 @@ TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repos
     const auto in_tree = source_root() / "examples" / "GitFlagProbe";
     std::error_code ec;
     fs::remove_all(in_tree, ec);
+    // In-tree create runs the doctor "Build configured" gate, which looks for
+    // <root>/build/CMakeCache.txt. CI configures in build-macos etc., so stub
+    // the marker for the probe when the checkout has no `build/` of its own.
+    const auto build_dir = source_root() / "build";
+    const bool had_build_dir = fs::exists(build_dir);
+    const auto cache_marker = build_dir / "CMakeCache.txt";
+    bool created_marker = false;
+    if (!fs::exists(cache_marker)) {
+        fs::create_directories(build_dir, ec);
+        std::ofstream marker(cache_marker);
+        created_marker = marker.good();
+    }
     r = run_create({"create", "Git Flag Probe", "--in-tree", "--output",
                     native_path_string(in_tree), "--no-build", "--ci", "--git"},
                    source_root());
@@ -384,6 +396,8 @@ TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repos
     restore << original;
     restore.close();
     fs::remove_all(in_tree, ec);
+    if (created_marker) fs::remove(cache_marker, ec);
+    if (!had_build_dir) fs::remove(build_dir, ec);
     INFO(r.stdout_output << r.stderr_output);
     REQUIRE(r.exit_code == 0);
     CHECK_FALSE(fs::exists(in_tree / ".git"));
