@@ -253,27 +253,27 @@ void require_every_control_moves_audio(EngineId engine) {
 
 // One list drives both the generated test cases and the coverage guard below, so
 // the two cannot disagree.
-#define PULP_DRUM_EFFICACY_ENGINES(X) \
-    X("kick.oscillator", EngineId::kick_oscillator) \
-    X("kick.resonant", EngineId::kick_resonant) \
-    X("kick.circuit", EngineId::kick_circuit) \
-    X("snare", EngineId::snare) \
-    X("hat", EngineId::hat) \
-    X("clap", EngineId::clap) \
-    X("tom.generic", EngineId::tom_generic) \
-    X("tom.simmons", EngineId::tom_simmons) \
-    X("cymbal.comb", EngineId::cymbal_comb) \
-    X("membrane.modal", EngineId::membrane_modal) \
-    X("string.karplus-strong", EngineId::string_karplus_strong) \
-    X("zap.cz", EngineId::zap_cz) \
-    X("fm2", EngineId::fm2) \
-    X("fm6", EngineId::fm6) \
+#define PULP_DRUM_EFFICACY_ENGINES(X)                                                              \
+    X("kick.oscillator", EngineId::kick_oscillator)                                                \
+    X("kick.resonant", EngineId::kick_resonant)                                                    \
+    X("kick.circuit", EngineId::kick_circuit)                                                      \
+    X("snare", EngineId::snare)                                                                    \
+    X("hat", EngineId::hat)                                                                        \
+    X("clap", EngineId::clap)                                                                      \
+    X("tom.generic", EngineId::tom_generic)                                                        \
+    X("tom.simmons", EngineId::tom_simmons)                                                        \
+    X("cymbal.comb", EngineId::cymbal_comb)                                                        \
+    X("membrane.modal", EngineId::membrane_modal)                                                  \
+    X("string.karplus-strong", EngineId::string_karplus_strong)                                    \
+    X("zap.cz", EngineId::zap_cz)                                                                  \
+    X("fm2", EngineId::fm2)                                                                        \
+    X("fm6", EngineId::fm6)                                                                        \
     X("fm8", EngineId::fm8)
 
-#define PULP_DRUM_EFFICACY_CASE(engine_name, engine_id)                                      \
-    TEST_CASE("Every declared drum control can move the rendered audio: " engine_name,        \
-              "[forge-drum][contract][parity]") {                                            \
-        require_every_control_moves_audio(engine_id);                                        \
+#define PULP_DRUM_EFFICACY_CASE(engine_name, engine_id)                                            \
+    TEST_CASE("Every declared drum control can move the rendered audio: " engine_name,             \
+              "[forge-drum][contract][parity]") {                                                  \
+        require_every_control_moves_audio(engine_id);                                              \
     }
 
 PULP_DRUM_EFFICACY_ENGINES(PULP_DRUM_EFFICACY_CASE)
