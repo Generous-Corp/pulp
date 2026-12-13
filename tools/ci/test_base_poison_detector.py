@@ -627,13 +627,30 @@ class FakeGitHub:
         ]
         return run_ids
 
+    @staticmethod
+    def _page(runs: list[dict], path: str) -> str:
+        """GitHub's check-runs pagination: per_page (max 100) and page."""
+        per = int(re.search(r"per_page=(\d+)", path).group(1)) if "per_page=" in path else 30
+        per = min(per, 100)
+        page = int(re.search(r"[?&]page=(\d+)", path).group(1)) if "page=" in path else 1
+        window = runs[(page - 1) * per: page * per]
+        return json.dumps({"total_count": len(runs), "check_runs": window})
+
     def gh(self, path: str, jq: str | None = None) -> str | None:
         self.paths.append(path)
         if path.endswith("/commits/main"):
             return f"{self.tip}\ttree-{self.tip}"
         match = re.search(r"/commits/([0-9a-f]+)/check-runs", path)
         if match:
-            return json.dumps({"check_runs": self.check_runs.get(match.group(1), [])})
+            return self._page(self.check_runs.get(match.group(1), []), path)
+        match = re.search(r"/check-suites/(\d+)/check-runs", path)
+        if match:
+            suite = int(match.group(1))
+            owned = [
+                c for runs in self.check_runs.values() for c in runs
+                if (c.get("check_suite") or {}).get("id") == suite
+            ]
+            return self._page(owned, path)
         match = re.search(r"/commits/([0-9a-f]+)/status", path)
         if match:
             return json.dumps({"statuses": self.statuses.get(match.group(1), [])})
@@ -768,6 +785,36 @@ class MainTipObservationTests(unittest.TestCase):
             "id": 1, "name": "drift-fast", "status": "completed",
             "conclusion": "success", "check_suite": {"id": 1}}])
         self.assertEqual(detect_live(fake).status, bp.STATUS_UNPROVEN)
+
+    def test_required_contexts_past_the_first_hundred_check_runs_are_read(self) -> None:
+        """The tip collects hundreds of check runs from other workflows, so the
+        merge-group contexts can sit past a commit-wide page 1."""
+        fake = FakeGitHub()
+        fake.head(TIP, ALL_GREEN)
+        noise = [
+            {"id": 9_000 + i, "name": f"deferred-tests-admission-{i}",
+             "status": "completed", "conclusion": "success",
+             "check_suite": {"id": 7_000_000 + i}}
+            for i in range(300)
+        ]
+        fake.check_runs[TIP] = noise + fake.check_runs[TIP]
+        verdict = detect_live(fake)
+        self.assertEqual(verdict.status, bp.STATUS_HEALTHY, verdict.reason)
+
+    def test_a_suite_larger_than_one_page_is_followed(self) -> None:
+        fake = FakeGitHub()
+        fake.head(TIP, {**ALL_GREEN, "drift-fast": "failure"})
+        suite = next(
+            c["check_suite"]["id"] for c in fake.check_runs[TIP] if c["name"] == "drift-fast"
+        )
+        filler = [
+            {"id": 8_000 + i, "name": f"leg-{i}", "status": "completed",
+             "conclusion": "success", "check_suite": {"id": suite}}
+            for i in range(150)
+        ]
+        fake.check_runs[TIP] = filler + fake.check_runs[TIP]
+        verdict = detect_live(fake)
+        self.assertEqual(verdict.main_failing_contexts, ("drift-fast",), verdict.reason)
 
     def test_red_macos_names_its_tests_from_the_real_artifact(self) -> None:
         fake = FakeGitHub()
