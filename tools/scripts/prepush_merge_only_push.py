@@ -39,7 +39,7 @@ class Doubt(Exception):
 
 
 def git(root: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, encoding="utf-8")
 
 
 def git_ok(root: str, *args: str) -> str:

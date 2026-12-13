@@ -29,14 +29,14 @@ def run_git(repo: Path, *args: str, check: bool = True) -> str:
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e.x",
                GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
     res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
-                         text=True, env=env)
+                         text=True, encoding="utf-8", env=env)
     if check and res.returncode != 0:
         raise RuntimeError(f"git {args} failed: {res.stderr}")
     return res.stdout.strip()
 
 
 def commit(repo: Path, name: str, text: str, msg: str) -> str:
-    (repo / name).write_text(text)
+    (repo / name).write_text(text, encoding="utf-8")
     run_git(repo, "add", name)
     run_git(repo, "commit", "-q", "-m", msg)
     return run_git(repo, "rev-parse", "HEAD")
@@ -65,12 +65,12 @@ class MergeOnlyPush(unittest.TestCase):
             f"refs/heads/feature {new} refs/heads/feature {old}\n")
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(root or self.repo), "--base", base],
-            input=rec, capture_output=True, text=True)
+            input=rec, capture_output=True, text=True, encoding="utf-8")
 
     def merge_main(self, extra_edit: bool = False) -> str:
         run_git(self.repo, "merge", "-q", "--no-ff", "--no-commit", "origin/main")
         if extra_edit:
-            (self.repo / "sneaky.txt").write_text("hand edit\n")
+            (self.repo / "sneaky.txt").write_text("hand edit\n", encoding="utf-8")
             run_git(self.repo, "add", "sneaky.txt")
         run_git(self.repo, "commit", "-q", "-m", "merge main")
         return run_git(self.repo, "rev-parse", "HEAD")
@@ -112,7 +112,7 @@ class MergeOnlyPush(unittest.TestCase):
         run_git(self.repo, "update-ref", "refs/remotes/origin/main", "main")
         run_git(self.repo, "checkout", "-q", "feature")
         run_git(self.repo, "merge", "--no-ff", "--no-commit", "origin/main", check=False)
-        (self.repo / "feat.txt").write_text("resolved\n")
+        (self.repo / "feat.txt").write_text("resolved\n", encoding="utf-8")
         run_git(self.repo, "add", "feat.txt")
         run_git(self.repo, "commit", "-q", "-m", "resolve")
         res = self.classify(run_git(self.repo, "rev-parse", "HEAD"))
@@ -154,7 +154,7 @@ class MergeOnlyPush(unittest.TestCase):
 
 class HookWiring(unittest.TestCase):
     def test_hook_consults_classifier_before_the_build(self) -> None:
-        text = HOOK.read_text()
+        text = HOOK.read_text(encoding="utf-8")
         call = text.index("prepush_merge_only_push.py")
         build = text.index("DIFF-COVERAGE BUILD running")
         self.assertLess(call, build)

@@ -5265,6 +5265,13 @@ tools/scripts/host_vitals.sh --json     # machine-readable
   validated (e.g. via `shipyard pr`), push with `PULP_SKIP_DIFF_COVER=1 git push`
   and it completes in seconds. (Learned 2026-07-07 after ~an hour lost mis-blaming
   MTU/SSH for a diff-cover build during a deps-bump push.)
+  A push that only merges `origin/main` into the head the remote already holds
+  skips that build on its own: `tools/scripts/prepush_merge_only_push.py` needs
+  every new commit to be a merge of main whose `git merge-tree` of its parents
+  is clean and equals the commit's own tree, reached from the previously pushed
+  head by first parents. The hook prints `DIFF COVERAGE BUILD SKIPPED:
+  merge-only push`. A hand-edited merge, a conflict resolution, any other
+  commit, or any detection error runs the full build; CI still runs coverage.
   On a tartci gate host (m3, `TARTCI_ROLE` not `light`) the hook refuses the
   build and reports `diff coverage: NOT CHECKED`; that refusal is never what
   blocks the push (with `PULP_SKIP_DIFF_COVER=1` or
