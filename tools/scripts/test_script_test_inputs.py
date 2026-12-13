@@ -496,9 +496,10 @@ class ShellRootVariableTests(unittest.TestCase):
         self.assertEqual(got, [])
 
     def test_enforced_reference_doc_is_an_input(self) -> None:
-        write(self.root, "docs/reference/modules.md", "x\n")
-        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/docs/reference/modules.md"\n')
-        self.assertEqual(got, ["docs/reference/modules.md"])
+        doc = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, doc, "x\n")
+        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/' + doc + '"\n')
+        self.assertEqual(got, [doc])
 
 
 class WrappedCommandTests(unittest.TestCase):
