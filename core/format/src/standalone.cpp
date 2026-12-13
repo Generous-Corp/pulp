@@ -819,7 +819,7 @@ bool StandaloneApp::start() {
     audio_config.sample_rate = config_.sample_rate;
     audio_config.buffer_size = config_.buffer_size;
     audio_config.output_channels = config_.output_channels;
-    audio_config.input_channels = config_.input_channels;
+    audio_config.input_channels = config_.audio_input_device_id.empty() ? config_.input_channels : 0;
 
     if (!audio_device_->open(audio_config)) {
         runtime::log_error("Standalone: failed to open audio device");
@@ -827,10 +827,18 @@ bool StandaloneApp::start() {
     }
 
     if (config_.input_channels > 0 && !config_.audio_input_device_id.empty() &&
-        config_.audio_input_device_id != audio_device_->info().id) {
+        config_.audio_input_device_id == audio_device_->info().id) {
+        runtime::log_error("Standalone: input device resolves to the output device; refusing feedback route");
+        audio_device_->close();
+        return false;
+    }
+
+    if (config_.input_channels > 0 && !config_.audio_input_device_id.empty()) {
         audio_input_device_ = audio_system_->create_device(config_.audio_input_device_id);
-        if (!audio_input_device_)
+        if (!audio_input_device_) {
+            audio_device_->close();
             return false;
+        }
         auto input_config = audio_config;
         input_config.device_id = config_.audio_input_device_id;
         input_config.input_channels = config_.input_channels;
@@ -858,6 +866,7 @@ bool StandaloneApp::start() {
             })) {
             audio_input_device_->close();
             audio_input_device_.reset();
+            audio_device_->close();
             return false;
         }
     }
