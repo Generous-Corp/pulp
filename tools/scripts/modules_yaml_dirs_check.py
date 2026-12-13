@@ -75,7 +75,7 @@ def _table_rows(lines: list[str]) -> set[int]:
     a code fence that contains a delimiter row (`|---|---|`)."""
     rows: set[int] = set()
     run: list[int] = []
-    fenced = False
+    fence = ""
 
     def flush() -> None:
         if any(_DELIMITER.match(lines[n - 1].strip()) for n in run):
@@ -84,10 +84,11 @@ def _table_rows(lines: list[str]) -> set[int]:
 
     for number, line in enumerate(lines, start=1):
         stripped = line.strip()
-        if stripped.startswith(("```", "~~~")):
+        marker = stripped[:3] if stripped.startswith(("```", "~~~")) else ""
+        if marker and (not fence or marker == fence):
             flush()
-            fenced = not fenced
-        elif not fenced and len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|"):
+            fence = "" if fence else marker
+        elif not fence and len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|"):
             run.append(number)
         else:
             flush()
