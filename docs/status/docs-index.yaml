@@ -414,6 +414,11 @@ docs:
     kind: guide
     summary: Rhythm and timing-feel primitives — Euclidean patterns and recipes, lane relationships (coincident/complementary/independent, wrap vs proportional polymeter), Markov transitions, authored trigger grids with per-cell microtiming, swing quantization and its round-trip bound, order-preserving groove projection, and coordinate-keyed determinism
 
+  - slug: examples-index
+    path: examples/index.md
+    kind: guide
+    summary: Landing page for retired example pages; points to getting started and the examples guide
+
   - slug: examples
     path: guides/examples.md
     kind: guide
