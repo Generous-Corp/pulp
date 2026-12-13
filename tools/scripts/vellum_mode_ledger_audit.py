@@ -132,10 +132,6 @@ function(_audit_retire_block out)
 endfunction()
 function(_audit_registered)
 endfunction()
-macro(_audit_include_fragment _audit_dir _audit_path)
-    get_filename_component(_audit_fragment_name "${_audit_path}" NAME)
-    include("${_audit_dir}/${_audit_fragment_name}")
-endmacro()
 macro(_audit_find_program _audit_out)
     set(${_audit_out} "${_audit_out}")
 endmacro()
@@ -182,37 +178,42 @@ def target_names(root):
     return unbuilt, skipped | default_only | {"pulp-render", "pulp-timeline-view"}
 
 
-def project_registration(command, body, local_functions, fragment_dir, root, list_dir):
+def literal_include(path):
+    return f'include("{path.as_posix()}")'
+
+
+def project_registration(command, body, local_functions, here=None, outputs=frozenset(),
+                         root=None):
     """Keep control flow and record registration inputs without side effects.
 
-    The audited tree is untrusted pull-request CMake, so nothing it names is
-    executed unchecked: a deferred call is kept only when it targets a function the
-    manifests define (whose bodies are projected too) and is otherwise dropped, and a fragment include is resolved
-    to a file inside the generated fragment directory by its basename alone;
-    sibling includes and the selftest manifest read use literal paths, never a
-    variable the audited tree can set.
+    ``here`` is the directory of the projected file being written and ``outputs`` every
+    file the projector writes. An include survives only as an absolute literal path to
+    one of those outputs, computed here and never taken from a CMake variable, because
+    the replayed manifests may set any variable (CMAKE_CURRENT_LIST_DIR included).
     """
     if command == "include":
         arg = first_cmake_argument(body)
-        if re.search(r'(?:/cmake/|CURRENT_LIST_DIR\}/)[^/]+\.cmake$', arg):
-            name = Path(arg).name
-            if not re.fullmatch(r"[\w.-]+\.cmake", name):
-                return ""
-            return f'include("{list_dir.as_posix()}/{name}" OPTIONAL)'
-        if arg == "${_pulp_test_fragment}":
-            return f'_audit_include_fragment("{fragment_dir.as_posix()}" "{arg}")'
+        match = re.search(r'(?:/cmake/|CURRENT_LIST_DIR\}/)([A-Za-z0-9_.+-]+\.cmake)$', arg)
+        if match and here is not None and (here / match[1]) in outputs:
+            return literal_include(here / match[1])
     elif command == "file":
-        if first_cmake_argument(body) == "GLOB" and "fragments/*.cmake" in body:
-            return 'file(GLOB _pulp_test_fragments "${CMAKE_CURRENT_LIST_DIR}/fragments/*.cmake")'
-        if body.strip() == 'READ "${_pulp_source_selftest_manifest}" _pulp_source_selftest_json':
-            return (f'file(READ "{(root / "tools/ci/source_selftests.json").as_posix()}" '
-                    "_pulp_source_selftest_json)")
+        if first_cmake_argument(body) == "GLOB" and "fragments/*.cmake" in body and here:
+            # The fragment loop in the source includes each globbed path; here the list
+            # is resolved in Python, so the loop that follows iterates an unset list.
+            fragments = sorted(path for path in outputs if path.parent == here / "fragments")
+            return "\n".join(map(literal_include, fragments)) or ""
+        if (body.strip() == 'READ "${_pulp_source_selftest_manifest}" _pulp_source_selftest_json'
+                and root is not None):
+            manifest = (root / "tools/ci/source_selftests.json").as_posix()
+            return f'file(READ "{manifest}" _pulp_source_selftest_json)'
     elif command == "cmake_language":
         if match := re.match(r'\s*DEFER\s+DIRECTORY\s+"?\$\{\w+\}"?\s+CALL\s+(.*)', body, re.S):
-            callee = match[1].split(None, 1)[0].strip('"').lower()
-            if callee not in local_functions and not callee.startswith("_audit_"):
-                return ""
-            return f"cmake_language(DEFER CALL {match[1]})"
+            # Only a function defined in the replayed manifests may be deferred: its body is
+            # projected like any other command. Any other callee (execute_process, file, ...)
+            # would run PR-controlled CMake on the audit host.
+            callee = re.match(r'"?([A-Za-z_]\w*)"?(?:\s|$)', match[1])
+            if callee and callee[1].lower() in local_functions:
+                return f"cmake_language(DEFER CALL {match[1]})"
     elif command in {"get_property", "set_property"}:
         if "GLOBAL PROPERTY" in " ".join(body.split()):
             return f"{command}({body})"
@@ -240,16 +241,92 @@ def project_registration(command, body, local_functions, fragment_dir, root, lis
     return ""
 
 
+def builtin_commands():
+    run = subprocess.run(["cmake", "--help-command-list"], capture_output=True,
+                         encoding="utf-8", check=True)
+    commands = {line.strip().lower() for line in run.stdout.splitlines() if line.strip()}
+    if not {"include", "execute_process", "file"} <= commands:
+        raise RuntimeError("cmake --help-command-list did not list its builtin commands")
+    return commands
+
+
+def defined_functions(calls, builtins=None):
+    """Names a file defines. Redefining a CMake builtin is refused: the builtin would live
+    on as ``_name`` and a definition that never runs would still look local here."""
+    names = {first_cmake_argument(body).lower() for _, command, body in calls
+             if command.lower() in {"function", "macro"}}
+    builtins = builtin_commands() if builtins is None else builtins
+    shadowing = sorted(name for name in names
+                       if name.lstrip("_") in builtins or name.startswith("_audit"))
+    if shadowing:
+        raise RuntimeError("replayed CMake redefines a builtin or audit command: "
+                           + ", ".join(shadowing))
+    return names
+
+
+def project_file(calls, local_functions=None, **context):
+    """Project one PR-controlled CMake file; by default it may call only its own functions."""
+    local_functions = defined_functions(calls) if local_functions is None else local_functions
+    return "\n".join(filter(None, (
+        project_registration(command.lower(), body, local_functions, **context)
+        for _, command, body in calls
+    )))
+
+
+AUDIT_COMMANDS = {
+    "_audit_noop", "_audit_target", "_audit_test", "_audit_suite", "_audit_discover",
+    "_audit_group", "_audit_retire", "_audit_retire_block", "_audit_find_program",
+}
+
+
+def assert_projection_closed(work, local_functions):
+    """Refuse a generated project that could reach CMake the projector did not write.
+
+    Every include must name an absolute literal path inside ``work``, and every
+    command in the projected files must be one the projector emits.
+    """
+    base = work.resolve()
+    allowed = PARSE_ONLY | AUDIT_COMMANDS | local_functions | {
+        "include", "file", "cmake_language", "get_property", "set_property"}
+    problems = []
+    for path in sorted(work.rglob("*")):
+        if path.suffix != ".cmake" and path.name != "CMakeLists.txt":
+            continue
+        harness = path == work / "CMakeLists.txt"
+        for _, command, body in read_commands(path):
+            command = command.lower()
+            where = f"{path.relative_to(work)}: {command}({' '.join(body.split())[:80]})"
+            if command.lstrip("_") == "include":
+                arg = first_cmake_argument(body)
+                target = Path(arg)
+                if ("$" in arg or "@" in arg or not target.is_absolute()
+                        or not target.resolve().is_relative_to(base) or not target.is_file()):
+                    problems.append(where)
+            elif harness:
+                continue
+            elif command not in allowed:
+                problems.append(where)
+            elif command == "file" and first_cmake_argument(body) != "READ":
+                problems.append(where)
+            elif command == "cmake_language":
+                deferred = re.match(r'\s*DEFER\s+CALL\s+"?([A-Za-z_]\w*)"?(?:\s|$)', body)
+                if not deferred or deferred[1].lower() not in local_functions:
+                    problems.append(where)
+    if problems:
+        raise RuntimeError("audit projection is not closed:\n  " + "\n  ".join(problems))
+
+
 def registration_trace(root, *, vellum):
     raw_files = [root / "test/CMakeLists.txt", *sorted((root / "test/cmake").rglob("*.cmake"))]
     manifests = {
         file: read_commands(file) for file in raw_files
         if not file.name.startswith(("test_", "check_"))
     }
-    local_functions = {
-        first_cmake_argument(body).lower() for calls in manifests.values()
-        for _, command, body in calls if command.lower() in {"function", "macro"}
-    }
+    builtins = builtin_commands()
+    ledger_calls = read_commands(root / IN_TREE_TESTS)
+    ledger_functions = defined_functions(ledger_calls, builtins)
+    local_functions = defined_functions(
+        [call for calls in manifests.values() for call in calls], builtins)
     local_targets = {
         first_cmake_argument(body) for calls in manifests.values() for _, command, body in calls
         if command.lower() in TARGET_DECLARATIONS | {"pulp_add_test_suite"}
@@ -266,6 +343,13 @@ def registration_trace(root, *, vellum):
         external_targets -= {"pulp-view-audio", "pulp::view-graph-editor"}
     with tempfile.TemporaryDirectory(prefix="vellum-ledger-") as tmp:
         work = Path(tmp)
+        projections = {
+            source: work / ("registrations.cmake" if source.name == "CMakeLists.txt"
+                            else source.relative_to(root / "test/cmake"))
+            for source in manifests
+        }
+        ledger_path = work / "vellum-ledger.cmake"
+        outputs = frozenset(projections.values()) | {ledger_path}
         facts = [
             HARNESS,
             "set(APPLE FALSE)\nset(UNIX FALSE)\nset(WIN32 TRUE)",
@@ -275,7 +359,7 @@ def registration_trace(root, *, vellum):
             'set(PULP_TEST_STANDALONE ' + ("pulp::standalone-contract)" if vellum else "pulp::standalone)"),
             'set(SKIA_INCLUDE_DIRS "${CMAKE_BINARY_DIR}/skia")\n'
             'file(MAKE_DIRECTORY "${SKIA_INCLUDE_DIRS}/dawn")',
-            f'include("{(root / IN_TREE_TESTS).as_posix()}")',
+            literal_include(ledger_path),
             r'''foreach(entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
                 string(REGEX REPLACE "\\|.*$" "" name "${entry}")
                 set("_audit_retired_${name}" "${entry}")
@@ -289,15 +373,19 @@ def registration_trace(root, *, vellum):
             *(f"_audit_target({target})" for target in sorted(external_targets)),
             *(["set(PULP_UI_FROM_VELLUM_IN_TREE ON)", "set(PULP_HAS_GPU_RUNTIME ON)",
                "set(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF OFF)"] if vellum else []),
-            'include("registrations.cmake")',
+            literal_include(work / "registrations.cmake"),
 
         ]
         (work / "CMakeLists.txt").write_text("\n".join(facts), encoding="utf-8")
+        # The ledger is PR-controlled too, so it is projected like the manifests rather
+        # than included: only its lists, control flow and its own functions survive.
+        ledger_path.write_text(
+            project_file(ledger_calls, ledger_functions, here=work, outputs=outputs, root=root),
+            encoding="utf-8")
         sources = {}
         for source, calls in manifests.items():
             relative = source.relative_to(root)
-            projected = work / ("registrations.cmake" if source.name == "CMakeLists.txt"
-                                else relative.relative_to("test/cmake"))
+            projected = projections[source]
             projected.parent.mkdir(parents=True, exist_ok=True)
             # One projected line per original command, including multiline calls.
             lines = {}
@@ -305,14 +393,16 @@ def registration_trace(root, *, vellum):
             next_line = 1
             for _, command, body in calls:
                 command = command.lower()
-                statement = project_registration(command, body, local_functions, work / "fragments",
-                                                 root, projected.parent)
+                statement = project_registration(command, body, local_functions,
+                                                 here=projected.parent, outputs=outputs,
+                                                 root=root)
                 if statement:
                     lines[next_line] = command
                     output.append(statement)
                     next_line += statement.count("\n") + 1
             projected.write_text("\n".join(output), encoding="utf-8")
             sources[projected.as_posix()] = relative.as_posix(), lines
+        assert_projection_closed(work, local_functions | ledger_functions)
         trace = work / "trace.jsonl"
         run = subprocess.run(
             ["cmake", "-S", str(work), "-B", str(work / "build"), "--trace-expand",
@@ -428,7 +518,8 @@ def main():
     parser.add_argument("--platform", required=True, choices=["windows"])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true")
-    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--check", action="store_true",
+                      help="exit 1 when the snapshot is stale or a registration still needs a ledger entry")
     args = parser.parse_args()
     rows = audit(ROOT)
     output = render(rows)
