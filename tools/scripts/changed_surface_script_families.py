@@ -84,6 +84,11 @@ FAMILIES_FILE = Path(inventory.LEGACY_FAMILIES_FILE)
 FAMILIES_DIR = Path(inventory.FAMILIES_DIR)
 SHARD_MAX_LINES = 1000
 SHARD_MAX_BYTES = 60_000
+# A shard that fills past this share of either cap fails the headroom check
+# while it still has room, so no unrelated change is the one that tips it over.
+SHARD_HEADROOM_FRACTION = 0.85
+# Reader families spread over this many hash buckets by their first path.
+SHARD_BUCKETS = 64
 FAMILY_TABLE = "[[families]]"
 SCRIPT_DIR = "tools/scripts/"
 SKILL_DOC_PATTERN = ".agents/skills/*/SKILL.md"
@@ -440,6 +445,24 @@ def render(families: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def shard_bucket(anchor: str) -> int:
+    """Stable bucket for a reader family, from its first path alone."""
+    return int(_digest([anchor]), 16) % SHARD_BUCKETS
+
+
+def shard_headroom_problems(shards: dict[str, str]) -> list[str]:
+    """Name every shard past SHARD_HEADROOM_FRACTION of its line or byte cap."""
+    problems = []
+    for name, body in sorted(shards.items()):
+        lines, size = body.count("\n"), len(body.encode("utf-8"))
+        if (lines > SHARD_HEADROOM_FRACTION * SHARD_MAX_LINES
+                or size > SHARD_HEADROOM_FRACTION * SHARD_MAX_BYTES):
+            problems.append(
+                f"{name} holds {lines}/{SHARD_MAX_LINES} lines and "
+                f"{size}/{SHARD_MAX_BYTES} bytes (over {SHARD_HEADROOM_FRACTION:.0%})")
+    return problems
+
+
 def render_shards(families: list[dict[str, Any]]) -> dict[str, str]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for family in families:
@@ -447,7 +470,7 @@ def render_shards(families: list[dict[str, Any]]) -> dict[str, str]:
         # A group's reader set can change without moving its shard.
         if name.startswith("script-readers-"):
             anchor = family["paths"][0]
-            name = "script-readers-" + _digest([anchor])[:1]
+            name = f"script-readers-{shard_bucket(anchor):02d}"
         groups.setdefault(name, []).append(family)
     shards = {}
     for group, members in sorted(groups.items()):

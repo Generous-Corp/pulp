@@ -2991,7 +2991,10 @@ The selection names that file as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
 policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
 the generator writes TOML shards under that directory. Each shard holds
-fewer than 1,000 lines and 60,000 bytes. The output requires one source
+fewer than 1,000 lines and 60,000 bytes. Reader families land in one of
+`SHARD_BUCKETS` hash buckets chosen from their first path, and a test fails when
+any shard passes 85% of either limit, so raise `SHARD_BUCKETS` before a shard
+overflows. The output requires one source
 setting and rejects a legacy file beside the directory. Use a Shipyard
 planner that supports `families_dir` before switching the selector.
 
