@@ -10,6 +10,7 @@
 #include <pulp/format/legacy_view.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/standalone_config.hpp>
+#include <pulp/audio/audio_stream_handoff.hpp>
 #include <pulp/format/standalone_control_host.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/format/test_signal.hpp>
@@ -476,6 +477,10 @@ public:
 
     std::unique_ptr<audio::AudioSystem> audio_system_;
     std::unique_ptr<audio::AudioDevice> audio_device_;
+    std::unique_ptr<audio::AudioDevice> audio_input_device_;
+    audio::AudioStreamHandoff external_input_handoff_;
+    std::vector<std::vector<float>> external_input_storage_;
+    std::vector<float*> external_input_ptrs_;
     // Set by start(): this launch is a screenshot-only capture, so it created
     // no audio system and no device. Reported by audio_skipped_for_capture().
     bool audio_skipped_for_capture_ = false;

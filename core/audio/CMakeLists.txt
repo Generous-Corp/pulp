@@ -46,6 +46,7 @@ target_sources(pulp-audio PRIVATE
     src/built_in_key_tempo_analyzer.cpp
     src/built_in_transient_classifier.cpp
     src/audio_stream_handoff.cpp
+    src/synthetic_external_source.cpp
     src/instrument_envelope.cpp
     src/instrument_runtime.cpp
     src/instrument_voice_allocator.cpp

@@ -22,6 +22,8 @@ au-component-preflight-selftest	runs-fine	test/cmake/cmake_smoke_tests.cmake	-
 audio-glitch-trace-selftest	runs-fine	test/cmake/tool_script_selftests.cmake	-
 auval-helper-worker-selftest	runs-fine	test/cmake/quality_tests.cmake	-
 base-poison-detector-selftest	runs-fine	test/cmake/quality_tests.cmake	-
+bench-report-schema-shellout	runs-fine	test/cmake/bench_tests.cmake	-
+bench-schema-contract	runs-fine	test/cmake/bench_tests.cmake	-
 build-check	runs-fine	test/cmake/quality_tests.cmake	-
 build-governance-paths-selftest	runs-fine	test/cmake/source_selftest_lane_tests.cmake	-
 build-matrix-contract	runs-fine	test/cmake/quality_tests.cmake	-
@@ -590,6 +592,10 @@ pulp-test-baked-graph-param-injection	runs-fine	test/cmake/app_audio_host_tests.
 pulp-test-baked-graph-processor-parity	runs-fine	test/cmake/sampler_runtime_tests.cmake	-
 pulp-test-baked-node-fixture	runs-fine	test/cmake/dsp_series_modules.cmake	-
 pulp-test-beat-repeat-kernel	runs-fine	test/cmake/dsp_rt_contract_tests.cmake	-
+pulp-test-bench-cli	runs-fine	test/cmake/bench_tests.cmake	-
+pulp-test-bench-coordinator	runs-fine	test/cmake/bench_tests.cmake	-
+pulp-test-bench-report	runs-fine	test/cmake/bench_tests.cmake	-
+pulp-test-bench-statistics	runs-fine	test/cmake/bench_tests.cmake	-
 pulp-test-bidi-text	already-retired	test/cmake/canvas_text_tests.cmake	pulp-ui
 pulp-test-binary-unique-name	runs-fine	test/cmake/core_runtime_canvas_signal_tests.cmake	-
 pulp-test-binding	runs-fine	test/cmake/core_audio_platform_format_tests.cmake	-
@@ -891,6 +897,7 @@ pulp-test-external-binding	runs-fine	test/cmake/core_audio_platform_format_tests
 pulp-test-external-input	runs-fine	test/cmake/core_runtime_canvas_signal_tests.cmake	-
 pulp-test-external-input-ingress	runs-fine	test/cmake/core_runtime_canvas_signal_tests.cmake	-
 pulp-test-external-plugin-graph-fixture	runs-fine	test/cmake/timeline_tests.cmake	-
+pulp-test-external-source	runs-fine	test/cmake/core_audio_platform_format_tests.cmake	-
 pulp-test-faithful-port-toolkit	already-retired	test/cmake/design_import_runtime_bridge_tests.cmake	pulp-ui
 pulp-test-faithful-specimens	already-retired	test/cmake/design_import_runtime_bridge_tests.cmake	design-import
 pulp-test-fast-math	runs-fine	test/cmake/app_audio_host_tests.cmake	-

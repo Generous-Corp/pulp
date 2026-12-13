@@ -370,12 +370,33 @@ fn main() -> ExitCode {
     if std::env::var_os("PULP_USE_CPP").is_some_and(|v| !v.is_empty()) {
         return force_cpp_fallthrough();
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("bench")) {
+        return cpp_only_bench_fallthrough();
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("authority")) {
         return cpp_only_authority_fallthrough();
     }
     match real_main() {
         Ok(()) => ExitCode::SUCCESS,
         Err(code) => code,
+    }
+}
+
+/// Delegate before startup services can perturb a quiet measurement or JSON output.
+fn cpp_only_bench_fallthrough() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match pulp_rs::fallthrough::delegate_silent(&argv) {
+        Ok(pulp_rs::fallthrough::Outcome::Delegated(rc)) => {
+            ExitCode::from(u8::try_from(rc & 0xff).unwrap_or(2))
+        }
+        Ok(pulp_rs::fallthrough::Outcome::Disabled | pulp_rs::fallthrough::Outcome::NotFound) => {
+            eprintln!("pulp: bench requires the installed pulp-cpp companion");
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            eprintln!("pulp: bench delegation failed: {error}");
+            ExitCode::from(2)
+        }
     }
 }
 

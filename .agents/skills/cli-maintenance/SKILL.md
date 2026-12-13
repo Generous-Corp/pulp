@@ -8,6 +8,16 @@ requires:
 
 # CLI Maintenance
 
+## Plugin benchmark delegation
+
+`pulp bench` is C++-owned. Both front ends dispatch it before update or broker
+startup, which would perturb quiet measurements and JSON output. Keep Rust help,
+unchanged-argv delegation tests, C++ dispatch, the CLI manifest and the explicit
+CLI-only MCP/slash classification synchronized. Platform workers are currently
+unavailable; preserve exit 2 for missing workers and exit 3 for missing probes.
+The coordinator and deterministic replay contract live in
+`docs/guides/plugin-ab-bench.md`. Do not replace unavailable evidence with zeros.
+
 ## When to use this skill
 
 - Adding a new subcommand to the CLI
@@ -1306,6 +1316,10 @@ Same as above, focus on steps 2, 4, 5, 6, 7. Key risks:
   and `docs/status/cli-commands.yaml`. Do not invent convenience aliases such
   as `--formats`; for platform-gated defaults, document the real opt-in flag
   (for `pulp create`, `--targets android`) or omit the prompt entirely.
+- An option's value list in `--help` must match what the parser accepts. Do
+  not list a reserved or planned value: `pulp create --help` once offered
+  `--ui rmlui`, which the parser refused. `test_cli_create_shellout.cpp`
+  checks the `--ui` list in `create --help` against the accepted values.
 - `/test` must invoke `pulp test` or `./build/pulp test`, not raw
   `ctest --test-dir build`; the CLI owns project-root resolution, cold-start
   builds, FetchContent cache preflight, and ctest passthrough. If slash-command

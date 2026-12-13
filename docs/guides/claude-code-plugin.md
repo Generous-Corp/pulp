@@ -1,12 +1,14 @@
 # Claude Code Plugin
 
-Pulp includes a Claude Code plugin that provides commands, skills, and hooks for the full audio plugin development lifecycle. If you're using Claude Code, we highly recommend installing it.
+Pulp's Claude Code plugin adds slash commands, skills, hooks and the `pulp-mcp`
+server. It sits on top of the CLI and does not replace it. For how this fits
+with Codex and other agents, see [Agent integrations](../agent-integrations.md).
 
 ## CLI expectations
 
-As of Pulp v0.78.1, the user-facing `pulp` CLI is the Rust binary. Source
-builds produce `./build/pulp`, while release installers place `pulp` and the
-C++ fallthrough delegate `pulp-cpp` side by side. Slash commands and skills
+The user-facing `pulp` CLI is a Rust binary. Source builds produce
+`./build/pulp`, while release installers place `pulp` and the C++ fallthrough
+delegate `pulp-cpp` side by side. Slash commands and skills
 should use `pulp` on PATH, or `./build/pulp` inside a source build. Use
 `pulp-cpp` only for rollback/debug comparisons.
 
@@ -54,52 +56,66 @@ Then restart Claude Code or run `/reload-plugins` to activate.
 
 ### Slash Commands
 
-The plugin loads commands from `.claude/commands`; this table lists common
-examples rather than the full source-tree inventory.
+The plugin loads every command in `.claude/commands/`. Each wraps a CLI
+command or a documented workflow.
 
-| Command | Description |
-|---------|-------------|
-| `/build` | Build the project (configure + compile) |
-| `/test [pattern]` | Run tests, optionally filtered by pattern |
-| `/create <name>` | Scaffold a new plugin or app project |
-| `/status` | Show project status, build state, configuration |
-| `/validate` | Run plugin format validators and validation reports |
-| `/seq` | Inspect, validate, edit, explain, import, or consent-gated export of a timeline project |
-| `/design [style]` | AI-driven design session with natural language |
-| `/ship` | Sign, notarize, and package for distribution |
-| `/import-design` | Import from Figma, Stitch, v0, Pencil, Claude Design, DESIGN.md, or React JSX |
-| `/kit` | Search, inspect, plan, apply, remove, pack, or scaffold Pulp kits |
-| `/content` | Validate, install, update, list, rescan, remove, or reveal data-only content packs |
-| `/version` | Show, bump, or check version consistency |
+| Command | What it does |
+|---------|--------------|
+| `/create` | Scaffold a new plugin or app project |
+| `/run` | Launch the standalone host for quick iteration |
+| `/test` | Run the test suite |
+| `/status` | Show project status, build state and configuration |
+| `/doctor` | Check the environment and diagnose build problems |
+| `/docs` | Search and browse the local documentation |
+| `/validate` | Run plugin format validators and reports |
+| `/ship` | Sign, notarize, package and distribute |
+| `/version` | Show, bump or check SDK, CLI and plugin versions |
+| `/upgrade` | Find new CLI releases, review migration notes and upgrade |
+| `/design` | Describe a look and restyle the UI |
+| `/import-design` | Import a design from Figma, Claude Design, HTML, Stitch, v0, Pencil, DESIGN.md or JSX |
+| `/audio-harness` | Measure what a processor emits: metrics, scenarios, contracts, Audio Doctor |
+| `/audio-compare` | Advisory before/after judgment of two renders |
+| `/audio-inspect` | Open the developer Audio Inspector window |
+| `/trace` | Profile with Perfetto and query a `.pftrace` |
+| `/gpu` | Diagnose GPU health and run bounded GPU recipes |
+| `/inspect` | Read static inspector profiles and audit inspector artifacts |
+| `/control` | Use typed runtime-control operations on a running instance |
+| `/seq` | Inspect, validate, edit, explain, import or export a timeline project |
+| `/bake` | Freeze a graph into a signed `.pulpbake`, or verify one |
+| `/kit` | Search, inspect, plan, apply, remove, pack or scaffold kits |
+| `/content` | Validate, install, update, list, rescan, remove or reveal content packs |
+| `/minos` | Measure a binary's minimum OS, or sweep consumers against an SDK |
+| `/prototype-loop` | Focus mode with a watch and rebuild loop |
+| `/coverage-diff` | Run the local diff-coverage check that matches CI |
+| `/pr` | Open a PR with `shipyard pr` |
+| `/ci` | Run CI validation and open PRs |
+| `/ci-host` | Set up a Mac as a Tart VM CI host |
+| `/codex-consult` | Ask Codex for a second opinion |
 
 ### Skills
 
-The plugin loads skills from `.agents/skills`. Skills activate automatically
-based on context, and the table below lists common examples rather than the full
-source-tree inventory.
-
-| Skill | Activates when you... |
-|-------|-----------------------|
-| **ci** | Say "ship this", "create a PR", "run CI", "merge to main" — uses `shipyard pr` for PR creation, tracking, cross-platform validation, and merge-on-green |
-| **engine** | Ask about JS engines, Three.js performance, switching to V8/JSC |
-| **import-design** | Want to import a design from Figma or other tools |
-| **content** | Want to validate or install preset/theme/sample/wavetable content packs |
-| **webview-ui** | Want to build a WebView-based UI panel |
+The plugin loads the skills in `.agents/skills/`, which Codex also reads. A
+skill activates when a request matches its description. The
+[skills catalog](../reference/skills.md) lists all of them.
 
 ### Hooks
 
 The plugin includes hooks that run automatically:
 
-- **docs-reminder** — When you modify files in `core/`, `examples/`, or `tools/cli/`, reminds you to update documentation manifests
-- **cli-plugin-sync** — When you modify the CLI or MCP server, reminds you to check if the plugin commands and skills need matching updates
-- **inject-claude-prefs** (`SessionStart`) — Reads `claude.send_user_file` from `~/.pulp/config.toml` (default **on**) and, when enabled, tells the agent to surface generated image/file artifacts with the `SendUserFile` tool so they embed in the Claude app instead of being printed as a bare path. Toggle with `pulp config set claude.send_user_file off` (and `on` to re-enable).
-- **claude-md-sync** (`SessionStart`, Claude and Codex) — `hooks/scripts/claude_md_sync.py`. When the session starts in a Pulp checkout whose `CLAUDE.md` or `AGENTS.md` differs from the locally fetched `origin/main`, it injects one note line per file ("N commits / +X -Y lines behind origin/main; the current main version follows and takes precedence"), the headings of changed and retired sections, and as much of main's changed-section text as fits a 9,000-character cap (Claude Code replaces hook context over 10,000 characters with a preview), plus a pointer to `git show origin/main:CLAUDE.md`. It is silent when the files match, outside a Pulp checkout, or without `origin/main`. It never fetches or writes the working tree or index; the note gives the `origin/main` commit date so staleness of the last fetch is visible. Opt out with `PULP_CLAUDE_MD_SYNC=0`.
+- **check-pulp-cli** (`Setup`): prints the install command when `pulp` is not on PATH. It never blocks the session.
+- **inject-worktree-lineage** (`SessionStart`): warns when the worktree's lineage record says it is superseded, merged, archived or unclassified.
+- **decisions-contract-pointer** (`SessionStart`) and **decisions-contract-hint** (`PostToolUse`): point to the settled CI and fleet decisions in `.agents/contract.toml` when you work on those paths.
+- **docs-reminder** (`PostToolUse`): after edits under `core/`, `examples/` or `tools/cli/`, reminds you to update the documentation manifests.
+- **cli-plugin-sync** (`PostToolUse`): after CLI or MCP server edits, reports version and skill drift and reminds you to check the plugin commands and skills.
+- **tool-registry-reminder** (`PostToolUse`): points to the registered tools before you write a script that duplicates one.
+- **inject-claude-prefs** (`SessionStart`): reads `claude.send_user_file` from `~/.pulp/config.toml` (default **on**) and, when enabled, tells the agent to surface generated image/file artifacts with the `SendUserFile` tool so they embed in the Claude app instead of being printed as a bare path. Toggle with `pulp config set claude.send_user_file off` (and `on` to re-enable).
+- **claude-md-sync** (`SessionStart`, Claude and Codex): `hooks/scripts/claude_md_sync.py`. When the session starts in a Pulp checkout whose `CLAUDE.md` or `AGENTS.md` differs from the locally fetched `origin/main`, it injects one note line per file ("N commits / +X -Y lines behind origin/main; the current main version follows and takes precedence"), the headings of changed and retired sections, and as much of main's changed-section text as fits a 9,000-character cap (Claude Code replaces hook context over 10,000 characters with a preview), plus a pointer to `git show origin/main:CLAUDE.md`. It is silent when the files match, outside a Pulp checkout, or without `origin/main`. It never fetches or writes the working tree or index; the note gives the `origin/main` commit date so staleness of the last fetch is visible. Opt out with `PULP_CLAUDE_MD_SYNC=0`.
 
   A checkout on an old branch also carries old project hooks, and the plugin copy is only as new as its last update, so neither can run this hook where it matters most. `hooks/scripts/pulp-claude-md-sync-session` is the user-level entry point for that case: referenced from a hook config outside the checkout, it runs the copy of `claude_md_sync.py` stored at the checkout's `origin/main` (only when `origin` is Pulp's GitHub repository), so later fixes arrive without reinstalling. To enable it on a machine, run `python3 hooks/scripts/pulp_claude_md_sync_install.py` once from any current checkout. It installs the launcher into `~/.local/bin/` and adds one `SessionStart` entry (`matcher: "startup|resume"`, command `~/.local/bin/pulp-claude-md-sync-session --hook-json`) to `~/.claude/settings.json`, to every subrouter config folder under `~/.subrouter/codex/claude-proxy/`, and to `~/.codex/hooks.json` together with its Codex trust entry in `~/.codex/config.toml`. It is idempotent, rewrites a file only when the entry is missing, and never touches a file it cannot parse. After that, each session start re-runs it detached (`--sweep`), so a config folder created later is wired automatically and the launcher stays current with `origin/main`; `PULP_CLAUDE_MD_SYNC_SWEEP=0` disables the sweep. The same installer also wires any other Pulp SessionStart launcher already present in `~/.local/bin` (today `pulp-worktree-lineage-session`) into those folders; a launcher that is not installed is never wired. A `CLAUDE_CONFIG_DIR` outside those locations must be wired by hand. Duplicate copies in one session emit once. The origin match is case-insensitive.
 
 ### MCP server
 
-The plugin ships an MCP (Model Context Protocol) server — `pulp-mcp` — that
+The plugin ships an MCP (Model Context Protocol) server, `pulp-mcp`, that
 exposes Pulp operations as callable tools, so Claude Code (and other MCP
 clients) can drive them in one turn instead of multiple shell calls.
 
@@ -108,10 +124,11 @@ clients) can drive them in one turn instead of multiple shell calls.
 | Build / test / status | `pulp_build`, `pulp_test`, `pulp_status`, `pulp_validate` (`screenshot=true` for validation editor PNGs), `pulp_create`, `pulp_docs_check`, `pulp_docs_search` |
 | GPU diagnosis | `pulp_gpu_recipes` discovers all four canonical recipes by id or symptom and reports whether the matched native build can call each one; it performs no GPU work or file mutation. `pulp_gpu_doctor` performs bounded render/readback and compute/map checks. `pulp_gpu_probe` runs one callable deterministic recipe and returns typed evidence plus hash-declared artifacts. The execution tools preserve pass, completed failure, unavailable, and unverified outcomes. |
 | UI rendering + interaction | `pulp_screenshot` (render demo/script UI fixtures to PNG), `pulp_simulate_click`, `pulp_get_view_tree` |
-| Development Inspector | `pulp_control_profiles` provides static in-process profile metadata. `pulp_inspect_profiles` is a compatibility alias until Pulp 0.800.0 on 2026-10-01. `pulp_trace_start` and `pulp_trace_stop` use canonical capability control. Legacy discovery/capability/doctor, raw inspect, and Motion wrappers are not exposed. |
+| Development Inspector | `pulp_control_profiles` provides static in-process profile metadata. `pulp_inspect_profiles` is a deprecated alias for it. `pulp_trace_start` and `pulp_trace_stop` use canonical capability control. Legacy discovery/capability/doctor, raw inspect, and Motion wrappers are not exposed. |
 | Capability control | Generated `pulp_control_*` tools provide typed exact-instance operations, broker-owned grants/consent, progress, cancellation, subscriptions, resources, and ACL-checked artifact reads. See [Capability control over MCP](capability-control-mcp.md). |
 | Audio model / WAV-first excerpt-find / live probe/scope JSON / display-only spectrogram + waveform PNGs / byte-layout file inspection / third-party plugin inspection + offline render / advisory before-after compare | `pulp_audio_model_list`, `pulp_audio_model_status`, `pulp_audio_model_activate`, `pulp_audio_excerpt_find`, `pulp_audio_read_bundle`, `pulp_audio_probe_json`, `pulp_audio_scope`, `pulp_audio_spectrogram`, `pulp_audio_waveform`, `pulp_audio_file_inspect`, `pulp_audio_plugin_inspect`, `pulp_audio_render`, `pulp_audio_compare` |
 | Timeline project editing, history, rendering + interchange | `pulp_timeline_project_open`, `pulp_timeline_command_apply`, `pulp_timeline_diff`, `pulp_timeline_undo`, `pulp_timeline_redo`, `pulp_timeline_validate`, `pulp_timeline_explain`, `pulp_timeline_render`, `pulp_timeline_export`, `pulp_timeline_import` |
+| Timeline views + devices | `pulp_timeline_view_outline`, `pulp_timeline_view_region`, `pulp_timeline_view_diff`, `pulp_timeline_device_catalog` |
 | Kit manifests | `pulp_kit`, `pulp_kit_search`, `pulp_kit_validate`, `pulp_kit_inspect`, `pulp_kit_plan`, `pulp_kit_verify`, `pulp_kit_apply`, `pulp_kit_remove`, `pulp_kit_pack`, `pulp_kit_publish_check`, `pulp_kit_init` |
 | Content packs | `pulp_content`, `pulp_content_validate`, `pulp_content_preview`, `pulp_content_install`, `pulp_content_update`, `pulp_content_list`, `pulp_content_rescan`, `pulp_content_remove`, `pulp_content_reveal` |
 
@@ -199,8 +216,9 @@ The inspection/render/validate workflow is built into Pulp. Audio Quality Lab is
 only the richer advisory comparison step; its absence never blocks inspection or
 rendering and the compare tool returns an explicit install command.
 
-The ten timeline tools are generated from the committed timeline schema
-manifest. Seven retain stateless timeline-tool entry points; diff, undo, and
+The ten timeline editing tools are generated from the committed timeline schema
+manifest. The view tools project an open session's document as bounded
+outlines, regions and diffs. Seven retain stateless timeline-tool entry points; diff, undo, and
 redo are MCP-local `DocumentSession` operations with no `pulp seq` session
 subcommands.
 Opening a project returns a bounded in-process session identifier;
@@ -271,35 +289,15 @@ servers.
 
 ```
 pulp/
-├── .mcp.json                 # MCP wiring for checkout and marketplace use
 ├── .claude-plugin/
-│   └── plugin.json          # Plugin manifest
-├── .claude/
-│   ├── commands/             # Slash commands
-│   │   ├── build.md
-│   │   ├── test.md
-│   │   ├── create.md
-│   │   ├── status.md
-│   │   ├── validate.md
-│   │   ├── design.md
-│   │   ├── ship.md
-│   │   ├── import-design.md
-│   │   ├── kit.md
-│   │   └── content.md
-│   └── settings.json         # Hook configuration
-├── .agents/
-│   └── skills/               # Shared skills (Claude Code + Codex)
-│       ├── ci/
-│       ├── content/
-│       ├── engine/
-│       ├── import-design/
-│       ├── kits/
-│       └── webview-ui/
+│   ├── plugin.json           # Plugin manifest
+│   └── marketplace.json      # Marketplace listing
+├── .mcp.json                 # MCP wiring for checkout and marketplace use
+├── .claude/commands/         # Slash commands, one file each
+├── .agents/skills/           # Skills shared by Claude Code and Codex
 └── hooks/
-    ├── hooks.json             # Hook definitions
-    └── scripts/
-        ├── docs-reminder.sh
-        └── cli-plugin-sync.sh
+    ├── hooks.json            # Hook definitions
+    └── scripts/              # Hook scripts
 ```
 
 Skills live in `.agents/skills/` so they're shared between Claude Code and Codex CLI. Both agents read from the same location, and the `/kit` and `/content` slash commands point agents at the same inspect/preview/approve/apply workflows documented here.

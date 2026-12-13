@@ -53,6 +53,7 @@ static const Command commands[] = {
     {"clean", "Remove build directory", cmd_clean},
     {"fmt", "Run clang-format on the source tree", cmd_fmt},
     {"cache", "Manage SDK and asset cache", cmd_cache},
+    {"bench", "Compare plugin bundles with paired controls and statistics", cmd_bench},
     {"audio", "Repo-level audio model and bundle tooling", cmd_audio},
 #if PULP_ENABLE_PROJECT_PACKAGE
     {"seq", "Inspect and edit timeline projects", cmd_seq},
@@ -555,6 +556,8 @@ int main(int argc, char* argv[]) {
     // Authority queries are offline, observational, and machine-readable.
     // Dispatch before every update hook so they cannot emit a notice, mutate
     // update state, clean a tombstone, or start a background network refresh.
+    if (command == "bench")
+        return cmd_bench(args);
     if (command == "authority")
         return cmd_authority(args);
 
