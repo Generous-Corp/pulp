@@ -251,6 +251,7 @@ TEST_CASE("Isolated CLAP deadline fault uses paced callback entry", "[host][isol
 
 TEST_CASE("Isolated CLAP graph fault preserves hosted and built-in siblings with PDC",
           "[host][isolation]") {
+    Witness witness;
     auto faulty = load_isolated_clap(options("partial-error"));
     auto healthy = load_isolated_clap(options("slow"));
     REQUIRE(faulty);
@@ -279,7 +280,7 @@ TEST_CASE("Isolated CLAP graph fault preserves hosted and built-in siblings with
             for (std::size_t n = 0; n < 64; ++n)
                 source.channel(c)[n] = static_cast<float>(block + 1 + n + 64 * c) / 256;
         if (block)
-            std::this_thread::sleep_for(10ms);
+            wait_for_previous_block(block, healthy.control->status().worker_pid);
         auto in = static_cast<const audio::Buffer<float>&>(source).view();
         auto out = rendered.view();
         {
@@ -352,7 +353,11 @@ SiblingRender render_with_sibling(IsolatedClapResult& isolated, bool kill_worker
         for (std::size_t c = 0; c < 2; ++c)
             for (std::size_t n = 0; n < 64; ++n)
                 source.channel(c)[n] = static_cast<float>(block + 1 + n + 64 * c) / 256;
-        if (block)
+        // Once the worker is killed it finishes no more blocks, so only the
+        // blocks before the kill have a completion to wait for.
+        if (block && (!kill_worker || block <= kKillAfterBlock))
+            wait_for_previous_block(block, isolated.control->status().worker_pid);
+        else if (block)
             std::this_thread::sleep_for(10ms);
         if (kill_worker && block == kKillAfterBlock) {
             const int pid = isolated.control->status().worker_pid;
@@ -394,6 +399,7 @@ SiblingRender render_with_sibling(IsolatedClapResult& isolated, bool kill_worker
 } // namespace
 
 TEST_CASE("Isolated CLAP killed worker keeps in-process sibling bit-exact", "[host][isolation]") {
+    Witness witness;
     auto healthy = load_isolated_clap(options());
     const auto reference = render_with_sibling(healthy, false);
     REQUIRE(reference.before_release.reason == IsolationReason::none);
@@ -616,6 +622,7 @@ TEST_CASE("Isolated CLAP lifecycle load prepare and destroy are bounded", "[host
 }
 
 TEST_CASE("Isolated CLAP graph policy refuses before and after prepare", "[host][isolation]") {
+    Witness witness;
     for (int mode = 0; mode < 3; ++mode) {
         auto result = load_isolated_clap(options());
         REQUIRE(result);
@@ -662,7 +669,7 @@ TEST_CASE("Isolated CLAP graph policy refuses before and after prepare", "[host]
         auto out = buffers.output.view();
         graph.process(out, in, 64);
         REQUIRE(buffers.silent());
-        std::this_thread::sleep_for(10ms);
+        wait_for_previous_block(1, result.control->status().worker_pid);
         graph.process(out, in, 64);
         for (std::size_t c = 0; c < 2; ++c)
             for (std::size_t n = 0; n < 64; ++n)
@@ -675,6 +682,7 @@ TEST_CASE("Isolated CLAP graph policy refuses before and after prepare", "[host]
 
 TEST_CASE("Isolated CLAP graph refuses saving and parameter writes without faulting the node",
           "[host][isolation]") {
+    Witness witness;
     auto result = load_isolated_clap(options());
     REQUIRE(result);
     SignalGraph graph;
@@ -704,7 +712,7 @@ TEST_CASE("Isolated CLAP graph refuses saving and parameter writes without fault
     auto in = static_cast<const audio::Buffer<float>&>(buffers.input).view();
     auto out = buffers.output.view();
     graph.process(out, in, 64);
-    std::this_thread::sleep_for(10ms);
+    wait_for_previous_block(1, result.control->status().worker_pid);
     graph.process(out, in, 64);
     for (std::size_t c = 0; c < 2; ++c)
         for (std::size_t n = 0; n < 64; ++n)
@@ -828,6 +836,7 @@ TEST_CASE("Isolated CLAP graph rejects mono before worker preparation", "[host][
 }
 
 TEST_CASE("Isolated CLAP refuses SysEx and UMP sidecars", "[host][isolation]") {
+    Witness witness;
     for (int sidecar = 0; sidecar < 4; ++sidecar) {
         auto result = load_isolated_clap(options());
         REQUIRE(result);
@@ -855,7 +864,7 @@ TEST_CASE("Isolated CLAP refuses SysEx and UMP sidecars", "[host][isolation]") {
     Buffers buffers;
     buffers.fill();
     buffers.process(*result.slot);
-    std::this_thread::sleep_for(10ms);
+    wait_for_previous_block(1, result.control->status().worker_pid);
     buffers.process(*result.slot);
     REQUIRE(buffers.silent());
     REQUIRE(result.control->status().reason == IsolationReason::plugin_failed);
