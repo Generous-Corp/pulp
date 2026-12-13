@@ -8,10 +8,10 @@
 using pulp::audio::Buffer;
 using pulp::audio::ExternalSourceBlockMetadata;
 using pulp::audio::ExternalSourceErrorCode;
+using pulp::audio::ExternalSourceKind;
 using pulp::audio::ExternalSourceOpenOptions;
 using pulp::audio::ExternalSourceSelector;
 using pulp::audio::ExternalSourceState;
-using pulp::audio::ExternalSourceKind;
 using pulp::audio::SyntheticExternalSourceProvider;
 
 TEST_CASE("synthetic external source exposes a portable descriptor and lifecycle",
@@ -41,11 +41,11 @@ TEST_CASE("synthetic external source delivers bounded deterministic blocks",
           "[audio][external-source]") {
     SyntheticExternalSourceProvider provider;
     auto opened = provider.open(ExternalSourceSelector{}, ExternalSourceOpenOptions{
-        .requested_sample_rate = 48000.0,
-        .requested_channels = 2,
-        .max_block_frames = 32,
-        .ring_capacity_frames = 128,
-    });
+                                                              .requested_sample_rate = 48000.0,
+                                                              .requested_channels = 2,
+                                                              .max_block_frames = 32,
+                                                              .ring_capacity_frames = 128,
+                                                          });
     REQUIRE(opened.has_value());
     auto session = std::move(opened.value());
     REQUIRE(session->start().has_value());
@@ -65,13 +65,13 @@ TEST_CASE("synthetic external source delivers bounded deterministic blocks",
 TEST_CASE("synthetic external source rejects unmatched selectors and invalid options",
           "[audio][external-source]") {
     SyntheticExternalSourceProvider provider;
-    auto missing = provider.open(ExternalSourceSelector{
-        .id = std::string("missing")}, ExternalSourceOpenOptions{});
+    auto missing = provider.open(ExternalSourceSelector{.id = std::string("missing")},
+                                 ExternalSourceOpenOptions{});
     REQUIRE_FALSE(missing.has_value());
     REQUIRE(missing.error().code == ExternalSourceErrorCode::invalid_selector);
 
-    auto invalid = provider.open(ExternalSourceSelector{}, ExternalSourceOpenOptions{
-        .requested_sample_rate = 0.0});
+    auto invalid = provider.open(ExternalSourceSelector{},
+                                 ExternalSourceOpenOptions{.requested_sample_rate = 0.0});
     REQUIRE_FALSE(invalid.has_value());
     REQUIRE(invalid.error().code == ExternalSourceErrorCode::invalid_configuration);
 }
