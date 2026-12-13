@@ -55,22 +55,23 @@ or behavior may change. Parameters, state and the runtime are stable. The
   whichever host validators are installed (auval, pluginval, clap-validator).
   [Testing](guides/testing.md#plugin-validation)
 - **Measure audio.** Seeded test signals, THD and THD+N, frequency response,
-  and least-squares tone fitting that checks aliasing below -100 dB, all as
-  ordinary tests. [Measurement harnesses](guides/measurement-harnesses.md)
+  and least-squares tone fitting that reports aliasing below -100 dB are
+  available as ordinary tests. [Measurement harnesses](guides/measurement-harnesses.md)
 - **Offline A/B.** `pulp audio render` runs a plugin bundle with no audio
   device. Render a reference and a candidate, then let the optional Audio
   Quality Lab show where they differ. [Audio Quality Lab](guides/audio-quality-lab.md)
 - **Perfetto tracing.** `pulp build --trace` makes a traced build that writes a
-  `.pftrace` for ui.perfetto.dev. Default builds contain no tracing code, and
-  `pulp ship` refuses a traced build unless you pass `--allow-tracing`.
+  `.pftrace` for ui.perfetto.dev. Default builds contain no tracing code. The
+  tracing guide describes the `pulp ship` guard and its `--allow-tracing`
+  override; check that guide for the current behavior.
   [Tracing](guides/tracing.md#never-ship-a-traced-build-and-how-the-guard-works)
 - **Design import.** `pulp import-design` turns Figma, HTML, Claude Design,
   Stitch, v0, Pencil and React exports into native UI code, then compares the
   native render with the source. [Importing designs](guides/importing-designs.md)
 - **DSP hot reload.** Build a plugin's DSP as a reload library with
-  `pulp_add_reload_logic()`. A rebuilt library swaps into the running plugin
-  with a 12 ms crossfade when its reload ABI, build fingerprint and parameter
-  contract match. [DSP hot reload](guides/dsp-hot-reload.md#the-gates-fail-closed)
+  `pulp_add_reload_logic()`. The hot-reload guide describes a 12 ms crossfade
+  path conditioned on matching the reload ABI, build fingerprint and parameter
+  contract. [DSP hot reload](guides/dsp-hot-reload.md#the-gates-fail-closed)
 
 ## Reference
 
