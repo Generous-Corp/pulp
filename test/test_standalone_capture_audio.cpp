@@ -51,8 +51,8 @@ struct DeviceCalls {
 };
 
 class FakeAudioDevice : public audio::AudioDevice {
-public:
-    explicit FakeAudioDevice(DeviceCalls& calls) : calls_(calls) {}
+  public:
+    FakeAudioDevice(DeviceCalls& calls, std::string id) : calls_(calls), id_(std::move(id)) {}
 
     bool open(const audio::DeviceConfig& config) override {
         ++calls_.opened;
@@ -73,9 +73,10 @@ public:
     bool is_running() const override { return running_; }
     audio::DeviceInfo info() const override {
         audio::DeviceInfo i;
-        i.id = "fake-device";
+        i.id = id_;
         i.name = "Fake Device";
         i.max_output_channels = 2;
+        i.max_input_channels = 2;
         i.is_default_output = true;
         return i;
     }
@@ -84,6 +85,7 @@ public:
 
 private:
     DeviceCalls& calls_;
+    std::string id_;
     audio::DeviceConfig config_{};
     audio::AudioCallback callback_;
     bool open_ = false;
@@ -97,9 +99,9 @@ public:
     std::vector<audio::DeviceInfo> enumerate_devices() override {
         return {default_output_device()};
     }
-    std::unique_ptr<audio::AudioDevice> create_device(const std::string&) override {
+    std::unique_ptr<audio::AudioDevice> create_device(const std::string& id) override {
         ++calls_.devices_created;
-        return std::make_unique<FakeAudioDevice>(calls_);
+        return std::make_unique<FakeAudioDevice>(calls_, id.empty() ? "fake-device" : id);
     }
     audio::DeviceInfo default_output_device() override {
         audio::DeviceInfo i;
@@ -282,6 +284,28 @@ TEST_CASE("Standalone without a screenshot still opens the audio device",
     app.stop();
     CHECK(calls.stopped == 1);
     CHECK(calls.closed == 1);
+}
+
+TEST_CASE("Standalone dual-device input owns a separate lifecycle",
+          "[format][standalone][audio-device][external-input]") {
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+
+    auto cfg = base_config();
+    cfg.audio_device_id = "output-device";
+    cfg.audio_input_device_id = "input-device";
+    cfg.input_channels = 1;
+    app.set_config(cfg);
+
+    REQUIRE(app.start());
+    CHECK(calls.devices_created == 2);
+    CHECK(calls.opened == 2);
+    CHECK(calls.started == 2);
+
+    app.stop();
+    CHECK(calls.stopped == 2);
+    CHECK(calls.closed == 2);
 }
 
 TEST_CASE("Standalone capture keeps audio when a live readout is requested",
