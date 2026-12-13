@@ -554,9 +554,9 @@ if(Python3_Interpreter_FOUND)
     # every macOS build. The selftest pairs each banned spelling with its safe
     # twin so the gate is proven to distinguish them rather than proven quiet.
     add_test(NAME cxx-library-portability COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/cxx_library_portability_check.py")
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py")
     add_test(NAME cxx-library-portability-selftest COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/cxx_library_portability_check.py" --selftest)
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py" --selftest)
 
     # Unbounded-wait lint: a test wait that cannot time out turns a real
     # regression into a CI job timeout with no output. The selftest is the

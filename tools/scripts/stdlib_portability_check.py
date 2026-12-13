@@ -12,7 +12,7 @@ examples/, apple/, inspect/ and ship/. Comments and string literals are
 ignored, so prose that names the facility does not trip it. CMake-embedded
 fixtures are out of scope.
 
-Usage: cxx_library_portability_check.py [--selftest] [root]
+Usage: stdlib_portability_check.py [--selftest] [root]
 """
 
 from __future__ import annotations

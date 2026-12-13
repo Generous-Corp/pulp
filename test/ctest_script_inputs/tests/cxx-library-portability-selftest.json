@@ -1,9 +1,9 @@
 {
  "name": "cxx-library-portability-selftest",
  "record": {
-  "entry": "tools/scripts/cxx_library_portability_check.py",
+  "entry": "tools/scripts/stdlib_portability_check.py",
   "inputs": [
-   "tools/scripts/cxx_library_portability_check.py"
+   "tools/scripts/stdlib_portability_check.py"
   ],
   "kind": "python"
  }

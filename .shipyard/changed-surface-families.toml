@@ -747,52 +747,6 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d224248df3ae"
-paths = ["tools/scripts/cxx_library_portability_check.py"]
-tests = [
-  "bench-report-schema-shellout",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "cxx-library-portability",
-  "cxx-library-portability-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
 name = "script-readers-69ba9fcbe0e5"
 paths = ["tools/scripts/date_sensitive_selftests_tz_matrix.py"]
 tests = [
@@ -2069,6 +2023,52 @@ tests = [
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "status-tone-signal-lint",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-d224248df3ae"
+paths = ["tools/scripts/stdlib_portability_check.py"]
+tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "cxx-library-portability",
+  "cxx-library-portability-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
   "wide-non-native-selftest",
 ]
@@ -11885,7 +11885,6 @@ paths = [
   "tools/scripts/ctest_nonruns.py",
   "tools/scripts/ctest_unique_names_check.py",
   "tools/scripts/cutover_trial.py",
-  "tools/scripts/cxx_library_portability_check.py",
   "tools/scripts/date_sensitive_selftests_tz_matrix.py",
   "tools/scripts/design_unit_boundary_check.py",
   "tools/scripts/dsp_provenance_audit.py",
@@ -11965,6 +11964,7 @@ paths = [
   "tools/scripts/shipyard_duplicate_pr_heads.py",
   "tools/scripts/stale_run_reaper.py",
   "tools/scripts/status_tone_signal_lint.py",
+  "tools/scripts/stdlib_portability_check.py",
   "tools/scripts/summarize_daw_bench_results.py",
   "tools/scripts/swift_bridge_split_guard.py",
   "tools/scripts/test_a2t_structural_verification_ci.py",
@@ -12563,7 +12563,6 @@ paths = [
   "tools/scripts/ctest_nonruns.py",
   "tools/scripts/ctest_unique_names_check.py",
   "tools/scripts/cutover_trial.py",
-  "tools/scripts/cxx_library_portability_check.py",
   "tools/scripts/date_sensitive_selftests_tz_matrix.py",
   "tools/scripts/design_unit_boundary_check.py",
   "tools/scripts/dsp_provenance_audit.py",
@@ -12643,6 +12642,7 @@ paths = [
   "tools/scripts/shipyard_duplicate_pr_heads.py",
   "tools/scripts/stale_run_reaper.py",
   "tools/scripts/status_tone_signal_lint.py",
+  "tools/scripts/stdlib_portability_check.py",
   "tools/scripts/summarize_daw_bench_results.py",
   "tools/scripts/swift_bridge_split_guard.py",
   "tools/scripts/test_a2t_structural_verification_ci.py",
