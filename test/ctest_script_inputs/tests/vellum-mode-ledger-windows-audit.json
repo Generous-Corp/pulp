@@ -23,6 +23,8 @@
    "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
    "test/CMakeLists.txt",
    "test/cmake",
+   "tools/ci",
+   "tools/ci/source_selftests.json",
    "tools/cmake",
    "tools/cmake/PulpConfig.cmake.in",
    "tools/cmake/PulpGpuRuntime.cmake",
