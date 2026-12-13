@@ -36,6 +36,19 @@ std::string_view inline_media_type(std::string_view uri) {
 
 void ImageView::paint(canvas::Canvas& canvas) {
     auto b = local_bounds();
+    struct CanvasRestore {
+        canvas::Canvas* canvas = nullptr;
+        bool active = false;
+        ~CanvasRestore() {
+            if (active)
+                canvas->restore();
+        }
+    } restore{&canvas, flip_vertical_};
+    if (flip_vertical_) {
+        canvas.save();
+        canvas.translate(0.0f, b.height);
+        canvas.scale(1.0f, -1.0f);
+    }
 
     // Value-driven silhouette fill: overlay fill_color_ from the bottom up to
     // fill_value_ of the height, masked to this image's own alpha via the canvas

@@ -2537,6 +2537,8 @@ std::unique_ptr<View> make_widget(const IRNode& node,
             append_undecodable_image_diagnostic(node, path, *asset, uri, diagnostics);
             auto image = std::make_unique<ImageView>();
             image->set_image_source(uri);
+            if (auto ref = attr(node, "asset_ref"); ref && ref->rfind("reference:browser", 0) == 0)
+                image->set_flip_vertical(true);
             // Forward the importer-sampled per-shape gradient. Storing it is
             // inert until a fill value is driven (set_fill_value), so it never
             // alters a plainly-rendered image — the shape-fill stays opt-in.

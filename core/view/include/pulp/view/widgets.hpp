@@ -2571,6 +2571,16 @@ public:
     }
     const std::string& image_source() const { return path_; }
 
+    /// Captured browser frames use a bottom-left image origin on the native
+    /// raster path. Keep the correction explicit so ordinary authored images
+    /// retain their existing orientation.
+    void set_flip_vertical(bool value) {
+        flip_vertical_ = value;
+    }
+    bool flip_vertical() const {
+        return flip_vertical_;
+    }
+
     /// Attach an ImageCache. Lifetime: cache must outlive the view.
     /// Multiple views can share a cache — eviction is global. Passing
     /// nullptr detaches the cache and returns the view to the
@@ -2628,6 +2638,7 @@ private:
     float fill_value_ = -1.0f;          // <0 disables the silhouette fill overlay
     canvas::Color fill_color_ = canvas::Color::rgba(0.49f, 0.42f, 1.0f, 0.55f);
     std::vector<canvas::Color> fill_gradient_;  // ≥2 stops ⇒ gradient fill
+    bool flip_vertical_ = false;
 };
 
 // ── XYPad ────────────────────────────────────────────────────────────────────
