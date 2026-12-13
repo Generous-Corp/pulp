@@ -1,5 +1,6 @@
 """Check the Windows provider's write paths without a Windows SDK."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -78,6 +79,18 @@ class UiaProviderContract(unittest.TestCase):
                 self.assertIn("value_provider_", discovery)
         self.assertIn("value_iface(view) != nullptr",
                       body(self.source, "static bool supports_value(View* view)"))
+
+
+class ScriptInputManifest(unittest.TestCase):
+    def test_manifest_declares_every_source_the_contract_reads(self):
+        root = Path(__file__).resolve().parents[3]
+        manifest = root / "test" / "ctest_script_inputs" / "tests" / "uia-provider-contract.json"
+        if not manifest.is_file():
+            self.skipTest("script-input manifest is not part of this layout")
+        inputs = json.loads(manifest.read_text(encoding="utf-8"))["record"]["inputs"]
+        default_provider = WIN / "accessibility_win_providers.hpp"
+        self.assertIn(default_provider.relative_to(root).as_posix(), inputs,
+                      "a provider header edit must reselect this contract test")
 
 
 if __name__ == "__main__":
