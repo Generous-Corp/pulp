@@ -74,6 +74,43 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         self.modules.write_text("modules: []\n", encoding="utf-8")
         self.assertEqual(check.main(["--root", str(self.root), "--modules", str(self.modules)]), 1)
 
+    def run_with_reference(self, text: str) -> tuple[int, list[str]]:
+        reference = self.root / "modules.md"
+        reference.write_text(text, encoding="utf-8")
+        self.modules.write_text(MODULES, encoding="utf-8")
+        argv = ["--root", str(self.root), "--modules", str(self.modules), "--reference", str(reference)]
+        return check.main(argv), check.long_lines(reference, "docs/reference/modules.md")
+
+    def test_one_component_per_line_passes(self) -> None:
+        text = "\n".join(f"`Component{i}` does one thing." for i in range(200)) + "\n"
+        rc, found = self.run_with_reference(text)
+        self.assertEqual((rc, found), (0, []))
+
+    def test_run_on_paragraph_fails(self) -> None:
+        # Control for the test above: the same sentences joined on one line.
+        text = " ".join(f"`Component{i}` does one thing." for i in range(200)) + "\n"
+        rc, found = self.run_with_reference(text)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+        self.assertIn("docs/reference/modules.md:1 is", found[0])
+
+    def test_table_row_has_its_own_larger_limit(self) -> None:
+        row = "| Feature | `f.hpp` | " + "x" * 600 + " |\n"
+        self.assertEqual(self.run_with_reference(row), (0, []))
+        rc, found = self.run_with_reference("| Feature | `f.hpp` | " + "x" * 1200 + " |\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_long_yaml_summary_fails(self) -> None:
+        rc, found = self.run_check(MODULES.replace("status: stable", "summary: " + "word " * 100 + "\n    status: stable"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 0)
+
+    def test_components_list_passes(self) -> None:
+        items = "".join(f"      - component {i}\n" for i in range(200))
+        rc, found = self.run_check(MODULES.replace("status: stable", "components:\n" + items + "    status: stable"))
+        self.assertEqual((rc, found), (0, []))
+
 
 if __name__ == "__main__":
     unittest.main()

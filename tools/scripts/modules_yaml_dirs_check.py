@@ -6,8 +6,15 @@ repository root (for example `integrations/pulp-native`); without one the
 directory is `core/<name>`. A path must stay inside the repository and under
 `core/` or `integrations/`, the two places Pulp keeps modules.
 
-Exit 0 when every directory exists, 1 with one line per problem otherwise.
-Usage: modules_yaml_dirs_check.py [--root ROOT] [--modules FILE]
+It also keeps both module manifests editable by many branches at once: no line
+of docs/status/modules.yaml or docs/reference/modules.md may exceed
+MAX_LINE characters (a markdown table row, which cannot be wrapped, may reach
+MAX_TABLE_ROW). A paragraph or summary that runs on as one line makes every
+branch that adds a component to it conflict with every other, so list one
+component per line: sentence-per-line paragraphs, a `components:` list in YAML.
+
+Exit 0 when every check passes, 1 with one line per problem otherwise.
+Usage: modules_yaml_dirs_check.py [--root ROOT] [--modules FILE] [--reference FILE]
 """
 from __future__ import annotations
 
@@ -17,6 +24,8 @@ import sys
 from pathlib import Path, PurePosixPath
 
 ALLOWED_PREFIXES = ("core", "integrations")
+MAX_LINE = 400
+MAX_TABLE_ROW = 1100
 _NAME = re.compile(r"^\s*-\s+name:\s*(\S.*?)\s*$")
 _PATH = re.compile(r"^\s+path:\s*(\S.*?)\s*$")
 
@@ -53,10 +62,24 @@ def problems(root: Path, entries: list[tuple[str, str | None]]) -> list[str]:
     return found
 
 
+def long_lines(path: Path, label: str) -> list[str]:
+    """One problem per line over its limit; table rows get MAX_TABLE_ROW."""
+    found: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        limit = MAX_TABLE_ROW if line.startswith("|") else MAX_LINE
+        if len(line) > limit:
+            found.append(
+                f"{label}:{number} is {len(line)} characters, over the {limit} limit; "
+                "put one component per line"
+            )
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--modules", type=Path)
+    parser.add_argument("--reference", type=Path)
     args = parser.parse_args(argv)
     modules = args.modules or args.root / "docs" / "status" / "modules.yaml"
     entries = read_entries(modules.read_text(encoding="utf-8"))
@@ -64,10 +87,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"modules-yaml-dirs: no '- name:' entries in {modules}", file=sys.stderr)
         return 1
     found = problems(args.root, entries)
+    found += long_lines(modules, "docs/status/modules.yaml")
+    reference = args.reference or args.root / "docs" / "reference" / "modules.md"
+    if reference.is_file():
+        found += long_lines(reference, "docs/reference/modules.md")
     for line in found:
         print(line)
     if not found:
-        print(f"modules-yaml-dirs: OK, {len(entries)} module directories exist")
+        print(f"modules-yaml-dirs: OK, {len(entries)} module directories exist, no overlong lines")
     return 1 if found else 0
 
 
