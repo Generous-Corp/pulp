@@ -500,6 +500,12 @@ class ShellRootVariableTests(unittest.TestCase):
         write(self.root, doc, "x\n")
         got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/' + doc + '"\n')
         self.assertEqual(got, [doc])
+        # A Python script quoting the same path declares it too; other prose docs stay out.
+        entry = write(self.root, "tools/scripts/test_lit.py",
+                      "REF = '" + doc + "'\nOTHER = 'docs/guides/planted.md'\n")
+        rec = sti.inputs_for({"name": "lit", "command": ["python3", str(entry)], "properties": []},
+                             self.root, tracked=set())
+        self.assertEqual([p for p in rec["inputs"] if p.startswith("docs/")], [doc])
 
 
 class WrappedCommandTests(unittest.TestCase):

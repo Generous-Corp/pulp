@@ -544,7 +544,8 @@ class Walker:
             rel = m.group("p")
             # Prose guides are named by lint-style tests as subjects, not read
             # as data; docs/status/ manifests and contracts are real inputs.
-            if rel.startswith("docs/") and not rel.startswith("docs/status/"):
+            if (rel.startswith("docs/") and not rel.startswith("docs/status/")
+                    and rel not in DOC_DATA_INPUTS):
                 continue
             cand = self.root / rel
             if cand.exists():
