@@ -1066,6 +1066,22 @@ class MissingToolIsTagImmutable(unittest.TestCase):
             rr.run_is_doomed(self._jobs(), lambda _: self.LOG).startswith("missing tool:")
         )
 
+    def test_a_handled_probe_in_the_failing_step_is_not_evidence(self) -> None:
+        # The same step probes for an optional tool, carries on, and then
+        # fails transiently. The refusal is not what it died on.
+        log = (
+            "##[group]Run ./setup.sh --ci --deps-only\n"
+            "./setup.sh --ci --deps-only\n"
+            "##[endgroup]\n"
+            "./setup.sh: line 40: ccache: command not found\n"
+            "  continuing without ccache\n"
+            "curl: (28) Operation timed out after 30001 milliseconds\n"
+            "##[error]Process completed with exit code 1.\n"
+        )
+        self.assertIsNone(rr.tag_immutable_failure(log))
+        failures, _ = rr.validation_outcomes(self._jobs(), lambda _: log)
+        self.assertEqual(failures, {})
+
     def test_a_probe_in_an_earlier_step_is_not_evidence(self) -> None:
         self.assertIsNone(rr.tag_immutable_failure(self.PROBE_THEN_FLAKE))
         failures, _ = rr.validation_outcomes(self._jobs(), lambda _: self.PROBE_THEN_FLAKE)

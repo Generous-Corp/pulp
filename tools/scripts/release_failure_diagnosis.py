@@ -136,13 +136,19 @@ def failing_step_lines(lines: list[str]) -> list[str]:
 
 
 def missing_tool(log_text: str) -> str | None:
-    """The failing step's `<tool>: command not found` line, or None.
+    """The failing step's terminal `<tool>: command not found` line, or None.
 
-    Only the failing step counts: an earlier step may probe for an optional
-    tool and carry on without it.
+    The refusal must be the LAST thing the failing step printed before the
+    runner's exit marker, because that is what a `set -e` script dies on. A
+    refusal earlier in the step (an optional-tool probe the script handled, or
+    an earlier step's) followed by other output is not why it stopped.
     """
-    first = failing_step_error(log_text)
-    return first if _COMMAND_NOT_FOUND.match(first) else None
+    lines = [strip_timestamp(raw).strip() for raw in log_text.splitlines()]
+    step = failing_step_lines(lines)
+    if not step:
+        return None
+    last = _last_output_line(step)
+    return last[:_ERROR_LINE_LIMIT] if _COMMAND_NOT_FOUND.match(last) else None
 
 
 def failing_step_error(log_text: str) -> str:
@@ -363,7 +369,9 @@ def diagnose(
             verify=("The next SDK tag's `Release CLI` run passes this step.",),
         )
 
-    missing = _COMMAND_NOT_FOUND.match(first)
+    # Classified from the step's terminal line, the same evidence the
+    # reconciler's circuit uses, so a handled probe never reads as the cause.
+    missing = _COMMAND_NOT_FOUND.match(missing_tool(log_text) or "")
     if missing:
         script, line, tool = missing.groups()
         where = f" (`{script}` line {line})" if script and line else ""

@@ -108,6 +108,29 @@ class Decide(unittest.TestCase):
             pre.decide(["b" * 40, "a" * 40], checks_for=lookup).action, pre.ALLOW
         )
 
+    def test_a_newer_failed_compile_job_outranks_an_older_passing_verdict(self) -> None:
+        # Attempt 1 compiled and passed; a re-run on the same commit then died
+        # in bootstrap, so its verdict was skipped. The stale pass must not
+        # let the tag through.
+        lookup, _ = checks({"a" * 40: [
+            check("success", name=pre.COMPILE_JOB, completed="2026-10-03T09:59:00Z"),
+            check("success", completed="2026-10-03T10:00:00Z"),
+            check("failure", name=pre.COMPILE_JOB, completed="2026-10-03T11:00:00Z",
+                  run_id=8),
+            check("skipped", completed="2026-10-03T11:00:30Z"),
+        ]})
+        verdict = pre.decide(["a" * 40], checks_for=lookup)
+        self.assertEqual(verdict.action, pre.BLOCK)
+        self.assertTrue(verdict.run_url.endswith("/8"))
+
+    def test_a_newer_passing_attempt_clears_an_older_bootstrap_failure(self) -> None:
+        lookup, _ = checks({"a" * 40: [
+            check("failure", name=pre.COMPILE_JOB, completed="2026-10-03T10:00:00Z"),
+            check("success", name=pre.COMPILE_JOB, completed="2026-10-03T11:00:00Z"),
+            check("success", completed="2026-10-03T11:01:00Z"),
+        ]})
+        self.assertEqual(pre.decide(["a" * 40], checks_for=lookup).action, pre.ALLOW)
+
     def test_a_decisive_verdict_outranks_the_job_conclusion(self) -> None:
         # A compile error fails the job too; the verdict already says so, and a
         # passing verdict with a red job (a later cleanup step) still allows.

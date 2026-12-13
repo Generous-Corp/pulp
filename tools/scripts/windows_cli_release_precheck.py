@@ -25,8 +25,9 @@ itself touch those paths); newest first, all ancestors of the tagged commit.
 
   * Newest verdict FAILED -> block.
   * Newest verdict PASSED -> allow.
-  * No decisive verdict but the compile job failed or timed out (it died
-    before the build step) -> block.
+  * The newest compile job failed or timed out and no decisive verdict
+    completed after it (it died before the build step) -> block, even over an
+    older passing verdict from an earlier attempt.
   * No verdict, or an unreadable API -> allow, with the reason printed. This
     check narrows when a tag is cut; release-cli.yml stays the authority, so
     missing evidence must not withhold a release.
@@ -108,23 +109,36 @@ def newest_verdict(check_runs: Iterable[dict]) -> Optional[dict]:
     return max(decisive, key=lambda run: run.get("completed_at") or "")
 
 
-def pre_compile_failure(check_runs: Iterable[dict]) -> Optional[dict]:
-    """The newest failed `Windows CLI compile (MSVC)` job check, if any.
+def pre_compile_failure(
+    check_runs: Iterable[dict], verdict: Optional[dict] = None
+) -> Optional[dict]:
+    """The commit's newest compile job check, when it failed ahead of the build.
 
-    Only meaningful when the commit has no decisive verdict: then the job ended
-    without running the MSVC build step to an outcome, which means it failed
-    ahead of it. A cancelled job is not counted; it says nothing either way.
+    Only the NEWEST completed `Windows CLI compile (MSVC)` job counts: a re-run
+    that passed supersedes an older failure, and a re-run that failed
+    supersedes an older pass. It is a pre-compile failure when it failed or
+    timed out and no decisive verdict completed after it. A verdict always
+    completes after its own compile job, so a verdict older than the newest
+    failed job belongs to an earlier attempt and must not mask it. A cancelled
+    job says nothing either way and is not counted.
     """
-    failed = [
+    jobs = [
         run
         for run in check_runs
         if run.get("name") == COMPILE_JOB
         and run.get("status") == "completed"
-        and run.get("conclusion") in ("failure", "timed_out")
+        and run.get("conclusion") in ("success", "failure", "timed_out")
     ]
-    if not failed:
+    if not jobs:
         return None
-    return max(failed, key=lambda run: run.get("completed_at") or "")
+    newest = max(jobs, key=lambda run: run.get("completed_at") or "")
+    if newest.get("conclusion") == "success":
+        return None
+    if verdict is not None and (verdict.get("completed_at") or "") >= (
+        newest.get("completed_at") or ""
+    ):
+        return None
+    return newest
 
 
 def decide(
@@ -145,16 +159,16 @@ def decide(
         inspected += 1
         runs = checks_for(sha)
         verdict = newest_verdict(runs)
+        broken = pre_compile_failure(runs, verdict)
+        if broken is not None:
+            return Verdict(
+                BLOCK,
+                f"the MSVC compile job failed before compiling at {sha[:12]} "
+                "(bootstrap or setup); release-cli.yml's Windows legs run the "
+                "same steps, so a tag now would fail there",
+                broken.get("html_url", ""),
+            )
         if verdict is None:
-            broken = pre_compile_failure(runs)
-            if broken is not None:
-                return Verdict(
-                    BLOCK,
-                    f"the MSVC compile job failed before compiling at {sha[:12]} "
-                    "(bootstrap or setup); release-cli.yml's Windows legs run the "
-                    "same steps, so a tag now would fail there",
-                    broken.get("html_url", ""),
-                )
             continue
         url = verdict.get("html_url", "")
         if verdict["conclusion"] == "failure":
