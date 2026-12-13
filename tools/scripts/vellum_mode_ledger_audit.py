@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[2]
 # Whole repository paths, written out so the ctest input generator sees every file
 # the audit reads.
 LEDGER = Path("integrations/pulp-vellum/cmake")
-DATA = Path("integrations/pulp-vellum/cmake/vellum-mode-ledger-windows.tsv")
 IN_TREE = Path("integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 IN_TREE_TESTS = Path("integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake")
 PARSE_ONLY = set("""
@@ -398,22 +397,16 @@ def render(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=["windows"])
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--write", action="store_true")
-    mode.add_argument("--check", action="store_true")
+    parser.add_argument("--check", action="store_true",
+                        help="exit 1 when a registration still needs a ledger entry")
     args = parser.parse_args()
     rows = audit(ROOT)
-    output = render(rows)
-    if args.write:
-        (ROOT / DATA).write_text(output, encoding="utf-8")
-    elif args.check:
-        if (ROOT / DATA).read_text(encoding="utf-8") != output:
-            parser.exit(1, f"{DATA} is stale; regenerate with --platform windows --write\n")
+    if args.check:
         missing = [name for name, status, _, _ in rows if status == "needs-ledger"]
         if missing:
             parser.exit(1, "Missing retirement entries: " + ", ".join(missing) + "\n")
     else:
-        print(output, end="")
+        print(render(rows), end="")
     return 0
 
 

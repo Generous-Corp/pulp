@@ -3,10 +3,12 @@
 from collections import Counter
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from vellum_mode_ledger_audit import DATA, LEDGER, ROOT, audit, graph, registration_trace, render
+from vellum_mode_ledger_audit import LEDGER, ROOT, audit, graph, registration_trace, render
 
 
 class WindowsLedgerAuditTest(unittest.TestCase):
@@ -15,10 +17,21 @@ class WindowsLedgerAuditTest(unittest.TestCase):
         cls.rows = audit(ROOT)
         cls.by_name = {name: status for name, status, _, _ in cls.rows}
 
-    def test_snapshot_is_current_and_has_no_unbuilt_binary_registration(self):
-        self.assertEqual(render(self.rows), (ROOT / DATA).read_text(encoding="utf-8"))
+    def test_has_no_unbuilt_binary_registration(self):
+        self.assertTrue(render(self.rows).startswith("test\tclassification\t"))
         self.assertFalse([row for row in self.rows if row[1] == "needs-ledger"])
         self.assertEqual(Counter(name for name, *_ in self.rows).most_common(1)[0][1], 1)
+
+    def test_cli_prints_the_inventory_and_check_gates_on_needs_ledger(self):
+        tool = str(ROOT / "tools/scripts/vellum_mode_ledger_audit.py")
+        run = lambda *extra: subprocess.run(
+            [sys.executable, tool, "--platform", "windows", *extra],
+            capture_output=True, text=True, cwd=ROOT)
+        listing = run()
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertEqual(listing.stdout, render(self.rows))
+        self.assertEqual(run("--check").returncode, 0)
+        self.assertNotEqual(run("--write").returncode, 0)
 
     def test_windows_inventory_has_both_control_and_affected_suites(self):
         self.assertEqual(self.by_name["pulp-test-native-gl-surface-win32"], "runs-fine")

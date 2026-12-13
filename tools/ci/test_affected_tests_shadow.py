@@ -197,13 +197,12 @@ class AffectedSetTests(unittest.TestCase):
         r, n = self.selected([ats.SCRIPT_INPUTS_LIST])        # the list itself moved
         self.assertEqual(r["script_selected_declared"], 1, r)
 
-    def test_ledger_data_and_cmake_changes_select_the_windows_ledger_audit(self) -> None:
-        # The audit reads the ledger TSV and both in-tree CMake files directly,
-        # so each must reach it through the committed declared inputs.
+    def test_ledger_cmake_changes_select_the_windows_ledger_audit(self) -> None:
+        # The audit reads both in-tree CMake files directly, so each must reach it
+        # through the committed declared inputs.
         inputs = ats.load_script_inputs(Path(__file__).resolve().parents[2])
         declared = inputs["vellum-mode-ledger-windows-audit"]
-        for path in ("integrations/pulp-vellum/cmake/vellum-mode-ledger-windows.tsv",
-                     "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake",
+        for path in ("integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake",
                      "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake"):
             self.assertTrue(ats.declared_hit(declared, [path]), path)
         # Control: a file the audit does not read stays unselected.

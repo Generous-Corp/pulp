@@ -21,7 +21,6 @@
    "integrations/pulp-vellum/cmake",
    "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake",
    "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
-   "integrations/pulp-vellum/cmake/vellum-mode-ledger-windows.tsv",
    "test/CMakeLists.txt",
    "test/cmake",
    "tools/cmake",
