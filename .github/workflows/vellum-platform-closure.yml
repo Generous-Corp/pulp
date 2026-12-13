@@ -8,7 +8,7 @@
 #
 #   1. configure this checkout for the platform (Release, GPU and Skia on, the
 #      locked Skia/Dawn asset for the platform);
-#   2. run tools/scripts/vellum_closure.py manifest once per unit, with
+#   2. run tools/scripts/vellum_closure.py manifest --portable once per unit, with
 #      tools/scripts/vellum_d3_units.json naming each unit's targets;
 #   3. upload the manifests and an export.json (platform, commit, runner image
 #      name and version, ImageOS, renderer asset) as one artifact. A runner
@@ -240,7 +240,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/closure"
           for unit in $UNITS; do
-            python3 tools/scripts/vellum_closure.py manifest \
+            python3 tools/scripts/vellum_closure.py manifest --portable \
               --source-root . --build-dir build-closure \
               --unit-manifest tools/scripts/vellum_d3_units.json --unit "$unit" \
               --output "$RUNNER_TEMP/closure/$unit.json"
@@ -265,7 +265,7 @@ jobs:
           names = {target["name"] for target in manifest["targets"]}
           if platform in IOS_PLATFORM_SDK:
               violations.extend(ios_platform_violations(platform, manifest["configure"]))
-              violations.extend(ios_build_violations(platform, Path(manifest["build_dir"]), names))
+              violations.extend(ios_build_violations(platform, Path("build-closure").resolve(), names))
               if not gpu_skia_configure(manifest):
                   violations.append("iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA")
           if platform in IOS_PLATFORM_SDK or "pulp-canvas" in names:

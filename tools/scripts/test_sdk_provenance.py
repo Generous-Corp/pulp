@@ -595,6 +595,20 @@ class SdkProvenanceTests(unittest.TestCase):
             paths = provenance._importer_runtime_paths(self.prefix, "darwin-arm64")
         self.assertEqual(paths, {"bin/browser_capture-v1/capture.mjs"})
 
+    def test_product_matrix_readers_reject_repeated_keys(self) -> None:
+        for text in (
+            '{"capability_handoff_floor": "1.0.0", "capability_handoff_floor": "999.0.0",'
+            ' "common_cli_members": []}',
+            '{"common_cli_members": ["browser_capture/a.mjs"], "common_cli_members": []}',
+        ):
+            matrix = self.root / "ambiguous-release-product-matrix.json"
+            matrix.write_text(text, encoding="utf-8")
+            with mock.patch.object(provenance, "PRODUCT_MATRIX", matrix):
+                with self.assertRaises(provenance.ProvenanceError):
+                    provenance._capability_handoff_required(self.prefix)
+                with self.assertRaises(provenance.ProvenanceError):
+                    provenance._importer_runtime_paths(self.prefix, "darwin-arm64")
+
     def test_stamp_succeeds_without_posix_fchmod(self) -> None:
         marker = self.marker()
         with mock.patch.object(provenance.os, "fchmod", None, create=True):
@@ -949,8 +963,9 @@ class VellumModeProvenanceTests(unittest.TestCase):
         with (self.build / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
             cache.write("PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n")
         (self.source / "pulp.lock").write_text(
-            json.dumps({"vellum": {"tag": VELLUM_TAG, "sdk_digest": VELLUM_DIGEST,
-                                   "sdk_manifest_digest": VELLUM_MANIFEST}}),
+            json.dumps({"schema": "pulp.lock.v2", "vellum": {"tag": VELLUM_TAG,
+            "sdk": {"darwin-arm64": {"digest": VELLUM_DIGEST,
+                                   "manifest_digest": VELLUM_MANIFEST}}}}),
             encoding="utf-8",
         )
 
@@ -975,6 +990,29 @@ class VellumModeProvenanceTests(unittest.TestCase):
         marker = self.marker()
         provenance.write_atomically(self.prefix / "sdk-provenance.json", marker)
         return marker
+
+    def test_backfill_provenance_accepts_the_historical_darwin_lock(self) -> None:
+        (self.source / "pulp.lock").write_text(json.dumps({
+            "schema": "pulp.lock.v1",
+            "vellum": {"tag": VELLUM_TAG, "sdk_digest": VELLUM_DIGEST,
+                       "sdk_manifest_digest": VELLUM_MANIFEST},
+        }), encoding="utf-8")
+        self.assertTrue(self.stamp()["ui_from_vellum"])
+
+    def test_ambiguous_v2_lock_pin_cannot_be_stamped(self) -> None:
+        lock = (self.source / "pulp.lock").read_text(encoding="utf-8")
+        self.assertIn('"manifest_digest"', lock)
+        repeated = lock.replace(
+            '"manifest_digest"', '"manifest_digest": "' + "0" * 64 + '", "manifest_digest"'
+        )
+        self.assertNotEqual(repeated, lock)
+        (self.source / "pulp.lock").write_text(repeated, encoding="utf-8")
+        with self.assertRaisesRegex(provenance.ProvenanceError, "repeated JSON key"):
+            self.marker()
+
+    def test_vellum_provenance_requires_the_requested_platform(self) -> None:
+        with self.assertRaisesRegex(provenance.ProvenanceError, "linux-x64"):
+            provenance._verify_vellum_against_lock(self.prefix, self.source, "linux-x64")
 
     def test_mode_sdk_binds_the_verified_vellum_record_and_its_mode(self) -> None:
         marker = self.stamp()

@@ -37,6 +37,7 @@
 //   --tier standard|physical|bbd-ish via --pulp NAME
 //   --set-param ID=VALUE           AU parameter, normalised 0..1, repeatable
 
+#include "pulp_probe_guard.h"
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/audio/buffer.hpp>
 #include <pulp/host/native_handle_visitor.hpp>
@@ -378,6 +379,7 @@ int render_au(const std::string& identity, const std::vector<float>& src, bool l
 }  // namespace
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     std::string au_identity, pulp_engine, out_path = "/tmp/pulp-effect-ab.wav";
     std::string src_kind = "pluck", src_file;
     double seconds = 6.0, time_ms = 375.0, feedback = 0.45;

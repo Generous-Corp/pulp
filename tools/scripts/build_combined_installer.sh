@@ -348,6 +348,11 @@ deep_sign() {  # $1=bundle  $2=entitlements(optional)
     done
   if [[ -n "$ent" ]]; then codesign --force --options runtime --timestamp --entitlements "$ent" -s "$APP_ID" "$b"
   else codesign --force --options runtime --timestamp -s "$APP_ID" "$b"; fi
+  # codesign can restore com.apple.provenance on every file in the bundle.
+  # pkgbuild serializes that xattr as AppleDouble members, even after ditto
+  # omitted source metadata, so clear source xattrs after signing and before
+  # the final verification/package step. The code signature is embedded.
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$b"; fi
   codesign --verify --deep --strict "$b"
   [[ -f "$VALIDATOR" ]] && python3 "$VALIDATOR" "$b" --strict
 }
@@ -391,6 +396,14 @@ plugin_dir() { case "$1" in
     clap) echo /Library/Audio/Plug-Ins/CLAP;;
     aax) echo "/Library/Application Support/Avid/Audio/Plug-Ins";;
     *) echo "bad plugin kind: $1" >&2; exit 2;; esac; }
+
+# pkgbuild's --component mode has no filter support. Build every component from
+# an install tree instead, so metadata sidecars are excluded consistently.
+declare -a APPLEDOUBLE_FILTER_ARGS=(
+  --filter '(^|/)\._.*$'
+  --filter '(^|/)\.DS_Store$'
+  --filter '(^|/)(\.svn|CVS)(/|$)'
+)
 
 xml_escape() {  # escape XML metacharacters so titles/descriptions with & < > " ' stay valid
   local s="$1"
@@ -639,7 +652,11 @@ stage_stripped_plugin() {  # $1=kind  $2=bundle; prints the path to package
   fi
   dest="$STAGE/plugins/$1/$(basename "$b")"
   mkdir -p "$(dirname "$dest")"
-  ditto "$b" "$dest" || { echo "error: could not stage $b" >&2; return 2; }
+  # Resource forks and Finder metadata become AppleDouble `._*` members when
+  # pkgbuild serializes a bundle. Code signatures are embedded in the bundle,
+  # so dropping source metadata here keeps the staged payload portable without
+  # changing the signed code.
+  ditto --norsrc "$b" "$dest" || { echo "error: could not stage $b" >&2; return 2; }
   local dsym="$OUT/symbols/$1/$(basename "$b").dSYM"
   rm -rf "$dsym"; mkdir -p "$(dirname "$dsym")"
   dsymutil "$b/Contents/MacOS/$exe" -o "$dsym" >/dev/null 2>&1 && [[ -d "$dsym" ]] ||
@@ -675,6 +692,10 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   fi
   cid="plugin-${plugin_idx}-${k}"                       # unique per plugin+format
   f="${pname}.${k}.pkg"
+  plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}"
+  plugin_dest="$plugin_root$(plugin_dir "$k")/$(basename "$p")"
+  mkdir -p "$(dirname "$plugin_dest")"
+  ditto --norsrc "$p" "$plugin_dest"
   SCRIPT_ARGS=()
   for ((s=0; s<${#PS_KIND[@]}; s++)); do
     [[ "${PS_KIND[$s]}" == "$k" && "${PS_TITLE[$s]}" == "$pname" ]] || continue
@@ -683,9 +704,10 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
     echo "  scripts: ${PS_DIR[$s]}"
     break
   done
-  pkgbuild --component "$p" --identifier "com.pulp.$NAME.$cid.pkg" --version "$VERSION" \
+  pkgbuild --root "$plugin_root" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
+    --identifier "com.pulp.$NAME.$cid.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+${SCRIPT_ARGS[@]}}" \
-    --install-location "$(plugin_dir "$k")" "$STAGE/comp/$f" >/dev/null
+    --install-location / "$STAGE/comp/$f" >/dev/null
   case "$k" in au) d="Logic, GarageBand";; vst3) d="Most DAWs";; clap) d="REAPER, Bitwig";;
                aax) d="Pro Tools";; esac
   add_ref "$cid" "$(echo "$k" | tr a-z A-Z)" "$d" "$f"
@@ -716,7 +738,12 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
   fi
   deep_sign "$p" "$ent"
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r/Applications"; cp -R "$p" "$r/Applications/"
+  r="$STAGE/root-$id"; mkdir -p "$r/Applications"
+  # Keep the signed app while excluding resource forks and Finder metadata
+  # that pkgbuild would otherwise serialize as AppleDouble `._*` payload files.
+  app_dest="$r/Applications/$(basename "$p")"
+  ditto --norsrc "$p" "$app_dest"
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$app_dest"; fi
   # pkgbuild otherwise marks app bundles relocatable. On a development machine
   # where Launch Services already knows another copy of the same bundle ID,
   # Installer then overwrites that build-tree copy instead of installing the
@@ -758,7 +785,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     echo "  scripts: ${S_DIR[$s]}"
     break
   done
-  pkgbuild --root "$r" --component-plist "$component_plist" \
+  pkgbuild --root "$r" "${APPLEDOUBLE_FILTER_ARGS[@]}" --component-plist "$component_plist" \
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+"${SCRIPT_ARGS[@]}"}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
@@ -836,9 +863,12 @@ for ((i=0; i<${#C_TITLE[@]}; i++)); do
   t="${C_TITLE[$i]}"; desc="${C_DESC[$i]}"; dest="${C_DEST[$i]}"; src="${C_SRC[$i]}"
   [[ -d "$src" ]] || { echo "missing: $src" >&2; exit 2; }
   id="content-$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r$dest"; cp -R "$src/." "$r$dest/"
+  r="$STAGE/root-$id"; mkdir -p "$r$dest"
+  ditto --norsrc "$src/." "$r$dest/"
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$r$dest"; fi
   f="$id.pkg"
-  pkgbuild --root "$r" --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
+  pkgbuild --root "$r" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
+    --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     --install-location / "$STAGE/comp/$f" >/dev/null
   add_ref "$id" "$t" "$desc" "$f"
   CHOICES="$CHOICES<line choice=\"$id\"/>"   # content sits at the top level
