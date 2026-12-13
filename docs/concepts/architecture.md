@@ -1,133 +1,156 @@
-# Architecture
+# How it works
 
-## Subsystem Dependency Direction
+This page covers the runtime model, the layers, and the problems that took the
+most care to get right. [Design decisions](decisions.md) explains why each
+choice was made and what it costs.
 
-Pulp's subsystems form a directed acyclic graph. Lower-level subsystems do not depend on higher-level ones.
+## Runtime and threads
 
-```
-platform              (leaf — no dependencies)
-    ^
- runtime              (depends on: platform)
-    ^
-    +------+------+------+------+------+
-    |      |      |      |      |      |
- events  state  audio  midi  canvas   osc
-           ^      ^     ^      ^
-           |      |     |      |
-           +--+---+-----+      +--- render  (depends on: runtime, canvas)
-              |
-           format                            (depends on: state, audio, midi)
-              |
-           view                              (depends on: canvas, events, state)
-
- signal                                      (header-only; music/runtime/timebase)
-```
-
-Key rules:
-
-- `platform` has no internal dependencies (OS detection, native types)
-- `runtime` depends on `platform` only
-- `state` depends on `runtime` only
-- `format` depends on `state`, `audio`, `midi` -- not on `view` or `render`
-- `view` and `render` are optional -- plugins can be built and tested headless
-- `signal` is header-only and depends on the low-level `music`, `runtime`, and
-  `timebase` value vocabularies; it does not depend on host, UI, or format layers
-- `osc` depends on `runtime` for logging and assertions
-
-## Public vs Internal Surfaces
-
-Each subsystem exposes public headers under `core/<subsystem>/include/pulp/<subsystem>/`. These are the consumer API.
-
-Internal implementation lives in `core/<subsystem>/src/`. Nothing outside the subsystem should include from `src/`.
-
-The convention:
-
-```
-core/format/
-  include/pulp/format/     <-- public headers (consumers include from here)
-    processor.hpp
-    clap_entry.hpp
-    vst3_entry.hpp
-    au_v2_entry.hpp
-    headless.hpp
-  src/                     <-- internal implementation
-    clap_adapter.cpp
-    vst3_adapter.cpp
-    au_v2_adapter.cpp
-    standalone.cpp
+```mermaid
+flowchart LR
+    Host[Host or DAW]
+    subgraph adapter [Format adapter]
+        direction TB
+        subgraph audio [Audio thread]
+            Proc["Processor::process()"]
+        end
+        subgraph main [Main and UI thread]
+            Ed[Editor]
+        end
+    end
+    Store[(StateStore)]
+    Host -- "audio, MIDI, automation" --> Proc
+    Proc -- "relaxed atomic reads" --> Store
+    Ed -- "gesture begin, set, end" --> Store
+    Store -- "edits with provenance" --> Host
+    Proc -- "TripleBuffer: meters" --> Ed
+    Ed -- "SpscQueue: commands" --> Proc
 ```
 
-## The Processor Interface
+A plugin is one `pulp::format::Processor`. Each format adapter wraps it and
+translates the host API:
 
-The central abstraction is `pulp::format::Processor`. Plugin developers subclass it and implement:
+- `descriptor()` returns metadata and the bus layout.
+- `define_parameters()` registers parameters with the `StateStore`.
+- `prepare()` runs before processing, off the audio thread.
+- `process()` runs on the audio thread for every block.
 
-- `descriptor()` -- returns plugin metadata (name, manufacturer, category, bus layout)
-- `define_parameters()` -- registers parameters with the state store
-- `prepare()` -- called once before processing begins
-- `process()` -- called on the real-time audio thread every buffer cycle
+| Thread | What runs | Rules |
+|---|---|---|
+| Audio | `process()`, parameter reads | No allocation, no locks, no exceptions, no I/O |
+| Main and UI | Editor, event loop, change listeners | May allocate; locks held briefly |
+| Host | `prepare()`, `release()`, state save and restore | Full access |
 
-Format adapters (VST3, AU, CLAP) wrap a `Processor` instance and translate between the format's API and Pulp's interface. The developer writes one processor; the build system creates multiple format targets.
+Threads communicate through primitives in `core/runtime`:
 
-## Thread Model
+| Primitive | Use |
+|---|---|
+| `std::atomic` | One value, latest wins (parameters) |
+| `SeqLock` | Several fields read together (transport) |
+| `TripleBuffer` | Latest-value publication (meters, large swaps) |
+| `SpscQueue` | Ordered events (MIDI, UI commands) |
 
-Pulp uses three thread contexts:
+Parameters are atomics in the `StateStore`. The audio thread reads them with
+relaxed loads through a `ParamReader` resolved in `prepare()`, so a read is one
+atomic load with no lookup. CLAP modulation is stored as a separate offset, so
+it never overwrites the automated value.
 
-| Thread | What Runs | Rules |
-|--------|-----------|-------|
-| Audio thread | `Processor::process()`, parameter reads | No allocation, no locks, no exceptions, no I/O |
-| UI thread | Widget updates, event loop, change listeners | May allocate, may lock (briefly) |
-| Host thread | `prepare()`, `release()`, state serialization | Full access |
+## Layers
 
-Communication between threads uses lock-free primitives from `runtime/`:
+Subsystems live under `core/<name>/`, with public headers in
+`include/pulp/<name>/` and implementation in `src/`. Lower layers never
+depend on higher ones.
 
-| Primitive | Purpose |
-|-----------|---------|
-| `std::atomic<T>` | Single values, latest-wins (parameter values) |
-| `SeqLock<T>` | Multi-field coherent reads (transport state) |
-| `TripleBuffer<T>` | Large data swaps (wavetables, IR buffers, meter data) |
-| `SPSCQueue<T>` | Ordered event streams (MIDI events, UI commands) |
+- `platform` and `runtime` sit at the bottom: OS detection, logging, the
+  lock-free primitives above, SIMD, crypto.
+- `state`, `audio`, `midi` and `events` build on them. `signal` is the DSP
+  library and depends only on low-level value types.
+- `format` holds the `Processor` interface and the adapters. Its core library
+  links audio, MIDI, state and the graph runtime, and never links view code,
+  so DSP builds and tests headless.
+- `host` and `graph` provide plugin hosting and `SignalGraph`.
+- `timeline`, `playback` and related modules make up the Creative Timeline
+  Engine.
 
-## Build System
+[Modules](../reference/modules.md) lists every subsystem with its status.
 
-CMake is the build system. The key function is `pulp_add_plugin()`, which creates:
+## The editor seam
 
-- `${target}_Core` -- shared processor code (object or interface library)
-- `${target}_VST3` -- VST3 bundle (`.vst3`)
-- `${target}_AU` -- AU v2 component (`.component`, macOS only)
-- `${target}_CLAP` -- CLAP bundle (`.clap`)
-- `${target}_Standalone` -- standalone app target (`.app` bundle on macOS; executable elsewhere)
+Formats open an editor through a toolkit-neutral contract in
+`core/format/include/pulp/format/editor_host.hpp`. An `EditorFactory` creates
+the editor; a `ParamPort` gives it parameters with gestures; a `VisualPort`
+gives it meter and analysis data read on its frame tick. Each plugin gets its
+own factory from `pulp_add_plugin(... UI ...)` rather than a process-wide
+registry, so several Pulp plugins in one DAW process do not collide.
 
-Each format target links against the core library and its format-specific adapter. The developer provides small entry-point files (`vst3_entry.cpp`, `clap_entry.cpp`, `au_v2_entry.cpp`, `main.cpp`) that use one-line macros.
+Vellum editors connect through `integrations/pulp-vellum`, which presents a
+`ParamPort` as a Vellum parameter model. A product with its own renderer can
+use `integrations/pulp-native` instead. [Editor-host contract](../guides/editor-host-contract.md)
 
-## GPU Rendering Stack
+## Building
 
-The rendering stack (experimental) layers:
+`pulp_add_plugin()` compiles the processor once into a `${target}_Core` object
+library and links it into one target per format: `_VST3`, `_AU`, `_CLAP`,
+`_Standalone`, and the others the platform supports. Each format needs a
+one-line entry point such as `PULP_CLAP_PLUGIN(create_my_plugin)`.
+[CMake reference](../reference/cmake.md)
 
-1. **Dawn** -- WebGPU implementation providing GPU access via Metal (macOS), D3D12, Vulkan
-2. **Skia Graphite** -- 2D rendering on top of Dawn's GPU context
-3. **Canvas** -- abstraction layer over Skia and CoreGraphics, with SVG and post-processing
-4. **View** -- widgets, layout, themes, JS scripting engine, hot-reload
+## Hard problems
 
-This stack is optional. Plugins can be built, tested, and shipped without any UI code in the dependency tree.
+These are the parts of Pulp where the obvious design was wrong.
 
-## JavaScript Engine Abstraction
+**Real-time safety is enforced in tests.** Test builds replace the allocation
+and lock functions and abort when one is called inside a no-allocation scope,
+so a regression fails a test instead of glitching a session. Graphs get a
+static report that labels each real-time claim as proven by the framework,
+declared by a node, or unproven.
+Code: `test/native_components/rt_intercept_test_support.cpp`,
+`core/runtime/include/pulp/runtime/scoped_no_alloc.hpp`,
+`core/host/include/pulp/host/graph_rt_report.hpp`.
 
-The view system uses a `JsEngine` abstraction that supports multiple JavaScript backends:
+**Host parameter edits carry provenance.** An editor edit has to reach the host
+as a gesture, and host automation must never be echoed back. Deciding this by
+asking "is a gesture open?" failed when automation arrived while the user held
+a knob. Writes now record where they came from at the point of writing, and the
+value is read once so the host sees one consistent change.
+Code: `core/format/include/pulp/format/host_parameter_edit.hpp`.
 
-| Engine | Use Case | Features |
-|--------|----------|----------|
-| **QuickJS** | Default for plugins | Fast cold-start, low memory, portable |
-| **V8** | Three.js, heavy workloads | JIT compilation, typed arrays, promises, full ES module support |
-| **JavaScriptCore** | Apple platforms | Native Apple integration, available on macOS and iOS |
+**Latency compensation never mixes delays.** Parallel paths are aligned to the
+largest declared latency. When a latency changes, the aligner resets cleanly
+instead of briefly playing two delays at once. `process()` does not allocate.
+Code: `core/signal/include/pulp/signal/path_latency_aligner.hpp`,
+`core/host/include/pulp/host/graph_timing_contract.hpp`.
 
-The engine is selected at build time or runtime via `JsEngineType`. Your UI code doesn't change — the same JS runs on any backend. QuickJS is always available. V8 requires an external library (Node.js or standalone V8 monolith). JSC is available on Apple platforms.
+**DSP hot reload fails closed.** A rebuilt processor library swaps into a
+running plugin with a crossfade of about 12 ms, but only after its reload ABI,
+build fingerprint and parameter contract match the running one. A bad rebuild
+never reaches the audio thread.
+Code: `core/format/include/pulp/format/reload/reloadable_shell_core.hpp`.
 
-Key APIs: `ScriptEngine` (high-level wrapper), `JsEngine` (backend interface), `WidgetBridge` (JS-to-native widget binding).
+**Baked graphs carry plans, never code.** A `.pulpbake` file holds the inputs
+to a graph plan, which `prepare()` recompiles deterministically. Custom nodes
+are looked up in the host's registry by type and version. The parser only runs
+after the file's Ed25519 signature verifies.
+Code: `core/host/include/pulp/host/baked_codec.hpp`,
+`core/host/include/pulp/host/baked_graph_processor.hpp`.
 
-The Three.js native demo uses V8 for full WebGPU compatibility — Three.js needs typed arrays, promises, and ES module `import` support that QuickJS doesn't provide.
+**Oversampling is measured, not assumed.** The default polyphase IIR and the
+linear-phase FIR are tested below -100 dB of aliasing with least-squares tone
+fitting, which avoids the leakage floor of windowed FFTs. The low-latency
+`fir_biquad` kind rejects only about 7 dB, and is documented that way.
+Code: `core/signal/include/pulp/signal/oversampling.hpp`,
+`test/test_oversampling_quality.cpp`.
 
-## Platform Isolation
+**Timeline edits are transactions.** Edits are commands applied through
+transactions, saves go through a journal that can recover after a crash, and
+document schemas are versioned.
+Code: `core/timeline/include/pulp/timeline/transaction.hpp`,
+`core/timeline/include/pulp/timeline/file_journal.hpp`,
+`core/timeline/include/pulp/timeline/schema_registry.hpp`.
 
-Platform-specific code lives in `core/platform/` and behind `#ifdef` guards or platform subdirectories. The rest of the codebase uses platform-agnostic APIs.
-
-On Apple, additional Swift code lives in `apple/`. C++/Swift interop uses direct interop (Swift 5.9+), not Objective-C++ bridges.
+**A passing test has to be able to fail.** A check that cannot see a defect
+passes silently. The project's test rules ask for a negative control on every
+absence claim and a stated detection floor for each audio measurement.
+`tools/scripts/confirm_failure.sh` automates the control for a fix: it breaks
+the fix, rebuilds, and reports whether the test failed.
+Code: `tools/scripts/confirm_failure.sh`, `tools/scripts/test_confirm_failure.sh`.
