@@ -63,11 +63,10 @@ native render with the source. [Importing designs](../guides/importing-designs.m
 
 **Agents and tooling.** The `pulp` CLI covers create, build, test, validate,
 render, trace and ship. The MCP server and skills give coding agents the same
-operations. Capability control is the documented mechanism for describing
-which operations an agent may request on a live plugin, and `pulp authority`
-helps locate the registry that owns each area. This overview describes those
-interfaces; consult the linked implementation and tests for their current
-behavior. [Agent integrations](../agent-integrations.md),
+operations. This overview names the capability-control and authority
+interfaces; it does not make an end-to-end claim that live-plugin requests are
+enforced or that a registry is correctly selected. Consult the linked
+implementation and tests for current behavior. [Agent integrations](../agent-integrations.md),
 [Capability control over MCP](../guides/capability-control-mcp.md)
 Code: `inspect/include/pulp/inspect/control_grants.hpp`, `tools/cli/cmd_authority.cpp`.
 Tests: `test/test_control_grants.cpp`.
