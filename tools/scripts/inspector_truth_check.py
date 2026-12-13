@@ -191,6 +191,7 @@ REQUIRED_CLAIMS = {
     "docs/agent-integrations.md": (
         "pulp_inspect_profiles",
         "temporary capability reduction",
+        "MCP-local `DocumentSession`",
     ),
     "docs/reference/cli.md": (
         "Static metadata and offline artifact audit",

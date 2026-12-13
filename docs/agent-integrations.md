@@ -12,8 +12,11 @@ and each integration below adds to them without replacing them.
 | MCP server (`pulp-mcp`) | Typed tools for building, testing, rendering, timeline editing and live control | Any MCP client; the Claude plugin wires it up |
 | Claude Code plugin | Slash commands, hooks and the MCP config | Claude Code |
 
-Every layer sits on the CLI. A slash command or MCP tool runs the same code
-as the matching `pulp` command.
+The other layers build on the CLI. Slash commands call `pulp`, and most MCP
+tools share their code with the matching `pulp` command. A few MCP tools keep
+state that only the server holds: the timeline diff, undo and redo run on an
+MCP-local `DocumentSession` and have no `pulp seq` equivalent. See
+[MCP tools](#mcp-tools).
 
 ## Any agent, or none
 
@@ -64,8 +67,10 @@ The server's tool list is the source of truth: ask your client for it, or read
   `pulp_audio_scope` and related tools render a plugin offline and inspect the
   result.
 - **Timeline tools**: 14 `pulp_timeline_*` tools open, edit, validate,
-  explain, render, import and export timeline projects. They share their code
-  with `pulp seq` and `pulp render`. See the [Timeline SDK guide](guides/timeline-sdk.md).
+  explain, render, import and export timeline projects. Most share their code
+  with `pulp seq` and `pulp render`. Diff, undo and redo are MCP-local
+  `DocumentSession` operations with no `pulp seq` session command. See the
+  [Timeline SDK guide](guides/timeline-sdk.md).
 - **Live control**: the `pulp_control_*` tools act on one running plugin
   instance through the shared control client. `pulp_control_profiles` lists
   the static profiles. See [Capability control over MCP](guides/capability-control-mcp.md).
