@@ -539,6 +539,7 @@ class GatesScriptInputsTests(unittest.TestCase):
         import changed_surface_script_families as generator
         import gates_script_inputs as lane
         sample = {".shipyard/config.toml", ".shipyard/changed-surface-families.toml",
+                  ".shipyard/changed-surface-families/script-readers-0.toml",
                   "test/ctest_script_inputs.json", "tools/scripts/changed_surface_script_families.py",
                   "tools/scripts/new_tool.py", "tools/scripts/sub/dir.py", "tools/scripts/run.sh",
                   ".agents/skills/ci/SKILL.md", ".agents/skills/ci/notes.md", "core/x.cpp",

@@ -2115,3 +2115,10 @@ if(NOT CMAKE_CROSSCOMPILING)
         LABELS "cmake;examples;installed-sdk;midi;slow"
         TIMEOUT 1800)
 endif()
+
+add_test(NAME pulp-gpu-runtime-anchors
+    COMMAND ${CMAKE_COMMAND} -P
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_gpu_runtime_anchors.cmake)
+set_tests_properties(pulp-gpu-runtime-anchors PROPERTIES
+    LABELS "cmake;gpu;provider"
+    TIMEOUT 30)

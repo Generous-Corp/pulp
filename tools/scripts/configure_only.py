@@ -2,7 +2,7 @@
 """Configure the gate's CMake tree in a temporary directory, run one command, delete it.
 
 Four generated files are written from a configured build and never from a
-compiled one: `.shipyard/changed-surface-families.toml`,
+compiled one: the generated changed-surface families,
 `test/ctest_script_inputs/`, `tools/ci/source_selftests.json` and
 `docs/status/consumption-profiles.json`. Their generators read the CTest
 inventory (`ctest --show-only=json-v1`) and the CMake file-API codemodel, and

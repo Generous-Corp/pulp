@@ -3882,7 +3882,11 @@ and each one fails a different check on the PR head if it is hand-edited:
 compares each entry's TIMEOUT, RESOURCE_LOCK and argv to the registration), and
 the changed-surface script families file `.shipyard/changed-surface-families.toml`
 (`changed-surface-script-families-drift`, which must map every new script and
-list every new reader of `.agents/skills/*/SKILL.md`). Regenerate all three from
+list every new reader of `.agents/skills/*/SKILL.md`). When the selector sets
+`families_dir = .shipyard/changed-surface-families`, the generator writes sharded
+TOML files under that directory (each under 1,000 lines and 60,000 bytes) and
+refuses a legacy file beside it; the planner must support `families_dir` before
+the selector switches. Regenerate all three from
 a configured build: `script_test_inputs.py --build-dir B --write`,
 `source_selftests.py write --build-dir B` (`--add <name>` for a new entry), and
 `changed_surface_script_families.py --build-dir B --write` (the build needs a

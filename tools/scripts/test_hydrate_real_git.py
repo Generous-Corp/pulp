@@ -131,6 +131,48 @@ class RealGitHydrationTest(unittest.TestCase):
         self.assertEqual((total, missing), (1, 1))
         self.assertTrue(hydration.is_commit(checkout, self.provenance))
 
+    def seed_commit_only_mirror(self, checkout: pathlib.Path) -> None:
+        """Attach an object alternate that holds the pinned commit but not its trees.
+
+        A host mirror caught mid-sync looks exactly like this: its ref
+        advertises the commit, so the server leaves the commit's history out of
+        the pack, while the objects behind it are not there.
+        """
+        mirror = self.root / f"mirror-{checkout.name}.git"
+        git(self.root, "init", "-q", "--bare", str(mirror))
+        raw = subprocess.run(
+            ["git", "cat-file", "commit", self.provenance], cwd=self.remote,
+            capture_output=True, check=True,
+        ).stdout
+        subprocess.run(
+            ["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=mirror,
+            input=raw, capture_output=True, check=True,
+        )
+        git(mirror, "update-ref", "refs/heads/main", self.provenance)
+        (checkout / ".git/objects/info/alternates").write_text(
+            f"{mirror}/objects\n", encoding="utf-8",
+        )
+
+    def test_a_pinned_commit_with_missing_trees_is_refetched(self) -> None:
+        checkout = self.shallow_checkout("mirror-missing-trees")
+        self.seed_commit_only_mirror(checkout)
+        # The commit resolves through the alternate, the trees do not.
+        self.assertTrue(hydration.is_commit(checkout, self.provenance))
+        self.assertFalse(hydration.tree_readable(checkout, self.provenance))
+        with mock.patch.dict("os.environ", {"GITHUB_REF": "refs/pull/999/merge"}):
+            hydration.hydrate(checkout, "origin")
+        self.assertTrue(hydration.tree_readable(checkout, self.provenance))
+        # The same read the historical-acceptance verifier makes.
+        self.assertIn("f0.txt", git(checkout, "ls-tree", self.provenance, "--", "f0.txt"))
+
+    def test_missing_trees_that_cannot_be_refetched_fail_closed(self) -> None:
+        checkout = self.shallow_checkout("mirror-unrecoverable")
+        self.seed_commit_only_mirror(checkout)
+        with mock.patch.dict("os.environ", {"GITHUB_REF": "refs/pull/12345/merge"}):
+            with self.assertRaises(hydration.HydrationError) as raised:
+                hydration.hydrate(checkout, "origin")
+        self.assertIn("unreadable trees", str(raised.exception))
+
     def test_no_resolvable_candidate_still_fails_closed(self) -> None:
         checkout = self.shallow_checkout("no-candidate")
         with mock.patch.dict("os.environ", {"GITHUB_REF": "refs/pull/12345/merge"}):
