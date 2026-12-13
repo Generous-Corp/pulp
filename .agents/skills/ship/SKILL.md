@@ -2520,3 +2520,7 @@ fails packaging on any later member. `Compress-Archive` stores host-local time
 and produced a Windows x64 SDK whose files read as hours in the future, which
 made Ninja re-run CMake on every build until the clock caught up. The Windows
 asset is now a real gzip tar, so it extracts with the same `tar` as the others.
+
+## A manual release retry must run from the exact tag ref
+
+`release-cli.yml`'s dispatch guard refuses unless `github.ref` is `refs/tags/<version>`, in addition to the tag commit matching `github.sha`. A branch dispatch that happens to sit at the tag commit would otherwise publish with branch-ref provenance. `test_release_workflow_test_step.py` runs the guard against a fake `gh` for both the reject and accept paths.
