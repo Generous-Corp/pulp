@@ -59,6 +59,8 @@ class RerunAndIdentityTests(unittest.TestCase):
                "PULP_A2T_HEADROOM_OUT": "/elsewhere/h.json", "PULP_GATE_NOTES": "/r/tmp/notes",
                "GITHUB_OUTPUT": "/runner/out", "GITHUB_ENV": "/runner/env", "GITHUB_STEP_SUMMARY": "/runner/s",
                "GH_TOKEN": "t", "PULP_BUILD_DIR": "build-macos",
+               "ACTIONS_RUNTIME_TOKEN": "r", "ACTIONS_ID_TOKEN_REQUEST_URL": "https://x", "NPM_TOKEN": "n",
+               "PULP_NOTARY_PASSWORD": "p", "MY_API_KEY": "k", "AWS_SECRET_ACCESS_KEY": "s",
                "PULP_RESOLVED": "/elsewhere/x"}
         out = same.rerun_env(env, self.work)
         self.assertEqual(out["PATH"], "/usr/bin", "control: ordinary variables are kept")
@@ -74,7 +76,9 @@ class RerunAndIdentityTests(unittest.TestCase):
                                                          self.work),
                          "the resolved spelling of RUNNER_TEMP counts too")
         for gone in ("PULP_A2T_HEADROOM_OUT", "PULP_GATE_NOTES", "GITHUB_OUTPUT", "GITHUB_ENV",
-                     "GITHUB_STEP_SUMMARY", "GH_TOKEN", "RUNNER_TEMP"):
+                     "GITHUB_STEP_SUMMARY", "GH_TOKEN", "RUNNER_TEMP", "ACTIONS_RUNTIME_TOKEN",
+                     "ACTIONS_ID_TOKEN_REQUEST_URL", "NPM_TOKEN", "PULP_NOTARY_PASSWORD", "MY_API_KEY",
+                     "AWS_SECRET_ACCESS_KEY"):
             self.assertNotIn(gone, out)
         private = str(self.work / "same-sha-tmp")
         self.assertEqual((out["TMPDIR"], out["TMP"], out["TEMP"]), (private, private, private))
@@ -355,6 +359,13 @@ class BaseRecordTests(unittest.TestCase):
         m = self.members()
         m["tests.jsonl"] = b"[1, 2]"
         self.assertFalse(same.parse_record("900", "base1", m).read)
+        for row in ({"test_id": ["x"], "suite": "full", "outcome": "pass", "executable": "<build>/t"},
+                    {"test_id": FLAKY, "suite": "full", "outcome": "pass", "executable": {"k": 1}}):
+            m = self.members()
+            m["tests.jsonl"] += b"\n" + json.dumps(row).encode()
+            b = same.parse_record("900", "base1", m)
+            self.assertFalse(b.read, row)
+            self.assertIn("test row", b.reason)
         m = self.members()
         m["identity.json"] = json.dumps({"executables": {"<build>/t": "x"}}).encode()
         self.assertFalse(same.parse_record("900", "base1", m).read)

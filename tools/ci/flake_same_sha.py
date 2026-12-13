@@ -102,6 +102,9 @@ def parse_record(run_id: str, sha: str, members: dict[str, bytes]) -> BaseRecord
     if not links.get("modules") or ident_meta.get("modules") != links.get("modules"):
         return unread("the base's reuse record does not hash every linked module")
     full = [r for r in rows if r.get("suite") == FULL_SUITE and r.get("test_id")]
+    if not all(isinstance(r["test_id"], str) and isinstance(r.get("executable"), (str, type(None)))
+               for r in full):
+        return unread("the base's reuse record has a test row with an unexpected shape")
     passed = {r["test_id"]: r.get("executable") for r in full if r.get("outcome") == "pass"}
     executables = identity.get("executables")
     if not isinstance(executables, dict) or not all(isinstance(v, dict) for v in executables.values()):
@@ -225,7 +228,11 @@ def tree_identity(build_dir: Path, source_root: Path, selected: dict, modules: l
 
 
 def tree_match(ours: dict, base: BaseRecord, selected_names: set[str]) -> str:
-    """Empty when the build tree our selection runs is the base's, byte for byte."""
+    """Empty when the build tree our selection runs is the base's, byte for byte.
+
+    Bytes only: it compares against every test the base RAN, because a test
+    the base never ran has no identity to compare. Whether a test PASSED in
+    the base is `BaseRecord.passed`, which the proof checks per failing test."""
     new_tests = sorted(selected_names - base.ran)
     if new_tests:
         return f"the group runs {len(new_tests)} test(s) the base did not, e.g. {new_tests[0]}"
@@ -349,20 +356,31 @@ def junit_outcomes(path: Path) -> dict[str, str]:
 # Files the runner or a later step reads after this one: a rerun must not
 # reach them through its environment.
 RUNNER_FILE_VARS = ("GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY")
+# Credential-shaped variable names: the runner's own (ACTIONS_RUNTIME_TOKEN,
+# ACTIONS_ID_TOKEN_REQUEST_*) and any secret a workflow maps into the step.
+SECRET_NAME_PARTS = ("TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE_KEY", "API_KEY")
+SECRET_NAME_PREFIXES = ("ACTIONS_",)
+
+
+def is_secret_name(key: str) -> bool:
+    upper = key.upper()
+    return upper.startswith(SECRET_NAME_PREFIXES) or any(p in upper for p in SECRET_NAME_PARTS)
 
 
 def rerun_env(environ: dict[str, str], workdir: Path) -> dict[str, str]:
-    """The reruns' environment: a private temp directory, no token, no
-    RUNNER_TEMP, and no variable that names a file the runner or a later step
-    reads (the runner's command files, any path under RUNNER_TEMP in either its
-    given or its resolved spelling, PULP_A2T_HEADROOM_OUT)."""
+    """The reruns' environment: a private temp directory, no RUNNER_TEMP, no
+    credential-shaped variable (any name with TOKEN, SECRET, PASSWORD,
+    CREDENTIAL, PRIVATE_KEY or API_KEY, and every ACTIONS_* variable), and no
+    variable that names a file the runner or a later step reads (the runner's
+    command files, any path under RUNNER_TEMP in either its given or its
+    resolved spelling, PULP_A2T_HEADROOM_OUT)."""
     temp = environ.get("RUNNER_TEMP") or ""
     spellings = {os.path.normpath(temp), os.path.realpath(temp)} if temp else set()
     private = workdir / "same-sha-tmp"
     private.mkdir(parents=True, exist_ok=True)
     out = {}
     for key, value in environ.items():
-        if key in RUNNER_FILE_VARS or key in ("GH_TOKEN", "GITHUB_TOKEN", "PULP_A2T_HEADROOM_OUT"):
+        if key in RUNNER_FILE_VARS or key == "PULP_A2T_HEADROOM_OUT" or is_secret_name(key):
             continue
         if key == "RUNNER_TEMP" or any(t in value for t in spellings):
             continue
