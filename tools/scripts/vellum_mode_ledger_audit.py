@@ -190,7 +190,12 @@ def project_registration(command, body, local_functions):
             return f"file({body})"
     elif command == "cmake_language":
         if match := re.match(r'\s*DEFER\s+DIRECTORY\s+"?\$\{\w+\}"?\s+CALL\s+(.*)', body, re.S):
-            return f"cmake_language(DEFER CALL {match[1]})"
+            # Only a function defined in the replayed manifests may be deferred: its body is
+            # projected like any other command. Any other callee (execute_process, file, ...)
+            # would run PR-controlled CMake on the audit host.
+            callee = re.match(r'"?([A-Za-z_]\w*)"?(?:\s|$)', match[1])
+            if callee and callee[1].lower() in local_functions:
+                return f"cmake_language(DEFER CALL {match[1]})"
     elif command in {"get_property", "set_property"}:
         if "GLOBAL PROPERTY" in " ".join(body.split()):
             return f"{command}({body})"

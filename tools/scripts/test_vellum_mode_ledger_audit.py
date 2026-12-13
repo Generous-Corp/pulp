@@ -101,6 +101,29 @@ add_test(NAME plain COMMAND python)
             rows = {name: status for name, status, _, _ in audit(root)}
             self.assertEqual(rows["import-layout-parity-gate"], "needs-ledger")
 
+    def test_deferred_calls_to_foreign_commands_are_not_executed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / LEDGER).mkdir(parents=True)
+            for name in ("PulpVellumUiInTree.cmake", "PulpVellumUiInTreeTests.cmake"):
+                shutil.copyfile(ROOT / LEDGER / name, root / LEDGER / name)
+            (root / "test/cmake").mkdir(parents=True)
+            (root / "test/CMakeLists.txt").write_text(
+                'include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fixture.cmake")\n', encoding="utf-8")
+            marker = root / "executed.marker"
+            (root / "test/cmake/fixture.cmake").write_text(f"""
+cmake_language(DEFER DIRECTORY "${{CMAKE_SOURCE_DIR}}" CALL execute_process
+               COMMAND "{sys.executable}" -c "open(r'{marker}', 'w').close()")
+cmake_language(DEFER DIRECTORY "${{CMAKE_SOURCE_DIR}}" CALL "file" WRITE "{marker}" x)
+function(register_late)
+    add_test(NAME late COMMAND python)
+endfunction()
+cmake_language(DEFER DIRECTORY "${{CMAKE_SOURCE_DIR}}" CALL register_late)
+""", encoding="utf-8")
+            rows = {name: status for name, status, _, _ in audit(root)}
+            self.assertFalse(marker.exists(), "a deferred foreign command ran on the audit host")
+            self.assertEqual(rows, {"late": "runs-fine"})
+
 
 if __name__ == "__main__":
     unittest.main()
