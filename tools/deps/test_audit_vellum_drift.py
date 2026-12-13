@@ -303,6 +303,50 @@ class GpuRuntimePinTests(unittest.TestCase):
     def test_the_copied_tree_passes(self) -> None:
         self.assertEqual(self.problems(), [])
 
+    def add_gpu_runtime_rows(self, **rows: str) -> None:
+        path = self.root / "pulp.lock"
+        lock = json.loads(path.read_text(encoding="utf-8"))
+        lock["vellum"]["gpu_runtime"].update({key: {"digest": digest}
+                                             for key, digest in rows.items()})
+        path.write_text(json.dumps(lock), encoding="utf-8")
+
+    def test_all_gpu_runtime_platform_rows_pass(self) -> None:
+        platforms = ("darwin-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64",
+                     "ios-device-arm64", "ios-simulator-arm64", "android-arm64-v8a",
+                     "android-x86_64", "wasm32")
+        self.add_gpu_runtime_rows(**{key: f"{i:064x}" for i, key in enumerate(platforms, 1)})
+        with mock.patch.object(audit, "run_gpu_runtime_driver",
+                               wraps=audit.run_gpu_runtime_driver) as driver:
+            self.assertEqual(self.problems(), [])
+        self.assertEqual({call.kwargs["platform"] for call in driver.call_args_list
+                          if "platform" in call.kwargs}, {"darwin-arm64", *platforms})
+
+    def test_bad_linux_gpu_runtime_digest_fails(self) -> None:
+        self.add_gpu_runtime_rows(**{"linux-x64": "bad-digest"})
+        self.assertFlags("vellum.gpu_runtime.linux-x64.digest")
+
+    def test_wrong_linux_gpu_runtime_digest_forwarded_to_archive_check_fails(self) -> None:
+        self.add_gpu_runtime_rows(**{"linux-x64": "a" * 64})
+        wrong_digest = "b" * 64
+        self.edit(self.GPU, "if(PULP_GPU_RUNTIME_PREFIX)\n",
+                  "if(PULP_GPU_RUNTIME_PREFIX)\n"
+                  "    if(PULP_VELLUM_LOCK_PLATFORM STREQUAL \"linux-x64\")\n"
+                  f"        set(PULP_VELLUM_gpu_runtime_digest \"{wrong_digest}\")\n"
+                  "    endif()\n")
+        self.assertFlags("(prefix linux-x64) must check the prefix archive")
+
+    def test_required_linux_gpu_runtime_row_must_exist(self) -> None:
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(
+            audit.gpu_runtime_pin_agreement(self.entry(), self.root, required_platforms=("linux-x64",)),
+            ["pulp.lock has no vellum.gpu_runtime.linux-x64 row"],
+        )
+        self.add_gpu_runtime_rows(**{"linux-x64": "a" * 64})
+        self.assertEqual(
+            audit.gpu_runtime_pin_agreement(self.entry(), self.root, required_platforms=("linux-x64",)),
+            [],
+        )
+
     def test_the_real_tree_passes(self) -> None:
         import json
         manifest = json.loads((ROOT / "tools/deps/manifest.json").read_text(encoding="utf-8"))["dependencies"]
