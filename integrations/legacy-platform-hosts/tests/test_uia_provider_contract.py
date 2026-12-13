@@ -4,12 +4,16 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import unittest
 
 
 WIN = Path(__file__).resolve().parents[1] / "win" / "src"
 PROVIDER = Path(os.environ.get("PULP_UIA_PROVIDER_HEADER",
                                WIN / "accessibility_win_providers.hpp"))
+if len(sys.argv) > 1 and sys.argv[1].endswith(".hpp"):
+    # CTest names the header on the command line so the selector sees the input.
+    PROVIDER = Path(sys.argv.pop(1))
 
 
 def body(source, signature):

@@ -578,7 +578,8 @@ pulp_add_test_suite(pulp-test-uia-mapping GROUP pulp-test-group-view-host
     LIBRARIES pulp::view)
 add_test(NAME uia-provider-contract
     COMMAND ${Python3_EXECUTABLE}
-            "${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_uia_provider_contract.py")
+            "${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_uia_provider_contract.py"
+            "${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/win/src/accessibility_win_providers.hpp")
 set_tests_properties(uia-provider-contract PROPERTIES LABELS "view;host;gate" TIMEOUT 60)
 pulp_add_test_suite(pulp-test-atspi-mapping GROUP pulp-test-group-view-host
     SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_atspi_mapping.cpp
