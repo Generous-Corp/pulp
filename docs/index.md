@@ -50,6 +50,10 @@ or behavior may change. Parameters, state and the runtime are stable. The
 
 ## What you get
 
+The bullets below summarize documented intent and available commands.
+**Verification status: unverified:** this page is not an end-to-end receipt for
+the enforcement or runtime behavior described by the linked guides.
+
 - **Test without a DAW.** Processors render offline through a headless host,
   and editors are driven and captured headlessly. `pulp validate` runs
   whichever host validators are installed (auval, pluginval, clap-validator).
@@ -60,7 +64,7 @@ or behavior may change. Parameters, state and the runtime are stable. The
 - **Offline A/B.** `pulp audio render` runs a plugin bundle with no audio
   device. Render a reference and a candidate, then let the optional Audio
   Quality Lab show where they differ. [Audio Quality Lab](guides/audio-quality-lab.md)
-- **Perfetto tracing.** `pulp build --trace` is the documented way to request a
+- **Perfetto tracing (documented intent).** `pulp build --trace` is the documented way to request a
   traced build and a `.pftrace` for ui.perfetto.dev. The tracing guide records
   the intended default and the documented `pulp ship` guard with its
   `--allow-tracing` override; this page does not claim an end-to-end release
@@ -69,7 +73,7 @@ or behavior may change. Parameters, state and the runtime are stable. The
 - **Design import.** `pulp import-design` turns Figma, HTML, Claude Design,
   Stitch, v0, Pencil and React exports into native UI code, then compares the
   native render with the source. [Importing designs](guides/importing-designs.md)
-- **DSP hot reload.** Build a plugin's DSP as a reload library with
+- **DSP hot reload (documented intent).** Build a plugin's DSP as a reload library with
   `pulp_add_reload_logic()`. The hot-reload guide records the intended 12 ms
   crossfade design and its ABI, build-fingerprint and parameter-contract
   conditions; this page does not claim an end-to-end runtime guarantee.

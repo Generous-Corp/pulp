@@ -2,6 +2,9 @@
 
 Each entry gives the decision, the reason, and what it costs. The code is the
 authority; these notes explain it.
+**Verification status: unverified.** These entries record design intent and
+implementation pointers. They do not establish an end-to-end runtime or
+enforcement guarantee.
 
 ## One Processor, adapters translate
 

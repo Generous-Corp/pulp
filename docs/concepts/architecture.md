@@ -101,6 +101,8 @@ These are the parts of Pulp where the obvious design was wrong.
 The entries below describe design intent and the test coverage that exercises
 it. They are status notes, not a guarantee that every host, node, or runtime
 path has been independently verified.
+**Verification status: unverified.** The pointers below identify implementation
+and test areas for follow-up; they are not end-to-end enforcement receipts.
 
 **Design intent: exercise real-time safety in tests.** On macOS and Linux, the
 real-time test suites replace the allocation and lock functions and abort when
