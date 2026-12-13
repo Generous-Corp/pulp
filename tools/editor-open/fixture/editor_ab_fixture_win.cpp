@@ -135,8 +135,8 @@ bool CLAP_ABI parent(const clap_plugin_t* plugin, const clap_window_t* window) {
         return false;
     auto& fixture = self(plugin);
     fixture.parent = static_cast<HWND>(window->win32);
-    fixture.view = CreateWindowExW(0, kClass, L"", WS_CHILD, 0, 0, kWidth, kHeight,
-                                   fixture.parent, nullptr, module, &fixture);
+    fixture.view = CreateWindowExW(0, kClass, L"", WS_CHILD, 0, 0, kWidth, kHeight, fixture.parent,
+                                   nullptr, module, &fixture);
     return fixture.view != nullptr;
 }
 
