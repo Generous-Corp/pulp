@@ -386,9 +386,9 @@ false`, falling back to the `signal::*` CPU path.
 | Capability | Status | Module | Docs |
 |---|---|---|---|
 | GPU audio transport (fixed-latency RT↔GPU bridge) | experimental | [gpu_audio](modules.md#gpu_audio) | [GPU Audio SDK](../guides/gpu-audio-sdk.md) |
-| GPU convolution (`GpuConvolver`) | experimental | [gpu_audio](modules.md#gpu_audio) | [SuperConvolver example](../examples/super-convolver.md) |
-| GPU spectral toolkit (STFT / freeze / morph) | experimental | [gpu_audio](modules.md#gpu_audio) | [Spectral Lab example](../examples/spectral-lab.md) |
-| GPU WaveNet neural-inference primitive | experimental | [render](modules.md#render) | [GPU NAM example](../examples/gpu-nam.md) |
+| GPU convolution (`GpuConvolver`) | experimental | [gpu_audio](modules.md#gpu_audio) | [GPU Audio SDK](../guides/gpu-audio-sdk.md) |
+| GPU spectral toolkit (STFT / freeze / morph) | experimental | [gpu_audio](modules.md#gpu_audio) | [GPU Audio SDK](../guides/gpu-audio-sdk.md) |
+| GPU WaveNet neural-inference primitive | experimental | [render](modules.md#render) | [modules: render](modules.md#render) |
 
 Key headers: `pulp/gpu_audio/gpu_audio_transport.hpp`, `pulp/gpu_audio/gpu_convolver.hpp`, `pulp/gpu_audio/gpu_wavenet.hpp`, `pulp/render/gpu_compute.hpp`
 

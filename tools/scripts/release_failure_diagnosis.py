@@ -30,7 +30,11 @@ _GENERIC_ERRORS = (
 )
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
 _ERRORISH = re.compile(
-    r"(^##\[error\])|(^ERROR\b)|(^error\b)|(\berror(?: C\d{4})?:)|(^FAIL(?:ED)?\b)|(Traceback \(most recent call last\))",
+    r"(^##\[error\])|(^ERROR\b)|(^error\b)|(\berror(?: C\d{4})?:)|(^FAIL(?:ED)?\b)|(Traceback \(most recent call last\))"
+    # A shell's own refusal carries no "error" token: `./setup.sh: line 789:
+    # unzip: command not found` is the whole explanation when a runner image
+    # drops a tool.
+    r"|(: command not found$)",
     re.IGNORECASE,
 )
 _ERROR_LINE_LIMIT = 300
@@ -50,11 +54,15 @@ _RELEASE_ASSET_URL = re.compile(
     r"^https://github\.com/([^/]+/[^/]+)/releases/download/(.+)/([^/]+)$"
 )
 _DISPATCH_GUARD = "Dispatch must run on the tag it publishes"
+# Bash's refusal when a script calls a program the runner does not have:
+# `./setup.sh: line 789: unzip: command not found`.
+_COMMAND_NOT_FOUND = re.compile(r"^(?:(\S+): )?(?:line (\d+): )?([^\s:]+): command not found$")
 
 DIGEST_MISMATCH = "pinned-asset digest mismatch"
 PINNED_REVISION = "pinned-revision mismatch"
 COMPILE_ERROR = "compile error"
 DISPATCH_REF = "re-dispatch from the wrong ref"
+MISSING_TOOL = "tool missing from the runner image"
 UNCLASSIFIED = "unclassified"
 
 PIN_FILE = "tools/deps/manifest.json"
@@ -140,20 +148,74 @@ def failing_step_error(log_text: str) -> str:
     return _scan_errors(failing_step_lines(lines))[0][:_ERROR_LINE_LIMIT]
 
 
+def _header_close(lines: list[str], start: int) -> int | None:
+    """Index of the `##[endgroup]` closing the header opened at `start`."""
+    for j in range(start + 1, len(lines)):
+        if lines[j].startswith("##[endgroup]"):
+            return j
+        if lines[j].startswith("##[group]"):
+            return None
+    return None
+
+
+def _without_step_sources(lines: list[str]) -> list[str]:
+    """`lines` minus the script source the runner echoes before each step.
+
+    Every step opens with `##[group]Run <command>`, then the step's whole script,
+    shell and environment, then `##[endgroup]`. That block is code, not output:
+    a heredoc containing `raise SystemExit(f"::error::...")` reads as an error
+    there even though the step that holds it succeeded.
+
+    A header with no closing `##[endgroup]` before the next group opens (a
+    truncated or hand-written log) is kept: without its close there is no
+    telling where the source ends.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("##[group]Run "):
+            close = _header_close(lines, i)
+            if close is not None:
+                i = close + 1
+                continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
+def _last_output_line(step: list[str]) -> str:
+    """The last line the failing step printed before the runner's exit marker.
+
+    When nothing in the step is error-shaped, the command's final words are
+    still the best evidence of why it stopped: a `set -e` script dies right
+    after the line that failed.
+    """
+    for line in reversed(_without_step_sources(step)):
+        if line and not line.startswith("##["):
+            return line
+    return ""
+
+
 def first_error_line(log_text: str) -> str:
     """Return the first line that says what went wrong, or "".
 
     The failing step is searched first: an earlier step can print an
     error-shaped line and still succeed (a dbus warning during apt setup sits
-    thousands of lines before the packager's real refusal). Generic runner
-    lines ("Process completed with exit code 1") are used only when nothing more
-    specific exists, because they are always present and never actionable.
+    thousands of lines before the packager's real refusal). When the failing
+    step is known but prints nothing error-shaped, its last output line is the
+    answer; the rest of the log belongs to steps that succeeded and is never
+    searched. Generic runner lines ("Process completed with exit code 1") are
+    used only when nothing more specific exists, because they are always
+    present and never actionable.
     """
     lines = [strip_timestamp(raw).strip() for raw in log_text.splitlines()]
-    specific, _ = _scan_errors(failing_step_lines(lines))
-    if specific:
-        return specific[:_ERROR_LINE_LIMIT]
-    specific, fallback = _scan_errors(lines)
+    step = failing_step_lines(lines)
+    if step:
+        specific, fallback = _scan_errors(_without_step_sources(step))
+        if specific:
+            return specific[:_ERROR_LINE_LIMIT]
+        return (_last_output_line(step) or fallback)[:_ERROR_LINE_LIMIT]
+    specific, fallback = _scan_errors(_without_step_sources(lines))
     return (specific or fallback)[:_ERROR_LINE_LIMIT]
 
 
@@ -287,6 +349,24 @@ def diagnose(
                 "dependency) and cut a new patch tag — the tag is immutable.",
             ),
             verify=("The next SDK tag's `Release CLI` run passes this step.",),
+        )
+
+    missing = _COMMAND_NOT_FOUND.match(first)
+    if missing:
+        script, line, tool = missing.groups()
+        where = f" (`{script}` line {line})" if script and line else ""
+        return Diagnosis(
+            **base,
+            cause=MISSING_TOOL,
+            fix=(
+                f"The runner image no longer provides `{tool}`{where}. Hosted "
+                "images change without a Pulp commit, so re-running the tag "
+                "cannot help while the image stays as it is.",
+                f"On `main`, make the script work without `{tool}` (or install "
+                "it in the workflow before the step), then cut a new tag: the "
+                "tag's own script is frozen.",
+            ),
+            verify=(f"The next SDK tag's `{workflow}` run passes `{step}`.",),
         )
 
     if re.search(r"error C[2-9]\d{3}:|:\d+:\d+: error:", log_text):
