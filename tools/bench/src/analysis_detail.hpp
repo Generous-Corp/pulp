@@ -40,19 +40,25 @@ inline Pairs collect(const Chunk& chunk, int config, const std::string& control,
             result.missing = true;
             continue;
         }
-        if (!a->value || !b->value) {
+        const bool memory = metric.starts_with("memory.");
+        // Memory summaries are derived by the coordinator from the raw series,
+        // so the worker's scalar sample is legitimately null for them.
+        if (!memory && (!a->value || !b->value)) {
             result.unavailable = true;
             continue;
         }
-        double av = *a->value, bv = *b->value;
-        if (metric.starts_with("memory.")) {
+        double av = memory ? 0.0 : *a->value, bv = memory ? 0.0 : *b->value;
+        if (memory) {
             std::string error;
             auto ap = parse_memory_series(pair.first->worker.memory_json, error);
             auto bp = parse_memory_series(pair.second->worker.memory_json, error);
             auto am = ap ? summarize_memory(*ap) : std::nullopt;
             auto bm = bp ? summarize_memory(*bp) : std::nullopt;
             if (!am || !bm) {
-                result.missing = true;
+                if (!a->value || !b->value)
+                    result.unavailable = true;
+                else
+                    result.missing = true;
                 continue;
             }
             const auto value = [&](const MemorySummary& m) {

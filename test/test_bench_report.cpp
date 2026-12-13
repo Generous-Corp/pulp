@@ -1,4 +1,5 @@
 #include "support/bench_fixture.hpp"
+#include "tools/bench/src/analysis_detail.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 using namespace pulp::bench;
@@ -166,4 +167,36 @@ TEST_CASE("Bench report exits 2 when a chunk ended in error in every report mode
         REQUIRE(replayed);
         REQUIRE(make_report(*replayed).exit_code == 2);
     }
+}
+
+TEST_CASE("Bench memory metrics come from the raw series when the scalar sample is null",
+          "[bench-report]") {
+    std::string series = "[";
+    for (int i = 0; i < 202; ++i) {
+        if (i)
+            series += ",";
+        series += "{\"time_ms\":" + std::to_string(i * 100) +
+                  ",\"footprint_bytes\":" + std::to_string(1000 + i) +
+                  ",\"editor_open\":" + (i < 101 ? "true" : "false") + "}";
+    }
+    series += "]";
+    const auto make_row = [&](char side, const std::string& memory_json) {
+        Row r;
+        r.accepted = true;
+        r.request = {0, 0, side, "comparison"};
+        r.worker.memory_json = memory_json;
+        r.worker.samples.push_back({"memory.peak", std::nullopt, 0, "derived", 0, 0});
+        return r;
+    };
+    Chunk chunk;
+    chunk.rows = {make_row('A', series), make_row('B', series)};
+    auto data = detail::collect(chunk, 0, "comparison", "memory.peak");
+    REQUIRE_FALSE(data.unavailable);
+    REQUIRE_FALSE(data.missing);
+    REQUIRE(data.values.size() == 1);
+    REQUIRE(data.values[0].a == 1201.0);
+    // Without a usable series a null scalar stays unavailable.
+    Chunk empty;
+    empty.rows = {make_row('A', "[]"), make_row('B', "[]")};
+    REQUIRE(detail::collect(empty, 0, "comparison", "memory.peak").unavailable);
 }

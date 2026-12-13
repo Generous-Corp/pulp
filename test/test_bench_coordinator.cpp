@@ -211,3 +211,22 @@ TEST_CASE("Bench delay stall and occlusion controls reject disabled plants",
         }));
     }
 }
+
+TEST_CASE("Bench does not seal a chunk whose begin record was never persisted",
+          "[bench-coordinator]") {
+    const auto journal_has_end = [](const std::string& journal) {
+        return journal.find("\"end\"") != std::string::npos;
+    };
+    bench_fixture::Harness acquire_throws;
+    auto hooks = acquire_throws.hooks();
+    hooks.acquire = []() -> bool { throw std::runtime_error("lease error"); };
+    REQUIRE(run_chunk(acquire_throws.batch, hooks).exit_code == 2);
+    REQUIRE(acquire_throws.journal.empty());
+
+    bench_fixture::Harness append_throws;
+    auto failing = append_throws.hooks();
+    failing.append = [](const auto&) -> bool { throw std::runtime_error("disk error"); };
+    REQUIRE(run_chunk(append_throws.batch, failing).exit_code == 2);
+    REQUIRE(append_throws.releases == 1);
+    REQUIRE_FALSE(journal_has_end(append_throws.journal));
+}

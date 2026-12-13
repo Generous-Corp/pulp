@@ -38,6 +38,7 @@
    "tools/cli/cmd_authority.cpp",
    "tools/cli/cmd_bake.cpp",
    "tools/cli/cmd_bench.cpp",
+   "tools/cli/cmd_bench_hash.cpp",
    "tools/cli/cmd_bench_parse.cpp",
    "tools/cli/cmd_build.cpp",
    "tools/cli/cmd_ci_host.cpp",

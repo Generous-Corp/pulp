@@ -25,7 +25,9 @@ RunResult run_chunk(Batch& batch, const Hooks& hooks) {
     chunk.id = static_cast<int>(batch.chunks.size());
     chunk.first_pair = cursor;
     chunk.next_pair = cursor;
-    bool acquired = false, persisted = true;
+    // True only once a begin record is durably in the journal; an end record
+    // without a begin makes the journal unreplayable.
+    bool acquired = false, persisted = false;
     const auto start = hooks.monotonic_ms();
     const auto deadline = start + static_cast<std::int64_t>(p.chunk_minutes) * 60'000 - 10'000;
     int code = 0;
@@ -69,10 +71,9 @@ RunResult run_chunk(Batch& batch, const Hooks& hooks) {
             return finish(1, "external gate acquisition failed");
         }
         acquired = true;
-        if (!hooks.append(chunk_begin_json(chunk))) {
-            persisted = false;
+        if (!hooks.append(chunk_begin_json(chunk)))
             return finish(2, "journal begin failed");
-        }
+        persisted = true;
         const auto run_pair = [&](int config, int pair, const std::string& control) {
             for (auto request : pair_schedule(config, pair, control)) {
                 bool accepted = false;

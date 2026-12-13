@@ -1,5 +1,6 @@
 #include "cmd_bench.hpp"
 #include "cli_common.hpp"
+#include "cmd_bench_hash.hpp"
 #include "cmd_bench_worker_process.hpp"
 #include "design_file_io.hpp"
 #include <algorithm>
@@ -55,46 +56,7 @@ std::optional<std::string> read(const fs::path& p) {
     return s;
 }
 std::optional<std::string> hash_path(const fs::path& path) {
-    std::error_code ec;
-    // Bundle-internal symlinks are allowed only when they resolve inside the
-    // bundle; hash the resolved bytes and link spelling, never an outside tree.
-    const auto root = fs::canonical(path, ec);
-    if (ec)
-        return {};
-    if (fs::is_regular_file(root, ec))
-        return pulp::runtime::sha256_file_hex(root, 8ULL * 1024 * 1024 * 1024);
-    if (!fs::is_directory(root, ec) || ec)
-        return {};
-    std::vector<fs::path> members;
-    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
-        members.push_back(it->path());
-    if (ec)
-        return {};
-    std::sort(members.begin(), members.end());
-    std::string digest_input;
-    for (const auto& member : members) {
-        const auto resolved = fs::canonical(member, ec);
-        if (ec)
-            return {};
-        auto rel = resolved.lexically_relative(root);
-        if (rel.empty() || *rel.begin() == "..")
-            return {};
-        auto name = member.lexically_relative(root).generic_string();
-        digest_input += std::to_string(name.size()) + ":" + name;
-        if (fs::is_symlink(member, ec))
-            digest_input += "link:" + fs::read_symlink(member, ec).generic_string() + "\n";
-        if (fs::is_regular_file(member, ec)) {
-            auto hash = pulp::runtime::sha256_file_hex(member, 8ULL * 1024 * 1024 * 1024);
-            if (!hash)
-                return {};
-            digest_input += "file:" + *hash;
-        } else if (!fs::is_directory(member, ec))
-            return {};
-        if (ec)
-            return {};
-        digest_input += '\n';
-    }
-    return pulp::runtime::sha256_hex(digest_input);
+    return pulp::cli::bench_hash_path(path);
 }
 std::optional<std::string> identities(const bench::Plan& p) {
     auto v = choc::value::createObject("");

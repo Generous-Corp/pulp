@@ -1,5 +1,8 @@
 #include "tools/cli/cmd_bench.hpp"
+#include "tools/cli/cmd_bench_hash.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
 #include <pulp/platform/child_process.hpp>
 
 TEST_CASE("Bench command parser preserves a bounded immutable resume", "[bench-cli]") {
@@ -33,3 +36,27 @@ TEST_CASE("Bench shell command preserves help and failure exits", "[bench-cli]")
     REQUIRE(environment.stdout_output.find("unavailable") != std::string::npos);
 }
 #endif
+
+TEST_CASE("Bench bundle identity covers bytes behind a directory symlink", "[bench-cli]") {
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / "pulp-bench-hash-symlink";
+    fs::remove_all(root);
+    fs::create_directories(root / "real");
+    fs::create_directories(root / "bundle" / "Versions" / "A");
+    const auto write = [](const fs::path& p, const char* text) { std::ofstream(p) << text; };
+    write(root / "bundle" / "Versions" / "A" / "bin", "one");
+    fs::create_directory_symlink("A", root / "bundle" / "Versions" / "Current");
+    const auto before = pulp::cli::bench_hash_path(root / "bundle");
+    REQUIRE(before);
+    write(root / "bundle" / "Versions" / "A" / "bin", "two");
+    const auto after = pulp::cli::bench_hash_path(root / "bundle");
+    REQUIRE(after);
+    CHECK(*before != *after);
+    // A link back to an ancestor or out of the bundle is refused.
+    fs::create_directory_symlink("..", root / "bundle" / "Versions" / "Loop");
+    CHECK_FALSE(pulp::cli::bench_hash_path(root / "bundle"));
+    fs::remove(root / "bundle" / "Versions" / "Loop");
+    fs::create_directory_symlink(root / "real", root / "bundle" / "Outside");
+    CHECK_FALSE(pulp::cli::bench_hash_path(root / "bundle"));
+    fs::remove_all(root);
+}

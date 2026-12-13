@@ -5,9 +5,11 @@ if(TARGET pulp-bench)
         SOURCES test_bench_coordinator.cpp LIBRARIES pulp::bench)
     pulp_add_test_suite(pulp-test-bench-report
         SOURCES test_bench_report.cpp LIBRARIES pulp::bench)
+    target_include_directories(pulp-test-bench-report PRIVATE ${CMAKE_SOURCE_DIR})
     pulp_add_test_suite(pulp-test-bench-cli
         SOURCES test_bench_cli.cpp ${CMAKE_SOURCE_DIR}/tools/cli/cmd_bench_parse.cpp
-        LIBRARIES pulp::bench pulp::platform)
+            ${CMAKE_SOURCE_DIR}/tools/cli/cmd_bench_hash.cpp
+        LIBRARIES pulp::bench pulp::platform pulp::runtime)
     target_include_directories(pulp-test-bench-cli PRIVATE ${CMAKE_SOURCE_DIR})
     # Target is declared later; generator expressions resolve after configure.
     if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)

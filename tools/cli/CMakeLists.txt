@@ -124,6 +124,7 @@ add_executable(pulp-cli
     cmd_sdk.cpp
     cmd_audio.cpp
     cmd_bench.cpp
+    cmd_bench_hash.cpp
     cmd_bench_parse.cpp
     audio_png_encoder.cpp
     cmd_audio_plugin_common.cpp
