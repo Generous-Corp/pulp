@@ -545,8 +545,7 @@ void StandaloneApp::render_audio_block(
             for (std::size_t c = 0; c < external_input_storage_.size(); ++c)
                 external_input_ptrs_[c] = external_input_storage_[c].data();
             external_input_handoff_.pull(
-                audio::BufferView<float>(external_input_ptrs_.data(),
-                                         external_input_ptrs_.size(),
+                audio::BufferView<float>(external_input_ptrs_.data(), external_input_ptrs_.size(),
                                          static_cast<std::size_t>(ctx.buffer_size)),
                 static_cast<std::uint64_t>(ctx.buffer_size));
             external_input_view = audio::BufferView<const float>(
@@ -825,7 +824,8 @@ bool StandaloneApp::start() {
     if (!config_.audio_input_device_id.empty() &&
         config_.audio_input_device_id != audio_device_->info().id) {
         audio_input_device_ = audio_system_->create_device(config_.audio_input_device_id);
-        if (!audio_input_device_) return false;
+        if (!audio_input_device_)
+            return false;
         auto input_config = audio_config;
         input_config.device_id = config_.audio_input_device_id;
         input_config.input_channels = std::max(config_.input_channels, 2);
@@ -836,17 +836,19 @@ bool StandaloneApp::start() {
         }
         const auto channels = static_cast<std::uint32_t>(
             std::min(input_config.input_channels, audio_input_device_->info().max_input_channels));
-        if (channels == 0 || !external_input_handoff_.prepare({
-                channels, channels, audio_input_device_->sample_rate(), config_.sample_rate,
-                static_cast<std::uint64_t>(std::max(config_.buffer_size * 8, 1024)),
-                static_cast<std::uint32_t>(std::max(config_.buffer_size, 1)),
-                static_cast<std::uint32_t>(std::max(config_.buffer_size, 1))})) {
+        if (channels == 0 ||
+            !external_input_handoff_.prepare(
+                {channels, channels, audio_input_device_->sample_rate(), config_.sample_rate,
+                 static_cast<std::uint64_t>(std::max(config_.buffer_size * 8, 1024)),
+                 static_cast<std::uint32_t>(std::max(config_.buffer_size, 1)),
+                 static_cast<std::uint32_t>(std::max(config_.buffer_size, 1))})) {
             audio_input_device_->close();
             audio_input_device_.reset();
             return false;
         }
-        external_input_storage_.assign(channels, std::vector<float>(
-            static_cast<std::size_t>(std::max(config_.buffer_size, 1)), 0.0f));
+        external_input_storage_.assign(
+            channels,
+            std::vector<float>(static_cast<std::size_t>(std::max(config_.buffer_size, 1)), 0.0f));
         external_input_ptrs_.resize(channels);
         if (!audio_input_device_->start([this](const auto& in, auto&, const auto&) {
                 external_input_handoff_.push(in, in.num_samples());
@@ -1261,7 +1263,8 @@ StandaloneConfig StandaloneApp::load_persisted_config(std::string_view app_name,
     const auto& user = props.user_settings();
 
     if (auto v = user.get_string(kKeyAudioDevice))    cfg.audio_device_id = *v;
-    if (auto v = user.get_string(kKeyAudioInputDevice)) cfg.audio_input_device_id = *v;
+    if (auto v = user.get_string(kKeyAudioInputDevice))
+        cfg.audio_input_device_id = *v;
     if (auto v = user.get_string(kKeyMidiInput))      cfg.midi_input_id   = *v;
     if (auto v = user.get_double(kKeySampleRate))     cfg.sample_rate     = *v;
     if (auto v = user.get_int(kKeyBufferSize))        cfg.buffer_size     = static_cast<int>(*v);

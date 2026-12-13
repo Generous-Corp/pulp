@@ -109,8 +109,7 @@ struct ExternalSourceDescriptor {
     std::optional<std::string> application_id;
     ExternalSourceKind kind = ExternalSourceKind::device;
     std::uint32_t capabilities = 0;
-    ExternalSourceDeliveryClass delivery_class =
-        ExternalSourceDeliveryClass::asynchronous_callback;
+    ExternalSourceDeliveryClass delivery_class = ExternalSourceDeliveryClass::asynchronous_callback;
     ExternalSourceClockRelation clock_relation = ExternalSourceClockRelation::unknown;
     std::vector<double> sample_rates;
     std::uint32_t max_channels = 0;
@@ -172,21 +171,19 @@ struct ExternalSourceStats {
 /// Prepared source reader. `pull()` is real-time callable after open/start.
 /// Implementations must not allocate, lock, block, throw, or perform I/O there.
 class ExternalSourceReader {
-public:
+  public:
     virtual ~ExternalSourceReader() = default;
 
     virtual ExternalSourceFormat format() const noexcept = 0;
-    virtual ExternalSourceReadResult pull(
-        BufferView<float> destination,
-        ExternalSourceBlockMetadata& metadata) noexcept = 0;
+    virtual ExternalSourceReadResult pull(BufferView<float> destination,
+                                          ExternalSourceBlockMetadata& metadata) noexcept = 0;
     virtual ExternalSourceStats stats() const noexcept = 0;
 };
 
-using ExternalSourceEventCallback =
-    std::function<void(const ExternalSourceStatus& status)>;
+using ExternalSourceEventCallback = std::function<void(const ExternalSourceStatus& status)>;
 
 class ExternalSourceSession {
-public:
+  public:
     virtual ~ExternalSourceSession() = default;
 
     virtual const ExternalSourceDescriptor& descriptor() const noexcept = 0;
@@ -201,7 +198,7 @@ public:
 };
 
 class ExternalSourceProvider {
-public:
+  public:
     virtual ~ExternalSourceProvider() = default;
 
     virtual std::string_view provider_id() const noexcept = 0;
@@ -209,8 +206,7 @@ public:
     virtual std::vector<ExternalSourceDescriptor> enumerate() = 0;
     /// Opening prepares all storage needed by the real-time reader.
     virtual runtime::Result<std::unique_ptr<ExternalSourceSession>, ExternalSourceError>
-    open(const ExternalSourceSelector& selector,
-         const ExternalSourceOpenOptions& options) = 0;
+    open(const ExternalSourceSelector& selector, const ExternalSourceOpenOptions& options) = 0;
 };
 
-}  // namespace pulp::audio
+} // namespace pulp::audio
