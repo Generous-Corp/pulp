@@ -292,31 +292,52 @@ def load_policy(config_path: Path, target: str) -> dict[str, Any]:
 
 
 def merge_families_file(policy: dict[str, Any], repo_root: Path) -> dict[str, Any]:
-    """Apply a `families_file` the way Shipyard's planner does: its
-    `[[families]]` tables follow the inline families, and its path joins
-    `policy_paths`. The file must be a relative `.toml` path under `.shipyard/`
-    and hold only `families`."""
-
+    """Append families read from the same checkout as the selector policy."""
     policy = dict(policy)
     path = policy.pop("families_file", None)
-    if path is None:
+    directory = policy.pop("families_dir", None)
+    legacy = repo_root / inventory.LEGACY_FAMILIES_FILE
+    shard_root = repo_root / inventory.FAMILIES_DIR
+    if ((path is not None and directory is not None)
+            or (legacy.exists() and (directory is not None or shard_root.exists()))):
+        raise SelectionExecutionError("families_file conflicts with families_dir")
+    if path is None and directory is None:
         return policy
-    parts = str(path).split("/")
-    if (not isinstance(path, str) or not path.startswith(".shipyard/")
-            or not path.endswith(".toml") or any(p in {"", ".", ".."} for p in parts)):
-        raise SelectionExecutionError(f"families_file {path!r} must be a .toml path under .shipyard/")
-    try:
-        with (repo_root / path).open("rb") as handle:
-            extra = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as error:
-        raise SelectionExecutionError(f"families_file {path!r} is unreadable: {error}") from error
-    if set(extra) != {"families"} or not isinstance(extra["families"], list) or not extra["families"]:
-        raise SelectionExecutionError(f"families_file {path!r} must hold only a nonempty [[families]] list")
-    policy["families"] = [*policy.get("families", []), *extra["families"]]
-    paths = list(policy.get("policy_paths", []))
-    if path not in paths:
-        paths.append(path)
-    policy["policy_paths"] = paths
+    if directory is not None:
+        if directory != inventory.FAMILIES_DIR:
+            raise SelectionExecutionError(f"families_dir must be {inventory.FAMILIES_DIR!r}")
+        try:
+            if shard_root.is_symlink():
+                raise OSError("expected a regular directory")
+            files = sorted(shard_root.iterdir())
+            if not files or any(p.suffix != ".toml" or p.is_symlink() or not p.is_file() for p in files):
+                raise OSError("expected a nonempty directory of regular TOML files")
+        except OSError as error:
+            raise SelectionExecutionError(f"families_dir {directory!r} is unreadable: {error}") from error
+        policy_path = directory + "/**"
+    else:
+        parts = str(path).split("/")
+        if (not isinstance(path, str) or not path.startswith(".shipyard/")
+                or not path.endswith(".toml") or "\\" in path
+                or any(p in {"", ".", ".."} for p in parts)):
+            raise SelectionExecutionError(f"families_file {path!r} must be a .toml path under .shipyard/")
+        files = [repo_root / path]
+        policy_path = path
+
+    families = list(policy.get("families", []))
+    for file in files:
+        rel = file.relative_to(repo_root)
+        try:
+            with file.open("rb") as handle:
+                extra = tomllib.load(handle)
+        except (OSError, ValueError) as error:
+            raise SelectionExecutionError(f"families source {rel} is unreadable: {error}") from error
+        if set(extra) != {"families"} or not isinstance(extra["families"], list) or not extra["families"]:
+            raise SelectionExecutionError(f"families source {rel} must hold only a nonempty [[families]] list")
+        families.extend(extra["families"])
+
+    policy["families"] = families
+    policy["policy_paths"] = list(dict.fromkeys([*policy.get("policy_paths", []), policy_path]))
     return policy
 
 
