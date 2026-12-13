@@ -1331,11 +1331,25 @@ elif [ -f "$DIFF_COVER_SH" ] && [ "${PULP_SKIP_DIFF_COVER:-0}" != "1" ]; then
     # classification. An outer git-diff filter here would use an unpinned,
     # potentially stale origin/main and could skip the script before it gets a
     # chance to refresh the authority.
-    PULP_DIFF_COVER_PREFLIGHT_ONLY=1 \
-        PULP_DIFF_COVER_COMPARE_BRANCH="$BASE" \
-        bash "$DIFF_COVER_SH" >/dev/null 2>&1
-    _diff_cover_preflight_rc=$?
-    if [ "$_diff_cover_preflight_rc" -eq 0 ]; then
+    # A push that only merges origin/main into the head the remote already
+    # holds adds no code of its own; CI runs diff coverage on the PR again.
+    # Detection fails closed: any doubt or error runs the full build.
+    _merge_only_why="$(printf '%s\n' "$PREPUSH_UPDATE_RECORDS" | python3 "$ROOT/tools/scripts/prepush_merge_only_push.py" --root "$ROOT" --base "$BASE" 2>/dev/null)" && _merge_only_rc=0 || _merge_only_rc=$?
+    if [ "$_merge_only_rc" -eq 0 ] && [ -n "$_merge_only_why" ]; then
+        echo "[pre-push] DIFF COVERAGE BUILD SKIPPED: merge-only push ($_merge_only_why); no new code, CI runs diff coverage on the PR." >&2
+        prepush_receipt_note skipped diff-coverage "merge-only push"
+        _diff_cover_preflight_rc=0
+        _merge_only_skip=1
+    else
+        _merge_only_skip=0
+        PULP_DIFF_COVER_PREFLIGHT_ONLY=1 \
+            PULP_DIFF_COVER_COMPARE_BRANCH="$BASE" \
+            bash "$DIFF_COVER_SH" >/dev/null 2>&1
+        _diff_cover_preflight_rc=$?
+    fi
+    if [ "$_merge_only_skip" -eq 1 ]; then
+        :
+    elif [ "$_diff_cover_preflight_rc" -eq 0 ]; then
         echo "[pre-push] diff coverage skipped: exact diff has no potentially coverable C/C++ lines." >&2
     else
         # LOUD banner + heartbeat: this step runs a full local configure +
