@@ -67,34 +67,44 @@ def problems(root: Path, entries: list[tuple[str, str | None]]) -> list[str]:
     return found
 
 
-_FENCE = re.compile(r"^(`{3,}|~{3,})")
+_FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 _DELIMITER = re.compile(r"^\|(\s*:?-+:?\s*\|)+$")
 
 
+def _is_piped(stripped: str) -> bool:
+    return len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|")
+
+
 def _table_rows(lines: list[str]) -> set[int]:
-    """1-based numbers of real table rows: a run of pipe-bounded lines outside
-    a code fence that contains a delimiter row (`|---|---|`)."""
+    """1-based numbers of real table rows: a pipe-bounded header line directly
+    followed by a delimiter row (`|---|---|`) with the same column count, and
+    the pipe-bounded lines after them, all outside a code fence."""
     rows: set[int] = set()
-    run: list[int] = []
     fence = ""
-
-    def flush() -> None:
-        if any(_DELIMITER.match(lines[n - 1].strip()) for n in run):
-            rows.update(run)
-        run.clear()
-
+    in_table = False
     for number, line in enumerate(lines, start=1):
         stripped = line.strip()
         opener = _FENCE.match(stripped)
-        marker = opener.group(1) if opener else ""
-        if marker and (not fence or (marker[0] == fence[0] and len(marker) >= len(fence))):
-            flush()
-            fence = "" if fence else marker
-        elif not fence and len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|"):
-            run.append(number)
-        else:
-            flush()
-    flush()
+        if fence:
+            # A closing fence is only the same character, at least as long, with nothing after it.
+            if opener and opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence) and not opener.group(2).strip():
+                fence = ""
+            in_table = False
+            continue
+        if opener:
+            fence = opener.group(1)
+            in_table = False
+            continue
+        if not _is_piped(stripped):
+            in_table = False
+            continue
+        if in_table:
+            rows.add(number)
+        elif number > 1 and _DELIMITER.match(stripped):
+            header = lines[number - 2].strip()
+            if _is_piped(header) and header.count("|") == stripped.count("|") and (number - 1) not in rows:
+                rows.update((number - 1, number))
+                in_table = True
     return rows
 
 

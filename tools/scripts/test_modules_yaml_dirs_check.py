@@ -149,6 +149,17 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(len(found), 1)
 
+    def test_delimiter_without_a_header_is_not_a_table(self) -> None:
+        rc, found = self.run_with_reference("plain prose\n|---|\n| " + "x" * 600 + " |\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_text_after_a_fence_marker_does_not_close_the_fence(self) -> None:
+        text = "```\n```not-close\n| a |\n|---|\n| " + "x" * 600 + " |\n```\n"
+        rc, found = self.run_with_reference(text)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
     def test_missing_reference_manifest_fails(self) -> None:
         self.modules.write_text(MODULES, encoding="utf-8")
         missing = self.root / "nope.md"
