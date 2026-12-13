@@ -296,16 +296,14 @@ TEST_CASE("mapping and unmapping updates the on-screen state", "[native][gl-surf
     const auto before_unmap = events.size();
     XUnmapWindow(conn.display, host.window);
     XSync(conn.display, False);
-    REQUIRE(pump(*surface, conn.display, [&] {
-        return saw_visibility_since(events, before_unmap, false, true, true);
-    }));
+    REQUIRE(pump(*surface, conn.display,
+                 [&] { return saw_visibility_since(events, before_unmap, false, true, true); }));
 
     const auto before_map = events.size();
     XMapWindow(conn.display, host.window);
     XSync(conn.display, False);
-    REQUIRE(pump(*surface, conn.display, [&] {
-        return saw_visibility_since(events, before_map, true, false, true);
-    }));
+    REQUIRE(pump(*surface, conn.display,
+                 [&] { return saw_visibility_since(events, before_map, true, false, true); }));
 }
 
 TEST_CASE("a parent that does not exist is refused without ending the process",
