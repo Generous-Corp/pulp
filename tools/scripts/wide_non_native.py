@@ -24,9 +24,8 @@ registration names a script) is one of:
   same required context runs them whenever the variable is set;
 * **a CMake registration of a lane or tier test**, and nothing else in that
   CMake file names the stem;
-* **the generated changed-surface families file**
-  (``.shipyard/changed-surface-families.toml``), which selects tests and never
-  runs a script;
+* **generated changed-surface families** under ``.shipyard/``, which select
+  tests and never run a script;
 * **another admitted file**, recursively (a greatest fixpoint, so a helper
   imported only by a lane-tested script is admitted with it).
 
@@ -176,7 +175,7 @@ def _stem(path: str) -> str:
 def _is_inert(path: str) -> bool:
     if path.endswith(".md") or path in INERT_EXACT:
         return True
-    if path.startswith(INERT_PREFIXES):
+    if path.startswith((*INERT_PREFIXES, ".shipyard/changed-surface-families/")):
         return True
     if path.startswith(".github/workflows/"):
         return path not in GATE_WORKFLOWS

@@ -1802,7 +1802,7 @@ if(Python3_Interpreter_FOUND)
                 # gate-inventory: see script-test-inputs-drift.
                 set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                     LABELS gate-inventory)
-                # Emit the expected families file for the CI failure artifact from
+                # Emit the expected families for the CI failure artifact from
                 # this real check only (never from the selftests, which run the
                 # same main() on fixtures). See .github/workflows/build.yml.
                 if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")

@@ -4255,7 +4255,7 @@ jobs:
         # on failure so `shipyard apply-derived` can commit them to a pull
         # request with no configure and no build (see .shipyard/config.toml
         # [derived_files]). Only this leg: artifact names are unique per run.
-        # The families check writes its expected file to
+        # The families check writes its expected output to
         # $RUNNER_TEMP/changed-surface-families-expected (next step). Never
         # blocks the gate.
         if: failure() && matrix.key == 'macos'
@@ -4269,8 +4269,8 @@ jobs:
           # A rerun keeps the run id: replace the earlier attempt's files.
           overwrite: true
 
-      - name: Upload expected changed-surface families file (macos)
-        # changed_surface_script_families.py --check writes the file --write
+      - name: Upload expected changed-surface families (macos)
+        # changed_surface_script_families.py --check writes the replacements --write
         # would produce to $RUNNER_TEMP/changed-surface-families-expected on
         # blocking drift. Its own artifact because apply-derived roots each
         # artifact at one directory (.shipyard/ here); see [derived_files].
