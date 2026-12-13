@@ -346,7 +346,8 @@ StandaloneConfig StandaloneSettingsModel::config() const {
     out.input_channels =
         (config_.supports_audio_input && input_selected_ > 0) ? selected_input_channels() : 0;
     out.audio_input_device_id.clear();
-    if (out.input_channels > 0 && input_selected_ <= static_cast<int>(inputs_.size()))
+    if (out.input_channels > 0 && !config_.audio_input_device_id.empty() &&
+        input_selected_ <= static_cast<int>(inputs_.size()))
         out.audio_input_device_id = inputs_[static_cast<size_t>(input_selected_ - 1)].id;
     if (audio_route_would_feedback(out.audio_device_id, out.audio_input_device_id)) {
         out.input_channels = 0;

@@ -826,14 +826,14 @@ bool StandaloneApp::start() {
         return false;
     }
 
-    if (!config_.audio_input_device_id.empty() &&
+    if (config_.input_channels > 0 && !config_.audio_input_device_id.empty() &&
         config_.audio_input_device_id != audio_device_->info().id) {
         audio_input_device_ = audio_system_->create_device(config_.audio_input_device_id);
         if (!audio_input_device_)
             return false;
         auto input_config = audio_config;
         input_config.device_id = config_.audio_input_device_id;
-        input_config.input_channels = std::max(config_.input_channels, 2);
+        input_config.input_channels = config_.input_channels;
         input_config.output_channels = 0;
         if (!audio_input_device_->open(input_config)) {
             audio_input_device_.reset();

@@ -21,6 +21,7 @@ class SyntheticReader final : public ExternalSourceReader {
         const auto frames =
             std::min<std::uint64_t>(static_cast<std::uint64_t>(destination.num_samples()),
                                     static_cast<std::uint64_t>(format_.max_block_frames));
+        const bool underrun = frames < destination.num_samples();
         for (std::size_t channel = 0; channel < destination.num_channels(); ++channel) {
             auto* samples = destination.channel_ptr(channel);
             for (std::uint64_t frame = 0; frame < frames; ++frame) {
@@ -33,10 +34,13 @@ class SyntheticReader final : public ExternalSourceReader {
 
         metadata.source_frame = source_frame_;
         metadata.host_time_ns = 0;
-        metadata.flags = static_cast<std::uint32_t>(ExternalSourceBlockFlag::none);
+        metadata.flags = static_cast<std::uint32_t>(
+            underrun ? ExternalSourceBlockFlag::underrun_filled : ExternalSourceBlockFlag::none);
         source_frame_ += frames;
         stats_.source_frames += frames;
         stats_.delivered_frames += frames;
+        if (underrun)
+            stats_.underrun_frames += destination.num_samples() - frames;
         return {static_cast<std::uint64_t>(destination.num_samples()), frames, metadata.flags};
     }
 
