@@ -1120,8 +1120,9 @@ int cmd_create(const std::vector<std::string>& args) {
     bool git_initialized = false;
     bool git_skipped_existing_worktree = false;
     if (standalone_mode && git_setup) {
-        if (!git_supports_sha256()) {
-            std::cout << "Git setup skipped: Git 2.29 or newer is required for --object-format.\n";
+        if (object_format == "sha256" && !git_supports_sha256()) {
+            std::cout << "Git setup skipped: Git 2.29 or newer is required for SHA-256 "
+                         "repositories (use --object-format sha1).\n";
         } else {
             const auto worktree = run_create_git(out_dir, {"rev-parse", "--is-inside-work-tree"});
             if (worktree.ok && trim(worktree.output) == "true") {
@@ -1129,18 +1130,29 @@ int cmd_create(const std::vector<std::string>& args) {
                 std::cout
                     << "Git setup skipped: target is already inside an existing Git work tree.\n";
             } else {
-                const auto initialized =
-                    run_create_git(out_dir, {"init", "-q", "--object-format=" + object_format,
-                                             "--initial-branch=main"});
+                // SHA-1 is Git's own default; naming it would need Git 2.29+.
+                std::vector<std::string> init_args{"init", "-q"};
+                if (object_format != "sha1")
+                    init_args.push_back("--object-format=" + object_format);
+                init_args.push_back("--initial-branch=main");
+                const auto initialized = run_create_git(out_dir, init_args);
                 if (!initialized.ok) {
                     std::cerr << "Error: could not initialize the Git repository in "
                               << out_dir.string() << "\n";
                     return 1;
                 }
+                // The scaffold commit must not depend on the user's Git setup:
+                // signing, hook directories and commit hooks are all disabled.
+#ifdef _WIN32
+                const char* no_hooks = "core.hooksPath=NUL";
+#else
+                const char* no_hooks = "core.hooksPath=/dev/null";
+#endif
                 if (!run_create_git(out_dir, {"add", "-A"}).ok ||
                     !run_create_git(out_dir,
                                     {"-c", "user.name=Pulp", "-c", "user.email=pulp@pulp.audio",
-                                     "commit", "-qm", "Initial commit"})
+                                     "-c", "commit.gpgsign=false", "-c", no_hooks, "commit",
+                                     "--no-verify", "--no-gpg-sign", "-qm", "Initial commit"})
                          .ok) {
                     std::cerr << "Error: could not create the initial Git commit in "
                               << out_dir.string() << "\n";

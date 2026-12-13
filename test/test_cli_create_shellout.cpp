@@ -358,6 +358,41 @@ TEST_CASE("pulp create initializes the requested Git object format",
     }
 }
 
+TEST_CASE("pulp create's initial commit ignores the user's signing and hook configuration",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-hostile-git-config");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+    const auto hooks = tmp.path / "hooks";
+    fs::create_directories(hooks);
+    for (const char* hook : {"pre-commit", "commit-msg", "post-commit"}) {
+        std::ofstream script(hooks / hook);
+        script << "#!/bin/sh\nexit 1\n";
+    }
+    for (const char* hook : {"pre-commit", "commit-msg", "post-commit"})
+        fs::permissions(hooks / hook, fs::perms::owner_all, fs::perm_options::add);
+    const auto global_config = tmp.path / "gitconfig";
+    {
+        std::ofstream config(global_config);
+        config << "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
+               << "[core]\n\thooksPath = " << native_path_string(hooks) << "\n"
+               << "[init]\n\ttemplateDir = " << native_path_string(tmp.path / "no-templates")
+               << "\n";
+    }
+    ScopedEnvVar git_global("GIT_CONFIG_GLOBAL", native_path_string(global_config).c_str());
+    const auto out_dir = tmp.path / "hostile";
+    const auto r = run_create({"create", "Hostile Git", "--output", native_path_string(out_dir),
+                               "--no-build", "--ci"},
+                              source_root());
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE_FALSE(r.timed_out);
+    REQUIRE(r.exit_code == 0);
+    CHECK(fs::exists(out_dir / ".git"));
+    CHECK_FALSE(git_query(out_dir, {"rev-parse", "HEAD"}).empty());
+}
+
 TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repositories",
           "[cli][create][shellout][git-object-format]") {
     if (!pulp_binary_exists()) {
@@ -392,6 +427,8 @@ TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repos
     r = run_create({"create", "Git Flag Probe", "--in-tree", "--output",
                     native_path_string(in_tree), "--no-build", "--ci", "--git"},
                    source_root());
+    // Observe the result before cleanup so a regression cannot be erased first.
+    const bool in_tree_has_git = fs::exists(in_tree / ".git");
     std::ofstream restore(examples_cmake);
     restore << original;
     restore.close();
@@ -400,7 +437,7 @@ TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repos
     if (!had_build_dir) fs::remove(build_dir, ec);
     INFO(r.stdout_output << r.stderr_output);
     REQUIRE(r.exit_code == 0);
-    CHECK_FALSE(fs::exists(in_tree / ".git"));
+    CHECK_FALSE(in_tree_has_git);
 }
 
 TEST_CASE("pulp create skips Git setup inside an existing work tree",
