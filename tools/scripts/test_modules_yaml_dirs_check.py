@@ -36,6 +36,9 @@ class ModulesYamlDirsCheck(unittest.TestCase):
 
     def run_check(self, text: str) -> tuple[int, list[str]]:
         self.modules.write_text(text, encoding="utf-8")
+        reference = self.root / "docs" / "reference" / "modules.md"
+        reference.parent.mkdir(parents=True, exist_ok=True)
+        reference.write_text("short\n", encoding="utf-8")
         entries = check.read_entries(text)
         with self.tight():
             rc = check.main(["--root", str(self.root), "--modules", str(self.modules)])
@@ -117,6 +120,23 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         rc, found = self.run_with_reference("| Feature | `f.hpp` | " + "x" * 1200 + " |\n")
         self.assertEqual(rc, 1)
         self.assertEqual(len(found), 1)
+
+    def test_pipe_line_that_is_not_a_table_row_gets_the_plain_ceiling(self) -> None:
+        rc, found = self.run_with_reference("| not a row, no closing pipe " + "x" * 600 + "\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_pipe_line_inside_a_code_fence_gets_the_plain_ceiling(self) -> None:
+        rc, found = self.run_with_reference("```\n| " + "x" * 600 + " |\n```\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_missing_reference_manifest_fails(self) -> None:
+        self.modules.write_text(MODULES, encoding="utf-8")
+        missing = self.root / "nope.md"
+        argv = ["--root", str(self.root), "--modules", str(self.modules), "--reference", str(missing)]
+        with self.tight():
+            self.assertEqual(check.main(argv), 1)
 
     def test_long_yaml_summary_fails(self) -> None:
         rc, found = self.run_check(MODULES.replace("status: stable", "summary: " + "word " * 100 + "\n    status: stable"))

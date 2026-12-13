@@ -71,8 +71,14 @@ def long_lines(path: Path, label: str, ceiling: int | None = None) -> list[str]:
     """One problem per line over its limit; table rows get MAX_TABLE_ROW."""
     ceiling = LINE_CEILINGS[label] if ceiling is None else ceiling
     found: list[str] = []
+    fenced = False
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        limit = MAX_TABLE_ROW if line.startswith("|") else ceiling
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        stripped = line.rstrip()
+        # Only a real table row (outside a code fence, bounded by pipes) gets the larger limit.
+        is_row = not fenced and stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1
+        limit = MAX_TABLE_ROW if is_row else ceiling
         if len(line) > limit:
             found.append(
                 f"{label}:{number} is {len(line)} characters, over the {limit} limit; "
@@ -97,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     reference = args.reference or args.root / "docs" / "reference" / "modules.md"
     if reference.is_file():
         found += long_lines(reference, "docs/reference/modules.md")
+    else:
+        found.append(f"docs/reference/modules.md: expected manifest {reference} is missing")
     for line in found:
         print(line)
     if not found:
