@@ -65,17 +65,13 @@ std::unique_ptr<PluginSlot> load(const Fixture& fixture) {
     return PluginSlot::load(info);
 }
 
-bool check_slot(const PluginSlot& slot, const Fixture& fixture) {
-    if (!slot.is_loaded() || slot.info().unique_id != fixture.id ||
-        fs::path(slot.info().path) != fixture.module || slot.has_editor()) {
-        std::cerr << "Unexpected PluginSlot identity for " << fixture.module << '\n';
+bool check_instance(const clap_plugin_t* plugin, const Fixture& fixture) {
+    if (!plugin || !plugin->desc || !plugin->desc->id ||
+        std::string_view(plugin->desc->id) != fixture.id) {
+        std::cerr << "Unexpected live CLAP descriptor for " << fixture.module << '\n';
         return false;
     }
-
-    ClapInstance instance;
-    slot.accept(instance);
-    const auto* plugin = instance.plugin;
-    if (!plugin || !plugin->process || !plugin->get_extension) {
+    if (!plugin->process || !plugin->get_extension) {
         std::cerr << "Missing CLAP callbacks for " << fixture.module << '\n';
         return false;
     }
@@ -93,6 +89,31 @@ bool check_slot(const PluginSlot& slot, const Fixture& fixture) {
                      image_for_address(reinterpret_cast<const void*>(params->get_value)),
                      fixture.module))
         return false;
+
+    return true;
+}
+
+bool check_slot(const PluginSlot& slot, const Fixture& fixture) {
+    if (!slot.is_loaded() || slot.info().unique_id != fixture.id ||
+        fs::path(slot.info().path) != fixture.module || slot.has_editor()) {
+        std::cerr << "Unexpected PluginSlot identity for " << fixture.module << '\n';
+        return false;
+    }
+
+    ClapInstance instance;
+    slot.accept(instance);
+    if (!check_instance(instance.plugin, fixture))
+        return false;
+
+    // Keep the real callbacks and provider; change only the instance identity.
+    auto descriptor = *instance.plugin->desc;
+    descriptor.id = "dev.pulp.test.unexpected-instance";
+    auto mismatched = *instance.plugin;
+    mismatched.desc = &descriptor;
+    if (check_instance(&mismatched, fixture)) {
+        std::cerr << "Mismatched live CLAP descriptor was accepted\n";
+        return false;
+    }
 
 #if defined(_WIN32)
     using namespace pulp::test_fixtures;
