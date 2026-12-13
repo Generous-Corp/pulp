@@ -309,7 +309,7 @@ class BaseEvidenceTests(unittest.TestCase):
         # The default walk is the shadow's first-parent walk rooted at the base.
         calls = []
         real = fx.fes._walk_first_parent
-        fx.fes._walk_first_parent = lambda *a: calls.append(a) or None
+        fx.fes._walk_first_parent = lambda *a, **k: calls.append(a) or None
         try:
             self.assertIsNone(fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: None))
         finally:
@@ -317,6 +317,26 @@ class BaseEvidenceTests(unittest.TestCase):
         repo, lookback, hours, tip_fn, _step, _head = calls[0]
         self.assertEqual((repo, lookback, hours, tip_fn("o/r")), ("o/r", fx.fes.MAIN_LOOKBACK,
                                                                    fx.WINDOW_HOURS, "base1"))
+
+    def test_the_walk_accepts_an_ancestor_by_its_suite_alone(self) -> None:
+        now = dt.datetime(2026, 12, 13, 12, 0, tzinfo=dt.timezone.utc)
+        parents = {"base1": ("p1", now), "p1": ("p2", now), "p2": ("p3", now)}
+        ran = (fx.bpd.ContextResult("drift", "", run_id=""),
+               fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.EXECUTED,
+                                    run_id="56"))
+        skipped = (fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.NOT_EXECUTED,
+                                        run_id="55"),)
+        heads = {"base1": self.obs("base1", run_id="55", contexts=skipped),
+                 "p1": self.obs("p1", run_id="56", contexts=ran),
+                 "p2": self.obs("p2", run_id="57", contexts=self.SUITE)}
+        self.assertFalse(heads["p1"].is_evidence, "control: p1 has a context still pending")
+        real = fx.fes.first_parent_step
+        fx.fes.first_parent_step = lambda repo, sha: parents.get(sha)
+        try:
+            found = fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: heads.get(sha))
+        finally:
+            fx.fes.first_parent_step = real
+        self.assertEqual((found[1], found[2]), ("p1", 1), "the newest ancestor whose suite ran, not p2")
 
     def test_negative_control_no_executed_gate_near_the_base_is_unread(self) -> None:
         m = fx.main_passes("o/r", junit_fn=self.junit_fn([]), base_sha="base1",

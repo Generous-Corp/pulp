@@ -253,9 +253,13 @@ def _judge_obs(repo, obs, failing_fn, sha, distance) -> MainEvidence:
     return _judge_failing(obs, failing_fn(repo, obs.run_id), where)
 
 
-def _walk_first_parent(repo, lookback, hours, tip_fn, step_fn, head_obs_fn):
+def _walk_first_parent(repo, lookback, hours, tip_fn, step_fn, head_obs_fn, accept=None):
     """(sha, distance, observation) of the newest first-parent ancestor of main's
-    tip whose gate executed the suite, within the bounds; None otherwise."""
+    tip whose gate executed the suite, within the bounds; None otherwise.
+
+    `accept` decides which observation counts (default: the whole gate
+    reported, `is_evidence`)."""
+    accept = accept or (lambda seen: seen.is_evidence)
     tip_fn = tip_fn or (lambda r: bpd.main_head(r)[0])
     step_fn = step_fn or first_parent_step
     head_obs_fn = head_obs_fn or bpd.observe_main_by_head_sha
@@ -273,7 +277,7 @@ def _walk_first_parent(repo, lookback, hours, tip_fn, step_fn, head_obs_fn):
         if step is None or step[1] is None or tip_time - step[1] > dt.timedelta(hours=hours):
             return None
         seen = head_obs_fn(repo, parent)
-        if seen is not None and seen.is_evidence:
+        if seen is not None and accept(seen):
             return parent, distance, seen
         parent = step[0]
     return None

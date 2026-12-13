@@ -577,12 +577,10 @@ def observe_base(repo: str, base_sha: str, head_obs_fn=None, walk_fn=None):
     and reported. None when nothing within those bounds ran it.
     """
     head_obs_fn = head_obs_fn or bpd.observe_main_by_head_sha
-
-    def executed_only(r, sha):
-        seen = head_obs_fn(r, sha)
-        return seen if suite_executed(seen) else None
+    # An ancestor counts by its suite alone, as the base does: a context still
+    # pending elsewhere must not push the walk onto an older JUnit.
     walk_fn = walk_fn or (lambda r, sha: fes._walk_first_parent(
-        r, fes.MAIN_LOOKBACK, WINDOW_HOURS, lambda _r: sha, None, executed_only))
+        r, fes.MAIN_LOOKBACK, WINDOW_HOURS, lambda _r: sha, None, head_obs_fn, accept=suite_executed))
     obs = head_obs_fn(repo, base_sha)
     if suite_executed(obs):
         return obs, base_sha, 0
