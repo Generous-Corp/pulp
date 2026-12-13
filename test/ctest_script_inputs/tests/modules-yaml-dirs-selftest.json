@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_modules_yaml_dirs_check.py",
   "inputs": [
+   "docs/reference/modules.md",
    "docs/status/modules.yaml",
    "tools/scripts/modules_yaml_dirs_check.py",
    "tools/scripts/test_modules_yaml_dirs_check.py"
