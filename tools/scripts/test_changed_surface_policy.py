@@ -440,6 +440,30 @@ class ChangedSurfacePolicyTest(unittest.TestCase):
         self.assertEqual(sorted(updated["families"], key=lambda f: f["name"]),
                          sorted(previous["families"], key=lambda f: f["name"]))
 
+    def test_shards_keep_headroom_on_the_live_inventory(self) -> None:
+        shards = script_families.render_shards(self.generated_families())
+        problems = script_families.shard_headroom_problems(shards)
+        self.assertEqual(problems, [], "raise SHARD_BUCKETS in "
+                         "tools/scripts/changed_surface_script_families.py and regenerate: "
+                         + "; ".join(problems))
+        fills = [s.count("\n") for n, s in shards.items() if n.startswith("script-readers-")]
+        self.assertGreater(len(fills), 1)  # control: the reader shards were measured
+
+    def test_headroom_check_flags_a_shard_near_its_cap(self) -> None:
+        roomy = {"a.toml": "x\n" * 100}
+        near = {"a.toml": "x\n" * 100, "b.toml": "x\n" * (int(0.85 * script_families.SHARD_MAX_LINES) + 1)}
+        self.assertEqual(script_families.shard_headroom_problems(roomy), [])
+        problems = script_families.shard_headroom_problems(near)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("b.toml", problems[0])
+
+    def test_reader_bucket_is_stable_and_bounded(self) -> None:
+        path = "anchor-one"
+        self.assertEqual(script_families.shard_bucket(path), script_families.shard_bucket(path))
+        buckets = {script_families.shard_bucket(f"anchor-{i}") for i in range(2000)}
+        self.assertTrue(all(0 <= b < script_families.SHARD_BUCKETS for b in buckets))
+        self.assertGreater(len(buckets), script_families.SHARD_BUCKETS // 2)
+
     def test_families_file_merge_fails_closed(self) -> None:
         base = {"families": [{"name": "inline"}], "policy_paths": []}
         with tempfile.TemporaryDirectory() as directory:

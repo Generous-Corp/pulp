@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Regenerate the static Pulp UI deletion inventory from a Git checkout."""
+"""Regenerate the static Pulp UI deletion inventory from a Git checkout.
+
+Nothing here is checked in. The inventory and its summary depend on every
+consumer of the UI subsystems, so a committed copy would change in nearly every
+UI pull request and conflict whenever main moved. Generate either view on
+demand from the tree you are looking at:
+
+    python3 tools/scripts/pulp_ui_deletion_inventory.py            # full inventory
+    python3 tools/scripts/pulp_ui_deletion_inventory.py --summary  # counts + digest
+"""
 
 from __future__ import annotations
 
@@ -16,7 +25,6 @@ from pathlib import Path, PurePosixPath
 from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUT = Path("docs/status/pulp-ui-deletion-inventory-summary.json")
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
 SUBSYSTEMS = (
     "core/canvas", "core/render", "core/view", "core/view/js",
@@ -269,7 +277,7 @@ def inventory(root: Path) -> dict:
     texts = {
         path: (root / path).read_text(encoding="utf-8", errors="replace")
         for path in sorted(paths)
-        if path not in {OUTPUT.as_posix(), "tools/scripts/pulp_ui_deletion_inventory.py",
+        if path not in {"tools/scripts/pulp_ui_deletion_inventory.py",
                         "tools/scripts/test_pulp_ui_deletion_inventory.py"}
         and (not path.startswith("docs/") or path == "docs/status/cli-commands.yaml")
         and not path.startswith(".github/vellum-export-receipt/")
@@ -585,7 +593,7 @@ def render_summary(document: dict, full_inventory: bytes) -> str:
     summary = {
         "schema_version": 1,
         "generate_full_inventory": COMMAND,
-        "refresh_summary": f"{COMMAND} --write",
+        "generate_summary": f"{COMMAND} --summary",
         "full_inventory_sha256": hashlib.sha256(full_inventory).hexdigest(),
         "subsystems": subsystems,
         "consumer_edges_by_platform": platforms,
@@ -599,23 +607,14 @@ def render_summary(document: dict, full_inventory: bytes) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--write", action="store_true", help="refresh the checked-in summary")
-    mode.add_argument("--check", action="store_true", help="verify the summary and full inventory hash")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--summary", action="store_true",
+                        help="print the counts and full-inventory digest instead of the inventory")
     args = parser.parse_args()
     document = inventory(ROOT)
     full_inventory = render_json(document).encode("utf-8")
-    if not (args.write or args.check):
-        sys.stdout.buffer.write(full_inventory)
-        return 0
-
-    summary = render_summary(document, full_inventory)
-    output = ROOT / OUTPUT
-    if args.write:
-        output.write_bytes(summary.encode("utf-8"))
-    elif not output.is_file() or output.read_text(encoding="utf-8") != summary:
-        parser.exit(1, f"Inventory summary differs. Run {COMMAND} --write.\n")
+    output = render_summary(document, full_inventory).encode("utf-8") if args.summary else full_inventory
+    sys.stdout.buffer.write(output)
     return 0
 
 

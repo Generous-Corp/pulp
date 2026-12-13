@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Decide and describe the outcome of the nightly full build.
+
+The nightly's job result is gated on the BUILD only (a test target that does
+not compile is the failure it exists to catch), but its ctest step is the one
+full-suite pass over every label the per-PR gate excludes. A ctest step that
+never finished is therefore not a pass: the net did not run. That used to
+surface only as a run the stale-run reaper cancelled, which reads as
+"cancelled" rather than as a named cause. This module turns the build/ctest
+step results plus the ctest log into one verdict and one summary that the
+tracking issue carries:
+
+* ``result`` — ``success`` or ``failure``. A failed build, or a ctest step that
+  produced no verdict (killed by a step timeout or a cancel), is a failure.
+  Individual failing tests stay informational, as before.
+* ``summary`` — how many tests finished, which ones failed or timed out, and,
+  for an incomplete run, which tests were still running when it stopped.
+
+Usage:
+
+    nightly_ctest_report.py decide --build pass --test ''      # prints key=value
+    nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from dataclasses import dataclass, field
+
+PASS = "pass"
+FAIL = "fail"
+INCOMPLETE = "incomplete"
+
+# `ctest -j` prints a Start line when a test launches and a result line when it
+# ends. The progress prefix is `<done>/<total>`.
+START_RE = re.compile(r"^\s*Start\s+(\d+):\s*(.*?)\s*$")
+RESULT_RE = re.compile(
+    r"^\s*(?P<done>\d+)/(?P<total>\d+)\s+Test\s+#(?P<num>\d+):\s*(?P<name>.*?)\s+\.{3,}"
+    r"\s*(?P<status>\*{0,3}[A-Za-z ]+?)\s+(?P<secs>[\d.]+)\s+sec\s*$"
+)
+
+
+def normalize_step_status(value: str) -> str:
+    """Map a step's recorded status to pass / fail / incomplete.
+
+    A step that was killed before it wrote its status leaves the value empty,
+    which is the signature of a timeout or a cancel.
+    """
+    value = (value or "").strip().lower()
+    if value in (PASS, FAIL):
+        return value
+    return INCOMPLETE
+
+
+def decide(build: str, test: str) -> tuple[str, str]:
+    """Return ``(result, reason)`` for the nightly run."""
+    build = normalize_step_status(build)
+    test = normalize_step_status(test)
+    if build != PASS:
+        return "failure", f"build {build}"
+    if test == INCOMPLETE:
+        return "failure", "ctest did not finish (step timeout or cancel)"
+    if test == FAIL:
+        return "success", "ctest reported failing tests (informational)"
+    return "success", "build and ctest passed"
+
+
+@dataclass
+class CtestSummary:
+    finished: int = 0
+    total: int = 0
+    failed: list[str] = field(default_factory=list)
+    timed_out: list[str] = field(default_factory=list)
+    in_flight: list[str] = field(default_factory=list)
+
+
+def parse_ctest_log(text: str) -> CtestSummary:
+    summary = CtestSummary()
+    running: dict[str, str] = {}
+    for line in text.splitlines():
+        started = START_RE.match(line)
+        if started:
+            running[started.group(1)] = started.group(2)
+            continue
+        ended = RESULT_RE.match(line)
+        if not ended:
+            continue
+        summary.finished = max(summary.finished, int(ended.group("done")))
+        summary.total = max(summary.total, int(ended.group("total")))
+        running.pop(ended.group("num"), None)
+        status = ended.group("status").strip()
+        if "Timeout" in status:
+            summary.timed_out.append(ended.group("name"))
+        elif "Failed" in status or "Exception" in status or "Not Run" in status:
+            summary.failed.append(ended.group("name"))
+    summary.in_flight = [name for _, name in sorted(running.items(), key=lambda kv: int(kv[0]))]
+    return summary
+
+
+def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40) -> str:
+    lines: list[str] = []
+    if summary.total:
+        lines.append(f"ctest finished {summary.finished} of {summary.total} tests.")
+    else:
+        lines.append("ctest produced no test results.")
+    if incomplete:
+        lines.append("The ctest step did not finish; the suite was cut short.")
+        if summary.in_flight:
+            lines.append("Tests still running when it stopped (hang suspects):")
+            lines.extend(f"- {name}" for name in summary.in_flight[:limit])
+    for title, names in (("Timed out", summary.timed_out), ("Failed", summary.failed)):
+        if names:
+            lines.append(f"{title} ({len(names)}):")
+            lines.extend(f"- {name}" for name in names[:limit])
+            if len(names) > limit:
+                lines.append(f"- ... and {len(names) - limit} more")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("decide")
+    d.add_argument("--build", default="")
+    d.add_argument("--test", default="")
+    s = sub.add_parser("summarize")
+    s.add_argument("log")
+    s.add_argument("--incomplete", action="store_true")
+    args = parser.parse_args(argv)
+    if args.cmd == "decide":
+        result, reason = decide(args.build, args.test)
+        print(f"result={result}")
+        print(f"reason={reason}")
+        print(f"build={normalize_step_status(args.build)}")
+        print(f"test={normalize_step_status(args.test)}")
+        return 0
+    try:
+        with open(args.log, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        text = ""
+    sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

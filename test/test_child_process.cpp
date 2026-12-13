@@ -15,6 +15,8 @@
 #ifndef _WIN32
 #include <cerrno>
 #include <signal.h>
+#include <poll.h>
+#include <unistd.h>
 #endif
 
 using namespace pulp::platform;
@@ -194,6 +196,45 @@ TEST_CASE("line callback exceptions cancel a child during input-channel setup",
     CHECK(result.was_cancelled);
     CHECK(result.stderr_output.find("stderr-line") != std::string::npos);
     CHECK_FALSE(stderr_callback_after_failure.load(std::memory_order_acquire));
+}
+
+TEST_CASE("output written just before an input-channel session ends still reaches the callback",
+          "[child_process][lifecycle][standard-input]") {
+    // The child prints a line and then answers on the input channel; the session
+    // ends the moment the answer arrives, so the line reached the pipe only
+    // microseconds earlier. It must still be delivered, and a callback that
+    // throws on it must fail the session: a drain that stops with the session
+    // loses the line and lets the session report success.
+    for (int round = 0; round < 25; ++round) {
+        INFO("round " << round);
+        std::atomic<bool> callback_entered{false};
+        ProcessOptions options;
+        options.standard_input_timeout_ms = 2000;
+        options.timeout_ms = 5000;
+        options.on_stdout_line = [&](std::string_view) {
+            callback_entered.store(true, std::memory_order_release);
+            throw std::runtime_error("callback failure");
+        };
+
+        ChildProcess child;
+        const bool started = child.start_with_standard_input_channel(
+            "/bin/sh", {"-c", "printf 'late-line\\n'; printf x >&0"},
+            [&](int, ChildProcessInputChannel channel,
+                std::chrono::steady_clock::time_point deadline) {
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - std::chrono::steady_clock::now());
+                pollfd waiting{static_cast<int>(channel.native_handle()), POLLIN, 0};
+                if (::poll(&waiting, 1, static_cast<int>(remaining.count())) != 1)
+                    return false;
+                char answer = 0;
+                return ::read(waiting.fd, &answer, 1) == 1 && answer == 'x';
+            },
+            options);
+
+        CHECK(callback_entered.load(std::memory_order_acquire));
+        CHECK_FALSE(started);
+        CHECK(child.wait().was_cancelled);
+    }
 }
 #endif
 
