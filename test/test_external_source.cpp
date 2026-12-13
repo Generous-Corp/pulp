@@ -60,8 +60,8 @@ TEST_CASE("synthetic external source delivers bounded deterministic blocks",
     REQUIRE(buffer.channel(0)[31] > 0.0f);
     REQUIRE(buffer.channel(0)[32] == 0.0f);
     REQUIRE(session->reader().stats().delivered_frames == 32);
-    REQUIRE((metadata.flags &
-             static_cast<std::uint32_t>(ExternalSourceBlockFlag::underrun_filled)) != 0);
+    REQUIRE((metadata.flags & static_cast<std::uint32_t>(
+                                  pulp::audio::ExternalSourceBlockFlag::underrun_filled)) != 0);
     REQUIRE(session->reader().stats().underrun_frames == 32);
 }
 
