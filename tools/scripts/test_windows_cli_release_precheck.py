@@ -75,10 +75,68 @@ class Decide(unittest.TestCase):
 
     def test_other_checks_on_the_commit_are_ignored(self) -> None:
         lookup, _ = checks(
-            {"a" * 40: [check("failure", name="Windows CLI compile (MSVC)")]}
+            {"a" * 40: [check("failure", name="Some unrelated check")]}
         )
         verdict = pre.decide(["a" * 40], checks_for=lookup)
-        self.assertEqual(verdict.action, pre.ALLOW, "only the verdict check counts")
+        self.assertEqual(verdict.action, pre.ALLOW, "only the compile checks count")
+
+    def test_a_compile_job_that_died_before_compiling_blocks(self) -> None:
+        # Bootstrap failed (a hosted image dropped `unzip`): the verdict job is
+        # skipped, the compile job is red. release-cli.yml runs the same
+        # bootstrap, so this must not be looked through to an older pass.
+        lookup, _ = checks({
+            "b" * 40: [check("skipped"),
+                       check("failure", name=pre.COMPILE_JOB, run_id=7)],
+            "a" * 40: [check("success")],
+        })
+        verdict = pre.decide(["b" * 40, "a" * 40], checks_for=lookup)
+        self.assertEqual(verdict.action, pre.BLOCK)
+        self.assertIn("before compiling", verdict.reason)
+        self.assertIn("bbbbbbbbbbbb", verdict.reason)
+        self.assertTrue(verdict.run_url.endswith("/7"))
+
+    def test_a_timed_out_compile_job_without_a_verdict_blocks(self) -> None:
+        lookup, _ = checks({"a" * 40: [check("timed_out", name=pre.COMPILE_JOB)]})
+        self.assertEqual(pre.decide(["a" * 40], checks_for=lookup).action, pre.BLOCK)
+
+    def test_a_cancelled_compile_job_is_looked_through(self) -> None:
+        lookup, _ = checks({
+            "b" * 40: [check("cancelled", name=pre.COMPILE_JOB)],
+            "a" * 40: [check("success")],
+        })
+        self.assertEqual(
+            pre.decide(["b" * 40, "a" * 40], checks_for=lookup).action, pre.ALLOW
+        )
+
+    def test_a_newer_failed_compile_job_outranks_an_older_passing_verdict(self) -> None:
+        # Attempt 1 compiled and passed; a re-run on the same commit then died
+        # in bootstrap, so its verdict was skipped. The stale pass must not
+        # let the tag through.
+        lookup, _ = checks({"a" * 40: [
+            check("success", name=pre.COMPILE_JOB, completed="2026-10-03T09:59:00Z"),
+            check("success", completed="2026-10-03T10:00:00Z"),
+            check("failure", name=pre.COMPILE_JOB, completed="2026-10-03T11:00:00Z",
+                  run_id=8),
+            check("skipped", completed="2026-10-03T11:00:30Z"),
+        ]})
+        verdict = pre.decide(["a" * 40], checks_for=lookup)
+        self.assertEqual(verdict.action, pre.BLOCK)
+        self.assertTrue(verdict.run_url.endswith("/8"))
+
+    def test_a_newer_passing_attempt_clears_an_older_bootstrap_failure(self) -> None:
+        lookup, _ = checks({"a" * 40: [
+            check("failure", name=pre.COMPILE_JOB, completed="2026-10-03T10:00:00Z"),
+            check("success", name=pre.COMPILE_JOB, completed="2026-10-03T11:00:00Z"),
+            check("success", completed="2026-10-03T11:01:00Z"),
+        ]})
+        self.assertEqual(pre.decide(["a" * 40], checks_for=lookup).action, pre.ALLOW)
+
+    def test_a_decisive_verdict_outranks_the_job_conclusion(self) -> None:
+        # A compile error fails the job too; the verdict already says so, and a
+        # passing verdict with a red job (a later cleanup step) still allows.
+        lookup, _ = checks({"a" * 40: [check("success"),
+                                       check("failure", name=pre.COMPILE_JOB)]})
+        self.assertEqual(pre.decide(["a" * 40], checks_for=lookup).action, pre.ALLOW)
 
     def test_rerun_on_the_same_commit_takes_the_newest(self) -> None:
         lookup, _ = checks(
@@ -170,6 +228,24 @@ class MainShell(unittest.TestCase):
         verdict = self.invoke({"PULP_RELEASE_WINDOWS_PRECHECK": "off"})
         self.assertEqual(verdict["action"], pre.ALLOW)
         self.assertIn("disabled", verdict["reason"])
+
+    def test_the_shell_asks_for_the_compile_job_too(self) -> None:
+        # Without the second query the pre-compile rule never sees its input.
+        repo = Path(__file__).resolve().parent.parent.parent
+        sha = subprocess.run(
+            ["git", "rev-list", "--first-parent", "-n", "1", "HEAD", "--", "tools/cli"],
+            capture_output=True, text=True, encoding="utf-8", check=True, cwd=repo,
+        ).stdout.strip()
+        self.assertTrue(sha, "control: this checkout must have a tools/cli commit")
+        broken = {"check_runs": [check("failure", name=pre.COMPILE_JOB, run_id=5)]}
+        self.stub_gh(
+            f'case "$2" in\n  *{sha}*check_name=Windows%20CLI%20compile%20%28MSVC%29*) '
+            f"cat <<'J'\n{json.dumps(broken)}\nJ\n;;\n"
+            '  *) echo \'{"check_runs": []}\';;\nesac\n'
+        )
+        verdict = self.invoke({"HEAD_SHA": sha})
+        self.assertEqual(verdict["action"], pre.BLOCK)
+        self.assertIn("before compiling", verdict["reason"])
 
     def test_blocking_verdict_reaches_github_output(self) -> None:
         # A real commit that touches tools/cli, so candidate selection (which

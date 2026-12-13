@@ -747,7 +747,7 @@ ensure_shared_archive_source() {
         fi
 
         info "Downloading shared $label source cache..."
-        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $url -o $target.zip && verify sha256=${expected_sha256:-none} && unzip -q $target.zip -d $target"; then
+        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $url -o $target.zip && verify sha256=${expected_sha256:-none} && extract $target.zip into $target"; then
             return 0
         fi
 
@@ -786,7 +786,14 @@ ensure_shared_archive_source() {
         # extraction leaves only a .partial directory, never a half-filled cache.
         rm -rf "$target.partial"
         mkdir -p "$target.partial" || exit 1
-        unzip -q "$tmpdir/archive.zip" -d "$target.partial" || exit 1
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$tmpdir/archive.zip" -d "$target.partial" || exit 1
+        else
+            # Git Bash installations may omit unzip.
+            local archive_path
+            archive_path="$(CDPATH= cd -- "$tmpdir" && pwd -P)/archive.zip" || exit 1
+            (CDPATH= cd -- "$target.partial" && cmake -E tar xf "$archive_path") || exit 1
+        fi
         mv "$target.partial" "$target" || exit 1
         mark_source_cache_complete "$dir_name" "$url" "$expected_sha256" || exit 1
         rm -rf "$tmpdir"

@@ -4,6 +4,7 @@
   "entry": "tools/scripts/dsp_provenance_audit.py",
   "inputs": [
    "core/dsl/include/pulp/dsl/faust_base.hpp",
+   "docs/reference/modules.md",
    "docs/status/cmake-functions.yaml",
    "examples/faust-filter/reference_filter.hpp",
    "examples/faust-gain/CMakeLists.txt",

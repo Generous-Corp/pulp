@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261207-bench-ab-watch",
+  "created_at": "2026-12-07T05:04:49Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "Register the Pulp-owned paired plugin benchmark CLI and documentation; no framework source or ownership changes.",
+  "tests": [
+    "ctest --test-dir build --output-on-failure -R '^Bench |^bench-schema-contract$|^bench-report-schema-shellout$'",
+    "python3 test/test_bench_schema.py",
+    "python3 tools/scripts/tools_registry_check.py --check",
+    "python3 tools/scripts/cli_sync_check.py",
+    "python3 tools/scripts/check_cli_mcp_parity.py --mode=report",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -94,15 +95,20 @@ class Session {
         if (!factory || factory->get_plugin_count(factory) == 0)
             return false;
         const auto* descriptor = factory->get_plugin_descriptor(factory, 0);
-        if (!descriptor || !descriptor->id)
+        if (!descriptor || !descriptor->id || !*descriptor->id)
             return false;
         timer_window_ = CreateWindowExW(0, kWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
                                         GetModuleHandleW(nullptr), nullptr);
         if (!timer_window_)
             return false;
-        plugin_ = factory->create_plugin(factory, &host_, descriptor->id);
+        std::string requested_id = descriptor->id;
+        plugin_ = factory->create_plugin(factory, &host_, requested_id.c_str());
         if (!plugin_ || !plugin_->init(plugin_))
             return false;
+        const auto* loaded = plugin_->desc;
+        if (!loaded || !loaded->id || !*loaded->id || requested_id != loaded->id)
+            return false;
+        descriptor_id_ = std::move(requested_id);
         gui_ = static_cast<const clap_plugin_gui_t*>(plugin_->get_extension(plugin_, CLAP_EXT_GUI));
         timer_ = static_cast<const clap_plugin_timer_support_t*>(
             plugin_->get_extension(plugin_, CLAP_EXT_TIMER_SUPPORT));
@@ -185,18 +191,21 @@ class Session {
             return -1;
         accepting_content_ = false;
         const auto start = Clock::now();
-        if (shown_)
-            gui_->hide(plugin_);
+        const bool hidden = !shown_ || gui_->hide(plugin_);
         if (created_)
             gui_->destroy(plugin_);
         const double ms = elapsed(start);
         shown_ = created_ = false;
         DestroyWindow(std::exchange(window_, nullptr));
-        return ms;
+        return hidden ? ms : -1;
     }
 
     const Open& observation() const {
         return current_;
+    }
+
+    const std::string& descriptor_id() const {
+        return descriptor_id_;
     }
 
   private:
@@ -299,6 +308,7 @@ class Session {
     HMODULE module_ = nullptr;
     const clap_plugin_entry_t* entry_ = nullptr;
     const clap_plugin_t* plugin_ = nullptr;
+    std::string descriptor_id_;
     const clap_plugin_gui_t* gui_ = nullptr;
     const clap_plugin_timer_support_t* timer_ = nullptr;
     HWND window_ = nullptr, timer_window_ = nullptr;
@@ -371,10 +381,14 @@ int wmain(int argc, wchar_t** argv) {
         initial.path_changed = session.observation().path_changed;
     }
     const auto first_close = session.close();
+    if (first_close < 0)
+        return fail(4, "initial CLAP editor hide failed");
     if (!session.open())
         return fail(4, "CLAP editor reopen failed");
     const auto reopened = session.observation();
     const auto final_close = session.close();
+    if (final_close < 0)
+        return fail(4, "final CLAP editor hide failed");
 
     PROCESS_MEMORY_COUNTERS memory{};
     if (!GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof memory))
@@ -386,6 +400,7 @@ int wmain(int argc, wchar_t** argv) {
         .str("platform", "win32")
         .str("architecture", kArchitecture)
         .str("format", "clap")
+        .str("clap_id", session.descriptor_id())
         .num("editor_open_ms", initial.attached_ms)
         .num("editor_first_content_ms", initial.first_content_ms)
         .str("first_content_via", initial.first_content_ms >= 0 ? EDITOR_AB_CONTENT_EXT : "")

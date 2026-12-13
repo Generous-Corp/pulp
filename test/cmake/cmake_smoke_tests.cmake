@@ -1032,6 +1032,15 @@ if(PULP_PYTHON3_FOR_TESTS)
         set_tests_properties(prepush-queue-rebase-hint PROPERTIES
             LABELS "tooling;hooks"
             TIMEOUT 120)
+        # A push that only merges origin/main into the already-pushed head skips
+        # the local diff-coverage build; a hand-edited merge, a normal commit,
+        # a conflict resolution and any detection error still run it.
+        add_test(NAME prepush-merge-only-push
+            COMMAND ${PULP_PYTHON3_FOR_TESTS}
+                ${CMAKE_SOURCE_DIR}/tools/scripts/test_prepush_merge_only_push.py)
+        set_tests_properties(prepush-merge-only-push PROPERTIES
+            LABELS "tooling;hooks"
+            TIMEOUT 120)
         # The advisory diff-scoped clang-format gate must never report a missing
         # binary as a formatting failure. Asserts the pre-push, gates.sh and CI
         # wiring keep exit 3 (infrastructure) apart from exit 1 (verdict) and pin
@@ -2114,3 +2123,10 @@ if(NOT CMAKE_CROSSCOMPILING)
         LABELS "cmake;examples;installed-sdk;midi;slow"
         TIMEOUT 1800)
 endif()
+
+add_test(NAME pulp-gpu-runtime-anchors
+    COMMAND ${CMAKE_COMMAND} -P
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_gpu_runtime_anchors.cmake)
+set_tests_properties(pulp-gpu-runtime-anchors PROPERTIES
+    LABELS "cmake;gpu;provider"
+    TIMEOUT 30)

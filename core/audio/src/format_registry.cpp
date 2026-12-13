@@ -11,6 +11,8 @@
 #include <dr_flac.h>
 #include <dr_mp3.h>
 
+extern "C" drmp3_bool32 pulp_mp3_has_complete_frames(drmp3* mp3);
+
 namespace pulp::audio {
 
 // ── Helper ──────────────────────────────────────────────────────────────
@@ -97,7 +99,8 @@ public:
         // that decodes, so a path swapped between two opens cannot present a
         // small header to the check and a large one to the decoder.
         return read_audio_file(path, [&](const AudioFileInfo& info) {
-            return detail::within_decode_limits("WAV", info.num_frames, info.num_channels, limits);
+            return (!limits.refuse_truncated || !info.truncated) &&
+                   detail::within_decode_limits("WAV", info.num_frames, info.num_channels, limits);
         });
     }
 
@@ -176,6 +179,10 @@ public:
                                       const DecodeLimits& limits) override {
         drflac* flac = drflac_open_file(path.c_str(), nullptr);
         if (!flac) return std::nullopt;
+        if (limits.refuse_truncated && flac->totalPCMFrameCount == 0) {
+            drflac_close(flac);
+            return std::nullopt;
+        }
         // STREAMINFO's total sample count is a 36-bit untrusted claim, zero
         // when the encoder did not know it; decode_chunked holds it to the
         // limits and to what the stream delivers.
@@ -241,6 +248,10 @@ public:
         drmp3 mp3;
         if (!drmp3_init_file(&mp3, path.c_str(), nullptr))
             return std::nullopt;
+        if (limits.refuse_truncated && !pulp_mp3_has_complete_frames(&mp3)) {
+            drmp3_uninit(&mp3);
+            return std::nullopt;
+        }
         // A Xing/Info header declares a frame count, which dr_mp3 reports net
         // of the encoder delay and padding it also trims from the decode;
         // without one the field stays at its maximum and the stream declares

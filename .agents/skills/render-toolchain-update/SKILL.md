@@ -807,3 +807,7 @@ lacks the field. Rules that keep the anchor honest:
 ## Commit IDs are 40 or 64 hex
 
 `pulp_lock_update.py`, `validate_hosts.py`, `validate_render_update.py`, `build-skia.sh` and `verify_skia_m153_capabilities.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pin.
+
+## The release dispatch guard is covered by a behavioural test
+
+`test_release_workflow_test_step.py` now executes the `release-cli.yml` tag guard against a fake `gh` instead of only matching its text. Keep that test when changing the guard; it is the only place the exact-tag-ref rule is proven to refuse.

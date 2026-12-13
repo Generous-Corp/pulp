@@ -97,6 +97,10 @@ updated to the directories.
   same command once. `--write` never restamps a fingerprint, and drops the
   fragment of a header no binding names. `REVIEWED_HEADERS` rows in
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
+- **Reviewed infrastructure headers carry a literal fingerprint.**
+  When reviewing a change to an infrastructure header, update that literal and
+  regenerate its header record. Cite the stable include path in exposure rows
+  so ordinary header edits do not invalidate unrelated evidence.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -2190,6 +2194,11 @@ an existing renderer or example, changing a widget label) adds no public header
 and changes no installed capability key. Run
 `python3 tools/docs_generate.py generate` so the generated limitations block
 follows the matrix, and do not touch the capability manifest for it.
+
+The Docs column of `capabilities.md` links a guide or reference page, never an
+example plugin page. The docs no longer carry per-example showcase pages, so a
+capability that an in-tree example demonstrates links the guide that explains
+the capability (for the GPU audio rows, `guides/gpu-audio-sdk.md`).
 
 ## Editing `processor.hpp` needs a fingerprint refresh in the catalog-performance script
 

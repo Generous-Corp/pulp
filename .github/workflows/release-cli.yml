@@ -179,6 +179,12 @@ jobs:
             echo "::error::$RELEASE_VERSION does not resolve to a commit in $REPO"
             exit 1
           fi
+          expected_ref="refs/tags/$RELEASE_VERSION"
+          if [ "$RUN_REF" != "$expected_ref" ]; then
+            echo "::error::Refusing to publish $RELEASE_VERSION from $RUN_REF."
+            echo "::error::A manual release retry must run from the exact tag ref $expected_ref."
+            exit 1
+          fi
           if [ "$tag_sha" != "$RUN_SHA" ]; then
             echo "::error::Refusing to publish $RELEASE_VERSION from $RUN_REF ($RUN_SHA)."
             echo "::error::Build provenance would name $RUN_SHA, not the tag commit $tag_sha,"

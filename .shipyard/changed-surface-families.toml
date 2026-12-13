@@ -4,7 +4,7 @@
 # Resolve a merge conflict in this file by regenerating, never by hand.
 
 [[families]]
-name = "script-readers-908f824ab8cf"
+name = "script-readers-91a5ee454f27"
 paths = [
   "tools/scripts/action_pin_lint.py",
   "tools/scripts/archive_sdk.py",
@@ -293,6 +293,8 @@ paths = [
   "tools/scripts/x11_diagnosis.py",
 ]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -332,9 +334,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1c98e13ae1f5"
+name = "script-readers-1daa9c6804f0"
 paths = ["tools/scripts/check_bundled_font_lists.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "bundled-font-lists-agree",
   "changed-surface-policy-inventory",
@@ -375,9 +379,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b438495c9f7e"
+name = "script-readers-dcd38fd8943e"
 paths = ["tools/scripts/check_host_adapter_tracing_contract.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -418,9 +424,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-35b967b1851b"
+name = "script-readers-51c92560f30d"
 paths = ["tools/scripts/check_inspector_protocol_registry.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -462,9 +470,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d82df5220a9c"
+name = "script-readers-30dbd615831c"
 paths = ["tools/scripts/check_visual_python_deps.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -506,9 +516,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-733eaab0281d"
+name = "script-readers-68e67abf246a"
 paths = ["tools/scripts/ci_routing_digest.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -550,9 +562,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-78d799adf8b1"
+name = "script-readers-12f68012cf65"
 paths = ["tools/scripts/convolver_crossover_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -593,9 +607,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-61497883dc4a"
+name = "script-readers-940b444430cc"
 paths = ["tools/scripts/ctest_inventory_parity.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -636,9 +652,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2803900d09eb"
+name = "script-readers-56936492c47f"
 paths = ["tools/scripts/ctest_unique_names_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -680,12 +698,14 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b27b9eecdd37"
+name = "script-readers-e415066c80d0"
 paths = [
   "tools/scripts/cutover_trial.py",
   "tools/scripts/test_cutover_trial.py",
 ]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -727,9 +747,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-aa7bcb2c0cbd"
+name = "script-readers-69ba9fcbe0e5"
 paths = ["tools/scripts/date_sensitive_selftests_tz_matrix.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -771,9 +793,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-329505a4aaad"
+name = "script-readers-1567893cb94d"
 paths = ["tools/scripts/design_unit_boundary_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -815,9 +839,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7cf0a3ef91bf"
+name = "script-readers-959d63db9141"
 paths = ["tools/scripts/dsp_provenance_audit.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -858,9 +884,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-38d8ff3a0879"
+name = "script-readers-06b9c837d60e"
 paths = ["tools/scripts/examples_manifest_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -902,9 +930,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e867a73e962c"
+name = "script-readers-f2967c774d60"
 paths = ["tools/scripts/gate_python_imports_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -949,9 +979,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1c5ebeff82d3"
+name = "script-readers-0ee76174afdd"
 paths = ["tools/scripts/gpu_audio_header_vocabulary_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -992,9 +1024,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6af48c9b4b0d"
+name = "script-readers-d9944ad32e7a"
 paths = ["tools/scripts/gpu_fault_hooks_release_gate.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1035,9 +1069,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0adc73474ca"
+name = "script-readers-b182693662c1"
 paths = ["tools/scripts/inspect_control_include_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1079,9 +1115,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-873871e32cb0"
+name = "script-readers-29e343111d18"
 paths = ["tools/scripts/integrations_boundary_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1122,9 +1160,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e39523a122cd"
+name = "script-readers-1b025fbe8202"
 paths = ["tools/scripts/link_floor_selftest.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1165,9 +1205,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a98973682af2"
+name = "script-readers-b0fc9f475ef2"
 paths = ["tools/scripts/mac_objc_source_list_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1209,9 +1251,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-385472c1226b"
+name = "script-readers-13dffb93d452"
 paths = ["tools/scripts/msvc_string_literal_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1252,9 +1296,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-927069700315"
+name = "script-readers-561664a4eaaa"
 paths = ["tools/scripts/nonuniform_head_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1295,9 +1341,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9ce2038c771a"
+name = "script-readers-ed5f28010352"
 paths = ["tools/scripts/pch_wiring_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1340,9 +1388,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bf5f0cc5ccb6"
+name = "script-readers-53716613c91a"
 paths = ["tools/scripts/plugin_footprint_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1387,9 +1437,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1a78428c1d2a"
+name = "script-readers-e604b98e35f7"
 paths = ["tools/scripts/pr_fast_tier_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1430,12 +1482,14 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2ba65afb6b98"
+name = "script-readers-95d456b93c82"
 paths = [
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/test_queue_batch_attribute.py",
 ]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1476,9 +1530,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0a2b83d25021"
+name = "script-readers-c336c40ea3f7"
 paths = ["tools/scripts/raw_this_async_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1520,12 +1576,14 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a97182f628e2"
+name = "script-readers-80755ba57593"
 paths = [
   "tools/scripts/regen_agent_capability_after_merge.py",
   "tools/scripts/test_regen_agent_capability_after_merge.py",
 ]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1566,9 +1624,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-70fb1151e48f"
+name = "script-readers-6ceb9e48600c"
 paths = ["tools/scripts/relay_contract_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1610,9 +1670,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-de861bcf831b"
+name = "script-readers-3cf9031559b1"
 paths = ["tools/scripts/render_upward_edge_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1654,9 +1716,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d3f667745d2a"
+name = "script-readers-3e84432f5800"
 paths = ["tools/scripts/rust_cli_build_edge_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1698,9 +1762,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-252c93fc79c3"
+name = "script-readers-728b0bcd692d"
 paths = ["tools/scripts/sample_region_compat_baseline.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1741,9 +1807,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-08725a22c896"
+name = "script-readers-c80c8fb6cc6e"
 paths = ["tools/scripts/sequencer_control_skill_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1785,9 +1853,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3aed058427fa"
+name = "script-readers-47490746e54b"
 paths = ["tools/scripts/setup_bootstrap_plan_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1828,9 +1898,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-180795ccc20b"
+name = "script-readers-dacd766c2777"
 paths = ["tools/scripts/shared_test_objects_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1872,9 +1944,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-14ccc0b51be8"
+name = "script-readers-a989ae59a27c"
 paths = ["tools/scripts/shipping_macro_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1915,9 +1989,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1f454d4fac98"
+name = "script-readers-cc59d9dce4ab"
 paths = ["tools/scripts/status_tone_signal_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -1958,9 +2034,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1d8174397153"
+name = "script-readers-6c7c9d7574ba"
 paths = ["tools/scripts/swift_bridge_split_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2001,10 +2079,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2a50a0180b9d"
+name = "script-readers-dd87ee4f57d4"
 paths = ["tools/scripts/test_advisory_macos_runner_policy.py"]
 tests = [
   "advisory-macos-runner-policy",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2044,10 +2124,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f9b38b4f1a96"
+name = "script-readers-e926950b8b21"
 paths = ["tools/scripts/test_affected_targets.py"]
 tests = [
   "affected-targets-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2087,10 +2169,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4129361479ec"
+name = "script-readers-7914fd4e7413"
 paths = ["tools/scripts/test_agent_capability_store.py"]
 tests = [
   "agent-capability-store-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2130,10 +2214,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-95f6077010cf"
+name = "script-readers-8efdbe6d6cca"
 paths = ["tools/scripts/test_agent_hook_paths.py"]
 tests = [
   "agent-hook-paths",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2173,10 +2259,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bfa7773ceafb"
+name = "script-readers-ed36cd447ef6"
 paths = ["tools/scripts/test_android_surface_runtime_contract.py"]
 tests = [
   "android-surface-runtime-contract",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2216,10 +2304,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-221e4b308655"
+name = "script-readers-46fd5d16824a"
 paths = ["tools/scripts/test_archive_symbol_closure_check.py"]
 tests = [
   "archive-symbol-closure-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2259,9 +2349,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d589ca20f003"
+name = "script-readers-0cc472ab342a"
 paths = ["tools/scripts/test_build_combined_installer.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2302,9 +2394,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6f5d7cb84c2f"
+name = "script-readers-45acc5216ec8"
 paths = ["tools/scripts/test_build_parallelism_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "build-parallelism-guard-selftest",
   "changed-surface-policy-inventory",
@@ -2345,9 +2439,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cec5a5f74705"
+name = "script-readers-574b10a4b8b9"
 paths = ["tools/scripts/test_build_speed_proxies.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "build-speed-proxies-selftest",
   "changed-surface-policy-inventory",
@@ -2388,9 +2484,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-479dfebe9e78"
+name = "script-readers-09ee02778881"
 paths = ["tools/scripts/test_build_speed_scorecard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "build-speed-scorecard-selftest",
   "changed-surface-policy-inventory",
@@ -2431,9 +2529,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ddf1b9f4caaa"
+name = "script-readers-314f7259b1b2"
 paths = ["tools/scripts/test_build_time_report.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "build-time-report-selftest",
   "changed-surface-policy-inventory",
@@ -2474,9 +2574,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d2816f8b2ae0"
+name = "script-readers-b5a2613b6ffc"
 paths = ["tools/scripts/test_bump_fastpath.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "bump-fastpath-selftest",
   "changed-surface-policy-inventory",
@@ -2517,9 +2619,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-908b0f510025"
+name = "script-readers-327aeb48abdf"
 paths = ["tools/scripts/test_bundle_vellum_sdk.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2560,9 +2664,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-53dd23844154"
+name = "script-readers-91f803f74756"
 paths = ["tools/scripts/test_capability_contract_gate.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "capability-contract-gate-wiring",
   "changed-surface-policy-inventory",
@@ -2603,9 +2709,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bafd204de77b"
+name = "script-readers-e6f4dbe4c170"
 paths = ["tools/scripts/test_catch_discover_timeout_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "catch-discover-timeout-guard-selftest",
   "changed-surface-policy-inventory",
@@ -2646,9 +2754,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b9d573a6abb0"
+name = "script-readers-8cda9f9879a2"
 paths = ["tools/scripts/test_catch_multilabel_properties.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2689,9 +2799,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4f493156bb1b"
+name = "script-readers-e45bcff4a9c3"
 paths = ["tools/scripts/test_catch_test_name_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "catch-test-name-guard-selftest",
   "changed-surface-policy-inventory",
@@ -2732,9 +2844,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c19ccfca0794"
+name = "script-readers-47126ed3fa27"
 paths = ["tools/scripts/test_changed_surface_registration_projection.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2775,10 +2889,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bc61588730d0"
+name = "script-readers-99df2feb4214"
 paths = ["tools/scripts/test_check_android_jni_exports.py"]
 tests = [
   "android-jni-exports-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2818,10 +2934,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-14bb4b1fbd02"
+name = "script-readers-352ea9f12c41"
 paths = ["tools/scripts/test_check_apple_bundle_signing.py"]
 tests = [
   "apple-bundle-signing-check",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2861,10 +2979,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-67aeba45ce53"
+name = "script-readers-1a3d4b0323d5"
 paths = ["tools/scripts/test_check_au_component_preflight.py"]
 tests = [
   "au-component-preflight-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2904,9 +3024,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-318b3f2e080f"
+name = "script-readers-ecad35faa681"
 paths = ["tools/scripts/test_check_bundle_architectures.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -2947,9 +3069,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7a5b1e0e08c2"
+name = "script-readers-803295002ab5"
 paths = ["tools/scripts/test_check_canvas_path_flush.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "canvas-path-flush-lint-selftest",
   "changed-surface-policy-inventory",
@@ -2990,9 +3114,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81803e54bbb1"
+name = "script-readers-81d8ce3956fc"
 paths = ["tools/scripts/test_check_host_adapter_tracing_contract.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3033,9 +3159,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-12c86e5b94e7"
+name = "script-readers-284d19103305"
 paths = ["tools/scripts/test_check_installed_rpaths.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3077,9 +3205,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-46124578a2ce"
+name = "script-readers-3e949c10a7ad"
 paths = ["tools/scripts/test_check_perfetto_consumer.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3120,9 +3250,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e86b1597ecd7"
+name = "script-readers-aef22b28dc0d"
 paths = ["tools/scripts/test_check_skip_not_pass.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3163,9 +3295,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a846aa59e9ad"
+name = "script-readers-8006fb6b122f"
 paths = ["tools/scripts/test_check_test_file_paths.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3206,9 +3340,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ef53eced88a3"
+name = "script-readers-51e5f4a055b0"
 paths = ["tools/scripts/test_check_transient_interaction_trace.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3249,9 +3385,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c8081bc9a6ad"
+name = "script-readers-458ff36b9a32"
 paths = ["tools/scripts/test_check_vellum_sdk_staging.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3292,9 +3430,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-20841f5a730b"
+name = "script-readers-46b06f926ec7"
 paths = ["tools/scripts/test_check_visual_python_deps.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3335,9 +3475,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6b1996dd179d"
+name = "script-readers-cf772ba7527a"
 paths = ["tools/scripts/test_check_yoga_oracle_pin.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3378,9 +3520,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a85f0217c403"
+name = "script-readers-9f006a8c1a0d"
 paths = ["tools/scripts/test_ci_routing_digest.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3421,9 +3565,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0740e0aec6cd"
+name = "script-readers-6d11b0dd6bf2"
 paths = ["tools/scripts/test_clap_preset_library_gate.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3464,9 +3610,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-249bc862d311"
+name = "script-readers-5047da06df6e"
 paths = ["tools/scripts/test_claude_plugin_command_discovery.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3507,9 +3655,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-78a6ec8d5cfa"
+name = "script-readers-b8b591b5c218"
 paths = ["tools/scripts/test_clean_build_cov.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3550,9 +3700,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-eb0a21752064"
+name = "script-readers-c6fc89edc2ae"
 paths = ["tools/scripts/test_clean_lane_builds.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3593,9 +3745,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0e1c01441ee2"
+name = "script-readers-d1a0aa774f6b"
 paths = ["tools/scripts/test_clean_worktree_builds.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3636,9 +3790,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dfa362029dcb"
+name = "script-readers-728f6a434e16"
 paths = ["tools/scripts/test_clean_worktrees.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3679,9 +3835,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-48e340c7e0c5"
+name = "script-readers-fb015fd82add"
 paths = ["tools/scripts/test_clock_in_tests_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3722,9 +3880,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-077763d6c822"
+name = "script-readers-9db4ef59aefd"
 paths = ["tools/scripts/test_clock_only_temp_key_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3765,9 +3925,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8f2aa25a94e1"
+name = "script-readers-e1c6577245cb"
 paths = ["tools/scripts/test_cmake_manifest_parse.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3808,9 +3970,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8ab587396b92"
+name = "script-readers-07f5fbde276d"
 paths = ["tools/scripts/test_connected_git_history.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3851,9 +4015,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0777aeb9a09c"
+name = "script-readers-b44688788969"
 paths = ["tools/scripts/test_consumption_census.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3894,9 +4060,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e7f4349e47ac"
+name = "script-readers-140cfee6196f"
 paths = ["tools/scripts/test_control_profile_downgrade_is_announced.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3937,9 +4105,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a765a6d268b4"
+name = "script-readers-6059f028c5a4"
 paths = ["tools/scripts/test_core_vellum_direction.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -3980,9 +4150,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-32f47e30ebc9"
+name = "script-readers-0d7ba3a54dd3"
 paths = ["tools/scripts/test_ctest_coremidi_lock.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4023,9 +4195,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-022751801ec9"
+name = "script-readers-bcb60eba642f"
 paths = ["tools/scripts/test_ctest_label_exclusion_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4066,9 +4240,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2e619c7a95c6"
+name = "script-readers-7a8a9ac6c01e"
 paths = ["tools/scripts/test_ctest_unique_names_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4109,9 +4285,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0e2ec9b1c1a2"
+name = "script-readers-7768ac020ee0"
 paths = ["tools/scripts/test_date_sensitive_selftests_tz_matrix.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4152,9 +4330,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-eb6c1e564531"
+name = "script-readers-7352cddb6568"
 paths = ["tools/scripts/test_dawn_binding_census.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4195,9 +4375,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-98f60af4c586"
+name = "script-readers-0773febcbbe2"
 paths = ["tools/scripts/test_dead_test_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4238,9 +4420,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e6af8fa7b707"
+name = "script-readers-3ba86a0284ca"
 paths = ["tools/scripts/test_design_unit_boundary_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4281,9 +4465,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-889fe2e68654"
+name = "script-readers-e0d2ebaa3871"
 paths = ["tools/scripts/test_doxygen_installed_header_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4324,9 +4510,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c4620d20a087"
+name = "script-readers-d42961850dfa"
 paths = ["tools/scripts/test_dsp_capability_registry.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4368,9 +4556,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-68bef4cd3865"
+name = "script-readers-587eb409e276"
 paths = ["tools/scripts/test_dsp_provenance_audit.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4411,9 +4601,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-73754dd28d82"
+name = "script-readers-a8e29ef08a8a"
 paths = ["tools/scripts/test_editor_host_acceptance.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4454,9 +4646,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-95fa1337e9c8"
+name = "script-readers-2a56eb56cc84"
 paths = ["tools/scripts/test_example_validation_paths.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4497,9 +4691,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9c4394ddd0fd"
+name = "script-readers-9342a21de99f"
 paths = ["tools/scripts/test_examples_build_matrix.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4540,9 +4736,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-949dfb523949"
+name = "script-readers-7496f2a08768"
 paths = ["tools/scripts/test_examples_index_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4583,9 +4781,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3496447eb916"
+name = "script-readers-38d9322abc95"
 paths = ["tools/scripts/test_examples_manifest_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4626,9 +4826,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2f3c43b542dc"
+name = "script-readers-6d34708d3428"
 paths = ["tools/scripts/test_findskia_arch_assert.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4669,9 +4871,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-63ffed917726"
+name = "script-readers-48ccb4bf24cc"
 paths = ["tools/scripts/test_findskia_windows_arm64_slice.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4712,9 +4916,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6f57a71ccb87"
+name = "script-readers-e0ea33c32f57"
 paths = ["tools/scripts/test_fleet_snapshot.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4755,9 +4961,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fb70e091cff9"
+name = "script-readers-880f9849dd56"
 paths = ["tools/scripts/test_fold_migration_notes.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4798,9 +5006,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-493fb8f0bc39"
+name = "script-readers-8efc510479a4"
 paths = ["tools/scripts/test_fork_pr_runner_routing.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4841,9 +5051,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0ab457b9b1d"
+name = "script-readers-b3ec3a63af17"
 paths = ["tools/scripts/test_format_baseline_diff.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4884,9 +5096,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8e86d1cadd9f"
+name = "script-readers-c842328ac3f5"
 paths = ["tools/scripts/test_format_header_view_boundary.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4927,9 +5141,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4eeded4871fc"
+name = "script-readers-9c2eb12ed97d"
 paths = ["tools/scripts/test_foundation_include_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -4970,9 +5186,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bcaf21edbb85"
+name = "script-readers-ad14e12ff473"
 paths = ["tools/scripts/test_gallery_visual_diff.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5013,9 +5231,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-74a83db948a1"
+name = "script-readers-5bd78efd6b1e"
 paths = ["tools/scripts/test_gate_python_imports_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5056,9 +5276,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b8d178ce9a67"
+name = "script-readers-14f98c674120"
 paths = ["tools/scripts/test_gate_suite_executed.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5099,9 +5321,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-53ccceda8c4f"
+name = "script-readers-78d6159bac42"
 paths = ["tools/scripts/test_gates_named_failures.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5142,9 +5366,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-29ad9263104f"
+name = "script-readers-0cc86f1c1edd"
 paths = ["tools/scripts/test_generated_version_bump_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5187,9 +5413,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f12527095491"
+name = "script-readers-53e8fc0b5c6d"
 paths = ["tools/scripts/test_git_read_memo.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5230,9 +5458,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-86d97c3a4231"
+name = "script-readers-efbb94a93367"
 paths = ["tools/scripts/test_git_stdin_pipe_deadlock.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5273,9 +5503,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-efe759879f96"
+name = "script-readers-85554842d90d"
 paths = ["tools/scripts/test_gpu_audio_comparator_v2.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5316,9 +5548,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1b6a2e5271e9"
+name = "script-readers-534e8ded9ecc"
 paths = ["tools/scripts/test_gpu_audio_header_vocabulary_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5359,9 +5593,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1d6df1250de5"
+name = "script-readers-6eb6670a96b7"
 paths = ["tools/scripts/test_gpu_audio_p2_campaign.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5402,9 +5638,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b923130958f6"
+name = "script-readers-2ae2b0533d2f"
 paths = ["tools/scripts/test_gpu_audio_p2_host_preflight.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5445,9 +5683,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0de2cae3562e"
+name = "script-readers-3b99fed83c6a"
 paths = ["tools/scripts/test_gpu_audio_p4_evidence.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5488,9 +5728,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e53ad896039a"
+name = "script-readers-0c4d487194e4"
 paths = ["tools/scripts/test_gpu_clean_agent_journey.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5531,9 +5773,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-48a3caf0ed12"
+name = "script-readers-fae5fb200cb2"
 paths = ["tools/scripts/test_gpu_device_link_closure_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5574,9 +5818,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ca2db018cb2b"
+name = "script-readers-9d55a43cda23"
 paths = ["tools/scripts/test_gpu_dpr_experiment.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5617,9 +5863,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3a8717f85c1e"
+name = "script-readers-95b88afc0775"
 paths = ["tools/scripts/test_gpu_dpr_pulp_native_adapter.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5660,9 +5908,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fda961547d72"
+name = "script-readers-bd95b369f81a"
 paths = ["tools/scripts/test_gpu_dpr_v2_evidence.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5703,9 +5953,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3a155b1ec9b9"
+name = "script-readers-829790800031"
 paths = ["tools/scripts/test_gpu_dpr_web_adapter.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5746,9 +5998,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ffb75d12da4d"
+name = "script-readers-f129863ecb12"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5790,9 +6044,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c9ea52a8f1c7"
+name = "script-readers-9100584b7e6e"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate_macos.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5833,9 +6089,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81bf9ae2522d"
+name = "script-readers-a788df69e0ec"
 paths = ["tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5876,9 +6134,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3c068b29815e"
+name = "script-readers-245cc8e4a461"
 paths = ["tools/scripts/test_gpu_handoff_pin_freshness.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5919,9 +6179,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-453a122640ad"
+name = "script-readers-3decc237edaf"
 paths = ["tools/scripts/test_gpu_health_contract.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -5962,9 +6224,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e5ad47fff6d3"
+name = "script-readers-d2e595b89dcc"
 paths = ["tools/scripts/test_gpu_health_read_contract.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6005,9 +6269,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a42182343bfa"
+name = "script-readers-f3408fd96824"
 paths = ["tools/scripts/test_gpu_health_run_attestation.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6048,9 +6314,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a6eeacde3ca8"
+name = "script-readers-db94be4f6a1c"
 paths = ["tools/scripts/test_gpu_probe_acceptance.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6091,9 +6359,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-13ec825a5d55"
+name = "script-readers-4df90c901062"
 paths = ["tools/scripts/test_gpu_recipe_catalog.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6134,9 +6404,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-adb487c8aef9"
+name = "script-readers-f5dd7739e63f"
 paths = ["tools/scripts/test_gpu_test_resource_locks.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6178,9 +6450,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-756f966a7385"
+name = "script-readers-001655470048"
 paths = ["tools/scripts/test_hotspot_edit_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6221,9 +6495,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e829e87617d6"
+name = "script-readers-f35ccf802605"
 paths = ["tools/scripts/test_hydrate_gpu_provenance_commits.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6264,9 +6540,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2aded212d321"
+name = "script-readers-e9fec3764989"
 paths = ["tools/scripts/test_hydrate_real_git.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6307,9 +6585,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-74d379636e28"
+name = "script-readers-1e42cbb5c326"
 paths = ["tools/scripts/test_include_boundary.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6350,9 +6630,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-90f5ecdd1c3d"
+name = "script-readers-c5629093f3b5"
 paths = ["tools/scripts/test_inspect_control_include_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6393,9 +6675,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4a76133610b8"
+name = "script-readers-4284dec0acf2"
 paths = ["tools/scripts/test_inspector_truth_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6436,9 +6720,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5c8c01b038a2"
+name = "script-readers-6f430097134c"
 paths = ["tools/scripts/test_install_sha256sums.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6479,9 +6765,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dc6a00690f40"
+name = "script-readers-395801110283"
 paths = ["tools/scripts/test_install_shipyard_queue_repair.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6522,9 +6810,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-eb024ea80890"
+name = "script-readers-f266840093d6"
 paths = ["tools/scripts/test_integrations_boundary_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6565,9 +6855,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-917b43fb54ef"
+name = "script-readers-3e0a4ecf6ac6"
 paths = ["tools/scripts/test_legacy_platform_hosts_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6608,9 +6900,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bbd040d522aa"
+name = "script-readers-02703049f2c5"
 paths = ["tools/scripts/test_link_closure_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6651,9 +6945,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f0079f5c5252"
+name = "script-readers-83b55f900b19"
 paths = ["tools/scripts/test_live_build_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6694,9 +6990,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3f5fa2b4c75c"
+name = "script-readers-831275e37be9"
 paths = ["tools/scripts/test_mac_objc_source_list_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6737,9 +7035,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5e82f02c820e"
+name = "script-readers-fceafb363e5c"
 paths = ["tools/scripts/test_measure_min_os.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6780,9 +7080,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-151d4a355969"
+name = "script-readers-bcf488bfe314"
 paths = ["tools/scripts/test_migration_note_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6823,9 +7125,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bf18e3bc7175"
+name = "script-readers-ba8e86af52b1"
 paths = ["tools/scripts/test_minos_registry_absent.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6866,9 +7170,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7fcbb9d2c4b2"
+name = "script-readers-1bbc20432bbc"
 paths = ["tools/scripts/test_modules_yaml_dirs_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6909,9 +7215,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0e4cb55cf9cb"
+name = "script-readers-2d53f90b2621"
 paths = ["tools/scripts/test_nm_symbols.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6952,9 +7260,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-040a16188bac"
+name = "script-readers-07055a946a22"
 paths = ["tools/scripts/test_p0_layered_replay_receipt.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -6995,9 +7305,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1a1131e78bcb"
+name = "script-readers-0ac763d591cb"
 paths = ["tools/scripts/test_param_designator_order.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7038,9 +7350,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3d5cde29f2bd"
+name = "script-readers-33525ab55f6e"
 paths = ["tools/scripts/test_patched_os_name_path_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7081,9 +7395,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-22f4ac67d0b6"
+name = "script-readers-84bb167987c4"
 paths = ["tools/scripts/test_pch_wiring_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7124,9 +7440,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7a903c125cfc"
+name = "script-readers-e0007d0ed6ff"
 paths = ["tools/scripts/test_planning_gitlink_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7167,9 +7485,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fe978443ab02"
+name = "script-readers-655476584e5c"
 paths = ["tools/scripts/test_plugin_footprint_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7210,9 +7530,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-419883b1999c"
+name = "script-readers-1164faa21e34"
 paths = ["tools/scripts/test_pr_batch_advisor.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7253,9 +7575,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6bdd5b654e58"
+name = "script-readers-16289b8781de"
 paths = ["tools/scripts/test_pr_check_triage.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7296,9 +7620,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d7717bbcead5"
+name = "script-readers-588ca6531414"
 paths = ["tools/scripts/test_pr_fast_tier_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7339,9 +7665,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-97385284a187"
+name = "script-readers-679a730a591f"
 paths = ["tools/scripts/test_pr_flow_audit.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7382,9 +7710,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6918480167da"
+name = "script-readers-1c9de8150ef5"
 paths = ["tools/scripts/test_prepush_affected_tests.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7425,9 +7755,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-29768dfba162"
+name = "script-readers-e669330b865b"
 paths = ["tools/scripts/test_prepush_claim_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7468,9 +7800,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e645d37e665c"
+name = "script-readers-50067c1f4d36"
 paths = ["tools/scripts/test_prepush_format_gate.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7511,9 +7845,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4e72f4e6c0a1"
+name = "script-readers-e2e133441ea0"
 paths = ["tools/scripts/test_prepush_gate_output.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7554,9 +7890,56 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6274124f8914"
+name = "script-readers-049e5b4202c6"
+paths = ["tools/scripts/test_prepush_merge_only_push.py"]
+tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-merge-only-push",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-0fc06b7084a5"
 paths = ["tools/scripts/test_prepush_queue_rebase_hint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7597,9 +7980,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-48b981132bbc"
+name = "script-readers-f13243f355e5"
 paths = ["tools/scripts/test_protected_merge_receipt.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7641,9 +8026,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2f4bae9f5dc8"
+name = "script-readers-f5f2965c69ed"
 paths = ["tools/scripts/test_pulp_test_data_cmake.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7684,9 +8071,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c3b3356b691c"
+name = "script-readers-2c47e6bff533"
 paths = ["tools/scripts/test_pulp_test_group.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7727,9 +8116,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cbb0899d3c98"
+name = "script-readers-8f1d5d9f64cb"
 paths = ["tools/scripts/test_pulp_uninstall.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7770,9 +8161,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0ae4c3e7dcae"
+name = "script-readers-b7f3e7799600"
 paths = ["tools/scripts/test_realtime_pool_resource_locks.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7813,9 +8206,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a910e899def4"
+name = "script-readers-c127c1ac8ce7"
 paths = ["tools/scripts/test_relay_contract_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7856,9 +8251,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d51dbf7360c9"
+name = "script-readers-66f3c9151d21"
 paths = ["tools/scripts/test_release_trailer_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7899,9 +8296,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a750d5edd1a0"
+name = "script-readers-b72c0062e7e7"
 paths = ["tools/scripts/test_render_upward_edge_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7942,9 +8341,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-527a960d6ee4"
+name = "script-readers-5f1c7c69e87a"
 paths = ["tools/scripts/test_repo_source_scan.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -7985,9 +8386,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-61d092acb4bb"
+name = "script-readers-945bedb1d1f3"
 paths = ["tools/scripts/test_resolve_classify_base.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8028,9 +8431,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-47e50493fc9a"
+name = "script-readers-4c1ed5e09159"
 paths = ["tools/scripts/test_review_verdict_workflow_sha.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8071,9 +8476,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c0652d9f9b04"
+name = "script-readers-69bf2de58097"
 paths = ["tools/scripts/test_run_changed_surface_tests.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8114,9 +8521,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fdfc41fc9160"
+name = "script-readers-81edf1c6f95c"
 paths = ["tools/scripts/test_runner_topology_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8157,9 +8566,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-38967d4f70d7"
+name = "script-readers-11791e1e3c33"
 paths = ["tools/scripts/test_runner_topology_static.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8200,9 +8611,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-57920bb04a4c"
+name = "script-readers-fea0c2e3d4b4"
 paths = ["tools/scripts/test_rust_cli_build_edge_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8243,9 +8656,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-25c86fc82431"
+name = "script-readers-78f10366b34e"
 paths = ["tools/scripts/test_sample_region_catalogs.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8286,9 +8701,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-37ee0fa7d837"
+name = "script-readers-5421610623fa"
 paths = ["tools/scripts/test_schema_drift_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8329,9 +8746,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5ea09363361d"
+name = "script-readers-23e9872e4f3d"
 paths = ["tools/scripts/test_script_argv.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8372,9 +8791,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-06f04ad2f977"
+name = "script-readers-4d7e677fcc37"
 paths = ["tools/scripts/test_script_inputs_offline.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8415,9 +8836,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-20937535a91b"
+name = "script-readers-d167fcae9174"
 paths = ["tools/scripts/test_script_inputs_precheck.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8458,9 +8881,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-376c2aa2d3d7"
+name = "script-readers-4b5a181c230d"
 paths = ["tools/scripts/test_script_inputs_store.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8501,9 +8926,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b3c7bbd45b3e"
+name = "script-readers-30d680ab579e"
 paths = ["tools/scripts/test_script_test_inputs.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8544,10 +8971,12 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-571da8def537"
+name = "script-readers-a71ab467e38b"
 paths = ["tools/scripts/test_sdk_capability_handoff.py"]
 tests = [
   "agent-capability-sdk-handoff-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8587,9 +9016,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f1d5312a1aba"
+name = "script-readers-1e5d64729d3f"
 paths = ["tools/scripts/test_sdk_consumer_sweep.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8630,9 +9061,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81477bae972f"
+name = "script-readers-2fcb198ccbc7"
 paths = ["tools/scripts/test_sdk_consumer_update.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8673,9 +9106,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-efb17d91179d"
+name = "script-readers-2c03fd6c970a"
 paths = ["tools/scripts/test_sdk_plist_templates_installed.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8716,9 +9151,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b79f4de4f588"
+name = "script-readers-5d7a7d5e8fc3"
 paths = ["tools/scripts/test_seed_build_dir.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8759,9 +9196,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-aaf35d89db6b"
+name = "script-readers-88edacf2c8dd"
 paths = ["tools/scripts/test_sequencer_control_skill_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8802,9 +9241,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-20b5dc825372"
+name = "script-readers-1c94b152dc40"
 paths = ["tools/scripts/test_setup_bootstrap_plan_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8845,9 +9286,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-66821e892456"
+name = "script-readers-4e685eb42d2b"
 paths = ["tools/scripts/test_shared_test_objects_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8888,9 +9331,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5add52adfb87"
+name = "script-readers-f3a5ec75254b"
 paths = ["tools/scripts/test_shipping_macro_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8932,9 +9377,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d1b1f0997891"
+name = "script-readers-823de1a59974"
 paths = ["tools/scripts/test_shipyard_merge_gate_evidence.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -8975,9 +9422,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1518cb97981d"
+name = "script-readers-5d32ad00bd8a"
 paths = ["tools/scripts/test_silent_revert_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9018,9 +9467,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bcaa58d038dc"
+name = "script-readers-99c561c93963"
 paths = ["tools/scripts/test_skills_doc_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9061,9 +9512,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-006868da5ad7"
+name = "script-readers-8342832cf7b3"
 paths = ["tools/scripts/test_status_tone_signal_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9104,9 +9557,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d094faf10293"
+name = "script-readers-402d7035e280"
 paths = ["tools/scripts/test_swift_bridge_split_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9147,9 +9602,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-01436b6dd9bf"
+name = "script-readers-533e3279b988"
 paths = ["tools/scripts/test_tart_home_resolution.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9190,9 +9647,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-62984a5ea094"
+name = "script-readers-d6ae7d973355"
 paths = ["tools/scripts/test_timeline_fixture_coverage_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9233,9 +9692,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8050cc2eb9b8"
+name = "script-readers-d5b39a1e2b08"
 paths = ["tools/scripts/test_tmp_leak_guard.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9276,9 +9737,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9da844a0efe5"
+name = "script-readers-40940518f0fb"
 paths = ["tools/scripts/test_tools_registry_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9319,9 +9782,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-858bde2b4f47"
+name = "script-readers-5192bb2184cd"
 paths = ["tools/scripts/test_trace_categories_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9362,9 +9827,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cee7b68e5105"
+name = "script-readers-2a967663b623"
 paths = ["tools/scripts/test_trace_frame_cost.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9405,9 +9872,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ac6ffa128bcf"
+name = "script-readers-09839a06a6f6"
 paths = ["tools/scripts/test_trace_span_category_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9448,9 +9917,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6ae01548bc92"
+name = "script-readers-bb88ce571cbb"
 paths = ["tools/scripts/test_ui_free_header_closure.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9491,9 +9962,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-face0b87d5cf"
+name = "script-readers-f280dd4b720d"
 paths = ["tools/scripts/test_unbounded_wait_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9534,9 +10007,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-88adc835a327"
+name = "script-readers-c2158e8bc2bf"
 paths = ["tools/scripts/test_undefined_names_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9577,9 +10052,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0705832fb901"
+name = "script-readers-4ed750614713"
 paths = ["tools/scripts/test_unregistered_tests_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9620,9 +10097,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-12562fe1d384"
+name = "script-readers-d27d971285e5"
 paths = ["tools/scripts/test_validate_gpu_audio_trace_captures.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9663,9 +10142,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-326567bee1d4"
+name = "script-readers-ebd3cf668253"
 paths = ["tools/scripts/test_vellum_boundary_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9706,9 +10187,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-62ce39f58741"
+name = "script-readers-1ac7afe62c9c"
 paths = ["tools/scripts/test_vellum_inheritance_ledger_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9749,9 +10232,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bb0085e7e5df"
+name = "script-readers-128d69d23343"
 paths = ["tools/scripts/test_vellum_resolve.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9792,9 +10277,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-28225913641b"
+name = "script-readers-088d0751c097"
 paths = ["tools/scripts/test_vellum_suite_lane.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9835,9 +10322,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d7da6cc41d35"
+name = "script-readers-865db19dd51b"
 paths = ["tools/scripts/test_vellum_trusted_merge.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9878,9 +10367,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-05df0ec0dac2"
+name = "script-readers-752280dbd95d"
 paths = ["tools/scripts/test_vellum_ui_drift_report.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9921,9 +10412,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a6152f67cdd8"
+name = "script-readers-3e745b6a537c"
 paths = ["tools/scripts/test_vellum_version_gate.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -9964,9 +10457,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4e5b2082de86"
+name = "script-readers-05fe9d2ea183"
 paths = ["tools/scripts/test_vellum_view_core_pulp_kept_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10007,9 +10502,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-77d7ac293cb7"
+name = "script-readers-7fd0f8cb6649"
 paths = ["tools/scripts/test_vellum_workflow_dispatch.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10050,9 +10547,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-82d7845e544a"
+name = "script-readers-cdb9ebc1dadc"
 paths = ["tools/scripts/test_verify_create_templates.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10093,9 +10592,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2638636ebd0a"
+name = "script-readers-cc910b6b6c46"
 paths = ["tools/scripts/test_verify_gpu_dpr_inconclusive_receipt.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10136,9 +10637,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ee1eff07ffa6"
+name = "script-readers-32819fa60925"
 paths = ["tools/scripts/test_verify_gpu_probe_acceptance.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10179,9 +10682,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-991fe602c76e"
+name = "script-readers-0d31b81d30e6"
 paths = ["tools/scripts/test_verify_rendered_panel.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10222,9 +10727,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a1bf615961d9"
+name = "script-readers-f532b046e7d3"
 paths = ["tools/scripts/test_version_at_land.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10265,9 +10772,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-79cbc0c4b272"
+name = "script-readers-9d12d6ac2aa3"
 paths = ["tools/scripts/test_view_audio_symbol_floor.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10308,9 +10817,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3deef634362c"
+name = "script-readers-706b653b2474"
 paths = ["tools/scripts/test_web_timeline_source_closure_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10351,9 +10862,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-687cd70db852"
+name = "script-readers-6e10ef32c940"
 paths = ["tools/scripts/test_windows_posix_shims.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10394,9 +10907,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b9f03b936185"
+name = "script-readers-e11036f2196c"
 paths = ["tools/scripts/timeline_command_doc_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10437,9 +10952,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a579fe300b77"
+name = "script-readers-22fe5c16d08f"
 paths = ["tools/scripts/timeline_engine_dependency_floor_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10481,9 +10998,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ffdbb59eb14b"
+name = "script-readers-b50191d96355"
 paths = ["tools/scripts/timeline_fixture_coverage_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10524,9 +11043,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1da8d68e691a"
+name = "script-readers-01486a67905b"
 paths = ["tools/scripts/token_coverage_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10567,9 +11088,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-643fc10eee9c"
+name = "script-readers-290c2223c109"
 paths = ["tools/scripts/token_key_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10610,9 +11133,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f9ac73b70c2e"
+name = "script-readers-41d646044c67"
 paths = ["tools/scripts/trace_span_category_lint.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10653,9 +11178,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-073b71d0b07c"
+name = "script-readers-b3f256c9fa3f"
 paths = ["tools/scripts/ui_free_header_closure.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10698,9 +11225,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-be3d17342ece"
+name = "script-readers-98dde949a689"
 paths = ["tools/scripts/vellum_view_core_pulp_kept_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10741,9 +11270,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e576965e9391"
+name = "script-readers-e1dfbe0c45f9"
 paths = ["tools/scripts/verify_downstream_consumers.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10785,9 +11316,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2497a1e148be"
+name = "script-readers-5de34f775e79"
 paths = ["tools/scripts/verify_downstream_consumers_contract.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10828,9 +11361,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81c1f207eb97"
+name = "script-readers-cfa1f7ce9526"
 paths = ["tools/scripts/verify_refactor_baselines.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10872,9 +11407,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3f7a71e16c36"
+name = "script-readers-a524c7a3cf90"
 paths = ["tools/scripts/verify_refactor_baselines_contract.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10915,9 +11452,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e2374c0c1a1b"
+name = "script-readers-00feac19aec6"
 paths = ["tools/scripts/verify_timeline_launcher_resource_contract.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -10960,9 +11499,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-805da8e441d1"
+name = "script-readers-bb86976143ce"
 paths = ["tools/scripts/verify_timeline_live_capture.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -11003,9 +11544,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-837c79c29998"
+name = "script-readers-42b72b581a32"
 paths = ["tools/scripts/verify_timeline_transaction_launcher_complexity.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -11047,9 +11590,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ae15a60d78fb"
+name = "script-readers-1b438cb8c8be"
 paths = ["tools/scripts/verify_wasm_skia_slice.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -11091,9 +11636,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dd46af135239"
+name = "script-readers-b1c9b6ec1db7"
 paths = ["tools/scripts/view_audio_seam_debts.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -11134,9 +11681,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c3c913516440"
+name = "script-readers-ce98f1eb2c9e"
 paths = ["tools/scripts/web_timeline_source_closure_check.py"]
 tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
   "changed-surface-policy-selftest",
@@ -11257,6 +11806,7 @@ tests = [
   "prepush-claim-check",
   "prepush-format-gate-wiring",
   "prepush-gate-output",
+  "prepush-merge-only-push",
   "prepush-queue-rebase-hint",
   "prepush-receipt",
   "prepush-refresh-push",
@@ -11663,6 +12213,7 @@ paths = [
   "tools/scripts/test_prepush_claim_check.py",
   "tools/scripts/test_prepush_format_gate.py",
   "tools/scripts/test_prepush_gate_output.py",
+  "tools/scripts/test_prepush_merge_only_push.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
   "tools/scripts/test_probe_guard_lint.py",
@@ -12340,6 +12891,7 @@ paths = [
   "tools/scripts/test_prepush_claim_check.py",
   "tools/scripts/test_prepush_format_gate.py",
   "tools/scripts/test_prepush_gate_output.py",
+  "tools/scripts/test_prepush_merge_only_push.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
   "tools/scripts/test_probe_guard_lint.py",
