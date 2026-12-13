@@ -128,7 +128,7 @@ Verdict rules per surface, in order:
    Version-Bump: sdk=major reason="removed PulpFoo::bar"
    Version-Bump: plugin=skip reason="docs-only PR, no plugin behavior change"
    ```
-   Per-surface. The trailer applies only to surfaces whose paths were actually touched — it cannot authorize a bump for an untouched surface.
+   Per-surface. The trailer applies only to surfaces whose paths were actually touched — it cannot authorize a bump for an untouched surface. Such an override is ignored, and `version_bump_check.py` prints a `warning: Version-Bump: <surface>=<level> is ignored` line saying so (the exit status does not change). The SDK's trigger paths include the release bootstrap (`setup.sh` and the fetchers it runs), so a fix there scores a patch on its own.
 
 ### `skill_sync_check.py`
 
