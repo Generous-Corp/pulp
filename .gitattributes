@@ -28,6 +28,7 @@ docs/validation/gpu-handoff-provenance/receipt.json merge=pulp-gpu-ledger
 # conflicted merges, a union of both sides produced a duplicated target or an
 # unbalanced if()/endif() in 5 of 7 mac_platform_tests.cmake conflicts.
 .shipyard/changed-surface-families.toml linguist-generated=true
+.shipyard/changed-surface-families/*.toml linguist-generated=true
 tools/agent-capabilities/fingerprints/** linguist-generated=true
 docs/status/agent-capability-surface/** linguist-generated=true
 test/ctest_script_inputs/** linguist-generated=true

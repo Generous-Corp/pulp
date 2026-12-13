@@ -8,7 +8,7 @@ added:
 - `test/ctest_script_inputs/` (`script_test_inputs.py`);
 - `tools/ci/source_selftests.json` (`tools/ci/source_selftests.py write`),
   which must carry each registration's TIMEOUT, RESOURCE_LOCK and argv;
-- the changed-surface script families file `.shipyard/changed-surface-families.toml`
+- the generated changed-surface script families under `.shipyard/`
   (`changed_surface_script_families.py --write`), which must map every new
   script and list every new reader of the skills tree;
 - the consumption census `docs/status/consumption-profiles.json`
@@ -86,6 +86,7 @@ LANE_TEST = "source-selftest-lane-contract"
 FAMILIES_TEST = "changed-surface-script-families-drift"
 # The families checker exits 77 when it skipped (no usable build); see changed_surface_script_families.py.
 SKIP_EXIT = 77
+FAMILIES_PATH_PREFIX = ".shipyard/changed-surface-families/"
 CENSUS_TEST = "consumption-census-drift"
 CENSUS_SCRIPT = Path("tools/scripts/consumption_census.py")
 CENSUS_PROFILES_SCRIPT = Path("tools/scripts/census_profiles.py")
@@ -110,8 +111,9 @@ def generated_manifest_reasons(changed: set[str]) -> list[str]:
     for path in sorted(changed):
         if (path.endswith(".py") and path.startswith("tools/")) \
                 or path.startswith("test/cmake/") or path.endswith("CMakeLists.txt") \
-                or path in ("tools/ci/source_selftests.json", ".shipyard/config.toml",
-                            ".shipyard/changed-surface-families.toml") \
+                or path in ("tools/ci/source_selftests.json", ".shipyard/config.toml") \
+                or path == ".shipyard/changed-surface-families.toml" \
+                or path.startswith(FAMILIES_PATH_PREFIX) \
                 or store.is_store_path(path) \
                 or (path.startswith(".agents/skills/") and path.endswith("/SKILL.md")):
             reasons.append(path)
@@ -441,6 +443,7 @@ def families_surface(changed: set[str]) -> list[str]:
     return sorted(p for p in changed
                   if p in {".shipyard/config.toml", ".shipyard/changed-surface-families.toml",
                            "tools/scripts/changed_surface_script_families.py"}
+                  or p.startswith(FAMILIES_PATH_PREFIX)
                   or store.is_store_path(p)
                   or (p.startswith("tools/scripts/") and p.endswith(".py"))
                   or (p.startswith(".agents/skills/") and p.endswith("/SKILL.md")))
@@ -485,7 +488,7 @@ def families_unverified(families_paths: list[str], static_rc: int, why: str,
         say("    the jsx-runtime packages:   (cd tools/import-design/jsx-runtime && npm ci)")
     say("  and on drift regenerate and commit the file (any fleet host, gate hosts included):")
     say("    python3 tools/scripts/changed_surface_script_families.py --configure-only --write")
-    say("    git add .shipyard/changed-surface-families.toml")
+    say("    git add -A -- '.shipyard/changed-surface-families*'")
     return 1
 
 
@@ -516,11 +519,11 @@ def check_families(root: Path, build: Path, shown: str, base: str,
         return 0
     if rc == 1:
         say("  changed-surface script families: DRIFT. Regenerate the families file from this "
-            "configured tree and commit it (never hand-edit .shipyard/changed-surface-families.toml):")
+            "configured tree and stage its generated output:")
         say("    " + (regen("python3 tools/scripts/changed_surface_script_families.py "
                          "--build-dir {build} --write", shown) if not REGEN_VIA_TEMP else
                          "python3 tools/scripts/changed_surface_script_families.py --configure-only --write"))
-        say("    git add .shipyard/changed-surface-families.toml")
+        say("    git add -A -- '.shipyard/changed-surface-families*'")
         return 1
     why = f"changed_surface_script_families.py --check exited {rc} on {shown}"
     if rc == SKIP_EXIT:

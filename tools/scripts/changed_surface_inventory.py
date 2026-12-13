@@ -45,6 +45,14 @@ NOT_BUILT_PLACEHOLDER = re.compile(
 )
 
 
+LEGACY_FAMILIES_FILE = ".shipyard/changed-surface-families.toml"
+FAMILIES_DIR = ".shipyard/changed-surface-families"
+
+
+def is_generated_families_path(path: str) -> bool:
+    return path == LEGACY_FAMILIES_FILE or path.startswith(FAMILIES_DIR + "/")
+
+
 class InventoryError(ValueError):
     """The inventory cannot safely authorize bounded selection."""
 
