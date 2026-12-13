@@ -115,14 +115,20 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         self.assertIn("docs/reference/modules.md:1 is", found[0])
 
     def test_table_row_has_its_own_larger_limit(self) -> None:
+        head = "| Feature | Note |\n|---|---|\n"
         row = "| Feature | `f.hpp` | " + "x" * 600 + " |\n"
-        self.assertEqual(self.run_with_reference(row), (0, []))
-        rc, found = self.run_with_reference("| Feature | `f.hpp` | " + "x" * 1200 + " |\n")
+        self.assertEqual(self.run_with_reference(head + row), (0, []))
+        rc, found = self.run_with_reference(head + "| Feature | `f.hpp` | " + "x" * 1200 + " |\n")
         self.assertEqual(rc, 1)
         self.assertEqual(len(found), 1)
 
     def test_pipe_line_that_is_not_a_table_row_gets_the_plain_ceiling(self) -> None:
         rc, found = self.run_with_reference("| not a row, no closing pipe " + "x" * 600 + "\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_pipe_bounded_prose_without_a_table_gets_the_plain_ceiling(self) -> None:
+        rc, found = self.run_with_reference("| " + "x" * 600 + " |\n")
         self.assertEqual(rc, 1)
         self.assertEqual(len(found), 1)
 

@@ -67,18 +67,42 @@ def problems(root: Path, entries: list[tuple[str, str | None]]) -> list[str]:
     return found
 
 
+_DELIMITER = re.compile(r"^\|(\s*:?-+:?\s*\|)+$")
+
+
+def _table_rows(lines: list[str]) -> set[int]:
+    """1-based numbers of real table rows: a run of pipe-bounded lines outside
+    a code fence that contains a delimiter row (`|---|---|`)."""
+    rows: set[int] = set()
+    run: list[int] = []
+    fenced = False
+
+    def flush() -> None:
+        if any(_DELIMITER.match(lines[n - 1].strip()) for n in run):
+            rows.update(run)
+        run.clear()
+
+    for number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            flush()
+            fenced = not fenced
+        elif not fenced and len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|"):
+            run.append(number)
+        else:
+            flush()
+    flush()
+    return rows
+
+
 def long_lines(path: Path, label: str, ceiling: int | None = None) -> list[str]:
     """One problem per line over its limit; table rows get MAX_TABLE_ROW."""
     ceiling = LINE_CEILINGS[label] if ceiling is None else ceiling
     found: list[str] = []
-    fenced = False
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        stripped = line.rstrip()
-        # Only a real table row (outside a code fence, bounded by pipes) gets the larger limit.
-        is_row = not fenced and stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1
-        limit = MAX_TABLE_ROW if is_row else ceiling
+    lines = path.read_text(encoding="utf-8").splitlines()
+    table = _table_rows(lines)
+    for number, line in enumerate(lines, start=1):
+        limit = MAX_TABLE_ROW if number in table else ceiling
         if len(line) > limit:
             found.append(
                 f"{label}:{number} is {len(line)} characters, over the {limit} limit; "
