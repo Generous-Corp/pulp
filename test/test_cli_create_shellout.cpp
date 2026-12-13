@@ -383,9 +383,9 @@ TEST_CASE("pulp create's initial commit ignores the user's signing and hook conf
     }
     ScopedEnvVar git_global("GIT_CONFIG_GLOBAL", native_path_string(global_config).c_str());
     const auto out_dir = tmp.path / "hostile";
-    const auto r = run_create({"create", "Hostile Git", "--output", native_path_string(out_dir),
-                               "--no-build", "--ci"},
-                              source_root());
+    const auto r = run_create(
+        {"create", "Hostile Git", "--output", native_path_string(out_dir), "--no-build", "--ci"},
+        source_root());
     INFO(r.stdout_output << r.stderr_output);
     REQUIRE_FALSE(r.timed_out);
     REQUIRE(r.exit_code == 0);
@@ -433,8 +433,10 @@ TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repos
     restore << original;
     restore.close();
     fs::remove_all(in_tree, ec);
-    if (created_marker) fs::remove(cache_marker, ec);
-    if (!had_build_dir) fs::remove(build_dir, ec);
+    if (created_marker)
+        fs::remove(cache_marker, ec);
+    if (!had_build_dir)
+        fs::remove(build_dir, ec);
     INFO(r.stdout_output << r.stderr_output);
     REQUIRE(r.exit_code == 0);
     CHECK_FALSE(in_tree_has_git);

@@ -1140,8 +1140,8 @@ int cmd_create(const std::vector<std::string>& args) {
                     // --initial-branch needs Git 2.28; older Git names the branch afterwards.
                     initialized = run_create_git(out_dir, {"init", "-q"});
                     if (initialized.ok)
-                        initialized = run_create_git(out_dir,
-                                                     {"symbolic-ref", "HEAD", "refs/heads/main"});
+                        initialized =
+                            run_create_git(out_dir, {"symbolic-ref", "HEAD", "refs/heads/main"});
                 }
                 if (!initialized.ok) {
                     std::cerr << "Error: could not initialize the Git repository in "
