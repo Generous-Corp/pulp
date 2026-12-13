@@ -676,6 +676,8 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
 )
 
 # The Windows native factory exercises the legacy HWND editor host.
+# The Windows ledger audit (tools/scripts/vellum_mode_ledger_audit.py) fails any Windows
+# registration that lacks a row in this table, so a row and its guard land together.
 set(PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS
     "pulp-test-plugin-view-host-factory|pulp-ui|PULP_ENABLE_GPU"
 )
