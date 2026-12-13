@@ -5,30 +5,53 @@
 [![Coverage](https://codecov.io/gh/Generous-Corp/pulp/branch/main/graph/badge.svg)](https://app.codecov.io/gh/Generous-Corp/pulp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
 
-A cross-platform audio plugin and application framework. MIT licensed, C++20 core, Swift on Apple, JS-scripted GPU UIs.
+Pulp is a C++20 framework for audio plugins and audio apps. You write your DSP
+once as a `Processor`. Pulp builds it as VST3, Audio Unit, CLAP and a
+standalone app, plus LV2, AUv3, AAX and browser targets where supported.
 
-## Install
+One `pulp` CLI creates, builds, tests, validates and signs a project. Coding
+agents reach the same operations through an MCP server (a protocol that lets
+AI tools call Pulp) and skills, so most testing runs offline, without a person
+or a DAW.
 
-**macOS / Linux**
+On Apple Silicon Macs, plugin editors use [Vellum](https://github.com/Generous-Corp/vellum),
+our GPU UI framework built on Skia and Dawn. Other platforms use Pulp's in-tree
+UI layer. Neither embeds a browser.
+
+Pulp is MIT licensed:
+
+- use it in closed-source and commercial products;
+- no royalties, and no obligation to publish your code;
+- include Pulp's license notice with copies of Pulp.
+
+Third-party SDKs keep their own terms. The VST3 SDK is fetched at build time,
+and AAX and ASIO are SDKs you supply yourself.
+[Licensing](docs/reference/licensing.md) lists every dependency.
+
+## Quick start
 
 ```bash
 curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh
+pulp create my-plugin && cd my-plugin && pulp run
 ```
 
-**Windows (PowerShell)**
+On Windows, install with PowerShell instead:
 
 ```powershell
 irm https://www.generouscorp.com/pulp/install.ps1 | iex
 ```
 
-The macOS/Linux installer normally adds the matching SDK after the CLI; the
-Windows installer currently installs the CLI only. Before SDK-backed builds,
-check `pulp sdk status` and run `pulp sdk install` if no matching SDK is listed.
+The macOS and Linux installer adds the matching SDK after the CLI. The Windows
+installer installs the CLI only, so run `pulp sdk install` if `pulp sdk status`
+lists no SDK.
+
+`pulp create` scaffolds the project, builds the native formats for your
+platform and runs the generated tests. `pulp run` opens the standalone app.
 
 <details>
-<summary><strong>Optional: Verify before installation</strong> (click to expand)</summary>
+<summary><strong>Verify the installer before running it</strong></summary>
 
-For an additional layer of security, you can download the installer and verify its SHA-256 checksum before running it:
+Download the installer and check it against the published SHA-256 sums.
 
 **macOS / Linux**
 
@@ -57,171 +80,59 @@ if ($actual -ne $expected) { throw "Checksum mismatch for install.ps1" }
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The checksum confirms that the installer you downloaded matches the script
-Pulp publishes in source control. It does not replace reading a network script
-before running it, but it avoids executing bytes that differ from the published
-checksum.
-
-Prefer not to run the installer? You can [build Pulp from source](#build-from-source).
-
-GitHub's release verification can also check immutable releases and downloaded
-release assets. This path requires the GitHub CLI:
+A matching checksum means the script is the one Pulp publishes in source
+control. Release assets can also be checked with the GitHub CLI:
 
 ```bash
-version=0.614.0
+version=1.288.3   # any release tag
 asset=pulp-darwin-arm64.tar.gz
 gh release download "v${version}" -R Generous-Corp/pulp -p "$asset"
 gh release verify "v${version}" -R Generous-Corp/pulp
 gh release verify-asset "v${version}" "$asset" -R Generous-Corp/pulp
 ```
 
-These layers answer different questions. A verified commit or tag means GitHub
-verified a signature from a configured maintainer or release-bot signing key for
-the source ref. A SHA-256 check means the bytes you downloaded match the bytes
-Pulp published. Neither replaces reading code you are about to execute, but
-together they establish the source identity and the integrity of the
-downloaded artifact.
+Release tags are signed by the release bot, and published releases are
+immutable.
 
 </details>
 
-### Optional: install the Claude Code plugin
+## What a plugin looks like
 
-```bash
-claude plugin marketplace add Generous-Corp/pulp && claude plugin install pulp
-```
-
-<details>
-<summary><strong>Learn more</strong></summary>
-
-The CLI works with any AI coding agent (Claude, Codex, Cursor). If you use
-**Claude Code**, you can additionally install the
-[Pulp plugin](docs/agent-integrations.md#claude-code-with-the-optional-plugin)
-for slash-command shortcuts (`/create`, `/test`, `/ship`) and a native MCP
-server.
-
-Install the CLI first. The plugin's MCP server is `pulp-mcp`, which ships with
-the CLI tarball (above) into `~/.pulp/bin/`. The plugin itself contains no
-binaries; the CLI installer sets `PULP_MCP_BINARY` to its full path rather than
-depending on Claude Code's inherited `PATH`. If you install the plugin before
-the CLI, `/mcp` reports that `PULP_MCP_BINARY` is missing. Restart the shell
-after installation, then run
-`pulp doctor` to confirm `pulp-mcp` is found and matches your CLI version.
-
-Building from a source checkout instead? The repo's project-local MCP server
-uses `PULP_MCP_BINARY` to select your build-tree executable. See
-[Build from source](#build-from-source). No CLI install is needed.
-
-</details>
-
-See [docs/agent-integrations.md](docs/agent-integrations.md) for details on each agent path.
-
-To find an area's native source of truth, run `pulp authority list`, then query
-an exact ID or alias such as `pulp authority query dsp` or
-`pulp authority query timeline`.
-
-## Features
-
-The full status inventory lives in the
-[Capabilities Reference](docs/reference/capabilities.md).
-
-- **Plugin formats:** VST3, Audio Unit v2, AUv3, CLAP, LV2, standalone, [WAMv2 and WebCLAP](docs/reference/web-plugin-support.md) browser/WASM targets, and optional AAX with a developer-supplied SDK.
-- **GPU Accelerated Native UI:** scripted UIs render with [Dawn](https://dawn.googlesource.com/dawn) + [Skia](https://skia.org/) and QuickJS, with modern Flexbox/Grid layout through [Yoga](https://www.yogalayout.dev/).
-- **Design import:** bring in screens from Claude Design, Figma `.fig` files, Figma REST/file JSON, React/JSX, Stitch, v0, and Pencil/OpenPencil, plus token systems from DESIGN.md exports. See [Importing Designs](docs/guides/importing-designs.md).
-- **DSP:** processors, realtime [SignalGraph](docs/reference/signal-graph.md) node graphs, MIDI, audio file I/O, sidechains, headless processing, signed `.pulpbake` graph artifacts, and DSP hot reload for reloadable plugins. See [DSP Hot-Reload](docs/guides/dsp-hot-reload.md).
-- **Creative Timeline Engine:** immutable arrangements, tempo/meter maps,
-  automation, takes and comps, track freeze, bounded recording capture,
-  crash-consistent journals, deterministic playback/rendering, and a bounded
-  DAWproject importer. Use it through the
-  [C++ SDK](docs/guides/timeline-sdk.md), `pulp seq` / `pulp render`, or the
-  Claude plugin's Timeline MCP tools and skill.
-- **Testing and inspection:** [Audio Inspector](docs/guides/audio-inspector.md), optional [Audio Quality Lab](docs/guides/audio-quality-lab.md) with ViSQOL, PEAQ, AQUA-Tk, and aubio adapters, golden-file audio tests, headless screenshots, visual regression, motion traces, and MCP tools for agent-driven validation.
-- **Migration and interop:** embed Pulp's GPU front end in existing [JUCE](docs/guides/juce-embed.md) or [iPlug2](docs/guides/juce-embed.md#iplug2) projects, or import existing projects into Pulp. The iPlug2 importer is public; the JUCE importer is in private beta.
-- **Shipping:** macOS signing/notarization, DMG/PKG packaging, Sparkle appcasts, release assets, and `pulp ship` commands.
-- **Automation:** GitHub Actions for the public matrix, optional [Shipyard](https://github.com/danielraffel/Shipyard) maintainer merge-on-green orchestration, optional [tartci](https://github.com/danielraffel/tartci) local VM lanes, and agent-facing CLI/MCP/Claude plugin surfaces.
-
-## Create your first plugin
-
-```bash
-pulp create my-plugin && cd my-plugin && pulp run
-```
-
-Three commands from zero to a working native plugin for your platform.
-
-## Documentation
-
-**[Full Documentation](https://www.generouscorp.com/pulp/)** · **[Getting Started](https://www.generouscorp.com/pulp/getting-started.html)** · **[Capabilities](https://www.generouscorp.com/pulp/capabilities.html)** · **[Examples](https://www.generouscorp.com/pulp/examples-index.html)**
-
-- [Getting Started](docs/guides/getting-started.md): install, create, build, run
-- [Capabilities Reference](docs/reference/capabilities.md): full feature inventory with status
-- [Module Reference](docs/reference/modules.md): module-by-module API docs
-- [CLI Reference](docs/reference/cli.md): all `pulp` commands
-- [Creative Timeline Engine SDK](docs/guides/timeline-sdk.md): embed,
-  edit, persist, play, import, and automate timeline projects
-- [CI & Local CI](docs/guides/local-ci.md): local and cloud CI setup
-- [Shipping Guide](docs/guides/shipping.md): signing, notarization, packaging
-
-<a id="build-from-source"></a>
-<details>
-<summary><strong>Build from source</strong> (contributors)</summary>
-
-```bash
-git clone https://github.com/Generous-Corp/pulp.git
-cd pulp
-./setup.sh                                    # macOS / Linux bootstrap; Release, no examples
-./setup.sh --examples                         # ... or include the example projects
-```
-
-Vellum provides the editor UI. A configure that asks for it (`-DPULP_UI=vellum`,
-or any `PULP_ENABLE_PULP_VELLUM*` option) fetches the release `pulp.lock` pins,
-verifies it and caches it, with or without `setup.sh`.
-
-- Another release: `-DPULP_VELLUM=latest` or `-DPULP_VELLUM=vX.Y.Z`, or point `Vellum_DIR` at your own SDK.
-- No Vellum and no download: `-DPULP_UI=none` (or `PULP_UI=none` in the environment).
-
-On Windows, use the supported PowerShell bootstrap before configuring/building:
-
-```powershell
-git clone https://github.com/Generous-Corp/pulp.git
-cd pulp
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
-```
-
-**Prerequisites:** CMake 3.24+, C++20 compiler (Clang 15+, GCC 13+, MSVC 2022+), git-lfs.
-
-**Claude Code users:** this checkout ships a project-local `.mcp.json` that
-exposes a `pulp` MCP server (build/test/inspect tools). After the build above,
-launch Claude Code with
-`PULP_MCP_BINARY="$PWD/build/tools/mcp/pulp-mcp" claude` (or the corresponding
-Windows `.exe` path). Before that there is no source binary to run and `/mcp`
-reports `pulp: failed to connect`; no released-CLI or Claude-plugin install is
-needed for the source-tree server. Run `pulp doctor` to confirm.
-
-</details>
-
-## Example
-
-A Pulp plugin is a `Processor` subclass. Format adapters handle the rest.
+A plugin is one `Processor` subclass. Each format adapter translates its host
+API to these four methods.
 
 ```cpp
+enum : pulp::state::ParamID { kGain = 1 };
+
 class MyGain : public pulp::format::Processor {
-    void process(BufferView<float>& out, const BufferView<const float>& in, ...) override {
-        float gain = std::pow(10.0f, state().get_value(kGain) / 20.0f);
+public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        return {.name = "MyGain", .manufacturer = "Example",
+                .category = pulp::format::PluginCategory::Effect};
+    }
+    void define_parameters(pulp::state::StateStore& store) override {
+        store.add_parameter({.id = kGain, .name = "Gain", .unit = "dB",
+                             .range = {-60.0f, 12.0f, 0.0f}});
+    }
+    void prepare(const pulp::format::PrepareContext&) override {
+        gain_ = state().param_reader(kGain);  // resolved once, off the audio thread
+    }
+    void process(pulp::audio::BufferView<float>& out,
+                 const pulp::audio::BufferView<const float>& in,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {
+        const float g = std::pow(10.0f, gain_.get() / 20.0f);  // one atomic load
         for (std::size_t ch = 0; ch < out.num_channels(); ++ch)
             for (std::size_t i = 0; i < out.num_samples(); ++i)
-                out.channel(ch)[i] = in.channel(ch)[i] * gain;
+                out.channel(ch)[i] = in.channel(ch)[i] * g;
     }
+private:
+    pulp::state::ParamReader gain_;
 };
 ```
 
-Add format entry points (one line each):
-
-```cpp
-PULP_CLAP_PLUGIN(create_my_gain)
-PULP_VST3_PLUGIN(kUID, "MyGain", Vst::PlugType::kFx, "Vendor", "1.0.0", "url", create_my_gain)
-PULP_AU_PLUGIN(MyGainAU, create_my_gain)
-```
-
-Add to CMakeLists.txt:
+One CMake call builds every format, with one-line entry points such as
+`PULP_CLAP_PLUGIN(create_my_gain)` per format:
 
 ```cmake
 pulp_add_plugin(MyGain
@@ -231,79 +142,115 @@ pulp_add_plugin(MyGain
 )
 ```
 
-`pulp_add_plugin()` resolves the format-specific bundle metadata from that one
-declaration, including AU/AUv3 component type, four-character codes, and plist
-version values.
+## Where it runs
 
-## Agent integrations
+macOS on Apple Silicon is the primary platform. The
+[support matrix](docs/reference/capabilities.md) has the status of every
+platform, format and feature.
 
-Pulp's CLI works with any AI coding agent. Skills (`.agents/skills/`) are auto-loaded by Claude Code and Codex; `AGENTS.md` redirects Codex to the same `CLAUDE.md` Claude reads. No agent-specific install is required to use the CLI.
+| Platform | Status | Formats | Editor |
+|---|---|---|---|
+| macOS, Apple Silicon | usable | VST3, AU v2, CLAP, standalone usable; AUv3, AAX experimental | Vellum |
+| macOS, Intel | experimental | as above | in-tree UI layer |
+| Windows | experimental | VST3, CLAP, standalone partial; AAX experimental | in-tree UI layer |
+| Linux | experimental | VST3, CLAP, standalone partial; LV2 experimental | in-tree UI layer |
+| iOS | experimental | AUv3 | in-tree UI layer |
+| Browser | experimental | WAM v2 partial, WebCLAP experimental | in-tree UI layer (Skia on WebGL2) |
 
-**Claude Code users** can additionally install the optional Pulp plugin for slash-command shortcuts and a native MCP server. The plugin extends Claude Code with `/create`, `/test`, `/design`, `/ship`, `/import-design`, `/version`, `/upgrade` plus build/test/inspect MCP tools.
+Usable means it works for its purpose and may have rough edges. Partial means
+some functionality has known gaps. Experimental means it works in tests and
+its API or behavior may change. Parameters, state and the runtime are stable;
+the Vellum integration, graphs, plugin hosting and the timeline engine are
+experimental.
 
-Full breakdown of which agent gets what: [docs/agent-integrations.md](docs/agent-integrations.md). Plugin-specific setup details: [docs/guides/claude-code-plugin.md](docs/guides/claude-code-plugin.md).
+## What you get
 
-## FAQ
+- **Test without a DAW.** Processors render offline through a headless host,
+  editors are driven and captured headlessly, and every format has an
+  automated load test. [Testing](docs/guides/testing.md)
+- **Measure audio.** Seeded test signals, THD and THD+N, frequency response,
+  and least-squares tone fitting that checks aliasing below -100 dB, all as
+  ordinary tests. [Measurement harnesses](docs/guides/measurement-harnesses.md)
+- **Offline A/B.** `pulp audio render` runs a plugin bundle with no audio
+  device. Render a reference and a candidate, then let the optional Audio
+  Quality Lab show where they differ. [Audio Quality Lab](docs/guides/audio-quality-lab.md)
+- **Perfetto tracing.** `pulp build --trace` makes a traced build that writes
+  a `.pftrace` for ui.perfetto.dev. Default builds contain no tracing code, and
+  `pulp ship` refuses to sign a traced build. [Tracing](docs/guides/tracing.md)
+- **Design import.** `pulp import-design` turns Figma, HTML, Claude Design,
+  Stitch, v0, Pencil and React exports into native UI code, then compares the
+  native render with the source. [Importing designs](docs/guides/importing-designs.md)
+- **DSP hot reload.** Build a plugin as reloadable, then rebuild its processor
+  and swap it into the running plugin with a short crossfade. [DSP hot reload](docs/guides/dsp-hot-reload.md)
 
-<details>
-<summary><strong>How does Pulp handle minimum OS support (Windows, Linux, macOS)?</strong></summary>
+## Documentation
 
-Depends on the platform and on whether you enable an optional engine (the default is QuickJS; JSC is opt-in on Apple and V8 is opt-in where supported). We track the lowest OS the prebuilts support and occasionally sit a step above for toolchain reasons. Numbers live at the source, not here. Your floor is the highest of whatever you link:
+The full documentation is at [generouscorp.com/pulp](https://www.generouscorp.com/pulp/).
 
-| Floor | Where |
-|---|---|
-| Pulp, resolved (all platforms) | [`tools/deps/min_os.json`](tools/deps/min_os.json) |
-| Skia + Dawn (always linked) | [skia-builder](https://github.com/danielraffel/skia-builder#minimum-os-versions-deployment-targets) |
-| V8 (only with `PULP_JS_ENGINE=v8`) | [v8-builder](https://github.com/danielraffel/v8-builder#minimum-os-versions-deployment-targets--glibc-floor) |
+- [Overview](docs/concepts/overview.md): what Pulp is and how the pieces fit
+- [How it works](docs/concepts/architecture.md): threads, layers and the hard problems
+- [Design decisions](docs/concepts/decisions.md): what we chose and what it costs
+- [Getting started](docs/guides/getting-started.md): create, build, run and test a plugin
+- [CLI reference](docs/reference/cli.md) and [CMake reference](docs/reference/cmake.md)
+- [API reference](https://www.generouscorp.com/pulp/api/index.html), generated with Doxygen
+- [Coming from JUCE](docs/guides/coming-from-juce.md)
 
-</details>
+Example plugins will be published separately. Until then, start from the
+templates `pulp create` generates.
+
+## Agents
+
+The CLI works with any coding agent. Skills in `.agents/skills/` load in both
+Claude Code and Codex, and `AGENTS.md` points Codex at the same guidance.
+Claude Code users can add the optional plugin for slash commands and the
+`pulp-mcp` server:
+
+```bash
+claude plugin marketplace add Generous-Corp/pulp && claude plugin install pulp
+```
+
+Install the CLI first: the plugin uses the `pulp-mcp` binary the CLI installs.
+Run `pulp doctor` to check the pairing. See
+[Agent integrations](docs/agent-integrations.md) and the
+[Claude Code plugin guide](docs/guides/claude-code-plugin.md).
+
+<a id="build-from-source"></a>
+## Build from source
+
+```bash
+git clone https://github.com/Generous-Corp/pulp.git
+cd pulp
+./setup.sh            # macOS / Linux bootstrap; Release, no examples
+pulp build
+```
+
+On Windows, run `powershell -ExecutionPolicy Bypass -File .\setup.ps1` instead
+of `./setup.sh`.
+
+You need CMake 3.24+, a C++20 compiler (Clang 15+, GCC 13+ or MSVC 2022+) and
+git-lfs. Asking for the Vellum UI (`-DPULP_UI=vellum`) fetches the release
+pinned in `pulp.lock` and verifies it. `pulp create --ui none` makes an
+audio-only plugin with no editor. [Building](docs/guides/build.md) covers the
+options, and [Choosing a UI](docs/getting-started/choosing-your-ui.md) covers
+the editor choices.
+
+A source checkout ships a project-local `.mcp.json`. After a build, start
+Claude Code with `PULP_MCP_BINARY="$PWD/build/tools/mcp/pulp-mcp" claude` to
+use the build-tree MCP server.
 
 ## Contributing
 
-Pulp is early and actively evolving. Contributions and plugin-author
-feedback are welcome. People seeking to extend the Pulp framework should clone the repo. See
-[Build from source](#build-from-source) to get set up.
+Contributions and plugin-author feedback are welcome. Report bugs and ask
+questions in [GitHub issues](https://github.com/Generous-Corp/pulp/issues).
+Every change goes through a pull request, required CI checks and the merge
+queue. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-### Workflow
-
-Every change goes through: **branch → PR → CI → merge on green**. Pulp accepts third-party PRs.
-
-```bash
-# Optional maintainer-style flow from a source checkout
-./tools/install-shipyard.sh --status      # compare installed vs pinned Shipyard
-shipyard pr                               # create, track, validate, and merge on green
-```
-
-Pulp uses GitHub Actions for the public macOS, Linux, and Windows build matrix.
-Maintainers use [Shipyard](https://github.com/danielraffel/Shipyard) on top of
-that for exact-SHA validation, PR tracking, and merge-on-green. Source-checkout
-contributors who want the same flow install the pinned Shipyard tool with
-`./tools/install-shipyard.sh`; ordinary Pulp users do not need Shipyard or GitHub
-CLI to create, build, run, or upgrade projects.
-
-The maintainer's optional disposable local VM lanes, host leases, and timing
-metrics are powered by [tartci](https://github.com/danielraffel/tartci) and
-described by the parseable profile in
-[`.shipyard/ci-profiles/normal-local-fast.toml`](.shipyard/ci-profiles/normal-local-fast.toml).
-See [docs/guides/local-ci.md](docs/guides/local-ci.md) for setup and
-[CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor expectations.
-
-### Security & CI policy
-
-Pulp follows patterns documented in [Astral's open-source security post](https://astral.sh/blog/open-source-security-at-astral) and uses [Shipyard](https://github.com/danielraffel/Shipyard) to manage the merge and release controls where possible.
-
-<details>
-<summary><strong>Learn more</strong></summary>
-
-- Pulp's `main` branch is protected: every change must go through a PR, and the stable `macos`, `linux`, `windows`, and `Enforce version & skill sync` checks must pass before merge.
-- Release tags (`v*`) are signed by the release bot and protected from force-push, deletion, or update. Published GitHub Releases are immutable after publication.
-- The repository default for the CI workflow token is read-only. Workflows that need write access, including release publishing, issue automation, freshness checks, and docs deploys, declare those scopes explicitly per job rather than inheriting a broad default.
-- Pulp is currently a **single-maintainer project**, so the governance settings are tuned to a "solo profile". Settings will be revisited if/when Pulp gains co-maintainers; see [CONTRIBUTING.md](CONTRIBUTING.md) for the current contract.
-
-</details>
+Pulp's own CI and release tooling is separate. You do not need it to use or
+contribute to Pulp.
 
 ## License
 
-MIT. No royalties. No revenue thresholds. No copyleft.
-
-See [LICENSE.md](LICENSE.md) for details. Third-party attribution in [NOTICE.md](NOTICE.md).
+MIT. See [LICENSE.md](LICENSE.md). Third-party notices, including the projects
+that informed Pulp's design, are in [NOTICE.md](NOTICE.md).
+</content>
+</invoke>
