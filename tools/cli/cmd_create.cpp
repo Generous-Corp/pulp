@@ -10,6 +10,7 @@
 #include "tartci_lease.hpp"
 
 #include <pulp/runtime/safe_relative_path.hpp>
+#include <pulp/platform/child_process.hpp>
 
 #include <algorithm>
 #include <array>
@@ -78,6 +79,54 @@ static std::string create_flag_hint(const std::string& flag) {
     if (flag.find('=') != std::string::npos)
         return "did you mean `--flag <value>`?";
     return "did you mean `--type`, `--template`, or `--manufacturer`?";
+}
+
+struct CreateGitResult {
+    bool ok = false;
+    std::string output;
+};
+
+static CreateGitResult run_create_git(const fs::path& directory,
+                                      const std::vector<std::string>& arguments) {
+    std::vector<std::string> argv;
+    if (!directory.empty()) {
+        argv.emplace_back("-C");
+        argv.push_back(directory.string());
+    }
+    argv.insert(argv.end(), arguments.begin(), arguments.end());
+    pulp::platform::ProcessOptions options;
+    options.timeout_ms = 60000;
+    options.max_output_bytes = 1u << 20;
+    const auto result = pulp::platform::ChildProcess::run("git", argv, options);
+    CreateGitResult git;
+    git.ok = result.exit_code == 0 && !result.timed_out && !result.output_limit_exceeded;
+    git.output = result.stdout_output;
+    if (!result.stderr_output.empty()) {
+        if (!git.output.empty())
+            git.output += "\n";
+        git.output += result.stderr_output;
+    }
+    return git;
+}
+
+static bool git_supports_sha256() {
+    const auto result = run_create_git({}, {"--version"});
+    if (!result.ok)
+        return false;
+    std::istringstream version(result.output);
+    std::string ignored, number;
+    version >> ignored >> ignored >> number;
+    const auto dot = number.find('.');
+    if (dot == std::string::npos)
+        return false;
+    try {
+        const int major = std::stoi(number.substr(0, dot));
+        const auto minor_end = number.find('.', dot + 1);
+        const int minor = std::stoi(number.substr(dot + 1, minor_end - dot - 1));
+        return major > 2 || (major == 2 && minor >= 29);
+    } catch (...) {
+        return false;
+    }
 }
 
 // True when `text` has an `add_library(Pulp::vellum ...)` declaration (not
@@ -392,6 +441,8 @@ int cmd_create(const std::vector<std::string>& args) {
     bool ci_mode = false;
     bool in_tree_mode = false;
     bool mpe_mode = false;
+    bool git_setup = true;
+    std::string object_format = "sha256";
     // Default new projects to floating-SDK mode (track latest)
     // instead of exact-pin. `--pin` opts into exact-version pinning at
     // create-time for users who want reproducibility from day one.
@@ -430,6 +481,23 @@ int cmd_create(const std::vector<std::string>& args) {
             continue;
         }
         if (args[i] == "--in-tree" || args[i] == "--example") { in_tree_mode = true; continue; }
+        if (args[i] == "--git") {
+            git_setup = true;
+            continue;
+        }
+        if (args[i] == "--no-git") {
+            git_setup = false;
+            continue;
+        }
+        if (args[i] == "--object-format") {
+            if (!take_value(object_format, "--object-format"))
+                return 2;
+            if (object_format != "sha1" && object_format != "sha256") {
+                std::cerr << "pulp create: --object-format must be sha1 or sha256\n";
+                return 2;
+            }
+            continue;
+        }
         if (args[i] == "--no-build") { no_build = true; continue; }
         if (args[i] == "--no-interactive" || args[i] == "--ci") { ci_mode = true; continue; }
         if (args[i] == "--pin") { pin_at_create = true; continue; }
@@ -449,6 +517,10 @@ int cmd_create(const std::vector<std::string>& args) {
                          "audio-only (default: template behavior)\n";
             std::cout << "  --targets <list>                     Comma-separated extra targets (e.g. android)\n";
             std::cout << "  --in-tree, --example                 Add the project to examples/ using the local Pulp checkout\n";
+            std::cout << "  --git, --no-git                      Initialize a Git repository "
+                         "(default: --git for standalone projects)\n";
+            std::cout
+                << "  --object-format <sha1|sha256>       Git object format (default: sha256)\n";
             std::cout << "  --no-build                           Skip build after scaffolding\n";
             std::cout << "  --no-interactive, --ci               Non-interactive mode (use defaults)\n";
             std::cout << "  --pin                                Write the current SDK version into pulp.toml (default: floating, tracks latest)\n";
@@ -1042,6 +1114,64 @@ int cmd_create(const std::vector<std::string>& args) {
         }
     }
 
+    // Standalone projects start life as their own repository by default. All
+    // Git configuration is scoped to these commands, so the user's config is
+    // never changed. In-tree examples are always left in the checkout's repo.
+    bool git_initialized = false;
+    bool git_skipped_existing_worktree = false;
+    if (standalone_mode && git_setup) {
+        if (object_format == "sha256" && !git_supports_sha256()) {
+            std::cout << "Git setup skipped: Git 2.29 or newer is required for SHA-256 "
+                         "repositories (use --object-format sha1).\n";
+        } else {
+            const auto worktree = run_create_git(out_dir, {"rev-parse", "--is-inside-work-tree"});
+            if (worktree.ok && trim(worktree.output) == "true") {
+                git_skipped_existing_worktree = true;
+                std::cout
+                    << "Git setup skipped: target is already inside an existing Git work tree.\n";
+            } else {
+                // SHA-1 is Git's own default; naming it would need Git 2.29+.
+                std::vector<std::string> init_args{"init", "-q"};
+                if (object_format != "sha1")
+                    init_args.push_back("--object-format=" + object_format);
+                init_args.push_back("--initial-branch=main");
+                auto initialized = run_create_git(out_dir, init_args);
+                if (!initialized.ok && object_format == "sha1") {
+                    // --initial-branch needs Git 2.28; older Git names the branch afterwards.
+                    initialized = run_create_git(out_dir, {"init", "-q"});
+                    if (initialized.ok)
+                        initialized =
+                            run_create_git(out_dir, {"symbolic-ref", "HEAD", "refs/heads/main"});
+                }
+                if (!initialized.ok) {
+                    std::cerr << "Error: could not initialize the Git repository in "
+                              << out_dir.string() << "\n";
+                    return 1;
+                }
+                // The scaffold commit must not depend on the user's Git setup:
+                // signing, hook directories and commit hooks are all disabled.
+#ifdef _WIN32
+                const char* no_hooks = "core.hooksPath=NUL";
+#else
+                const char* no_hooks = "core.hooksPath=/dev/null";
+#endif
+                if (!run_create_git(out_dir, {"add", "-A"}).ok ||
+                    !run_create_git(out_dir,
+                                    {"-c", "user.name=Pulp", "-c", "user.email=pulp@pulp.audio",
+                                     "-c", "commit.gpgsign=false", "-c", no_hooks, "commit",
+                                     "--no-verify", "--no-gpg-sign", "-qm", "Initial commit"})
+                         .ok) {
+                    std::cerr << "Error: could not create the initial Git commit in "
+                              << out_dir.string() << "\n";
+                    return 1;
+                }
+                git_initialized = true;
+                std::cout << "  Initialized Git repository (" << object_format
+                          << ") with an initial commit\n";
+            }
+        }
+    }
+
     // Register the new project in ~/.pulp/projects.json so
     // `pulp doctor --versions` can report per-project skew without an
     // opt-in disk scan. The registry is a best-effort
@@ -1227,5 +1357,18 @@ int cmd_create(const std::vector<std::string>& args) {
     std::cout << "    pulp build              # rebuild after changes\n";
     std::cout << "    pulp test -R " << test_filter << "  # run tests\n";
     std::cout << "    pulp validate           # validate plugin formats\n";
+    if (git_initialized) {
+        std::cout << "\n  Publish on GitHub (create the remote as SHA-256):\n";
+        std::cout << "    gh api user/repos -f name=" << lower_name
+                  << " -f private=true -f hash_algorithm=sha256\n";
+        std::cout << "    git remote add origin https://github.com/<owner>/" << lower_name
+                  << ".git\n";
+        std::cout << "    git push -u origin main\n";
+        std::cout << "  GitHub must create the remote repository as SHA-256; a SHA-1 repository "
+                     "rejects a SHA-256 push.\n";
+    } else if (git_skipped_existing_worktree) {
+        std::cout
+            << "  Git setup was skipped because this project is inside an existing work tree.\n";
+    }
     return 0;
 }

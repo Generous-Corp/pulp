@@ -600,7 +600,7 @@ class FailingStepWithoutAnErrorToken(unittest.TestCase):
         self.assertIn("`unzip`", diag.fix[0])
         self.assertIn("`./setup.sh` line 789", diag.fix[0])
         self.assertIn("cut a new tag", diag.fix[1])
-        self.assertFalse(diag.tag_immutable, "classification alone does not open the circuit")
+        self.assertTrue(diag.tag_immutable, "the tag's script is frozen; a re-run cannot help")
 
     def test_the_strict_step_scan_sees_the_refusal_too(self) -> None:
         # Two identical package failures compare on this, so a missing tool
@@ -626,6 +626,20 @@ class FailingStepWithoutAnErrorToken(unittest.TestCase):
             "##[error]The operation was canceled.\n"
         )
         self.assertEqual(rfd.first_error_line(log), "##[error]The operation was canceled.")
+
+    def test_a_handled_probe_is_not_classified_as_the_cause(self) -> None:
+        log = self.LOG.replace(
+            self.WANT,
+            "./setup.sh: line 40: ccache: command not found\n"
+            "2026-12-12T23:43:38.5050000Z ERROR: failed to fetch dependency archive",
+        )
+        diag = rfd.diagnose(
+            workflow="Release CLI", tag="v1.290.0", run_url="https://example.invalid/run",
+            job="CLI windows-x64", step="Bootstrap dependencies", log_text=log,
+        )
+        self.assertNotEqual(diag.cause, rfd.MISSING_TOOL)
+        self.assertFalse(diag.tag_immutable)
+        self.assertIsNone(rfd.missing_tool(log))
 
     def test_an_unterminated_header_is_kept(self) -> None:
         log = "##[group]Run x\nERROR: boom\n##[group]Run y\n##[endgroup]\nok\n"
