@@ -9988,8 +9988,24 @@ What it does:
   `release-cadence-check.yml` (`permissions: issues: write`).
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
-a test target PR CI never compiles. Download the `nightly-full-build-logs`
-artifact for the full failure list.
+a test target PR CI never compiles, or the ctest step did not finish. Download
+the `nightly-full-build-logs` artifact for the full failure list; the tracker
+body names the tests still running when an unfinished run stopped.
+
+Budget rules (the nightly was cancelled in 20 of 30 runs when its serial ctest
+outgrew the reaper's 240-minute cutoff):
+
+- ctest runs `-j` at the governed share (`governed-build.sh --probe-jobs`,
+  capped at 4) with `--timeout 120`; never a whole-machine count.
+- The job's `timeout-minutes` stays below `stale-run-reaper.yml`'s cutoff, so a
+  slow run ends in a named step timeout, not an anonymous reap.
+  `test_nightly_full_build_workflow.py` fails if they drift. Do not raise the
+  reaper's global cutoff to fit the nightly.
+- A ctest that produced no status (timeout or cancel) fails the run;
+  individually failing tests stay informational
+  (`tools/ci/nightly_ctest_report.py`).
+- `nightly-freshness-check.yml` files "Nightly full build has had no success in
+  36 hours" when no run on `main` has succeeded in that time.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
