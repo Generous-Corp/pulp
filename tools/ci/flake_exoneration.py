@@ -725,7 +725,8 @@ def excusal_record(result: dict, *, repo: str, run_id: str, run_attempt: str, me
     now = now or dt.datetime.now(dt.timezone.utc)
     return {"schema": SCHEMA, "repository": repo, "run_id": str(run_id), "run_attempt": str(run_attempt),
             "merge_sha": merge_sha, "excused_at": now.isoformat().replace("+00:00", "Z"),
-            "main_run_id": result.get("main_run_id"), "group_prs": result.get("group_prs", []),
+            "main_run_id": result.get("main_run_id"), "main_sha": result.get("main_sha"),
+            "main_distance": result.get("main_distance"), "group_prs": result.get("group_prs", []),
             "tests": [{"name": n, "other_prs": t["other_prs"]} for n, t in sorted(result["tests"].items())]}
 
 

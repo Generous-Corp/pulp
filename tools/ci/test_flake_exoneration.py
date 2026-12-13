@@ -412,7 +412,8 @@ class GateTests(unittest.TestCase):
 
     def collect(self, by_pr):
         return lambda a, rep, sel: {"scope": SCOPE, "by_pr": by_pr,
-                                    "main": fx.MainPasses("900", frozenset({FLAKY, "other", "later-1", "later-2"})),
+                                    "main": fx.MainPasses("900", frozenset({FLAKY, "other", "later-1", "later-2"}),
+                                                          sha="base0", distance=1),
                                     "script_inputs": {}, "commands": {}}
 
     def remainder_run(self, cases: list[str], rc: int = 0, failed: str = ""):
@@ -438,6 +439,8 @@ class GateTests(unittest.TestCase):
         rec = json.loads((self.root / "rec/flake-excusal.json").read_text(encoding="utf-8"))
         self.assertEqual(rec["schema"], fx.SCHEMA)
         self.assertEqual(rec["run_id"], "42")
+        self.assertEqual((rec["main_run_id"], rec["main_sha"], rec["main_distance"]), ("900", "base0", 1),
+                         "the record names the commit whose gate supplied the passing evidence")
         self.assertEqual([t["name"] for t in rec["tests"]], [FLAKY])
         merged = fx.read_junit([self.junit])
         self.assertEqual(merged.ran, {"other", FLAKY, "later-1", "later-2"})
