@@ -101,9 +101,6 @@ REPO_PREFIXES = ("tools/", "test/", "hooks/", ".githooks/", ".github/", "docs/",
                  ".claude/", ".claude-plugin/")
 LITERAL_RE = re.compile(r"""["'](?P<p>(?:%s)[A-Za-z0-9_./@+-]+)["']""" % "|".join(re.escape(p) for p in REPO_PREFIXES))
 NODE_IMPORT_RE = re.compile(r"""(?:from\s+|import\s*\(?\s*|require\s*\(\s*)["'](?P<s>\.{1,2}/[^"']+)["']""")
-# Prose-tree files a checker enforces rules on, so they are data inputs.
-# Spelled in parts so this generator does not itself name the file as a literal.
-DOC_DATA_INPUTS = frozenset({"/".join(("docs", "reference", "modules.md"))})
 # Node test files `node --test` may list after the first one.
 NODE_SOURCE_SUFFIXES = (".mjs", ".js", ".cjs")
 SHELL_SOURCE_LINE_RE = re.compile(r"""^\s*(?:source|\.)\s+(?P<rest>.+)$""")
@@ -138,6 +135,18 @@ def tracked_paths(root: Path) -> set[str]:
     except (OSError, subprocess.CalledProcessError):
         return set()
     return {p.decode("utf-8", "replace") for p in out.split(b"\0") if p}
+
+
+# Reference pages a check reads as data, so a change to one must select it.
+# Spelled as a join so this file does not itself name the page as a literal,
+# which would make every test that imports it read the page.
+DOCS_DATA_INPUTS = frozenset({"/".join(("docs", "reference", "modules.md"))})
+
+
+def _is_prose_doc(rel: str) -> bool:
+    """A docs/ file a test merely names as a subject: not an input, unless it
+    is a status manifest or a reference page listed in DOCS_DATA_INPUTS."""
+    return rel.startswith("docs/") and not rel.startswith("docs/status/") and rel not in DOCS_DATA_INPUTS
 
 
 def is_tracked(rel: str, tracked: set[str]) -> bool:
@@ -266,7 +275,8 @@ def stale_build_reason(build_dir: Path | None, root: Path | None) -> str | None:
         for rel in rels:
             # These are the outputs being regenerated; their fresh mtime must
             # not make the configure appear stale on the next check.
-            if store.is_store_path(rel) or rel == ".shipyard/changed-surface-families.toml":
+            if (store.is_store_path(rel) or rel == ".shipyard/changed-surface-families.toml"
+                    or rel.startswith(".shipyard/changed-surface-families/")):
                 continue
             path = root / rel
             try:
@@ -515,8 +525,7 @@ class Walker:
                 rel = _rel(cand, self.root)
                 if rel is None or rel in (".", ""):
                     continue
-                if (rel.startswith("docs/") and not rel.startswith("docs/status/")
-                    and rel not in DOC_DATA_INPUTS):
+                if _is_prose_doc(rel):
                     continue
                 if cand.exists():
                     found.append(cand)
@@ -544,8 +553,7 @@ class Walker:
             rel = m.group("p")
             # Prose guides are named by lint-style tests as subjects, not read
             # as data; docs/status/ manifests and contracts are real inputs.
-            if (rel.startswith("docs/") and not rel.startswith("docs/status/")
-                    and rel not in DOC_DATA_INPUTS):
+            if _is_prose_doc(rel):
                 continue
             cand = self.root / rel
             if cand.exists():

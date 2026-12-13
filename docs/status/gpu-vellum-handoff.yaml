@@ -3050,8 +3050,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "549a8e87e2822ad8bc7401cb8b4f0ca57e007c09",
-          "object_id": "b35fa4aa18ffae28e3f89dcfb16de19c9fc3de3a",
+          "revision": "9bd676f24123305e5b50a25c6a08d1d64c848b3d",
+          "object_id": "25d2953dab5fc5b130b965244a96dcf80234c41e",
           "object_type": "blob"
         },
         {
@@ -3074,8 +3074,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/test_release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "549a8e87e2822ad8bc7401cb8b4f0ca57e007c09",
-          "object_id": "a1a4d22a1d23f5b4d455084d030fedf19737ab3f",
+          "revision": "9bd676f24123305e5b50a25c6a08d1d64c848b3d",
+          "object_id": "44e7bc7ba2f7ba3f205f3ece82297a1bc3960156",
           "object_type": "blob"
         }
       ],

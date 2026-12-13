@@ -213,7 +213,16 @@ classified, no tag-immutable circuit could open, and every incident entry read
 "no error line". A fetch failure is printed in the reconciler's run output,
 never swallowed. The first error is taken from the failing step
 (`##[group]Run …` up to `##[error]Process completed`) before the whole log,
-because earlier steps can print error-shaped lines and still succeed.
+because earlier steps can print error-shaped lines and still succeed. When the
+failing step is known but prints nothing error-shaped, its last output line is
+the first error and the rest of the log is not searched. The script source the
+runner echoes at the top of each step (up to its `##[endgroup]`) is never
+quoted: a heredoc holding `::error::` there is code, not output. A shell's
+`<tool>: command not found` is classified as a tool missing from the runner
+image. Hosted images change without a Pulp commit, so the incident says to fix
+the script on main and cut a new tag. v1.288.4 to v1.290.0 failed Windows
+Bootstrap on `unzip: command not found` while the incident quoted an unrelated
+`repeated JSON key` line from an earlier step.
 
 **One issue per stall episode.** A stall opens a new issue titled
 `Release stalled: <oldest unresolved tag> unpublished (<date>)`. Later sweeps

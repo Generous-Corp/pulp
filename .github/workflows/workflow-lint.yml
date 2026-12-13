@@ -52,6 +52,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: trusted-workflow
           lfs: false
           fetch-depth: 1
           sparse-checkout: |
@@ -73,7 +75,7 @@ jobs:
           PUSH_AFTER: ${{ github.event.after }}
         run: |
           set -euo pipefail
-          run="$(python3 tools/ci/workflow_lint_scope.py scope --from-event --repo "$GITHUB_REPOSITORY")"
+          run="$(python3 trusted-workflow/tools/ci/workflow_lint_scope.py scope --from-event --repo "$GITHUB_REPOSITORY")"
           echo "Change touches a workflow-lint path: ${run}"
           echo "run=${run}" >> "$GITHUB_OUTPUT"
 
@@ -425,6 +427,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: trusted-workflow
           lfs: false
           fetch-depth: 1
           sparse-checkout: |
@@ -440,5 +444,5 @@ jobs:
           VERSION_BUMP_RESULT: ${{ needs.generated-version-bump-contract.result }}
         run: |
           set -euo pipefail
-          python3 tools/ci/workflow_lint_scope.py verdict --scope-result "$SCOPE_RESULT" --run "$RUN" \
+          python3 trusted-workflow/tools/ci/workflow_lint_scope.py verdict --scope-result "$SCOPE_RESULT" --run "$RUN" \
             --job "lint=$LINT_RESULT" --job "generated-version-bump-contract=$VERSION_BUMP_RESULT"

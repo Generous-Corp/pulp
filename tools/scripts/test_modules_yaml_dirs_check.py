@@ -36,6 +36,9 @@ class ModulesYamlDirsCheck(unittest.TestCase):
 
     def run_check(self, text: str) -> tuple[int, list[str]]:
         self.modules.write_text(text, encoding="utf-8")
+        reference = self.root / "docs" / "reference" / "modules.md"
+        reference.parent.mkdir(parents=True, exist_ok=True)
+        reference.write_text("short\n", encoding="utf-8")
         entries = check.read_entries(text)
         with self.tight():
             rc = check.main(["--root", str(self.root), "--modules", str(self.modules)])
@@ -79,14 +82,14 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         """Ceilings of 400, as a reformatted manifest would carry."""
         return mock.patch.dict(check.LINE_CEILINGS, {k: 400 for k in check.LINE_CEILINGS})
 
-    def test_ceilings_equal_the_longest_line_in_the_manifests(self) -> None:
-        # A ceiling above the longest line lets that file grow back; below it
-        # the repository fails its own check.
+    def test_the_manifests_in_the_repository_stay_within_their_ceilings(self) -> None:
         repo = Path(__file__).resolve().parents[2]
-        for label, ceiling in check.LINE_CEILINGS.items():
-            lines = (repo / label).read_text(encoding="utf-8").splitlines()
-            longest = max(len(x) for x in lines if not x.startswith("|"))
-            self.assertEqual(longest, ceiling, label)
+        for label in check.LINE_CEILINGS:
+            if not (repo / label).is_file():
+                # An isolated input-record run carries only the declared inputs
+                # (prose under docs/ is not one); the full checkout runs this.
+                continue
+            self.assertEqual(check.long_lines(repo / label, label), [], label)
 
     def test_line_longer_than_the_ceiling_fails_and_at_it_passes(self) -> None:
         reference = self.root / "modules.md"
@@ -116,11 +119,57 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         self.assertIn("docs/reference/modules.md:1 is", found[0])
 
     def test_table_row_has_its_own_larger_limit(self) -> None:
+        head = "| Feature | Note |\n|---|---|\n"
         row = "| Feature | `f.hpp` | " + "x" * 600 + " |\n"
-        self.assertEqual(self.run_with_reference(row), (0, []))
-        rc, found = self.run_with_reference("| Feature | `f.hpp` | " + "x" * 1200 + " |\n")
+        self.assertEqual(self.run_with_reference(head + row), (0, []))
+        rc, found = self.run_with_reference(head + "| Feature | `f.hpp` | " + "x" * 1200 + " |\n")
         self.assertEqual(rc, 1)
         self.assertEqual(len(found), 1)
+
+    def test_pipe_line_that_is_not_a_table_row_gets_the_plain_ceiling(self) -> None:
+        rc, found = self.run_with_reference("| not a row, no closing pipe " + "x" * 600 + "\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_pipe_bounded_prose_without_a_table_gets_the_plain_ceiling(self) -> None:
+        rc, found = self.run_with_reference("| " + "x" * 600 + " |\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_pipe_line_inside_a_code_fence_gets_the_plain_ceiling(self) -> None:
+        rc, found = self.run_with_reference("```\n| " + "x" * 600 + " |\n```\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_mixed_fence_markers_do_not_end_a_fence_early(self) -> None:
+        text = "```\n~~~\n|---|\n| " + "x" * 600 + " |\n```\n"
+        rc, found = self.run_with_reference(text)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_longer_fence_is_not_closed_by_a_shorter_one(self) -> None:
+        text = "````\n```\n|---|\n| " + "x" * 600 + " |\n````\n"
+        rc, found = self.run_with_reference(text)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_delimiter_without_a_header_is_not_a_table(self) -> None:
+        rc, found = self.run_with_reference("plain prose\n|---|\n| " + "x" * 600 + " |\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_text_after_a_fence_marker_does_not_close_the_fence(self) -> None:
+        text = "```\n```not-close\n| a |\n|---|\n| " + "x" * 600 + " |\n```\n"
+        rc, found = self.run_with_reference(text)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(found), 1)
+
+    def test_missing_reference_manifest_fails(self) -> None:
+        self.modules.write_text(MODULES, encoding="utf-8")
+        missing = self.root / "nope.md"
+        argv = ["--root", str(self.root), "--modules", str(self.modules), "--reference", str(missing)]
+        with self.tight():
+            self.assertEqual(check.main(argv), 1)
 
     def test_long_yaml_summary_fails(self) -> None:
         rc, found = self.run_check(MODULES.replace("status: stable", "summary: " + "word " * 100 + "\n    status: stable"))

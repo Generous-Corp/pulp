@@ -848,6 +848,32 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(path, path_patterns, path)
 
+    def test_scope_and_verdict_use_trusted_default_branch_helpers(self) -> None:
+        """A candidate policy edit cannot make the required check skip itself."""
+        workflow = yaml.safe_load(self.text)
+        jobs = workflow["jobs"]
+        for job_name in ("scope", "workflow-lint"):
+            with self.subTest(job=job_name):
+                checkout = next(
+                    step for step in jobs[job_name]["steps"]
+                    if str(step.get("uses", "")).startswith("actions/checkout@")
+                )
+                self.assertEqual(
+                    checkout["with"]["ref"],
+                    "${{ github.event.repository.default_branch }}",
+                )
+                self.assertEqual(checkout["with"]["path"], "trusted-workflow")
+                run = "\n".join(
+                    str(step.get("run", "")) for step in jobs[job_name]["steps"]
+                )
+                self.assertIn(
+                    "trusted-workflow/tools/ci/workflow_lint_scope.py", run
+                )
+                self.assertNotIn(
+                    "python3 tools/ci/workflow_lint_scope.py", run,
+                    "scope/verdict must not execute candidate policy code",
+                )
+
     def test_actionlint_knows_the_self_hosted_runner_labels(self) -> None:
         self.assertTrue(
             ACTIONLINT_CONFIG.exists(),

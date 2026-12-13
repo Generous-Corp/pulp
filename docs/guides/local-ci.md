@@ -2949,7 +2949,13 @@ inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
 `.shipyard/changed-surface-families.toml`, which the selection names as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
-policy path), plus `agent-skill-docs` for
+policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
+the generator writes TOML shards under that directory. Each shard holds
+fewer than 1,000 lines and 60,000 bytes. The output requires one source
+setting and rejects a legacy file beside the directory. Use a Shipyard
+planner that supports `families_dir` before switching the selector.
+
+The generator also emits `agent-skill-docs` for
 `.agents/skills/*/SKILL.md` and a `script-surface-whole-tree` family that adds
 the drift, lint, registry, sync, guard, census, inventory and probe tests to
 any of those changes. A `script-surface-environment-bound` family likewise
@@ -3232,6 +3238,14 @@ fails is never in their shared set), a leg that ran no test step is not
 evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
+
+**Contexts are read from their own check suite.** A required context produced
+by a workflow other than `build.yml` is read from that merge-group run's check
+suite (`check-suites/<id>/check-runs`, paginated), never from the commit-wide
+`commits/<sha>/check-runs` list. Main's tip collects several hundred check runs
+from `workflow_run`, `issue_comment` and scheduled workflows, so a commit-wide
+first page misses the merge-group contexts and reports them as missing. The
+read costs one call per producing workflow.
 
 **Shipyard reads the signal.** `.shipyard/config.toml` sets
 `[base_health] auto_jump = "dry-run"`: `shipyard base-health --act` records
