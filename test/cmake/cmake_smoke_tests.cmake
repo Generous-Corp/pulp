@@ -1340,7 +1340,8 @@ if(Python3_Interpreter_FOUND)
     # point and a TARGET check silently registers nothing. It is the same
     # condition the root CMakeLists uses to add the tool at all, and
     # $<TARGET_FILE:> below resolves at generate time, by which point it exists.
-    if(PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
+    pulp_test_retired_in_vellum_mode(import-layout-parity-gate _pulp_retired)
+    if(PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL AND NOT _pulp_retired)
         add_test(NAME import-layout-parity-gate
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/test_layout_parity_gate.py

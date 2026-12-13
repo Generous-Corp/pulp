@@ -6,12 +6,7 @@ import shutil
 import tempfile
 import unittest
 
-from vellum_mode_ledger_audit import LEDGER, ROOT, audit, graph, registration_trace
-
-# Unbuilt-binary registrations the checked-in ledger does not yet cover. This is a
-# ceiling: a registration outside it fails, and the change that records an entry
-# for each of these empties the set.
-PENDING_LEDGER = {"import-layout-parity-gate", "pulp-test-plugin-view-host-factory"}
+from vellum_mode_ledger_audit import DATA, LEDGER, ROOT, audit, graph, registration_trace, render
 
 
 class WindowsLedgerAuditTest(unittest.TestCase):
@@ -20,26 +15,29 @@ class WindowsLedgerAuditTest(unittest.TestCase):
         cls.rows = audit(ROOT)
         cls.by_name = {name: status for name, status, _, _ in cls.rows}
 
-    def test_no_new_unbuilt_binary_registration_outside_the_ledger(self):
-        needs = {name for name, status, _, _ in self.rows if status == "needs-ledger"}
-        self.assertEqual(needs - PENDING_LEDGER, set())
+    def test_snapshot_is_current_and_has_no_unbuilt_binary_registration(self):
+        self.assertEqual(render(self.rows), (ROOT / DATA).read_text(encoding="utf-8"))
+        self.assertFalse([row for row in self.rows if row[1] == "needs-ledger"])
         self.assertEqual(Counter(name for name, *_ in self.rows).most_common(1)[0][1], 1)
 
     def test_windows_inventory_has_both_control_and_affected_suites(self):
         self.assertEqual(self.by_name["pulp-test-native-gl-surface-win32"], "runs-fine")
         self.assertNotIn("pulp-test-native-gl-surface-x11", self.by_name)
         self.assertEqual(self.by_name["import-layout-parity"], "runs-fine")
+        self.assertEqual(self.by_name["import-layout-parity-gate"], "already-retired")
         self.assertEqual(self.by_name["import-design-ir-observe-variable-font-label"],
                          "already-retired")
+        self.assertEqual(self.by_name["pulp-test-plugin-view-host-factory"], "needs-porting")
         self.assertEqual(self.by_name["pulp-test-win-pointer-input"], "needs-porting")
         active, _ = graph(ROOT, vellum=True)
         self.assertIn("import-layout-parity", active)
-        self.assertNotIn("import-design-ir-observe-variable-font-label", active)
+        self.assertNotIn("import-layout-parity-gate", active)
+        self.assertNotIn("pulp-test-plugin-view-host-factory", active)
         configured_targets = {
             args[0] for _, command, args in registration_trace(ROOT, vellum=True)
             if command == "add_executable" and args
         }
-        self.assertNotIn("pulp-test-win-pointer-input", configured_targets)
+        self.assertNotIn("pulp-test-plugin-view-host-factory", configured_targets)
 
     def test_missing_entry_or_guard_leaves_an_unbuilt_binary_registered(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -80,14 +78,9 @@ add_test(NAME plain COMMAND python)
                 "pulp_test_retired_in_vellum_mode(import-layout-${suffix}-gate retired)\n"
                 "    if(WIN32 AND MSVC AND NOT retired)",
             ), encoding="utf-8")
-            ledger = root / LEDGER / "PulpVellumUiInTreeTests.cmake"
-            entry = '    "import-layout-parity-gate|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"\n'
-            text = ledger.read_text(encoding="utf-8")
-            opening = "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS\n"
-            self.assertIn(opening, text)
-            ledger.write_text(text.replace(opening, opening + entry, 1), encoding="utf-8")
             rows = {name: status for name, status, _, _ in audit(root)}
             self.assertEqual(rows["import-layout-parity-gate"], "already-retired")
+            ledger = root / LEDGER / "PulpVellumUiInTreeTests.cmake"
             ledger.write_text("".join(
                 line for line in ledger.read_text(encoding="utf-8").splitlines(keepends=True)
                 if not line.lstrip().startswith('"import-layout-parity-gate|')
