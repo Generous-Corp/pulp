@@ -59,6 +59,14 @@ are wired in:
   and `base_sha` descends from it; otherwise `base_sha` is kept. Either way the
   run's stderr names the base it used (`merge group judged against ...`), so
   read that line first when a bump lands red.
+- A pull request is judged against the first parent of the merge ref it
+  checked out, not the event's `base.sha`, when that checkout is GitHub's merge
+  of this PR's head, the event base is an ancestor of the parent, and the
+  parent is on the live protected branch. The merge ref is rebuilt when `main`
+  moves but the event keeps the older base, so a PR older than a version-at-land
+  bump used to fail `entries[N] records a state that is neither ...` on a
+  history entry it never wrote. Stderr says `pull request judged against its
+  merge parent`; anything unproven keeps the event base.
 
 The sections below that say "increase the counter" describe the hand-bump
 flow that branches no longer need; leave the constants alone instead.
