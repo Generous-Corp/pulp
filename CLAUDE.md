@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What Is This
 
-Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C++20 core, Swift on Apple, JS-scripted GPU UIs via Dawn/Skia/QuickJS. See `VISION.md` for the full picture.
+Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C++20 core, Swift on Apple, and GPU editors drawn with Skia on Dawn: Vellum in the released Apple Silicon SDK, the in-tree view layer elsewhere (see "Choosing a UI stack" below). See `VISION.md` for the full picture.
 
 ---
 
@@ -13,9 +13,9 @@ Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C
 ### Build type — Release is the default
 
 **Always build Release unless you're actively investigating a bug.** A
-Debug build of a JS-scripted GPU UI is dramatically slower than its
+Debug build of a GPU editor is dramatically slower than its
 Release equivalent (no -O3, no NDEBUG, asserts live, no inlining of
-canvas / Skia / Yoga / QuickJS) — slow enough that a UX-perceived
+canvas / Skia / Yoga / the JS engine) — slow enough that a UX-perceived
 regression in a Debug build is almost always the build type, not the
 code. A fresh `pulp build`/`dev`/`loop` configure pins `-G Ninja` (when on
 PATH), `-DCMAKE_BUILD_TYPE=${PULP_BUILD_TYPE:-Release}`, and, in the source
@@ -366,7 +366,7 @@ pulp tool run audio-quality-lab -- compare /tmp/ref.wav /tmp/cand.wav --profile 
 
 `compare` runs ONE axis, **no timestamps** (localized output: `run --out-dir`;
 multi-axis: `regression-net`, which does NOT shell to `pulp audio render`).
-`core/host/plugin_slot.hpp` + `offline_signal_graph_host.hpp` are the spine. See the
+`core/host/include/pulp/host/plugin_slot.hpp` + `offline_signal_graph_host.hpp` are the spine. See the
 [`hosting`](.agents/skills/hosting/SKILL.md) skill. **Caveat:** `pulp audio render`
 is bundle-only — an in-tree `Processor` must be rendered test-side via
 `RenderScenario` and written to WAV first.
@@ -482,7 +482,7 @@ Pulp's layout primitives are **CSS Flexbox + CSS Grid**, carried by two engines:
 When implementing a feature or assessing a compat gap, **don't reach for layout primitives outside flex and grid**. If a property in `compat.json` is marked `wontfix` because it requires block/inline/table/multi-column/float/print primitives, that's the architectural ceiling — not a bug to fix. Reasons:
 
 1. **Yoga is the engine.** Adding non-Yoga layout means either a parallel layout engine (double maintenance) or block/table/columns reimplemented over Yoga (massive refactor).
-2. **React Native parity.** RN is also flex+grid-only. `@pulp/react` and the JS bridge depend on this contract.
+2. **React Native parity.** RN is Flexbox-only, so its layouts fit inside this model. `@pulp/react` and the JS bridge depend on this contract.
 3. **GPU-first render pipeline.** Skia/Dawn favor a single tree-walk layout pass; multi-pass sequential algorithms (block flow, table cell auto-sizing, multi-column balancing, float wrap, paginated layout) don't compose with the render pipeline cleanly.
 4. **Use case is structured panels.** Pulp targets audio plugin UIs + cross-platform apps — knobs, faders, side panels, popovers. Newspaper columns and complex tables are not real Pulp use cases.
 5. **Modern design tools output flex/grid.** Figma, Stitch, v0, Pencil all produce flex containers + grid as their default layout primitives. Tooling alignment matters for the design-import path.
@@ -649,29 +649,19 @@ pulp/
 ├── NOTICE.md              # Third-party attribution
 ├── DEPENDENCIES.md        # Tracked dependency inventory with licenses
 ├── CMakeLists.txt         # Root build
-├── Package.swift          # SPM manifest (Apple)
 │
-├── core/                  # Cross-platform C++ subsystems
-│   ├── runtime/
-│   ├── events/
-│   ├── audio/
-│   ├── music/
-│   ├── midi/
-│   ├── signal/
-│   ├── state/
-│   ├── format/
-│   ├── platform/
-│   ├── canvas/
-│   ├── render/
-│   └── view/
-│
-├── apple/                 # Swift subsystems (Apple only)
+├── core/                  # Cross-platform C++ subsystems. `pulp authority list` and
+│                          #   docs/reference/modules.md route to them. canvas/,
+│                          #   render/ and view/ are frozen while UI moves to Vellum.
+├── integrations/          # Editor seams: pulp-vellum*, pulp-native, rmlui-native
+├── apple/                 # Swift subsystems and Package.swift (Apple only)
 ├── inspect/               # Component inspector
 ├── tools/                 # Build tooling, CMake modules, scripts, templates
 ├── test/                  # Test framework and harnesses
 ├── ship/                  # Packaging, signing, distribution
-├── ci/                    # GitHub Actions workflows
-├── claude/                # Claude Code plugin (commands, skills)
+├── ci/                    # Coverage surface/target maps, visual-harness Dockerfile
+├── .claude-plugin/        # Claude Code plugin manifest (commands in .claude/commands/,
+│                          #   skills in .agents/skills/, hooks in hooks/)
 ├── examples/              # Example projects
 ├── external/              # Third-party dependencies (vendored or fetched)
 ├── docs/                  # PUBLIC documentation (getting-started, API, guides)
@@ -1314,7 +1304,7 @@ When you modify files in `core/`, `examples/`, or `tools/cli/`:
    - `reference/modules.md` — module descriptions
    - `reference/cli.md` — CLI reference
    - `reference/capabilities.md` — capability listings
-   - Example pages in `docs/examples/` if examples changed
+   - The page under `docs/examples/` that documents an example, if that example changed
 4. Run `tools/check-docs.sh` (or `pulp docs check`) to validate consistency.
 
 ### CI / Config Docs Maintenance Rule
@@ -1433,7 +1423,7 @@ Shipyard is pinned in `tools/shipyard.toml` and auto-discovers Pulp's `tools/scr
 | Config doc     | `Config-Doc: skip reason="..."` (a mapped CI/release config surface changed without its guide doc — see `tools/scripts/config_doc_map.json`) |
 
 **Reference-Lineage trailer** (required on any commit touching
-`core/format/host_quirks.cpp` or `core/format/include/pulp/format/host_quirks/`):
+`core/format/src/host_quirks.cpp` or `core/format/include/pulp/format/host_quirks/`):
 
 | Trailer                                                                                  |
 |------------------------------------------------------------------------------------------|
@@ -1512,7 +1502,7 @@ Use only these values for `status:` fields in manifests:
 - Screenshot capture and comparison (automated in CI)
 - The component inspector (pulp-inspect) doubles as a validation tool
 - WebDriver-based automation via tauri-plugin-webdriver patterns
-- **Headless screenshot verification**: Before launching a UI window for visual inspection, use `render_to_file()` or the `--screenshot` flag on preview apps to capture a headless PNG and verify the rendering is correct. Never show the user an empty or broken window. Example: `./build/examples/ui-preview/pulp-ui-preview --screenshot` renders to `/tmp/pulp-animation-preview.png` without opening a window.
+- **Headless screenshot verification**: Before launching a UI window for visual inspection, use `render_to_file()` or the `--screenshot` flag on preview apps to capture a headless PNG and verify the rendering is correct. Never show the user an empty or broken window. Example: `pulp run --headless --screenshot ui.png` renders a standalone offscreen and saves the PNG without opening a window.
   - **Prefer the Skia backend for any UI with images** (assets, icons, imported designs). `render_to_png`'s default macOS backend is CoreGraphics. Its canvas now composites file images (`#6223 S34` wired the ImageIO decoder into `draw_image_from_file` / `measure_image_from_file`); before that it rendered each image's *filename as placeholder text* (empty boxes + scattered `*.png`), which looked like a broken import but was just the backend. Even now that CG draws images, the Skia backend (`ScreenshotBackend::skia`) is the fidelity reference — its gradient/anti-aliasing raster matches the live GPU compositor an import runs on, while CG's differs. `pulp import-design --validate` defaults to `--screenshot-backend skia` for this reason; only pass `coregraphics` deliberately. Re-render with Skia before calling a CoreGraphics render the import result. See the `screenshot` skill.
 
 **Audio:**
@@ -2063,7 +2053,7 @@ When adding a new skill, register its subsystem in `tools/scripts/skill_path_map
 
 ### Claude Code Plugin
 
-Pulp ships as a Claude Code plugin with slash commands (`/build`, `/test`, `/create`, `/status`, `/validate`, `/design`, `/ship`, `/import-design`, `/audio-harness`), skills, and hooks. The plugin manifest is at `.claude-plugin/plugin.json`. See `docs/guides/claude-code-plugin.md` for installation and full details.
+Pulp ships as a Claude Code plugin with slash commands (`/test`, `/create`, `/status`, `/validate`, `/design`, `/ship`, `/import-design`, `/audio-harness`), skills, and hooks. The plugin manifest is at `.claude-plugin/plugin.json`. See `docs/guides/claude-code-plugin.md` for installation and full details.
 
 ### How a PR lands here
 

@@ -62,7 +62,17 @@ docs:
   - slug: getting-started
     path: guides/getting-started.md
     kind: guide
-    summary: Build your first plugin step by step
+    summary: Install the CLI, create an effect plugin, run and validate it
+
+  - slug: first-parameter
+    path: guides/first-parameter.md
+    kind: guide
+    summary: Add a parameter, read it in process(), and bind a knob to it
+
+  - slug: test-without-a-daw
+    path: guides/test-without-a-daw.md
+    kind: guide
+    summary: Headless processor tests, format validators, and offline renders
 
   - slug: choosing-your-ui
     path: getting-started/choosing-your-ui.md
@@ -72,7 +82,7 @@ docs:
   - slug: build
     path: guides/build.md
     kind: guide
-    summary: Build requirements, options, and platform notes
+    summary: Build Pulp from source, its options, and the Vellum SDK setup
 
   - slug: mise
     path: guides/mise.md
@@ -419,15 +429,15 @@ docs:
     kind: guide
     summary: Rhythm and timing-feel primitives — Euclidean patterns and recipes, lane relationships (coincident/complementary/independent, wrap vs proportional polymeter), Markov transitions, authored trigger grids with per-cell microtiming, swing quantization and its round-trip bound, order-preserving groove projection, and coordinate-keyed determinism
 
-  - slug: examples
-    path: guides/examples.md
-    kind: guide
-    summary: Curated walkthroughs of core example plugins, standalone demos, and source-only DSP lanes
-
   - slug: examples-index
     path: examples/index.md
     kind: guide
-    summary: Curated gallery index of documented example pages by category
+    summary: Landing page for retired example pages; points to getting started and the examples guide
+
+  - slug: examples
+    path: guides/examples.md
+    kind: guide
+    summary: What the examples/ projects prove, with the Timeline, sampler, Faust, Cmajor and JSFX lanes
 
   - slug: example-timeline-phase1
     path: examples/timeline-phase1.md
@@ -454,46 +464,6 @@ docs:
     kind: guide
     summary: Task-oriented Timeline recipes for projects, transactions, registered-content rendering, persistence, playback, assets, capture, launch intent, interchange, CLI, MCP, and realtime integration
 
-  - slug: example-pulp-gain
-    path: examples/pulp-gain.md
-    kind: guide
-    summary: PulpGain — stereo gain effect (reference example)
-
-  - slug: example-midi-learn-demo
-    path: examples/midi-learn-demo.md
-    kind: guide
-    summary: MidiLearnDemo, a level and pan effect that shows MIDI Learn with menu, overlay, feedback, undo and saved mappings
-
-  - slug: example-pulp-tone
-    path: examples/pulp-tone.md
-    kind: guide
-    summary: PulpTone — polyphonic oscillator synth with MIDI input
-
-  - slug: example-pulp-effect
-    path: examples/pulp-effect.md
-    kind: guide
-    summary: PulpEffect — biquad filter with diverse parameter types
-
-  - slug: example-pulp-compressor
-    path: examples/pulp-compressor.md
-    kind: guide
-    summary: PulpCompressor — sidechain compressor with multi-bus input
-
-  - slug: example-pulp-synth
-    path: examples/pulp-synth.md
-    kind: guide
-    summary: PulpSynth — macro oscillator synth using the signal DSP library
-
-  - slug: example-pulp-drums
-    path: examples/pulp-drums.md
-    kind: guide
-    summary: PulpDrums — generative drum sequencer with MIDI output
-
-  - slug: example-ui-preview
-    path: examples/ui-preview.md
-    kind: guide
-    summary: UI Preview — standalone app for view/widget rendering pipeline
-
   - slug: example-screenshots
     path: examples/screenshots.md
     kind: guide
@@ -508,6 +478,11 @@ docs:
     path: guides/web-plugins.md
     kind: guide
     summary: WAMv2 and WebCLAP web plugin formats — build helpers, host harnesses, and browser-host status
+
+  - slug: scripted-editors
+    path: guides/scripted-editors.md
+    kind: guide
+    summary: JavaScript editors with UI_SCRIPT, hot reload in the standalone host, and themes
 
   - slug: from-react-css
     path: guides/from-react-css.md
@@ -558,19 +533,6 @@ docs:
     path: examples/pulp-sampler.md
     kind: guide
     summary: PulpSampler - eight-voice sampler with bounded streaming, loops, interpolation, mips, and data-defined Sample Heritage profiles
-  - slug: example-pulp-tempo-sampler
-    path: examples/pulp-tempo-sampler.md
-    kind: guide
-    summary: PulpTempoSampler - offline tempo matching with matched-generation resident sample and slice publication
-  - slug: example-pulp-pluck
-    path: examples/pulp-pluck.md
-    kind: guide
-    summary: PulpPluck - Karplus-Strong plucked string synth
-  - slug: example-showcase
-    path: examples/showcase.md
-    kind: example
-    summary: Component showcase — every widget type in one screenshot-testable JS file
-
   # Reference
   - slug: api-reference
     path: api-reference.md

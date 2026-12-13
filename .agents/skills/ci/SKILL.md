@@ -14328,3 +14328,7 @@ when its own condition cannot match a schedule, because the guard check reads th
 entry, not its logic. Its governed build line is counted by
 `tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake
 --build` line to this workflow means updating that count.
+
+## workflow-lint scope and verdict run the default branch's helper
+
+The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the default branch into `trusted-workflow/` and run `workflow_lint_scope.py` from there, so a PR that edits the scope helper cannot make the required check skip itself. `test_workflow_lint.py` asserts both jobs keep that checkout and never call the helper by its candidate path.

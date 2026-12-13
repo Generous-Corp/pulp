@@ -91,8 +91,8 @@ gh release verify "v${version}" -R Generous-Corp/pulp
 gh release verify-asset "v${version}" "$asset" -R Generous-Corp/pulp
 ```
 
-Release tags are signed by the release bot, and published releases are
-immutable.
+Release tags are signed when they are created, and published releases are
+immutable, so the commands above can check them.
 
 </details>
 
@@ -192,7 +192,7 @@ experimental.
 The full documentation is at [generouscorp.com/pulp](https://www.generouscorp.com/pulp/).
 
 - [Overview](docs/concepts/overview.md): what Pulp is and how the pieces fit
-- [How it works](docs/concepts/architecture.md): threads, layers and the hard problems
+- [How it works](docs/concepts/architecture.md): threads, layers and the runtime
 - [Design decisions](docs/concepts/decisions.md): what we chose and what it costs
 - [Getting started](docs/guides/getting-started.md): create, build, run and test a plugin
 - [CLI reference](docs/reference/cli.md) and [CMake reference](docs/reference/cmake.md)
@@ -232,8 +232,9 @@ On Windows, run `powershell -ExecutionPolicy Bypass -File .\setup.ps1` instead
 of `./setup.sh`.
 
 You need CMake 3.24+, a C++20 compiler (Clang 15+, GCC 13+ or MSVC 2022+) and
-git-lfs. Asking for the Vellum UI (`-DPULP_UI=vellum`) fetches the release
-pinned in `pulp.lock` and verifies it. `pulp create --ui none` makes an
+git-lfs. On Apple silicon Macs, `./setup.sh` and a configure with
+`-DPULP_UI=vellum` fetch the Vellum SDK pinned in `pulp.lock` and check its
+digest. `PULP_UI=none` skips it, and `pulp create --ui none` makes an
 audio-only plugin with no editor. [Building](docs/guides/build.md) covers the
 options, and [Choosing a UI](docs/getting-started/choosing-your-ui.md) covers
 the editor choices.

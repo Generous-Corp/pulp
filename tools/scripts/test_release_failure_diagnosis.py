@@ -552,6 +552,86 @@ class EchoedErrorIsNotTheError(unittest.TestCase):
         self.assertTrue(rfd.first_error_line(log).startswith("##[error]runner"))
 
 
+class FailingStepWithoutAnErrorToken(unittest.TestCase):
+    """Recorded v1.290.0 `CLI windows-x64` job, trimmed: the hosted Windows
+    image dropped `unzip`, so Bootstrap died on bash's own refusal. An earlier,
+    successful step's echoed heredoc holds a `::error::` string."""
+
+    LOG = (
+        "2026-12-12T23:43:20.4238001Z ##[group]Run set -euo pipefail\n"
+        "2026-12-12T23:43:20.4238434Z set -euo pipefail\n"
+        '2026-12-12T23:43:20.4242331Z             raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")\n'
+        "2026-12-12T23:43:20.4264235Z shell: C:\\Program Files\\Git\\bin\\bash.EXE --noprofile --norc -e -o pipefail {0}\n"
+        "2026-12-12T23:43:20.4265000Z ##[endgroup]\n"
+        "2026-12-12T23:43:21.1000000Z Release UI contract for windows-x64: source=OFF policy=OFF\n"
+        "2026-12-12T23:43:21.4203577Z ##[group]Run ./setup.sh --ci --deps-only\n"
+        "2026-12-12T23:43:21.4203600Z ./setup.sh --ci --deps-only\n"
+        "2026-12-12T23:43:21.4213559Z shell: C:\\Program Files\\Git\\bin\\bash.EXE --noprofile --norc -e -o pipefail {0}\n"
+        "2026-12-12T23:43:21.4213600Z ##[endgroup]\n"
+        "2026-12-12T23:43:38.4000000Z   \u2713 Downloading shared wgpu-native runtime source cache...\n"
+        "2026-12-12T23:43:38.4100000Z 100 14.28M 100 14.28M   0      0 34.71M      0                              0\n"
+        "2026-12-12T23:43:38.5000000Z ./setup.sh: line 789: unzip: command not found\n"
+        "2026-12-12T23:43:38.5098410Z ##[error]Process completed with exit code 1.\n"
+        "2026-12-12T23:43:38.6000000Z Post job cleanup.\n"
+    )
+    WANT = "./setup.sh: line 789: unzip: command not found"
+
+    def test_the_shells_refusal_is_the_first_error(self) -> None:
+        self.assertEqual(rfd.first_error_line(self.LOG), self.WANT)
+
+    def test_a_successful_steps_source_is_never_quoted(self) -> None:
+        log = self.LOG.replace(self.WANT, "copying files")
+        first = rfd.first_error_line(log)
+        self.assertNotIn("repeated JSON key", first)
+        self.assertEqual(first, "copying files", "the step's last output line is the answer")
+
+    def test_control_a_whole_log_scan_quotes_the_echoed_source(self) -> None:
+        lines = [rfd.strip_timestamp(l).strip() for l in self.LOG.splitlines()]
+        decoy, _ = rfd._scan_errors(lines)
+        self.assertIn("repeated JSON key", decoy, "the fixture must carry the decoy")
+
+    def test_classified_as_a_missing_tool_with_a_new_tag_fix(self) -> None:
+        diag = rfd.diagnose(
+            workflow="Release CLI", tag="v1.290.0", run_url="https://example.invalid/run",
+            job="CLI windows-x64", step="Bootstrap dependencies", log_text=self.LOG,
+        )
+        self.assertEqual(diag.first_error, self.WANT)
+        self.assertEqual(diag.cause, rfd.MISSING_TOOL)
+        self.assertIn("`unzip`", diag.fix[0])
+        self.assertIn("`./setup.sh` line 789", diag.fix[0])
+        self.assertIn("cut a new tag", diag.fix[1])
+        self.assertFalse(diag.tag_immutable, "classification alone does not open the circuit")
+
+    def test_the_strict_step_scan_sees_the_refusal_too(self) -> None:
+        # Two identical package failures compare on this, so a missing tool
+        # must count as a specific error rather than as no evidence.
+        self.assertEqual(rfd.failing_step_error(self.LOG), self.WANT)
+
+    def test_the_failing_steps_own_source_is_not_its_error(self) -> None:
+        log = (
+            "##[group]Run set -euo pipefail\n"
+            'raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")\n'
+            "##[endgroup]\n"
+            "contract mismatch for windows-x64\n"
+            "##[error]Process completed with exit code 1.\n"
+        )
+        self.assertEqual(rfd.first_error_line(log), "contract mismatch for windows-x64")
+
+    def test_a_cancelled_step_never_quotes_echoed_source(self) -> None:
+        log = (
+            "##[group]Run set -euo pipefail\n"
+            'raise SystemExit(f"::error::repeated JSON key {key!r} in a release matrix")\n'
+            "##[endgroup]\n"
+            "building\n"
+            "##[error]The operation was canceled.\n"
+        )
+        self.assertEqual(rfd.first_error_line(log), "##[error]The operation was canceled.")
+
+    def test_an_unterminated_header_is_kept(self) -> None:
+        log = "##[group]Run x\nERROR: boom\n##[group]Run y\n##[endgroup]\nok\n"
+        self.assertEqual(rfd.first_error_line(log), "ERROR: boom")
+
+
 def package_run(run_id: int, job_id: int, step: str = "Package CLI (Unix)") -> tuple[dict, list[dict]]:
     run = {"id": run_id, "status": "completed", "conclusion": "failure",
            "created_at": f"2026-10-14T0{run_id}:00:00Z", "event": "workflow_dispatch"}

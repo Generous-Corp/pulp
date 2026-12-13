@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Dependency audit and upstream drift checker for Pulp.
 
+Threat model: this check defends against accidental misconfiguration, drift and agent error. It does not defend against a hostile author with commit access, who could edit this check itself in the same PR; human and agent review of the diff is the control for that. The deny list and shape-only ID checks are recorded boundaries of that model, not defects.
+
 This audit guards the four canonical attribution surfaces:
 
 - ``DEPENDENCIES.md``
