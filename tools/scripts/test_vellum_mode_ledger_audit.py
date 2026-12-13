@@ -26,7 +26,7 @@ class WindowsLedgerAuditTest(unittest.TestCase):
         tool = str(ROOT / "tools/scripts/vellum_mode_ledger_audit.py")
         run = lambda *extra: subprocess.run(
             [sys.executable, tool, "--platform", "windows", *extra],
-            capture_output=True, text=True, cwd=ROOT)
+            capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
         listing = run()
         self.assertEqual(listing.returncode, 0, listing.stderr)
         self.assertEqual(listing.stdout, render(self.rows))
