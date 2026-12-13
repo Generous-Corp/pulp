@@ -126,8 +126,11 @@ nav:
       - Overview: concepts/overview.md
       - Architecture: concepts/architecture.md
   - Getting Started:
-      - Getting Started: guides/getting-started.md
-      - Building: guides/build.md
+      - Your First Plugin: guides/getting-started.md
+      - Add a Parameter and a Knob: guides/first-parameter.md
+      - Test Without a DAW: guides/test-without-a-daw.md
+      - Choosing a UI: getting-started/choosing-your-ui.md
+      - Building from Source: guides/build.md
       - Pinned Build Tools (mise): guides/mise.md
       - Testing: guides/testing.md
       - Docs Maintenance: guides/docs-maintenance.md
@@ -175,6 +178,7 @@ nav:
       - Your First WGSL Pass: guides/gpu-pass.md
       - Partial Repaint: guides/partial-repaint.md
       - Keeping a Vellum Editor Fast: guides/vellum-editor-performance.md
+      - Scripted Editors: guides/scripted-editors.md
       - Text Shaping Determinism: reference/text-shaping.md
       - Test Coverage: guides/coverage.md
       - CI Host Setup (Tart VMs, optional): guides/mac-ci-host-setup.md
