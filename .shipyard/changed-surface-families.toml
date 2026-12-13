@@ -4,7 +4,7 @@
 # Resolve a merge conflict in this file by regenerating, never by hand.
 
 [[families]]
-name = "script-readers-91a5ee454f27"
+name = "script-readers-action_pin_lint"
 paths = [
   "tools/scripts/action_pin_lint.py",
   "tools/scripts/archive_sdk.py",
@@ -334,7 +334,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1daa9c6804f0"
+name = "script-readers-check_bundled_font_lists"
 paths = ["tools/scripts/check_bundled_font_lists.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -379,7 +379,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dcd38fd8943e"
+name = "script-readers-check_host_adapter_tracing_contract"
 paths = ["tools/scripts/check_host_adapter_tracing_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -424,7 +424,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-51c92560f30d"
+name = "script-readers-check_inspector_protocol_registry"
 paths = ["tools/scripts/check_inspector_protocol_registry.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -470,7 +470,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-30dbd615831c"
+name = "script-readers-check_visual_python_deps"
 paths = ["tools/scripts/check_visual_python_deps.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -516,7 +516,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-68e67abf246a"
+name = "script-readers-ci_routing_digest"
 paths = ["tools/scripts/ci_routing_digest.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -562,7 +562,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-12f68012cf65"
+name = "script-readers-convolver_crossover_check"
 paths = ["tools/scripts/convolver_crossover_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -607,7 +607,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-940b444430cc"
+name = "script-readers-ctest_inventory_parity"
 paths = ["tools/scripts/ctest_inventory_parity.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -652,7 +652,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-56936492c47f"
+name = "script-readers-ctest_unique_names_check"
 paths = ["tools/scripts/ctest_unique_names_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -698,7 +698,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e415066c80d0"
+name = "script-readers-cutover_trial"
 paths = [
   "tools/scripts/cutover_trial.py",
   "tools/scripts/test_cutover_trial.py",
@@ -747,7 +747,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-69ba9fcbe0e5"
+name = "script-readers-date_sensitive_selftests_tz_matrix"
 paths = ["tools/scripts/date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -793,7 +793,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1567893cb94d"
+name = "script-readers-design_unit_boundary_check"
 paths = ["tools/scripts/design_unit_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -839,7 +839,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-959d63db9141"
+name = "script-readers-dsp_provenance_audit"
 paths = ["tools/scripts/dsp_provenance_audit.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -884,7 +884,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-06b9c837d60e"
+name = "script-readers-examples_manifest_guard"
 paths = ["tools/scripts/examples_manifest_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -930,7 +930,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f2967c774d60"
+name = "script-readers-gate_python_imports_check"
 paths = ["tools/scripts/gate_python_imports_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -979,7 +979,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0ee76174afdd"
+name = "script-readers-gpu_audio_header_vocabulary_guard"
 paths = ["tools/scripts/gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1024,7 +1024,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d9944ad32e7a"
+name = "script-readers-gpu_fault_hooks_release_gate"
 paths = ["tools/scripts/gpu_fault_hooks_release_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1069,7 +1069,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b182693662c1"
+name = "script-readers-inspect_control_include_check"
 paths = ["tools/scripts/inspect_control_include_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1115,7 +1115,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-29e343111d18"
+name = "script-readers-integrations_boundary_check"
 paths = ["tools/scripts/integrations_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1160,7 +1160,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1b025fbe8202"
+name = "script-readers-link_floor_selftest"
 paths = ["tools/scripts/link_floor_selftest.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1205,7 +1205,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b0fc9f475ef2"
+name = "script-readers-mac_objc_source_list_guard"
 paths = ["tools/scripts/mac_objc_source_list_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1251,7 +1251,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-13dffb93d452"
+name = "script-readers-msvc_string_literal_guard"
 paths = ["tools/scripts/msvc_string_literal_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1296,7 +1296,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-561664a4eaaa"
+name = "script-readers-nonuniform_head_check"
 paths = ["tools/scripts/nonuniform_head_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1341,7 +1341,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ed5f28010352"
+name = "script-readers-pch_wiring_check"
 paths = ["tools/scripts/pch_wiring_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1388,7 +1388,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-53716613c91a"
+name = "script-readers-plugin_footprint_check"
 paths = ["tools/scripts/plugin_footprint_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1437,7 +1437,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e604b98e35f7"
+name = "script-readers-pr_fast_tier_check"
 paths = ["tools/scripts/pr_fast_tier_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1482,7 +1482,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-95d456b93c82"
+name = "script-readers-queue_admission_guard"
 paths = [
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/test_queue_batch_attribute.py",
@@ -1530,7 +1530,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c336c40ea3f7"
+name = "script-readers-raw_this_async_check"
 paths = ["tools/scripts/raw_this_async_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1576,7 +1576,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-80755ba57593"
+name = "script-readers-regen_agent_capability_after_merge"
 paths = [
   "tools/scripts/regen_agent_capability_after_merge.py",
   "tools/scripts/test_regen_agent_capability_after_merge.py",
@@ -1624,7 +1624,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6ceb9e48600c"
+name = "script-readers-relay_contract_check"
 paths = ["tools/scripts/relay_contract_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1670,7 +1670,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3cf9031559b1"
+name = "script-readers-render_upward_edge_check"
 paths = ["tools/scripts/render_upward_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1716,7 +1716,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3e84432f5800"
+name = "script-readers-rust_cli_build_edge_check"
 paths = ["tools/scripts/rust_cli_build_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1762,7 +1762,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-728b0bcd692d"
+name = "script-readers-sample_region_compat_baseline"
 paths = ["tools/scripts/sample_region_compat_baseline.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1807,7 +1807,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c80c8fb6cc6e"
+name = "script-readers-sequencer_control_skill_check"
 paths = ["tools/scripts/sequencer_control_skill_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1853,7 +1853,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-47490746e54b"
+name = "script-readers-setup_bootstrap_plan_guard"
 paths = ["tools/scripts/setup_bootstrap_plan_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1898,7 +1898,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dacd766c2777"
+name = "script-readers-shared_test_objects_check"
 paths = ["tools/scripts/shared_test_objects_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1944,7 +1944,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a989ae59a27c"
+name = "script-readers-shipping_macro_guard"
 paths = ["tools/scripts/shipping_macro_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -1989,7 +1989,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cc59d9dce4ab"
+name = "script-readers-status_tone_signal_lint"
 paths = ["tools/scripts/status_tone_signal_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2034,7 +2034,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6c7c9d7574ba"
+name = "script-readers-swift_bridge_split_guard"
 paths = ["tools/scripts/swift_bridge_split_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2079,7 +2079,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dd87ee4f57d4"
+name = "script-readers-test_advisory_macos_runner_policy"
 paths = ["tools/scripts/test_advisory_macos_runner_policy.py"]
 tests = [
   "advisory-macos-runner-policy",
@@ -2124,7 +2124,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e926950b8b21"
+name = "script-readers-test_affected_targets"
 paths = ["tools/scripts/test_affected_targets.py"]
 tests = [
   "affected-targets-selftest",
@@ -2169,7 +2169,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7914fd4e7413"
+name = "script-readers-test_agent_capability_store"
 paths = ["tools/scripts/test_agent_capability_store.py"]
 tests = [
   "agent-capability-store-selftest",
@@ -2214,7 +2214,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8efdbe6d6cca"
+name = "script-readers-test_agent_hook_paths"
 paths = ["tools/scripts/test_agent_hook_paths.py"]
 tests = [
   "agent-hook-paths",
@@ -2259,7 +2259,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ed36cd447ef6"
+name = "script-readers-test_android_surface_runtime_contract"
 paths = ["tools/scripts/test_android_surface_runtime_contract.py"]
 tests = [
   "android-surface-runtime-contract",
@@ -2304,7 +2304,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-46fd5d16824a"
+name = "script-readers-test_archive_symbol_closure_check"
 paths = ["tools/scripts/test_archive_symbol_closure_check.py"]
 tests = [
   "archive-symbol-closure-selftest",
@@ -2349,7 +2349,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0cc472ab342a"
+name = "script-readers-test_build_combined_installer"
 paths = ["tools/scripts/test_build_combined_installer.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2394,7 +2394,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-45acc5216ec8"
+name = "script-readers-test_build_parallelism_guard"
 paths = ["tools/scripts/test_build_parallelism_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2439,7 +2439,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-574b10a4b8b9"
+name = "script-readers-test_build_speed_proxies"
 paths = ["tools/scripts/test_build_speed_proxies.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2484,7 +2484,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-09ee02778881"
+name = "script-readers-test_build_speed_scorecard"
 paths = ["tools/scripts/test_build_speed_scorecard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2529,7 +2529,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-314f7259b1b2"
+name = "script-readers-test_build_time_report"
 paths = ["tools/scripts/test_build_time_report.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2574,7 +2574,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b5a2613b6ffc"
+name = "script-readers-test_bump_fastpath"
 paths = ["tools/scripts/test_bump_fastpath.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2619,7 +2619,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-327aeb48abdf"
+name = "script-readers-test_bundle_vellum_sdk"
 paths = ["tools/scripts/test_bundle_vellum_sdk.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2664,7 +2664,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-91f803f74756"
+name = "script-readers-test_capability_contract_gate"
 paths = ["tools/scripts/test_capability_contract_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2709,7 +2709,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e6f4dbe4c170"
+name = "script-readers-test_catch_discover_timeout_guard"
 paths = ["tools/scripts/test_catch_discover_timeout_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2754,7 +2754,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8cda9f9879a2"
+name = "script-readers-test_catch_multilabel_properties"
 paths = ["tools/scripts/test_catch_multilabel_properties.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2799,7 +2799,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e45bcff4a9c3"
+name = "script-readers-test_catch_test_name_guard"
 paths = ["tools/scripts/test_catch_test_name_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2844,7 +2844,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-47126ed3fa27"
+name = "script-readers-test_changed_surface_registration_projection"
 paths = ["tools/scripts/test_changed_surface_registration_projection.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -2889,7 +2889,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-99df2feb4214"
+name = "script-readers-test_check_android_jni_exports"
 paths = ["tools/scripts/test_check_android_jni_exports.py"]
 tests = [
   "android-jni-exports-selftest",
@@ -2934,7 +2934,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-352ea9f12c41"
+name = "script-readers-test_check_apple_bundle_signing"
 paths = ["tools/scripts/test_check_apple_bundle_signing.py"]
 tests = [
   "apple-bundle-signing-check",
@@ -2979,7 +2979,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1a3d4b0323d5"
+name = "script-readers-test_check_au_component_preflight"
 paths = ["tools/scripts/test_check_au_component_preflight.py"]
 tests = [
   "au-component-preflight-selftest",
@@ -3024,7 +3024,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ecad35faa681"
+name = "script-readers-test_check_bundle_architectures"
 paths = ["tools/scripts/test_check_bundle_architectures.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3069,7 +3069,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-803295002ab5"
+name = "script-readers-test_check_canvas_path_flush"
 paths = ["tools/scripts/test_check_canvas_path_flush.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3114,7 +3114,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81d8ce3956fc"
+name = "script-readers-test_check_host_adapter_tracing_contract"
 paths = ["tools/scripts/test_check_host_adapter_tracing_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3159,7 +3159,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-284d19103305"
+name = "script-readers-test_check_installed_rpaths"
 paths = ["tools/scripts/test_check_installed_rpaths.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3205,7 +3205,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3e949c10a7ad"
+name = "script-readers-test_check_perfetto_consumer"
 paths = ["tools/scripts/test_check_perfetto_consumer.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3250,7 +3250,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-aef22b28dc0d"
+name = "script-readers-test_check_skip_not_pass"
 paths = ["tools/scripts/test_check_skip_not_pass.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3295,7 +3295,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8006fb6b122f"
+name = "script-readers-test_check_test_file_paths"
 paths = ["tools/scripts/test_check_test_file_paths.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3340,7 +3340,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-51e5f4a055b0"
+name = "script-readers-test_check_transient_interaction_trace"
 paths = ["tools/scripts/test_check_transient_interaction_trace.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3385,7 +3385,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-458ff36b9a32"
+name = "script-readers-test_check_vellum_sdk_staging"
 paths = ["tools/scripts/test_check_vellum_sdk_staging.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3430,7 +3430,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-46b06f926ec7"
+name = "script-readers-test_check_visual_python_deps"
 paths = ["tools/scripts/test_check_visual_python_deps.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3475,7 +3475,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cf772ba7527a"
+name = "script-readers-test_check_yoga_oracle_pin"
 paths = ["tools/scripts/test_check_yoga_oracle_pin.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3520,7 +3520,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9f006a8c1a0d"
+name = "script-readers-test_ci_routing_digest"
 paths = ["tools/scripts/test_ci_routing_digest.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3565,7 +3565,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6d11b0dd6bf2"
+name = "script-readers-test_clap_preset_library_gate"
 paths = ["tools/scripts/test_clap_preset_library_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3610,7 +3610,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5047da06df6e"
+name = "script-readers-test_claude_plugin_command_discovery"
 paths = ["tools/scripts/test_claude_plugin_command_discovery.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3655,7 +3655,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b8b591b5c218"
+name = "script-readers-test_clean_build_cov"
 paths = ["tools/scripts/test_clean_build_cov.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3700,7 +3700,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c6fc89edc2ae"
+name = "script-readers-test_clean_lane_builds"
 paths = ["tools/scripts/test_clean_lane_builds.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3745,7 +3745,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d1a0aa774f6b"
+name = "script-readers-test_clean_worktree_builds"
 paths = ["tools/scripts/test_clean_worktree_builds.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3790,7 +3790,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-728f6a434e16"
+name = "script-readers-test_clean_worktrees"
 paths = ["tools/scripts/test_clean_worktrees.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3835,7 +3835,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fb015fd82add"
+name = "script-readers-test_clock_in_tests_lint"
 paths = ["tools/scripts/test_clock_in_tests_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3880,7 +3880,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9db4ef59aefd"
+name = "script-readers-test_clock_only_temp_key_guard"
 paths = ["tools/scripts/test_clock_only_temp_key_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3925,7 +3925,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e1c6577245cb"
+name = "script-readers-test_cmake_manifest_parse"
 paths = ["tools/scripts/test_cmake_manifest_parse.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -3970,7 +3970,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-07f5fbde276d"
+name = "script-readers-test_connected_git_history"
 paths = ["tools/scripts/test_connected_git_history.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4015,7 +4015,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b44688788969"
+name = "script-readers-test_consumption_census"
 paths = ["tools/scripts/test_consumption_census.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4060,7 +4060,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-140cfee6196f"
+name = "script-readers-test_control_profile_downgrade_is_announced"
 paths = ["tools/scripts/test_control_profile_downgrade_is_announced.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4105,7 +4105,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6059f028c5a4"
+name = "script-readers-test_core_vellum_direction"
 paths = ["tools/scripts/test_core_vellum_direction.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4150,7 +4150,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0d7ba3a54dd3"
+name = "script-readers-test_ctest_coremidi_lock"
 paths = ["tools/scripts/test_ctest_coremidi_lock.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4195,7 +4195,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bcb60eba642f"
+name = "script-readers-test_ctest_label_exclusion_guard"
 paths = ["tools/scripts/test_ctest_label_exclusion_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4240,7 +4240,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7a8a9ac6c01e"
+name = "script-readers-test_ctest_unique_names_check"
 paths = ["tools/scripts/test_ctest_unique_names_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4285,7 +4285,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7768ac020ee0"
+name = "script-readers-test_date_sensitive_selftests_tz_matrix"
 paths = ["tools/scripts/test_date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4330,7 +4330,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7352cddb6568"
+name = "script-readers-test_dawn_binding_census"
 paths = ["tools/scripts/test_dawn_binding_census.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4375,7 +4375,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0773febcbbe2"
+name = "script-readers-test_dead_test_guard"
 paths = ["tools/scripts/test_dead_test_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4420,7 +4420,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3ba86a0284ca"
+name = "script-readers-test_design_unit_boundary_check"
 paths = ["tools/scripts/test_design_unit_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4465,7 +4465,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0d2ebaa3871"
+name = "script-readers-test_doxygen_installed_header_check"
 paths = ["tools/scripts/test_doxygen_installed_header_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4510,7 +4510,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d42961850dfa"
+name = "script-readers-test_dsp_capability_registry"
 paths = ["tools/scripts/test_dsp_capability_registry.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4556,7 +4556,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-587eb409e276"
+name = "script-readers-test_dsp_provenance_audit"
 paths = ["tools/scripts/test_dsp_provenance_audit.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4601,7 +4601,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a8e29ef08a8a"
+name = "script-readers-test_editor_host_acceptance"
 paths = ["tools/scripts/test_editor_host_acceptance.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4646,7 +4646,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2a56eb56cc84"
+name = "script-readers-test_example_validation_paths"
 paths = ["tools/scripts/test_example_validation_paths.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4691,7 +4691,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9342a21de99f"
+name = "script-readers-test_examples_build_matrix"
 paths = ["tools/scripts/test_examples_build_matrix.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4736,7 +4736,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7496f2a08768"
+name = "script-readers-test_examples_index_guard"
 paths = ["tools/scripts/test_examples_index_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4781,7 +4781,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-38d9322abc95"
+name = "script-readers-test_examples_manifest_guard"
 paths = ["tools/scripts/test_examples_manifest_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4826,7 +4826,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6d34708d3428"
+name = "script-readers-test_findskia_arch_assert"
 paths = ["tools/scripts/test_findskia_arch_assert.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4871,7 +4871,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-48ccb4bf24cc"
+name = "script-readers-test_findskia_windows_arm64_slice"
 paths = ["tools/scripts/test_findskia_windows_arm64_slice.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4916,7 +4916,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0ea33c32f57"
+name = "script-readers-test_fleet_snapshot"
 paths = ["tools/scripts/test_fleet_snapshot.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -4961,7 +4961,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-880f9849dd56"
+name = "script-readers-test_fold_migration_notes"
 paths = ["tools/scripts/test_fold_migration_notes.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5006,7 +5006,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8efc510479a4"
+name = "script-readers-test_fork_pr_runner_routing"
 paths = ["tools/scripts/test_fork_pr_runner_routing.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5051,7 +5051,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b3ec3a63af17"
+name = "script-readers-test_format_baseline_diff"
 paths = ["tools/scripts/test_format_baseline_diff.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5096,7 +5096,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c842328ac3f5"
+name = "script-readers-test_format_header_view_boundary"
 paths = ["tools/scripts/test_format_header_view_boundary.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5141,7 +5141,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9c2eb12ed97d"
+name = "script-readers-test_foundation_include_lint"
 paths = ["tools/scripts/test_foundation_include_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5186,7 +5186,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ad14e12ff473"
+name = "script-readers-test_gallery_visual_diff"
 paths = ["tools/scripts/test_gallery_visual_diff.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5231,7 +5231,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5bd78efd6b1e"
+name = "script-readers-test_gate_python_imports_check"
 paths = ["tools/scripts/test_gate_python_imports_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5276,7 +5276,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-14f98c674120"
+name = "script-readers-test_gate_suite_executed"
 paths = ["tools/scripts/test_gate_suite_executed.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5321,7 +5321,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-78d6159bac42"
+name = "script-readers-test_gates_named_failures"
 paths = ["tools/scripts/test_gates_named_failures.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5366,7 +5366,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0cc86f1c1edd"
+name = "script-readers-test_generated_version_bump_check"
 paths = ["tools/scripts/test_generated_version_bump_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5413,7 +5413,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-53e8fc0b5c6d"
+name = "script-readers-test_git_read_memo"
 paths = ["tools/scripts/test_git_read_memo.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5458,7 +5458,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-efbb94a93367"
+name = "script-readers-test_git_stdin_pipe_deadlock"
 paths = ["tools/scripts/test_git_stdin_pipe_deadlock.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5503,7 +5503,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-85554842d90d"
+name = "script-readers-test_gpu_audio_comparator_v2"
 paths = ["tools/scripts/test_gpu_audio_comparator_v2.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5548,7 +5548,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-534e8ded9ecc"
+name = "script-readers-test_gpu_audio_header_vocabulary_guard"
 paths = ["tools/scripts/test_gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5593,7 +5593,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6eb6670a96b7"
+name = "script-readers-test_gpu_audio_p2_campaign"
 paths = ["tools/scripts/test_gpu_audio_p2_campaign.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5638,7 +5638,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2ae2b0533d2f"
+name = "script-readers-test_gpu_audio_p2_host_preflight"
 paths = ["tools/scripts/test_gpu_audio_p2_host_preflight.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5683,7 +5683,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3b99fed83c6a"
+name = "script-readers-test_gpu_audio_p4_evidence"
 paths = ["tools/scripts/test_gpu_audio_p4_evidence.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5728,7 +5728,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0c4d487194e4"
+name = "script-readers-test_gpu_clean_agent_journey"
 paths = ["tools/scripts/test_gpu_clean_agent_journey.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5773,7 +5773,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fae5fb200cb2"
+name = "script-readers-test_gpu_device_link_closure_check"
 paths = ["tools/scripts/test_gpu_device_link_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5818,7 +5818,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9d55a43cda23"
+name = "script-readers-test_gpu_dpr_experiment"
 paths = ["tools/scripts/test_gpu_dpr_experiment.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5863,7 +5863,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-95b88afc0775"
+name = "script-readers-test_gpu_dpr_pulp_native_adapter"
 paths = ["tools/scripts/test_gpu_dpr_pulp_native_adapter.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5908,7 +5908,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bd95b369f81a"
+name = "script-readers-test_gpu_dpr_v2_evidence"
 paths = ["tools/scripts/test_gpu_dpr_v2_evidence.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5953,7 +5953,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-829790800031"
+name = "script-readers-test_gpu_dpr_web_adapter"
 paths = ["tools/scripts/test_gpu_dpr_web_adapter.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -5998,7 +5998,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f129863ecb12"
+name = "script-readers-test_gpu_fault_hooks_release_gate"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6044,7 +6044,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9100584b7e6e"
+name = "script-readers-test_gpu_fault_hooks_release_gate_macos"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate_macos.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6089,7 +6089,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a788df69e0ec"
+name = "script-readers-test_gpu_first_visible_a3_acceptance_v2"
 paths = ["tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6134,7 +6134,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-245cc8e4a461"
+name = "script-readers-test_gpu_handoff_pin_freshness"
 paths = ["tools/scripts/test_gpu_handoff_pin_freshness.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6179,7 +6179,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3decc237edaf"
+name = "script-readers-test_gpu_health_contract"
 paths = ["tools/scripts/test_gpu_health_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6224,7 +6224,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d2e595b89dcc"
+name = "script-readers-test_gpu_health_read_contract"
 paths = ["tools/scripts/test_gpu_health_read_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6269,7 +6269,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f3408fd96824"
+name = "script-readers-test_gpu_health_run_attestation"
 paths = ["tools/scripts/test_gpu_health_run_attestation.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6314,7 +6314,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-db94be4f6a1c"
+name = "script-readers-test_gpu_probe_acceptance"
 paths = ["tools/scripts/test_gpu_probe_acceptance.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6359,7 +6359,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4df90c901062"
+name = "script-readers-test_gpu_recipe_catalog"
 paths = ["tools/scripts/test_gpu_recipe_catalog.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6404,7 +6404,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f5dd7739e63f"
+name = "script-readers-test_gpu_test_resource_locks"
 paths = ["tools/scripts/test_gpu_test_resource_locks.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6450,7 +6450,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-001655470048"
+name = "script-readers-test_hotspot_edit_guard"
 paths = ["tools/scripts/test_hotspot_edit_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6495,7 +6495,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f35ccf802605"
+name = "script-readers-test_hydrate_gpu_provenance_commits"
 paths = ["tools/scripts/test_hydrate_gpu_provenance_commits.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6540,7 +6540,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e9fec3764989"
+name = "script-readers-test_hydrate_real_git"
 paths = ["tools/scripts/test_hydrate_real_git.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6585,7 +6585,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1e42cbb5c326"
+name = "script-readers-test_include_boundary"
 paths = ["tools/scripts/test_include_boundary.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6630,7 +6630,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c5629093f3b5"
+name = "script-readers-test_inspect_control_include_check"
 paths = ["tools/scripts/test_inspect_control_include_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6675,7 +6675,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4284dec0acf2"
+name = "script-readers-test_inspector_truth_check"
 paths = ["tools/scripts/test_inspector_truth_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6720,7 +6720,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6f430097134c"
+name = "script-readers-test_install_sha256sums"
 paths = ["tools/scripts/test_install_sha256sums.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6765,7 +6765,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-395801110283"
+name = "script-readers-test_install_shipyard_queue_repair"
 paths = ["tools/scripts/test_install_shipyard_queue_repair.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6810,7 +6810,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f266840093d6"
+name = "script-readers-test_integrations_boundary_check"
 paths = ["tools/scripts/test_integrations_boundary_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6855,7 +6855,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3e0a4ecf6ac6"
+name = "script-readers-test_legacy_platform_hosts_guard"
 paths = ["tools/scripts/test_legacy_platform_hosts_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6900,7 +6900,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-02703049f2c5"
+name = "script-readers-test_link_closure_check"
 paths = ["tools/scripts/test_link_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6945,7 +6945,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-83b55f900b19"
+name = "script-readers-test_live_build_check"
 paths = ["tools/scripts/test_live_build_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -6990,7 +6990,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-831275e37be9"
+name = "script-readers-test_mac_objc_source_list_guard"
 paths = ["tools/scripts/test_mac_objc_source_list_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7035,7 +7035,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fceafb363e5c"
+name = "script-readers-test_measure_min_os"
 paths = ["tools/scripts/test_measure_min_os.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7080,7 +7080,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bcf488bfe314"
+name = "script-readers-test_migration_note_guard"
 paths = ["tools/scripts/test_migration_note_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7125,7 +7125,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ba8e86af52b1"
+name = "script-readers-test_minos_registry_absent"
 paths = ["tools/scripts/test_minos_registry_absent.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7170,7 +7170,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1bbc20432bbc"
+name = "script-readers-test_modules_yaml_dirs_check"
 paths = ["tools/scripts/test_modules_yaml_dirs_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7215,7 +7215,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2d53f90b2621"
+name = "script-readers-test_nm_symbols"
 paths = ["tools/scripts/test_nm_symbols.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7260,7 +7260,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-07055a946a22"
+name = "script-readers-test_p0_layered_replay_receipt"
 paths = ["tools/scripts/test_p0_layered_replay_receipt.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7305,7 +7305,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0ac763d591cb"
+name = "script-readers-test_param_designator_order"
 paths = ["tools/scripts/test_param_designator_order.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7350,7 +7350,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-33525ab55f6e"
+name = "script-readers-test_patched_os_name_path_lint"
 paths = ["tools/scripts/test_patched_os_name_path_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7395,7 +7395,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-84bb167987c4"
+name = "script-readers-test_pch_wiring_check"
 paths = ["tools/scripts/test_pch_wiring_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7440,7 +7440,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0007d0ed6ff"
+name = "script-readers-test_planning_gitlink_guard"
 paths = ["tools/scripts/test_planning_gitlink_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7485,7 +7485,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-655476584e5c"
+name = "script-readers-test_plugin_footprint_check"
 paths = ["tools/scripts/test_plugin_footprint_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7530,7 +7530,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1164faa21e34"
+name = "script-readers-test_pr_batch_advisor"
 paths = ["tools/scripts/test_pr_batch_advisor.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7575,7 +7575,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-16289b8781de"
+name = "script-readers-test_pr_check_triage"
 paths = ["tools/scripts/test_pr_check_triage.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7620,7 +7620,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-588ca6531414"
+name = "script-readers-test_pr_fast_tier_check"
 paths = ["tools/scripts/test_pr_fast_tier_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7665,7 +7665,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-679a730a591f"
+name = "script-readers-test_pr_flow_audit"
 paths = ["tools/scripts/test_pr_flow_audit.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7710,7 +7710,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1c9de8150ef5"
+name = "script-readers-test_prepush_affected_tests"
 paths = ["tools/scripts/test_prepush_affected_tests.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7755,7 +7755,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e669330b865b"
+name = "script-readers-test_prepush_claim_check"
 paths = ["tools/scripts/test_prepush_claim_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7800,7 +7800,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-50067c1f4d36"
+name = "script-readers-test_prepush_format_gate"
 paths = ["tools/scripts/test_prepush_format_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7845,7 +7845,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e2e133441ea0"
+name = "script-readers-test_prepush_gate_output"
 paths = ["tools/scripts/test_prepush_gate_output.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7890,7 +7890,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0fc06b7084a5"
+name = "script-readers-test_prepush_queue_rebase_hint"
 paths = ["tools/scripts/test_prepush_queue_rebase_hint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7935,7 +7935,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f13243f355e5"
+name = "script-readers-test_protected_merge_receipt"
 paths = ["tools/scripts/test_protected_merge_receipt.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -7981,7 +7981,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f5f2965c69ed"
+name = "script-readers-test_pulp_test_data_cmake"
 paths = ["tools/scripts/test_pulp_test_data_cmake.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8026,7 +8026,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2c47e6bff533"
+name = "script-readers-test_pulp_test_group"
 paths = ["tools/scripts/test_pulp_test_group.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8071,7 +8071,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8f1d5d9f64cb"
+name = "script-readers-test_pulp_uninstall"
 paths = ["tools/scripts/test_pulp_uninstall.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8116,7 +8116,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b7f3e7799600"
+name = "script-readers-test_realtime_pool_resource_locks"
 paths = ["tools/scripts/test_realtime_pool_resource_locks.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8161,7 +8161,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c127c1ac8ce7"
+name = "script-readers-test_relay_contract_check"
 paths = ["tools/scripts/test_relay_contract_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8206,7 +8206,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-66f3c9151d21"
+name = "script-readers-test_release_trailer_guard"
 paths = ["tools/scripts/test_release_trailer_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8251,7 +8251,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b72c0062e7e7"
+name = "script-readers-test_render_upward_edge_check"
 paths = ["tools/scripts/test_render_upward_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8296,7 +8296,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5f1c7c69e87a"
+name = "script-readers-test_repo_source_scan"
 paths = ["tools/scripts/test_repo_source_scan.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8341,7 +8341,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-945bedb1d1f3"
+name = "script-readers-test_resolve_classify_base"
 paths = ["tools/scripts/test_resolve_classify_base.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8386,7 +8386,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4c1ed5e09159"
+name = "script-readers-test_review_verdict_workflow_sha"
 paths = ["tools/scripts/test_review_verdict_workflow_sha.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8431,7 +8431,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-69bf2de58097"
+name = "script-readers-test_run_changed_surface_tests"
 paths = ["tools/scripts/test_run_changed_surface_tests.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8476,7 +8476,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81edf1c6f95c"
+name = "script-readers-test_runner_topology_check"
 paths = ["tools/scripts/test_runner_topology_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8521,7 +8521,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-11791e1e3c33"
+name = "script-readers-test_runner_topology_static"
 paths = ["tools/scripts/test_runner_topology_static.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8566,7 +8566,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fea0c2e3d4b4"
+name = "script-readers-test_rust_cli_build_edge_check"
 paths = ["tools/scripts/test_rust_cli_build_edge_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8611,7 +8611,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-78f10366b34e"
+name = "script-readers-test_sample_region_catalogs"
 paths = ["tools/scripts/test_sample_region_catalogs.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8656,7 +8656,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5421610623fa"
+name = "script-readers-test_schema_drift_check"
 paths = ["tools/scripts/test_schema_drift_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8701,7 +8701,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-23e9872e4f3d"
+name = "script-readers-test_script_argv"
 paths = ["tools/scripts/test_script_argv.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8746,7 +8746,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4d7e677fcc37"
+name = "script-readers-test_script_inputs_offline"
 paths = ["tools/scripts/test_script_inputs_offline.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8791,7 +8791,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d167fcae9174"
+name = "script-readers-test_script_inputs_precheck"
 paths = ["tools/scripts/test_script_inputs_precheck.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8836,7 +8836,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4b5a181c230d"
+name = "script-readers-test_script_inputs_store"
 paths = ["tools/scripts/test_script_inputs_store.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8881,7 +8881,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-30d680ab579e"
+name = "script-readers-test_script_test_inputs"
 paths = ["tools/scripts/test_script_test_inputs.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -8926,7 +8926,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a71ab467e38b"
+name = "script-readers-test_sdk_capability_handoff"
 paths = ["tools/scripts/test_sdk_capability_handoff.py"]
 tests = [
   "agent-capability-sdk-handoff-selftest",
@@ -8971,7 +8971,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1e5d64729d3f"
+name = "script-readers-test_sdk_consumer_sweep"
 paths = ["tools/scripts/test_sdk_consumer_sweep.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9016,7 +9016,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2fcb198ccbc7"
+name = "script-readers-test_sdk_consumer_update"
 paths = ["tools/scripts/test_sdk_consumer_update.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9061,7 +9061,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2c03fd6c970a"
+name = "script-readers-test_sdk_plist_templates_installed"
 paths = ["tools/scripts/test_sdk_plist_templates_installed.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9106,7 +9106,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5d7a7d5e8fc3"
+name = "script-readers-test_seed_build_dir"
 paths = ["tools/scripts/test_seed_build_dir.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9151,7 +9151,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-88edacf2c8dd"
+name = "script-readers-test_sequencer_control_skill_check"
 paths = ["tools/scripts/test_sequencer_control_skill_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9196,7 +9196,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1c94b152dc40"
+name = "script-readers-test_setup_bootstrap_plan_guard"
 paths = ["tools/scripts/test_setup_bootstrap_plan_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9241,7 +9241,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4e685eb42d2b"
+name = "script-readers-test_shared_test_objects_check"
 paths = ["tools/scripts/test_shared_test_objects_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9286,7 +9286,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f3a5ec75254b"
+name = "script-readers-test_shipping_macro_guard"
 paths = ["tools/scripts/test_shipping_macro_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9332,7 +9332,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-823de1a59974"
+name = "script-readers-test_shipyard_merge_gate_evidence"
 paths = ["tools/scripts/test_shipyard_merge_gate_evidence.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9377,7 +9377,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5d32ad00bd8a"
+name = "script-readers-test_silent_revert_guard"
 paths = ["tools/scripts/test_silent_revert_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9422,7 +9422,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-99c561c93963"
+name = "script-readers-test_skills_doc_check"
 paths = ["tools/scripts/test_skills_doc_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9467,7 +9467,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8342832cf7b3"
+name = "script-readers-test_status_tone_signal_lint"
 paths = ["tools/scripts/test_status_tone_signal_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9512,7 +9512,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-402d7035e280"
+name = "script-readers-test_swift_bridge_split_guard"
 paths = ["tools/scripts/test_swift_bridge_split_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9557,7 +9557,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-533e3279b988"
+name = "script-readers-test_tart_home_resolution"
 paths = ["tools/scripts/test_tart_home_resolution.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9602,7 +9602,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d6ae7d973355"
+name = "script-readers-test_timeline_fixture_coverage_check"
 paths = ["tools/scripts/test_timeline_fixture_coverage_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9647,7 +9647,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d5b39a1e2b08"
+name = "script-readers-test_tmp_leak_guard"
 paths = ["tools/scripts/test_tmp_leak_guard.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9692,7 +9692,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-40940518f0fb"
+name = "script-readers-test_tools_registry_check"
 paths = ["tools/scripts/test_tools_registry_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9737,7 +9737,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5192bb2184cd"
+name = "script-readers-test_trace_categories_check"
 paths = ["tools/scripts/test_trace_categories_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9782,7 +9782,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2a967663b623"
+name = "script-readers-test_trace_frame_cost"
 paths = ["tools/scripts/test_trace_frame_cost.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9827,7 +9827,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-09839a06a6f6"
+name = "script-readers-test_trace_span_category_lint"
 paths = ["tools/scripts/test_trace_span_category_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9872,7 +9872,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bb88ce571cbb"
+name = "script-readers-test_ui_free_header_closure"
 paths = ["tools/scripts/test_ui_free_header_closure.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9917,7 +9917,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f280dd4b720d"
+name = "script-readers-test_unbounded_wait_lint"
 paths = ["tools/scripts/test_unbounded_wait_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -9962,7 +9962,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c2158e8bc2bf"
+name = "script-readers-test_undefined_names_check"
 paths = ["tools/scripts/test_undefined_names_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10007,7 +10007,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4ed750614713"
+name = "script-readers-test_unregistered_tests_check"
 paths = ["tools/scripts/test_unregistered_tests_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10052,7 +10052,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d27d971285e5"
+name = "script-readers-test_validate_gpu_audio_trace_captures"
 paths = ["tools/scripts/test_validate_gpu_audio_trace_captures.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10097,7 +10097,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ebd3cf668253"
+name = "script-readers-test_vellum_boundary_lint"
 paths = ["tools/scripts/test_vellum_boundary_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10142,7 +10142,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1ac7afe62c9c"
+name = "script-readers-test_vellum_inheritance_ledger_check"
 paths = ["tools/scripts/test_vellum_inheritance_ledger_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10187,7 +10187,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-128d69d23343"
+name = "script-readers-test_vellum_resolve"
 paths = ["tools/scripts/test_vellum_resolve.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10232,7 +10232,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-088d0751c097"
+name = "script-readers-test_vellum_suite_lane"
 paths = ["tools/scripts/test_vellum_suite_lane.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10277,7 +10277,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-865db19dd51b"
+name = "script-readers-test_vellum_trusted_merge"
 paths = ["tools/scripts/test_vellum_trusted_merge.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10322,7 +10322,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-752280dbd95d"
+name = "script-readers-test_vellum_ui_drift_report"
 paths = ["tools/scripts/test_vellum_ui_drift_report.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10367,7 +10367,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3e745b6a537c"
+name = "script-readers-test_vellum_version_gate"
 paths = ["tools/scripts/test_vellum_version_gate.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10412,7 +10412,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-05fe9d2ea183"
+name = "script-readers-test_vellum_view_core_pulp_kept_check"
 paths = ["tools/scripts/test_vellum_view_core_pulp_kept_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10457,7 +10457,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7fd0f8cb6649"
+name = "script-readers-test_vellum_workflow_dispatch"
 paths = ["tools/scripts/test_vellum_workflow_dispatch.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10502,7 +10502,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cdb9ebc1dadc"
+name = "script-readers-test_verify_create_templates"
 paths = ["tools/scripts/test_verify_create_templates.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10547,7 +10547,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cc910b6b6c46"
+name = "script-readers-test_verify_gpu_dpr_inconclusive_receipt"
 paths = ["tools/scripts/test_verify_gpu_dpr_inconclusive_receipt.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10592,7 +10592,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-32819fa60925"
+name = "script-readers-test_verify_gpu_probe_acceptance"
 paths = ["tools/scripts/test_verify_gpu_probe_acceptance.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10637,7 +10637,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0d31b81d30e6"
+name = "script-readers-test_verify_rendered_panel"
 paths = ["tools/scripts/test_verify_rendered_panel.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10682,7 +10682,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f532b046e7d3"
+name = "script-readers-test_version_at_land"
 paths = ["tools/scripts/test_version_at_land.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10727,7 +10727,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9d12d6ac2aa3"
+name = "script-readers-test_view_audio_symbol_floor"
 paths = ["tools/scripts/test_view_audio_symbol_floor.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10772,7 +10772,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-706b653b2474"
+name = "script-readers-test_web_timeline_source_closure_check"
 paths = ["tools/scripts/test_web_timeline_source_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10817,7 +10817,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6e10ef32c940"
+name = "script-readers-test_windows_posix_shims"
 paths = ["tools/scripts/test_windows_posix_shims.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10862,7 +10862,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e11036f2196c"
+name = "script-readers-timeline_command_doc_check"
 paths = ["tools/scripts/timeline_command_doc_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10907,7 +10907,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-22fe5c16d08f"
+name = "script-readers-timeline_engine_dependency_floor_check"
 paths = ["tools/scripts/timeline_engine_dependency_floor_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10953,7 +10953,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b50191d96355"
+name = "script-readers-timeline_fixture_coverage_check"
 paths = ["tools/scripts/timeline_fixture_coverage_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -10998,7 +10998,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-01486a67905b"
+name = "script-readers-token_coverage_check"
 paths = ["tools/scripts/token_coverage_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11043,7 +11043,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-290c2223c109"
+name = "script-readers-token_key_check"
 paths = ["tools/scripts/token_key_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11088,7 +11088,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-41d646044c67"
+name = "script-readers-trace_span_category_lint"
 paths = ["tools/scripts/trace_span_category_lint.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11133,7 +11133,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b3f256c9fa3f"
+name = "script-readers-ui_free_header_closure"
 paths = ["tools/scripts/ui_free_header_closure.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11180,7 +11180,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-98dde949a689"
+name = "script-readers-vellum_view_core_pulp_kept_check"
 paths = ["tools/scripts/vellum_view_core_pulp_kept_check.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11225,7 +11225,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e1dfbe0c45f9"
+name = "script-readers-verify_downstream_consumers"
 paths = ["tools/scripts/verify_downstream_consumers.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11271,7 +11271,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5de34f775e79"
+name = "script-readers-verify_downstream_consumers_contract"
 paths = ["tools/scripts/verify_downstream_consumers_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11316,7 +11316,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cfa1f7ce9526"
+name = "script-readers-verify_refactor_baselines"
 paths = ["tools/scripts/verify_refactor_baselines.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11362,7 +11362,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a524c7a3cf90"
+name = "script-readers-verify_refactor_baselines_contract"
 paths = ["tools/scripts/verify_refactor_baselines_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11407,7 +11407,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-00feac19aec6"
+name = "script-readers-verify_timeline_launcher_resource_contract"
 paths = ["tools/scripts/verify_timeline_launcher_resource_contract.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11454,7 +11454,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bb86976143ce"
+name = "script-readers-verify_timeline_live_capture"
 paths = ["tools/scripts/verify_timeline_live_capture.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11499,7 +11499,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-42b72b581a32"
+name = "script-readers-verify_timeline_transaction_launcher_complexity"
 paths = ["tools/scripts/verify_timeline_transaction_launcher_complexity.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11545,7 +11545,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1b438cb8c8be"
+name = "script-readers-verify_wasm_skia_slice"
 paths = ["tools/scripts/verify_wasm_skia_slice.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11591,7 +11591,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b1c9b6ec1db7"
+name = "script-readers-view_audio_seam_debts"
 paths = ["tools/scripts/view_audio_seam_debts.py"]
 tests = [
   "bench-report-schema-shellout",
@@ -11636,7 +11636,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ce98f1eb2c9e"
+name = "script-readers-web_timeline_source_closure_check"
 paths = ["tools/scripts/web_timeline_source_closure_check.py"]
 tests = [
   "bench-report-schema-shellout",
