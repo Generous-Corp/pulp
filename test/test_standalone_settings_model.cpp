@@ -115,13 +115,34 @@ TEST_CASE("the model lists the enumerated devices and follows the default first"
     REQUIRE(out[0] == "System Default (follow)");
     REQUIRE(out[1] == "Speakers (Default)");
     REQUIRE(out[2] == "USB Interface");
-    // Audio input is an on/off choice over the system default input, not a
-    // device list.
+    // Audio input offers an off row followed by the enumerated input devices.
     const auto& in = rig.model.input_items();
     REQUIRE(in.size() == 2);
     REQUIRE(in[0].find("Off") == 0);
-    REQUIRE(in[1].find("default input device") != std::string::npos);
+    REQUIRE(in[1].find("USB Interface") != std::string::npos);
     REQUIRE(rig.model.midi_items() == std::vector<std::string>{"None", "Keys", "Pads"});
+}
+
+TEST_CASE("the input picker persists a selected device and rejects a feedback route",
+          "[standalone][settings-model]") {
+    Rig rig;
+    StandaloneConfig cfg;
+    cfg.audio_device_id = "spk";
+    cfg.input_channels = 2;
+    rig.load(cfg);
+    rig.model.select_input(1);
+    auto applied = rig.model.config();
+    REQUIRE(applied.audio_input_device_id == "usb");
+    REQUIRE(applied.input_channels == 2);
+
+    cfg.audio_device_id = "usb";
+    rig.load(cfg);
+    rig.model.select_input(1);
+    applied = rig.model.config();
+    REQUIRE(applied.audio_input_device_id.empty());
+    REQUIRE(applied.input_channels == 0);
+    REQUIRE(format::audio_route_would_feedback("usb", "usb"));
+    REQUIRE_FALSE(format::audio_route_would_feedback("spk", "usb"));
 }
 
 TEST_CASE("the input row is hidden when the processor has no audio input",
@@ -472,24 +493,27 @@ TEST_CASE("an empty MIDI id follows the first port without pinning it",
     REQUIRE(panel.config().midi_input_id == "m2");
 }
 
-TEST_CASE("two inputs with the same channel count offer one on/off control, not a picker",
+TEST_CASE("two inputs with the same channel count remain separately selectable",
           "[standalone][settings-model][input]") {
     Rig rig;
     rig.audio.devices = {device("spk", "Speakers", 0, 2, true),
                          device("in-a", "Mic A", 2, 0, false, true), device("in-b", "Mic B", 2, 0)};
     rig.load();
-    // One row per state: nothing in the list names a device that could not be routed.
-    REQUIRE(rig.model.input_items().size() == 2);
-    REQUIRE(std::string(StandaloneSettingsModel::input_label()).find("default") !=
+    REQUIRE(rig.model.input_items().size() == 3);
+    REQUIRE(std::string(StandaloneSettingsModel::input_label()).find("Device") !=
             std::string::npos);
     REQUIRE(rig.model.config().input_channels == 0);
     rig.model.select_input(1);
     REQUIRE(rig.model.config().input_channels == 2);
 
+    REQUIRE(rig.model.config().audio_input_device_id == "in-a");
+    rig.model.select_input(2);
+    REQUIRE(rig.model.config().audio_input_device_id == "in-b");
+
     // The choice survives the config round trip instead of resetting.
     const auto chosen = rig.model.config();
     rig.load(chosen);
-    REQUIRE(rig.model.input_selected() == 1);
+    REQUIRE(rig.model.input_selected() == 2);
     REQUIRE(rig.model.config().input_channels == 2);
 }
 

@@ -3157,3 +3157,95 @@ commands:
     status: usable
     summary: Print usage information.
     docs: reference/cli.md#help
+
+  - name: bench
+    status: experimental
+    summary: Paired plugin A/B coordinator and deterministic report replay; platform workers unavailable.
+    args:
+      - name: --a
+        kind: option
+        description: Side A bundle, also used by controls.
+      - name: --b
+        kind: option
+        description: Side B bundle.
+      - name: --format
+        kind: option
+        description: au, vst3 or clap.
+      - name: --suite
+        kind: option
+        description: Comma-separated suite list.
+      - name: --pairs
+        kind: option
+        description: Pairs per configuration, minimum 30.
+      - name: --rates
+        kind: option
+        description: Comma-separated sample rates.
+      - name: --blocks
+        kind: option
+        description: Comma-separated block sizes.
+      - name: --stimulus
+        kind: option
+        description: Stimulus JSON file.
+      - name: --state-a
+        kind: option
+        description: State file for A.
+      - name: --state-b
+        kind: option
+        description: State file for B.
+      - name: --content-manifest
+        kind: option
+        description: Content manifest file.
+      - name: --gate-profile
+        kind: option
+        description: Quiet gate threshold JSON file.
+      - name: --gate-cmd
+        kind: option
+        description: Lease executable with acquire and release actions.
+      - name: --margin
+        kind: option
+        description: Non-inferiority margin, default 0.05.
+      - name: --out
+        kind: option
+        description: New capture directory.
+      - name: --resume
+        kind: option
+        description: Continue the immutable plan in a capture directory.
+      - name: --chunk-minutes
+        kind: option
+        description: Chunk cap, at most 120 minutes.
+      - name: --max-attempts
+        kind: option
+        description: Gate attempt cap per run, default 3.
+      - name: --worker-timeout-ms
+        kind: option
+        description: Fresh worker timeout, default 60000.
+      - name: --label-a
+        kind: option
+        description: Human-readable label for A.
+      - name: --label-b
+        kind: option
+        description: Human-readable label for B.
+      - name: --json
+        kind: flag
+        description: Emit JSON.
+      - name: --allow-onscreen
+        kind: flag
+        description: Permit visible editor measurements.
+      - name: --bit-identical
+        kind: flag
+        description: Require bit-identical output.
+      - name: --deep
+        kind: flag
+        description: Request optional thread trace evidence.
+    subcommands:
+      - name: ab
+        summary: Run a bounded paired comparison chunk.
+      - name: fairness
+        summary: Run equal-work checks without timing.
+      - name: report
+        summary: Recompute report.json and report.md from a saved directory.
+      - name: env
+        summary: Capture environment and quiet gate status.
+      - name: controls
+        summary: Run an instrument self-test with an explicit fixture bundle.
+    docs: reference/cli.md#bench

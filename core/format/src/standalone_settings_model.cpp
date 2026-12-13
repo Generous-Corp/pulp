@@ -13,7 +13,6 @@ namespace {
 
 constexpr const char* kFollowDefaultText = "System Default (follow)";
 constexpr const char* kInputOffText = "Off (no audio input)";
-constexpr const char* kInputOnText = "On (system default input device)";
 constexpr const char* kInputUnavailableText = "Off (no input device available)";
 constexpr const char* kInputNotUsedText = "(Not used by this instrument)";
 constexpr const char* kMidiNoneText = "None";
@@ -75,6 +74,11 @@ double buffer_latency_ms(double sample_rate, int buffer_size) noexcept {
     return 1000.0 * static_cast<double>(buffer_size) / sample_rate;
 }
 
+bool audio_route_would_feedback(std::string_view output_device_id,
+                                std::string_view input_device_id) noexcept {
+    return !output_device_id.empty() && output_device_id == input_device_id;
+}
+
 void StandaloneSettingsModel::set_config(const StandaloneConfig& config) {
     config_ = config;
     resolve();
@@ -112,8 +116,8 @@ void StandaloneSettingsModel::resolve() {
         }
     }
 
-    // Audio input. The backends open one device and the input is the system's
-    // default input device, so this is an on/off choice, not a device picker.
+    // Audio input. The first row disables capture. Remaining rows select an
+    // input device, while an empty configured id follows the default input.
     input_items_.clear();
     input_selected_ = 0;
     if (config_.supports_audio_input) {
@@ -121,9 +125,21 @@ void StandaloneSettingsModel::resolve() {
             input_items_.push_back(kInputUnavailableText);
         } else {
             input_items_.push_back(kInputOffText);
-            input_items_.push_back(kInputOnText);
-            if (config_.input_channels > 0)
-                input_selected_ = 1;
+            for (const auto& d : inputs_)
+                input_items_.push_back(d.name + (d.is_default_input ? " (Default)" : ""));
+            if (config_.input_channels > 0) {
+                for (size_t i = 0; i < inputs_.size(); ++i) {
+                    if (!config_.audio_input_device_id.empty() &&
+                        inputs_[i].id == config_.audio_input_device_id) {
+                        input_selected_ = static_cast<int>(i) + 1;
+                        break;
+                    }
+                    if (config_.audio_input_device_id.empty() && inputs_[i].is_default_input)
+                        input_selected_ = static_cast<int>(i) + 1;
+                }
+                if (input_selected_ == 0)
+                    input_selected_ = 1;
+            }
         }
     } else {
         input_items_.push_back(kInputNotUsedText);
@@ -244,6 +260,12 @@ int StandaloneSettingsModel::default_input_channels() const {
     return std::min(2, chosen->max_input_channels);
 }
 
+int StandaloneSettingsModel::selected_input_channels() const {
+    if (input_selected_ <= 0 || input_selected_ > static_cast<int>(inputs_.size()))
+        return 0;
+    return std::min(2, inputs_[static_cast<size_t>(input_selected_ - 1)].max_input_channels);
+}
+
 void StandaloneSettingsModel::select_input(int index) {
     if (!config_.supports_audio_input)
         return;
@@ -251,7 +273,13 @@ void StandaloneSettingsModel::select_input(int index) {
     if (index < 0)
         return;
     input_selected_ = index;
-    config_.input_channels = index == 1 ? default_input_channels() : 0;
+    config_.audio_input_device_id.clear();
+    if (index > 0 && index <= static_cast<int>(inputs_.size())) {
+        config_.audio_input_device_id = inputs_[static_cast<size_t>(index - 1)].id;
+        config_.input_channels = selected_input_channels();
+    } else {
+        config_.input_channels = 0;
+    }
 }
 
 void StandaloneSettingsModel::select_sample_rate(int index) {
@@ -316,7 +344,15 @@ StandaloneConfig StandaloneSettingsModel::config() const {
     }
 
     out.input_channels =
-        (config_.supports_audio_input && input_selected_ == 1) ? default_input_channels() : 0;
+        (config_.supports_audio_input && input_selected_ > 0) ? selected_input_channels() : 0;
+    out.audio_input_device_id.clear();
+    if (out.input_channels > 0 && !config_.audio_input_device_id.empty() &&
+        input_selected_ <= static_cast<int>(inputs_.size()))
+        out.audio_input_device_id = inputs_[static_cast<size_t>(input_selected_ - 1)].id;
+    if (audio_route_would_feedback(out.audio_device_id, out.audio_input_device_id)) {
+        out.input_channels = 0;
+        out.audio_input_device_id.clear();
+    }
 
     if (rate_selected_ >= 0)
         out.sample_rate = rates_[static_cast<size_t>(rate_selected_)];

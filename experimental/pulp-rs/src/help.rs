@@ -120,6 +120,10 @@ pub const COMMANDS: &[Entry] = &[
         summary: "Manage SDK and asset cache",
     },
     Entry {
+        name: "bench",
+        summary: "Compare plugin bundles with paired controls and statistics",
+    },
+    Entry {
         name: "audio",
         summary: "Repo-level audio model and bundle tooling",
     },
