@@ -221,6 +221,17 @@ class GpuAudioTransport {
     /// the node.
     GpuAudioCapabilityReport capability_report() const noexcept;
 
+    /// The longest the owned worker waits between service steps when nothing
+    /// wakes it: its fallback timer. Pure, so a host or test can reason about
+    /// the worker's cadence without running it. With `completion_notifier` the
+    /// provider wakes the worker itself and the fallback only covers a missed
+    /// post, so it is one block; otherwise it is a quarter block. Truncated to
+    /// whole microseconds, at least 1 us, and capped at 2000 us, so a long
+    /// block never stretches the fallback past that.
+    static std::chrono::microseconds worker_fallback_interval(double sample_rate,
+                                                              std::uint32_t block_size,
+                                                              bool completion_notifier) noexcept;
+
   private:
     // Undo the worker-pipelining opt-in prepare() bound, if any. Host thread,
     // no worker running.
