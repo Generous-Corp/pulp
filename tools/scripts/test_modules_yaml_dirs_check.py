@@ -85,6 +85,10 @@ class ModulesYamlDirsCheck(unittest.TestCase):
     def test_the_manifests_in_the_repository_stay_within_their_ceilings(self) -> None:
         repo = Path(__file__).resolve().parents[2]
         for label in check.LINE_CEILINGS:
+            if not (repo / label).is_file():
+                # An isolated input-record run carries only the declared inputs
+                # (prose under docs/ is not one); the full checkout runs this.
+                continue
             self.assertEqual(check.long_lines(repo / label, label), [], label)
 
     def test_line_longer_than_the_ceiling_fails_and_at_it_passes(self) -> None:
