@@ -445,7 +445,7 @@ int cmd_create(const std::vector<std::string>& args) {
             std::cout << "  --manufacturer <name>                Manufacturer (default: CHANGE-ME; "
                          "replace before shipping)\n";
             std::cout << "  --output <dir>                       Override output directory\n";
-            std::cout << "  --ui <vellum|rmlui|none>              Select UI stack; none is "
+            std::cout << "  --ui <vellum|none>                   Select UI stack; none is "
                          "audio-only (default: template behavior)\n";
             std::cout << "  --targets <list>                     Comma-separated extra targets (e.g. android)\n";
             std::cout << "  --in-tree, --example                 Add the project to examples/ using the local Pulp checkout\n";
@@ -494,8 +494,7 @@ int cmd_create(const std::vector<std::string>& args) {
     }
 
     if (!ui.empty() && ui != "none" && ui != "vellum") {
-        std::cerr << "Error: --ui " << ui
-                  << " is not available yet: needs the pulp-vellum editor package\n";
+        std::cerr << "Error: --ui " << ui << " is not a UI stack; use vellum or none\n";
         return 1;
     }
     if (name.empty()) {

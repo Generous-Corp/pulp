@@ -1074,14 +1074,15 @@ TEST_CASE("pulp-cpp create without --ui leaves the editor enabled",
     CHECK(read_file(out_dir / "CMakeLists.txt").find("NO_EDITOR") == std::string::npos);
 }
 
-TEST_CASE("pulp-cpp create rejects unavailable and unknown --ui values",
+TEST_CASE("pulp-cpp create rejects --ui values other than vellum and none",
           "[cli][create][shellout][ui-mode]") {
     if (!pulp_binary_exists()) {
         SKIP("pulp binary not built");
     }
     TempDir tmp("pulp-create-ui-reject");
 
-    for (const char* mode : {"rmlui"}) {
+    // rmlui was once advertised by --help; it is not a UI stack Pulp offers.
+    for (const char* mode : {"rmlui", "bogus"}) {
         const auto out_dir = tmp.path / (std::string("Ui_") + mode);
         auto r = run_create({"create", "UiReject", "--ui", mode, "--type", "effect", "--output",
                              native_path_string(out_dir), "--no-build", "--ci"},
@@ -1090,19 +1091,23 @@ TEST_CASE("pulp-cpp create rejects unavailable and unknown --ui values",
         INFO(r.stderr_output);
         REQUIRE_FALSE(r.timed_out);
         REQUIRE(r.exit_code != 0);
-        CHECK(r.stderr_output.find(std::string("--ui ") + mode) != std::string::npos);
-        CHECK(r.stderr_output.find("not available yet") != std::string::npos);
+        CHECK(r.stderr_output.find(std::string("--ui ") + mode +
+                                   " is not a UI stack; use vellum or none") != std::string::npos);
         CHECK_FALSE(fs::exists(out_dir));
     }
+}
 
-    const auto bogus_dir = tmp.path / "UiBogus";
-    auto bogus = run_create({"create", "UiBogus", "--ui", "bogus", "--type", "effect", "--output",
-                             native_path_string(bogus_dir), "--no-build", "--ci"},
-                            source_root());
-    INFO(bogus.stderr_output);
-    REQUIRE_FALSE(bogus.timed_out);
-    REQUIRE(bogus.exit_code != 0);
-    CHECK_FALSE(fs::exists(bogus_dir));
+TEST_CASE("pulp-cpp create --help lists only the UI stacks it accepts",
+          "[cli][create][shellout][ui-mode]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    auto r = run_create({"create", "--help"}, source_root());
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE_FALSE(r.timed_out);
+    REQUIRE(r.exit_code == 0);
+    CHECK(r.stdout_output.find("--ui <vellum|none>") != std::string::npos);
+    CHECK(r.stdout_output.find("rmlui") == std::string::npos);
 }
 
 TEST_CASE("pulp-cpp create --ui vellum refuses templates that use a script UI",
