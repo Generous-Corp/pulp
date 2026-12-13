@@ -9,6 +9,34 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12920"></a>
+## [1.292.0] - 2026-12-13
+
+- release/version bump ([#13620](https://github.com/Generous-Corp/pulp/pull/13620))
+- fix/capture audio catch approx ([#13619](https://github.com/Generous-Corp/pulp/pull/13619))
+- fix/create ui values ([#13606](https://github.com/Generous-Corp/pulp/pull/13606))
+- feature/ci affected tests after fast failure ([#13616](https://github.com/Generous-Corp/pulp/pull/13616))
+- feature/prepush skip merge only diffcover ([#13615](https://github.com/Generous-Corp/pulp/pull/13615))
+- fix/au bus tone flake ([#13614](https://github.com/Generous-Corp/pulp/pull/13614))
+- fix/d7 deletion inventory summary ([#13613](https://github.com/Generous-Corp/pulp/pull/13613))
+- feature/playback media decode registry ([#13588](https://github.com/Generous-Corp/pulp/pull/13588))
+
+<a id="v12910"></a>
+## [1.291.0] - 2026-12-13
+
+- release/version bump ([#13610](https://github.com/Generous-Corp/pulp/pull/13610))
+- chore/vellum stage remove bytecode ([#13603](https://github.com/Generous-Corp/pulp/pull/13603))
+- feature/external audio source implementation 20261212 ([#13580](https://github.com/Generous-Corp/pulp/pull/13580))
+
+<a id="v12902"></a>
+## [1.290.2] - 2026-12-13
+
+- release/version bump ([#13604](https://github.com/Generous-Corp/pulp/pull/13604))
+- docs/agent integrations ([#13597](https://github.com/Generous-Corp/pulp/pull/13597))
+- fix/create ui help ([#13602](https://github.com/Generous-Corp/pulp/pull/13602))
+- feature/bench ab ([#13477](https://github.com/Generous-Corp/pulp/pull/13477))
+- docs/modules one component per line ([#13564](https://github.com/Generous-Corp/pulp/pull/13564))
+
 <a id="v12901"></a>
 ## [1.290.1] - 2026-12-13
 
@@ -14627,6 +14655,9 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.292.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.292.0
+[1.291.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.291.0
+[1.290.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.290.2
 [1.290.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.290.1
 [1.290.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.290.0
 [1.289.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.289.0

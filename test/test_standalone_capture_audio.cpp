@@ -11,6 +11,7 @@
 // directions run on a machine (and in CI) with no audio hardware and, more to
 // the point, without opening one.
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/audio/device.hpp>

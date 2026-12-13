@@ -3468,13 +3468,17 @@ jobs:
         # extra time is capped at ten minutes;
         # tests left over are listed as skipped, and the merge group still
         # runs everything. Rules and selection: tools/ci/pr_head_affected_tests.py.
+        # It runs even when the fast tier or the ejection guards failed (the build
+        # succeeded), so one run reports both sets of failures instead of hiding
+        # the affected tests behind the first red step; the job still fails if
+        # either fails.
         # An approved head (green `review-verdict`) is an admission run: it
         # runs what an earlier attempt deferred before the queue does
         # (deferred-tests-admission.yml re-runs this job for that;
         # tools/ci/deferred_admission.py, off unless PULP_DEFERRED_ADMISSION
         # is `enforce`). The summary artifact is what that workflow reads.
         id: pr_affected_tests
-        if: (runner.os != 'Windows' && github.event_name == 'pull_request') && matrix.lane != 'contract' && steps.clean_merge.outputs.lane != 'clean-merge'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (runner.os != 'Windows' && github.event_name == 'pull_request') && matrix.lane != 'contract' && steps.clean_merge.outputs.lane != 'clean-merge' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}

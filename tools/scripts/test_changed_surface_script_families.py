@@ -224,6 +224,67 @@ class GeneratedFamiliesTest(FamilyFixture):
         self.assertIn("tools/scripts/test_helper.py", whole_tree["paths"])
         self.assertEqual(whole_tree["tests"], ["docs-noise-lint"])
 
+    def _render_tree(self, readers: dict[str, list[str]]) -> str:
+        """Render the families file for a fresh tree whose script tests are
+        `readers` (test name -> scripts it reads, entry first)."""
+        with tempfile.TemporaryDirectory() as directory:
+            saved = (self.root, self.declared, self.tests)
+            self.root, self.declared, self.tests = Path(directory), {}, []
+            try:
+                subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+                self.write(".agents/skills/ci/SKILL.md", "# ci\n")
+                self.add_whole_tree()
+                for name, paths in readers.items():
+                    for path in paths:
+                        self.write(path, "")
+                    self.script_test(name, paths[0], paths[1:])
+                self.generate()
+                generated = families.generate(self.root, self.tests, model())
+                return families.render(generated)
+            finally:
+                self.root, self.declared, self.tests = saved
+
+    def test_a_reader_change_keeps_the_family_name(self) -> None:
+        self.add_whole_tree()
+        self.write("tools/scripts/helper.py", "")
+        self.write("tools/scripts/test_helper.py", "import helper\n")
+        self.script_test("helper-selftest", "tools/scripts/test_helper.py", ["tools/scripts/helper.py"])
+        before = self.family_for(self.generate(), "tools/scripts/helper.py")
+        self.write("tools/scripts/test_helper_more.py", "import helper\n")
+        self.script_test("helper-more-selftest", "tools/scripts/test_helper_more.py",
+                         ["tools/scripts/helper.py"])
+        generated = self.generate()
+        after = self.family_for(generated, "tools/scripts/helper.py")
+        self.assertEqual(before, after)
+        self.assertEqual(before, ["script-readers-helper", "script-surface-whole-tree"])
+        self.assertEqual(generated["script-readers-helper"]["tests"],
+                         ["helper-more-selftest", "helper-selftest"])
+
+    def test_concurrent_script_changes_merge_without_conflict(self) -> None:
+        # One branch adds a script whose family sorts directly before an
+        # existing one; the other adds a reader to that family. Both are
+        # common, independent changes and must merge as plain text.
+        alpha = ["tools/scripts/test_alpha.py", "tools/scripts/alpha.py"]
+        gamma = ["tools/scripts/test_gamma.py", "tools/scripts/gamma.py"]
+        base = {"alpha-selftest": alpha, "gamma-selftest": gamma}
+        # eps.py sorts after docs_noise_lint.py and before gamma.py.
+        ours = {**base, "eps-selftest": ["tools/scripts/test_eps.py", "tools/scripts/eps.py"]}
+        theirs = {**base, "gamma-extra-selftest": ["tools/scripts/test_gamma_extra.py",
+                                                   "tools/scripts/gamma.py"]}
+        texts = {label: self._render_tree(tree)
+                 for label, tree in (("base", base), ("ours", ours), ("theirs", theirs))}
+        with tempfile.TemporaryDirectory() as directory:
+            files = []
+            for label in ("ours", "base", "theirs"):
+                path = Path(directory) / f"{label}.toml"
+                path.write_text(texts[label], encoding="utf-8")
+                files.append(str(path))
+            merged = subprocess.run(["git", "merge-file", "-p", *files],
+                                    capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(merged.returncode, 0, merged.stdout)
+        expected = self._render_tree({**ours, **theirs})
+        self.assertEqual(merged.stdout, expected)
+
     def test_script_native_code_can_run_stays_unmapped_with_what_it_imports(self) -> None:
         self.add_whole_tree()
         self.write("tools/scripts/runner.py", "import shared\n")

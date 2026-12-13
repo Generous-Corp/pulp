@@ -97,7 +97,11 @@ updated to the directories.
   same command once. `--write` never restamps a fingerprint, and drops the
   fragment of a header no binding names. `REVIEWED_HEADERS` rows in
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
-  An installed host utility needs a corresponding `REVIEWED_HOST_HEADERS`
+- **Reviewed infrastructure headers carry a literal fingerprint.**
+  When reviewing a change to an infrastructure header, update that literal and
+  regenerate its header record. Cite the stable include path in exposure rows
+  so ordinary header edits do not invalidate unrelated evidence.
+  An installed host utility also needs a corresponding `REVIEWED_HOST_HEADERS`
   entry in `agent_capability_surface.py` before its reviewed disposition can
   resolve. A utility can be infrastructure even when a neighboring host
   header is already a binding. Preserve that binding and accept its own

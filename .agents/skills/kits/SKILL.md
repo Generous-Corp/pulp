@@ -78,6 +78,9 @@ Developer notes:
 - `pulp kit publish --dry-run` is local registry-readiness only. Remote registry submission is disabled.
 - Agent-authored packages need `authoring.humanReview.reviewed: true` before publish dry-run can pass.
 - Template kits need `validation.generatedProjectDiffs` before `pulp create --template <kit-dir>`.
+- `pulp create --template <kit-dir> --ui` accepts only `vellum` or `none`. `--ui vellum` also needs
+  the kit's template directory to hold `view.hpp.template`, `view.cpp.template` and a
+  `CMakeLists.txt.template` with `{{UI_LINE}}`; otherwise create refuses it as a script-UI template.
 - UI kits need screenshot evidence when their SDK provides the Pulp renderer. Run `pulp kit verify` after plan review; use `--execute-screenshots` only when rendered artifacts are explicitly needed.
 - In an SDK whose UI comes from Vellum there is no `pulp-screenshot`: each screenshot profile fails with `capability-unavailable`, naming `vellum screenshot --bundle <prepared Vellum authoring bundle>` for an unsized capture and vellum#946 for sized capture. Prepare the exported `pulpUiScripts` entrypoint as a Vellum authoring bundle before invoking that command; Vellum renders a bundle only at its own size, so a profile's size and baseline cannot be forwarded yet. Report this typed refusal when no render artifacts are produced.
 - For the Pulp renderer path, `--execute-screenshots` runs the screenshot tool via `pulp::platform::exec` (argv vector, no shell) in `maybe_execute_screenshot_profile`. Keep it off `std::system`: on Windows a `cmd /c` command that starts with a quoted tool path plus further quotes mis-parses and never launches the tool. See the `exec`-vs-`std::system` gotcha in the `cli-maintenance` skill.
