@@ -1,7 +1,7 @@
 # External audio sources in Pulp
 
-**Status:** architecture and research plan
-**Baseline:** `origin/main` at `00f118664daf16cea5de53efcc744f5c98dcdad0`
+**Status:** architecture and research plan  
+**Baseline:** `origin/main` at `00f118664daf16cea5de53efcc744f5c98dcdad0`  
 **Scope:** standalone applications that acquire audio from devices, the system audio engine, other applications, or a file, then feed that audio into Pulp processing.
 
 ## Ultra-short review
