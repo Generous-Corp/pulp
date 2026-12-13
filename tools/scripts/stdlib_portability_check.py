@@ -58,8 +58,10 @@ def tracked_sources(root: Path) -> list[Path]:
         names = [n for n in out.split("\0") if n]
     except (OSError, subprocess.CalledProcessError):
         # Source export without a git directory: walk the scan roots instead.
+        # Symlinks are kept even when dangling so scan_tree reports them
+        # rather than the walk dropping them.
         names = [str(p.relative_to(root)) for d in SCAN_DIRS if (root / d).is_dir()
-                 for p in (root / d).rglob("*") if p.is_file()]
+                 for p in (root / d).rglob("*") if p.is_file() or p.is_symlink()]
     return [root / n for n in names if n.endswith(SOURCE_SUFFIXES)]
 
 
@@ -68,7 +70,9 @@ def scan_tree(root: Path) -> list[str]:
     for path in tracked_sources(root):
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as err:
+            # Fail closed: a source that cannot be read was not checked.
+            failures.append(f"{path.relative_to(root)}: unreadable, not checked ({err.strerror or err})")
             continue
         for number, token in scan_text(text):
             failures.append(f"{path.relative_to(root)}:{number}: {token}")
@@ -136,13 +140,71 @@ class SelfTest(unittest.TestCase):
             subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
             self.assertEqual(scan_tree(root), ["test/bad.cpp:1: std::jthread"])
 
+    def _tree(self, setup, after_add=None):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / "test").mkdir()
+            setup(root)
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            if after_add:
+                after_add(root)
+            return scan_tree(root)
+
+    def test_dangling_symlink_fails_closed(self):
+        def setup(root):
+            (root / "test" / "link.cpp").symlink_to(root / "test" / "missing.cpp")
+        failures = self._tree(setup)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("test/link.cpp", failures[0])
+        self.assertIn("unreadable", failures[0])
+
+    def test_unreadable_file_fails_closed(self):
+        import os
+        if os.name == "nt" or os.geteuid() == 0:
+            self.skipTest("permission bits are not enforced here")
+        def setup(root):
+            f = root / "test" / "locked.cpp"
+            f.write_text("std::thread t;\n", encoding="utf-8")
+        failures = self._tree(setup, lambda root: (root / "test" / "locked.cpp").chmod(0))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("test/locked.cpp", failures[0])
+
+    def test_main_exits_nonzero_on_unreadable_and_bad_args(self):
+        import tempfile, io, contextlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / "test").mkdir()
+            (root / "test" / "link.cpp").symlink_to(root / "nowhere.cpp")
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            with contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main([str(root)]), 1)
+            self.assertIn("test/link.cpp", out.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--bogus"]), 2)
+                self.assertEqual(main([str(root / "absent")]), 2)
+
 
 def main(argv: list[str]) -> int:
     if "--selftest" in argv:
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(SelfTest)
         return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
-    args = [a for a in argv if not a.startswith("-")]
+    unknown = [a for a in argv if a.startswith("-")]
+    if unknown:
+        print(f"unknown option: {unknown[0]}", file=sys.stderr)
+        return 2
+    args = list(argv)
     root = Path(args[0]) if args else Path(__file__).resolve().parents[2]
+    if not root.is_dir():
+        print(f"{root}: not a directory, nothing checked", file=sys.stderr)
+        return 2
+    if not tracked_sources(root):
+        print(f"{root}: no C++ sources found under {', '.join(SCAN_DIRS)}; nothing checked",
+              file=sys.stderr)
+        return 2
     failures = scan_tree(root)
     for line in failures:
         print(line)
