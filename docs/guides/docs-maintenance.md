@@ -69,7 +69,7 @@ terminology checks and report errors and warnings.
 | Module dependency change | `modules.yaml` | `reference/modules.md` |
 | Format support change | `support-matrix.yaml` | `reference/capabilities.md` |
 | Platform support change | `support-matrix.yaml` | `reference/capabilities.md` |
-| New example | `docs-index.yaml` | `docs/examples/<name>.md`, `docs/examples/index.md` |
+| New example | `examples/README.md` | `guides/examples.md` when it adds a lane or worked example |
 | New subsystem | `modules.yaml`, `support-matrix.yaml` | `reference/modules.md` |
 | Style rule change | `style-rules.yaml` | `policies/code-style.md` |
 
