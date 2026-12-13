@@ -59,13 +59,13 @@ class DeletionInventoryTest(unittest.TestCase):
     def test_summary_is_not_committed(self):
         # A checked-in copy of a whole-tree digest is a merge conflict for every
         # concurrent UI change; keep it generated.
-        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", UNTRACKED_SUMMARY],
-                                 cwd=ROOT, capture_output=True, text=True)
+        tracked = subprocess.run(["git", "cat-file", "-e", f":{UNTRACKED_SUMMARY}"],
+                                 cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         self.assertNotEqual(tracked.returncode, 0, f"{UNTRACKED_SUMMARY} is tracked again")
         self.assertFalse((ROOT / UNTRACKED_SUMMARY).exists())
         # Control: the same probe sees a file that is tracked.
-        control = subprocess.run(["git", "ls-files", "--error-unmatch", "--", LEDGER],
-                                 cwd=ROOT, capture_output=True, text=True)
+        control = subprocess.run(["git", "cat-file", "-e", f":{LEDGER}"],
+                                 cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(control.returncode, 0, control.stderr)
 
     def test_summary_tracks_counts_and_rejects_same_count_drift(self):
