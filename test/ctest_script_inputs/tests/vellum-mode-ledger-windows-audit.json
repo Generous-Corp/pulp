@@ -24,7 +24,6 @@
    "integrations/pulp-vellum/cmake/vellum-mode-ledger-windows.tsv",
    "test/CMakeLists.txt",
    "test/cmake",
-   "tools/ci",
    "tools/ci/source_selftests.json",
    "tools/cmake",
    "tools/cmake/PulpConfig.cmake.in",
