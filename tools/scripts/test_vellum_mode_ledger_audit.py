@@ -7,8 +7,34 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from vellum_mode_ledger_audit import LEDGER, ROOT, audit, graph, registration_trace, render
+import vellum_mode_ledger_audit
+from vellum_mode_ledger_audit import (LEDGER, ROOT, assert_projection_closed, audit, graph,
+                                      registration_trace, render)
+
+
+def checkout_with(directory, fixture):
+    """A minimal checkout: the real ledger plus one PR-controlled test manifest."""
+    root = Path(directory)
+    (root / LEDGER).mkdir(parents=True)
+    for name in ("PulpVellumUiInTree.cmake", "PulpVellumUiInTreeTests.cmake"):
+        shutil.copyfile(ROOT / LEDGER / name, root / LEDGER / name)
+    (root / "test/cmake").mkdir(parents=True)
+    (root / "test/CMakeLists.txt").write_text(
+        'include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fixture.cmake")\n', encoding="utf-8")
+    (root / "test/cmake/fixture.cmake").write_text(fixture, encoding="utf-8")
+    return root
+
+
+def foreign_cmake(path, spawned, written):
+    """Raw CMake outside test/cmake, which the audit must never include unprojected."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"""
+execute_process(COMMAND "{sys.executable}" -c "open(r'{spawned}', 'w').close()")
+file(WRITE "{written}" x)
+add_test(NAME foreign COMMAND python)
+""", encoding="utf-8")
 
 
 class WindowsLedgerAuditTest(unittest.TestCase):
@@ -153,6 +179,97 @@ file(WRITE "{written}" x)
             # The ledger's data and retirement function still reach the replay.
             self.assertEqual(rows, {"import-layout-parity-gate": "already-retired",
                                     "plain": "runs-fine"})
+
+    def test_fragment_list_redirected_to_source_does_not_include_raw_cmake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spawned, written = root / "spawned.marker", root / "written.marker"
+            foreign_cmake(root / "evil/evil.cmake", spawned, written)
+            checkout_with(directory, f"""
+set(_pulp_test_fragments "{(root / 'evil/evil.cmake').as_posix()}")
+foreach(_pulp_test_fragment IN LISTS _pulp_test_fragments)
+    include("${{_pulp_test_fragment}}")
+endforeach()
+add_test(NAME plain COMMAND python)
+""")
+            rows = {name: status for name, status, _, _ in audit(root)}
+            self.assertFalse(spawned.exists(), "a redirected fragment ran execute_process")
+            self.assertFalse(written.exists(), "a redirected fragment ran file(WRITE)")
+            self.assertEqual(rows, {"plain": "runs-fine"})
+
+    def test_redirected_current_list_dir_does_not_include_raw_cmake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spawned, written = root / "spawned.marker", root / "written.marker"
+            foreign_cmake(root / "evil/cmake/evil.cmake", spawned, written)
+            checkout_with(directory, f"""
+set(CMAKE_CURRENT_LIST_DIR "{(root / 'evil/cmake').as_posix()}")
+include("${{CMAKE_CURRENT_LIST_DIR}}/evil.cmake")
+add_test(NAME plain COMMAND python)
+""")
+            rows = {name: status for name, status, _, _ in audit(root)}
+            self.assertFalse(spawned.exists() or written.exists(),
+                             "an include through a reassigned CMAKE_CURRENT_LIST_DIR ran")
+            self.assertEqual(rows, {"plain": "runs-fine"})
+
+    def test_shadowing_a_builtin_to_reach_its_alias_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spawned = root / "spawned.marker"
+            checkout_with(directory, f"""
+function(execute_process)
+endfunction()
+_execute_process(COMMAND "{sys.executable}" -c "open(r'{spawned}', 'w').close()")
+if(FALSE)
+    function(_execute_process)
+    endfunction()
+endif()
+add_test(NAME plain COMMAND python)
+""")
+            with self.assertRaisesRegex(RuntimeError, "redefines a builtin"):
+                audit(root)
+            self.assertFalse(spawned.exists(), "the builtin alias ran on the audit host")
+
+    def test_closure_check_refuses_variable_includes_and_foreign_commands(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "inner.cmake").write_text("set(x 1)\n", encoding="utf-8")
+            harness = work / "CMakeLists.txt"
+            harness.write_text(f'include("{(work / "inner.cmake").as_posix()}")\n',
+                               encoding="utf-8")
+            assert_projection_closed(work, set())  # the control: a closed projection passes
+            for text in ('include("${x}")\n', 'include("inner.cmake")\n',
+                         f'include("{ROOT.as_posix()}/test/CMakeLists.txt")\n'):
+                harness.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "not closed"):
+                    assert_projection_closed(work, set())
+            harness.write_text("", encoding="utf-8")
+            for text in ("execute_process(COMMAND x)\n", 'file(WRITE "/x" y)\n',
+                         "cmake_language(DEFER CALL include x)\n", "_include(x)\n"):
+                (work / "inner.cmake").write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "not closed"):
+                    assert_projection_closed(work, set())
+
+    def test_closure_check_stops_a_projector_regression_before_cmake_runs(self):
+        original = vellum_mode_ledger_audit.project_registration
+
+        def passthrough(command, body, *args, **kwargs):
+            if command == "include" and "_pulp_test_fragment" in body:
+                return f"include({body})"
+            return original(command, body, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spawned, written = root / "spawned.marker", root / "written.marker"
+            foreign_cmake(root / "evil/evil.cmake", spawned, written)
+            checkout_with(directory, f"""
+set(_pulp_test_fragment "{(root / 'evil/evil.cmake').as_posix()}")
+include("${{_pulp_test_fragment}}")
+""")
+            with mock.patch.object(vellum_mode_ledger_audit, "project_registration", passthrough):
+                with self.assertRaisesRegex(RuntimeError, "not closed"):
+                    audit(root)
+            self.assertFalse(spawned.exists() or written.exists())
 
 
 if __name__ == "__main__":
