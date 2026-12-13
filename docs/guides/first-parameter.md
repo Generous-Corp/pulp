@@ -128,5 +128,3 @@ TEST_CASE("Drive clips a loud signal") {
 
 Run it with `pulp test`. [Test without a DAW](test-without-a-daw.md) covers the
 rest of the testing tools.
-</content>
-</invoke>

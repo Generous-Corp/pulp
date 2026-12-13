@@ -113,5 +113,3 @@ can override tokens without affecting the rest.
 - [Cookbook](cookbook.md): common UI patterns in script
 - [JS bridge reference](../reference/js-bridge.md)
 - [Design tokens](design-tokens.md)
-</content>
-</invoke>

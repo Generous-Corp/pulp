@@ -101,5 +101,3 @@ use them in ordinary tests and how to state what each one cannot detect.
 - [Testing](testing.md): test layers, editor screenshots, golden files and
   validators in more depth
 - [Tracing](tracing.md): find out where time goes with Perfetto
-</content>
-</invoke>

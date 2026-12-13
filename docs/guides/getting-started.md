@@ -75,9 +75,11 @@ pulp run
 your platform, and runs the generated tests. `pulp run` opens the standalone
 app.
 
-The first `pulp create` downloads the Pulp SDK for your platform from the
-GitHub release, checks it against the release's SHA-256 sums, and caches it
-under `~/.pulp/sdk/<version>`. Later projects reuse it.
+On macOS and Linux the installer also installs the matching Pulp SDK. The
+Windows installer does not, so there the first `pulp create` downloads it. In
+both cases the SDK comes from the GitHub release, is checked against the
+release's SHA-256 sums, and is cached under `~/.pulp/sdk/<version>` for later
+projects. `pulp sdk status` lists what is installed.
 
 The new project looks like this:
 
@@ -172,5 +174,3 @@ must come first. `pulp upgrade --install` keeps it current. See
 - [Test without a DAW](test-without-a-daw.md)
 - [Building from source](build.md), to work on Pulp itself
 - [CLI reference](../reference/cli.md) and [CMake reference](../reference/cmake.md)
-</content>
-</invoke>
