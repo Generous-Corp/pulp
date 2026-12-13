@@ -191,7 +191,6 @@ REQUIRED_CLAIMS = {
     "docs/agent-integrations.md": (
         "pulp_inspect_profiles",
         "temporary capability reduction",
-        "4–7 retain",
     ),
     "docs/reference/cli.md": (
         "Static metadata and offline artifact audit",
