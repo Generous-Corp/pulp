@@ -165,7 +165,7 @@ add_test(NAME plain COMMAND python)
             'set(EVIL "../../../../../../../../../../../tmp/vellum-audit-sibling")\n'
             'include("${CMAKE_CURRENT_LIST_DIR}/${EVIL}.cmake")\n'
             'add_test(NAME plain COMMAND python)\n')
-        outside = Path(tempfile.gettempdir()) / "vellum-audit-sibling.cmake"
+        outside = Path("/tmp/vellum-audit-sibling.cmake")
         outside.write_text(f'file(WRITE "{marker.as_posix()}" x)\n', encoding="utf-8")
         self.addCleanup(outside.unlink, missing_ok=True)
         audit(root)
