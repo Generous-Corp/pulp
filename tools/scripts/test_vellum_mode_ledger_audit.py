@@ -26,10 +26,9 @@ class WindowsLedgerAuditTest(unittest.TestCase):
         self.assertEqual(needs - PENDING_LEDGER, set())
         self.assertEqual(Counter(name for name, *_ in self.rows).most_common(1)[0][1], 1)
 
-    def test_checked_in_snapshot_matches_the_audit_when_present(self):
-        # The snapshot lands after the rule; once it exists it must be current.
-        if (ROOT / DATA).exists():
-            self.assertTrue(snapshot_is_current(ROOT, self.rows))
+    def test_checked_in_snapshot_exists_and_matches_the_audit(self):
+        self.assertTrue((ROOT / DATA).exists(), f"missing checked-in snapshot {DATA}")
+        self.assertTrue(snapshot_is_current(ROOT, self.rows))
 
     def test_stale_or_missing_snapshot_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
