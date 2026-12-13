@@ -301,6 +301,58 @@ def command_verify(root: pathlib.Path) -> int:
     return 0
 
 
+def tree_readable(root: pathlib.Path, revision: str) -> bool:
+    """True when every tree under `revision` is present in this checkout.
+
+    A commit can resolve while its trees do not: a host mirror attached as an
+    object alternate that was mid-sync advertises history the server then leaves
+    out of the pack. `is_commit` alone calls that checkout hydrated, and the
+    tests that read blobs at the pinned commit fail later with "cannot resolve
+    <path>". Listing the trees (not the blobs) is the same read those tests make.
+    """
+    return subprocess.run(
+        ["git", "ls-tree", "-r", "-d", "--name-only", revision], cwd=root,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        env=offline_git_env(),
+    ).returncode == 0
+
+
+def refetch_event_history(root: pathlib.Path, remote: str) -> list[str]:
+    """Re-download the event's whole history, ignoring local objects.
+
+    `--refetch` negotiates with no haves, so objects the checkout believes it
+    has (and does not) are sent again. Returns the failures, empty on success.
+    """
+    event_ref = os.environ.get("GITHUB_REF", "")
+    if not event_ref.startswith("refs/"):
+        return ["no exact GITHUB_REF to refetch"]
+    failures: list[str] = []
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
+        text=True, encoding="utf-8", capture_output=True, check=False,
+    ).stdout.strip() == "true"
+    deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
+    for candidate in event_ref_candidates(event_ref, os.environ.get("GITHUB_SHA", "")):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            failures.append(f"{candidate}: the {FETCH_TIMEOUT_SECONDS} s refetch budget is spent")
+            break
+        command = ["git", "fetch", "--no-tags", "--refetch", *(["--unshallow"] if shallow else []),
+                   remote, f"+{candidate}:refs/pulp-ci/gpu-provenance/event"]
+        try:
+            completed = subprocess.run(
+                command, cwd=root, text=True, encoding="utf-8",
+                capture_output=True, check=False, timeout=remaining,
+            )
+        except subprocess.TimeoutExpired:
+            failures.append(f"{candidate}: refetch did not finish within {FETCH_TIMEOUT_SECONDS} s")
+            continue
+        if completed.returncode == 0:
+            return []
+        failures.append(f"{candidate}: {(completed.stderr or completed.stdout).strip()}")
+    return failures
+
+
 def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
     revisions = required_commits(root)
     missing = [revision for revision in revisions if not is_commit(root, revision)]
@@ -378,6 +430,19 @@ def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
         raise HydrationError(
             f"GPU provenance commits remain unresolved: {unresolved}{context}"
         )
+    unreadable = [revision for revision in revisions if not tree_readable(root, revision)]
+    if unreadable:
+        print(
+            f"gpu-provenance-hydration: WARN: {len(unreadable)} pinned commit(s) "
+            "resolve but their trees are missing; refetching the event history "
+            "without local objects",
+            file=sys.stderr,
+        )
+        for failure in refetch_event_history(root, remote):
+            print(f"gpu-provenance-hydration: WARN: refetch failed: {failure}", file=sys.stderr)
+        unreadable = [revision for revision in revisions if not tree_readable(root, revision)]
+    if unreadable:
+        raise HydrationError(f"GPU provenance commits have unreadable trees: {unreadable}")
     non_ancestors = [
         revision for revision in revisions
         if subprocess.run(
