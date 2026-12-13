@@ -467,6 +467,25 @@ def unsafe_entry(root: Path) -> str | None:
     return None
 
 
+def without_bytecode(manifest: bytes) -> bytes:
+    """<manifest> minus the regular `*.pyc` files an interpreter caches under a `__pycache__` directory.
+
+    Running one of the staged Python scripts without -B writes these beside it.
+    They are not part of the archive, so their presence is not drift. Nothing
+    else is forgiven: a `.pyc` outside `__pycache__`, a non-bytecode file inside
+    it, a link or an executable entry all stay in the comparison.
+    """
+    kept = []
+    for line in manifest.decode("utf-8").splitlines():
+        kind, _, rest = line.partition("\t")
+        path = rest.rpartition("\t")[2]
+        parts = path.split("/")
+        if kind == "file" and len(parts) >= 2 and parts[-2] == "__pycache__" and parts[-1].endswith(".pyc"):
+            continue
+        kept.append(line)
+    return ("\n".join(kept) + "\n").encode("utf-8")
+
+
 def staged_tree_error(sdk_root: Path, digest: str, expected_manifest: str) -> str | None:
     """Why the staging at <sdk_root> is not exactly the archive pulp.lock anchors, or None.
 
@@ -485,7 +504,7 @@ def staged_tree_error(sdk_root: Path, digest: str, expected_manifest: str) -> st
     if actual != expected_manifest:
         return (f"its staging manifest hashes to {actual}, not pulp.lock's "
                 f"vellum.sdk_manifest_digest {expected_manifest}")
-    if manifest_bytes(sdk_root, digest, STAGING_FILES) != snapshot:
+    if without_bytecode(manifest_bytes(sdk_root, digest, STAGING_FILES)) != without_bytecode(snapshot):
         return "its files differ from the anchored staging manifest"
     return None
 

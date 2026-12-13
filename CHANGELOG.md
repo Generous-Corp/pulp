@@ -9,6 +9,35 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12901"></a>
+## [1.290.1] - 2026-12-13
+
+- release/version bump ([#13600](https://github.com/Generous-Corp/pulp/pull/13600))
+- fix/vellum stage tolerate bytecode ([#13598](https://github.com/Generous-Corp/pulp/pull/13598))
+- fix/windows uia value write contracts ([#13578](https://github.com/Generous-Corp/pulp/pull/13578))
+- fix/release precheck bootstrap and missing tool ([#13591](https://github.com/Generous-Corp/pulp/pull/13591))
+- feat/create sha256 repos ([#13577](https://github.com/Generous-Corp/pulp/pull/13577))
+- docs/readme vision ([#13592](https://github.com/Generous-Corp/pulp/pull/13592))
+- docs/modules reflow lower ceilings ([#13573](https://github.com/Generous-Corp/pulp/pull/13573))
+- fix/base poison detector check run pagination ([#13593](https://github.com/Generous-Corp/pulp/pull/13593))
+- fix/release diagnosis failing step last words ([#13589](https://github.com/Generous-Corp/pulp/pull/13589))
+- docs/remove examples showcase ([#13583](https://github.com/Generous-Corp/pulp/pull/13583))
+- release/version bump ([#13586](https://github.com/Generous-Corp/pulp/pull/13586))
+- docs/getting started split ([#13581](https://github.com/Generous-Corp/pulp/pull/13581))
+- feature/ci trusted workflow lint release ref ([#13584](https://github.com/Generous-Corp/pulp/pull/13584))
+- docs/claude md accuracy ([#13585](https://github.com/Generous-Corp/pulp/pull/13585))
+- strand/windows ab final repair ([#13576](https://github.com/Generous-Corp/pulp/pull/13576))
+- fix/gpu runtime audit threat model comments ([#13575](https://github.com/Generous-Corp/pulp/pull/13575))
+- fix/merge group browser x11 stabilize ([#13568](https://github.com/Generous-Corp/pulp/pull/13568))
+- fix/gpu probe historical shallow ([#13571](https://github.com/Generous-Corp/pulp/pull/13571))
+- build/linux gpu runtime anchor gate intent ([#13569](https://github.com/Generous-Corp/pulp/pull/13569))
+- lane/pulp families shard ([#13567](https://github.com/Generous-Corp/pulp/pull/13567))
+- build/audit gpu runtime lock platforms ([#13570](https://github.com/Generous-Corp/pulp/pull/13570))
+- fix/windows archive bootstrap ([#13565](https://github.com/Generous-Corp/pulp/pull/13565))
+- lane/fleet drain item15 ([#13566](https://github.com/Generous-Corp/pulp/pull/13566))
+- feature/census regenerate all ([#13021](https://github.com/Generous-Corp/pulp/pull/13021))
+- fix/release cli ui mode default ([#13505](https://github.com/Generous-Corp/pulp/pull/13505))
+
 <a id="v12900"></a>
 ## [1.290.0] - 2026-12-12
 
@@ -14598,6 +14627,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.290.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.290.1
 [1.290.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.290.0
 [1.289.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.289.0
 [1.288.6]: https://github.com/Generous-Corp/pulp/releases/tag/v1.288.6

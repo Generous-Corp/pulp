@@ -36,6 +36,8 @@ pulp create "My FX" --no-build                     # scaffold only, skip build
 pulp create "My FX" --no-interactive               # CI/scripting mode (no prompts)
 ```
 
+Standalone projects initialize a local SHA-256 Git repository with one initial commit by default. Use `--no-git` for a scaffold without Git, or `--object-format sha1` when interoperating with SHA-1 tooling. In-tree examples never initialize a repository. To publish a generated project, create the GitHub repository with `gh api user/repos -f name=<project> -f private=true -f hash_algorithm=sha256`, then add its remote and push `main`; GitHub must create the remote as SHA-256 because a SHA-1 repository rejects a SHA-256 push.
+
 Available types: `effect` (default), `instrument`, `app`, `bare`. Built-in templates are in `tools/templates/<type>/`.
 
 With `--manufacturer Acme`, a project named `My FX` gets the bundle ID `com.acme.my_fx`. Without `--manufacturer`, the manufacturer display name is `CHANGE-ME`, the bundle ID is `com.example.my_fx`, and the four-character manufacturer code comes from the project class name. Set `--manufacturer` before shipping.
@@ -59,7 +61,7 @@ projects_dir = "~/Code/PulpProjects"
 
 Set `PULP_HOME` to move the default `~/.pulp/` home used for SDK/cache/config storage.
 
-The full create path is meant to behave the same from a normal terminal, CI, or agent-driven workflows. The CLI prints which mode it selected and why, while `--no-interactive`, `PULP_PROJECTS_DIR`, and `PULP_HOME` make project creation predictable for automation. `--ui none` selects the audio-only `NO_EDITOR` path. `--ui vellum` emits a Vellum view in `src/` and links the pulp-vellum editor package; it requires an SDK that includes Vellum. `--ui rmlui` remains reserved.
+The full create path is meant to behave the same from a normal terminal, CI, or agent-driven workflows. The CLI prints which mode it selected and why, while `--no-interactive`, `PULP_PROJECTS_DIR`, and `PULP_HOME` make project creation predictable for automation. `--ui none` selects the audio-only `NO_EDITOR` path. `--ui vellum` emits a Vellum view in `src/` and links the pulp-vellum editor package; it requires an SDK that includes Vellum.
 
 When the Rust front end runs its native `--ci` scaffolder instead of delegating to `pulp-cpp`, it creates files and prints the follow-up `pulp build` command, but it does not run doctor checks, SDK fetch/cache setup, project registration, configure, build, or ctest. Use the delegated C++ create path for the one-shot scaffold/build/test proof.
 
@@ -3861,3 +3863,33 @@ Color output is auto-detected based on TTY. Non-TTY environments (pipes, CI) get
   `codesign`, `pkgbuild`, and `notarytool`; Windows signing uses `signtool`;
   Android packaging/signing uses Gradle and Android SDK build tools.
 - `pulp upgrade` requires internet access and `curl` (macOS/Linux) or PowerShell (Windows).
+
+## bench
+
+`pulp bench ab|fairness|report|env|controls` compares plugin bundles under an
+immutable paired measurement contract. This experimental build supplies the
+coordinator, statistics and report replay; platform worker suites are unavailable
+(`ab`, `fairness` and `controls` exit 2). `env --json` emits unavailable platform
+probes and fails its quiet gate closed (exit 3).
+
+```sh
+pulp bench ab --a A.clap --b B.clap --suite cpu --pairs 30 --out comparison
+pulp bench ab --resume comparison --json
+pulp bench fairness --a A.clap --b B.clap
+pulp bench controls --a BenchFixture.clap --suite cpu
+pulp bench report comparison --json
+pulp bench env --json
+```
+
+The measurement commands accept `--format au|vst3|clap`, `--suite`, `--pairs`,
+`--rates`, `--blocks`, `--stimulus`, `--state-a`, `--state-b`,
+`--content-manifest`, `--gate-profile`, `--gate-cmd`, `--margin`, `--out`,
+`--chunk-minutes`, `--max-attempts`, `--worker-timeout-ms`, `--allow-onscreen`,
+`--bit-identical`, `--deep`, `--label-a`, `--label-b` and `--json`.
+`--resume` uses the saved plan and accepts only `--json` beside it.
+Controls require an explicit `--a` fixture bundle in this build.
+
+Exit 0 is a produced report; 1 is a void batch with no verdict table; 2 is bad
+input, missing worker or execution failure; 3 is an unavailable instrument.
+Reports use `pulp.bench.ab.v1`. See the [plugin A/B benchmark guide](../guides/plugin-ab-bench.md)
+for the exact statistics, control, worker, gate executable and journal contracts.

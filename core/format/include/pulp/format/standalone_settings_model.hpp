@@ -22,6 +22,7 @@
 #include <pulp/midi/device.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pulp::format {
@@ -38,6 +39,10 @@ std::vector<int> constrain_buffer_sizes(std::vector<int> buffers, const std::vec
 /// Latency, in milliseconds, of one buffer of `buffer_size` frames at
 /// `sample_rate`. Zero when either is not positive.
 double buffer_latency_ms(double sample_rate, int buffer_size) noexcept;
+
+/// Returns true when capture and output select the same device.
+bool audio_route_would_feedback(std::string_view output_device_id,
+                                std::string_view input_device_id) noexcept;
 
 class StandaloneSettingsModel {
   public:
@@ -65,10 +70,9 @@ class StandaloneSettingsModel {
     const std::vector<std::string>& output_items() const {
         return output_items_;
     }
-    /// With `supports_audio_input`: "Off" and "On (system default input
-    /// device)", or one "no input device available" row when none is
-    /// enumerated. The standalone opens one audio device and reads the system's
-    /// default input, so this is an on/off choice, not a device picker. Without
+    /// With `supports_audio_input`: "Off" followed by the enumerated input
+    /// devices, or one "no input device available" row when none is
+    /// enumerated. An empty configured id follows the default input. Without
     /// `supports_audio_input`: a single "not used" row, and `input_visible()` is
     /// false.
     const std::vector<std::string>& input_items() const {
@@ -80,7 +84,7 @@ class StandaloneSettingsModel {
     }
     /// The title of the input row.
     static const char* input_label() {
-        return "Audio Input (default device)";
+        return "Audio Input Device";
     }
     const std::vector<std::string>& sample_rate_items() const {
         return rate_items_;
@@ -149,6 +153,7 @@ class StandaloneSettingsModel {
   private:
     void resolve();
     int default_input_channels() const;
+    int selected_input_channels() const;
     void rebuild_rates_and_buffers();
     void resolve_rate_and_buffer_selection();
 
