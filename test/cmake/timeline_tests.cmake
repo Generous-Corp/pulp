@@ -227,6 +227,8 @@ pulp_add_test_suite(pulp-test-playback-audio-renderer
     LIBRARIES pulp::playback pulp::audio-analysis pulp::audio pulp::timeline pulp::timebase
         pulp::runtime pulp::native-components ${CMAKE_DL_LIBS}
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_test_data(pulp-test-playback-audio-renderer SOURCES test_playback_audio_renderer.cpp
+    PATHS test/fixtures/fuzz/audio-decoder)
 pulp_add_test_suite(pulp-test-playback-automation-cursor
     SOURCES test_playback_automation_cursor.cpp
         $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
@@ -314,6 +316,7 @@ if(PULP_ENABLE_PROJECT_PACKAGE)
     pulp_add_test_suite(pulp-test-timeline-agent
         SOURCES test_timeline_agent.cpp
         LIBRARIES pulp::tool-timeline pulp::audio pulp::timeline)
+    pulp_test_data(pulp-test-timeline-agent PATHS test/fixtures/fuzz/audio-decoder)
     # The render verb's side of the offline-render contract: its output must
     # equal a direct library render, and every renderer outcome must reach the
     # caller as its own message. Separate from the agent suite because it
@@ -674,6 +677,9 @@ if(APPLE)
         -Wl,-stack_size,0x100000)
 endif()
 catch_discover_tests(pulp-test-timeline-phase1-examples)
+pulp_test_data(pulp-test-timeline-phase1-examples
+    SOURCES ${CMAKE_SOURCE_DIR}/examples/timeline-phase1/test_timeline_phase1_examples.cpp
+    PATHS test/fixtures/fuzz/audio-decoder)
 
 # The Timeline API-contract checker only ever runs inside build-api-docs.sh,
 # which needs Doxygen and therefore runs in the docs lanes rather than the test
