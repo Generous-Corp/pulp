@@ -511,7 +511,13 @@ Device I/O, file formats, channel layouts, and offline processing.
 
 ### Reading and writing audio files
 
-The `FormatRegistry` handles codec dispatch. Pass a file path — it picks the right decoder from the extension.
+`FormatRegistry` selects the decoder by file extension. For timeline assets, use
+`DecodedAudioAssetPool::decode_file()` or pass verified bytes and their
+extension to `decode_media()`. They decode WAV, FLAC, AIFF/AIFF-C, MP3, and
+Ogg Vorbis off the audio thread under frame, channel, and decoded byte limits.
+The returned asset carries the encoded SHA-256 used to verify offline Stretch
+media. The timeline renderer consumes the immutable pool through
+`ProgramCompileRequest::audio_assets`.
 
 ```cpp
 #include <pulp/audio/format_registry.hpp>
