@@ -313,6 +313,7 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* ctx) {
     }
     if (i->mode == Mode::nan)
         out.data32[0][0] = std::numeric_limits<float>::quiet_NaN();
+    witness("processed", ctx->frames_count);
     return CLAP_PROCESS_CONTINUE;
 }
 bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream) {
