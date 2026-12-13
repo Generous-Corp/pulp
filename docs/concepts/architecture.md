@@ -99,8 +99,9 @@ one-line entry point such as `PULP_CLAP_PLUGIN(create_my_plugin)`.
 
 These are the parts of Pulp where the obvious design was wrong.
 
-**Real-time safety is enforced in tests.** Test builds replace the allocation
-and lock functions and abort when one is called inside a no-allocation scope,
+**Real-time safety is enforced in tests.** On macOS and Linux, the real-time
+test suites replace the allocation and lock functions and abort when one is
+called inside a no-allocation scope,
 so a regression fails a test instead of glitching a session. Graphs get a
 static report that labels each real-time claim as proven by the framework,
 declared by a node, or unproven.
@@ -135,11 +136,11 @@ Code: `core/host/include/pulp/host/baked_codec.hpp`,
 `core/host/include/pulp/host/baked_graph_processor.hpp`.
 
 **Oversampling is measured, not assumed.** The default polyphase IIR and the
-linear-phase FIR are tested below -100 dB of aliasing with least-squares tone
-fitting, which avoids the leakage floor of windowed FFTs. The low-latency
+linear-phase FIR are tested below -100 dB of aliasing, using least-squares tone
+fitting where a windowed FFT would hit its own leakage floor. The low-latency
 `fir_biquad` kind rejects only about 7 dB, and is documented that way.
 Code: `core/signal/include/pulp/signal/oversampling.hpp`,
-`test/test_oversampling_quality.cpp`.
+`test/test_oversampling_quality.cpp`, `test/test_oversampling_polyphase.cpp`.
 
 **Timeline edits are transactions.** Edits are commands applied through
 transactions, saves go through a journal that can recover after a crash, and

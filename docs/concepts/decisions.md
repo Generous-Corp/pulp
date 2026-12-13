@@ -33,16 +33,17 @@ overwrites automation.
 
 **Decision.** Host and processor writes are marked where they happen. Any other
 write on the editor thread is an editor edit, and only those are reported to
-the host. CLAP and VST3 share this decision.
+the host. VST3 and AU v2 use the shared helper. CLAP keeps its own event queue
+and makes the same decision.
 **Why.** Inferring the source from whether a gesture was open echoed host
 automation back to the host.
 **Cost.** More plumbing in each adapter.
 Code: `core/format/include/pulp/format/host_parameter_edit.hpp`.
 
-## Real-time safety enforced in test builds
+## Real-time safety enforced in tests
 
-**Decision.** Test builds intercept allocation and locks and abort inside a
-no-allocation scope.
+**Decision.** On macOS and Linux, the real-time test suites intercept
+allocation and locks and abort inside a no-allocation scope.
 **Why.** A regression fails a test instead of glitching a session, and release
 builds pay nothing.
 **Cost.** Release builds carry no guard, so coverage depends on tests reaching
