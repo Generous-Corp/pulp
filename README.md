@@ -231,8 +231,9 @@ On Windows, run `powershell -ExecutionPolicy Bypass -File .\setup.ps1` instead
 of `./setup.sh`.
 
 You need CMake 3.24+, a C++20 compiler (Clang 15+, GCC 13+ or MSVC 2022+) and
-git-lfs. On Apple silicon Macs, `./setup.sh` fetches the Vellum SDK pinned in
-`pulp.lock` and checks its digest; `PULP_UI=none ./setup.sh` skips it. `pulp create --ui none` makes an
+git-lfs. On Apple silicon Macs, `./setup.sh` and a configure with
+`-DPULP_UI=vellum` fetch the Vellum SDK pinned in `pulp.lock` and check its
+digest. `PULP_UI=none` skips it, and `pulp create --ui none` makes an
 audio-only plugin with no editor. [Building](docs/guides/build.md) covers the
 options, and [Choosing a UI](docs/getting-started/choosing-your-ui.md) covers
 the editor choices.
