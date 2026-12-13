@@ -3351,14 +3351,6 @@ and quiescent release. It does not expose Dawn or Metal handles and does not
 claim realtime scheduling. Consumers should retain a continuously prepared CPU
 fallback until deadline and contention evidence supports a realtime policy.
 
-**Example plugins built on it** (in-tree, `examples/`):
-
-| Example | Uses | Docs |
-|---------|------|------|
-| [SuperConvolver](../examples/super-convolver.md) | `GpuConvolver` (single IR) / `GpuMultiConvolver` (many rooms) — convolution reverb with live IR swap; GPU carries very long IRs / many rooms | [super-convolver](../examples/super-convolver.md) |
-| [Spectral Lab](../examples/spectral-lab.md) | GPU spectral stack — N-layer freeze / morph "cloud" | [spectral-lab](../examples/spectral-lab.md) |
-| [GPU NAM](../examples/gpu-nam.md) | `render::GpuCompute::wavenet_forward` neural-inference primitive (own repo) | [gpu-nam](../examples/gpu-nam.md) |
-
 **SDK guide:** [GPU Audio SDK](../guides/gpu-audio-sdk.md) — building nodes,
 the transport contract, and the validation checklist.
 
