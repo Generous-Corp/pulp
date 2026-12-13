@@ -125,7 +125,6 @@ CONFIGURE_REACHED_DIRS = (
     "tools/design-ab/",
     "tools/screenshot/",
     "tools/appearance/",
-    "tools/design/",
     "tools/import-design/",
 )
 NOT_CONFIGURE_READ_SUFFIXES = (".py", ".mjs", ".js", ".cjs", ".ts", ".tsx", ".html", ".css",

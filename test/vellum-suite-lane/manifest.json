@@ -259,9 +259,6 @@
    "disposition": "lane-queued",
    "note": "no pulp_add_test_suite() registration; registered another way, so the lane cannot take it yet"
   },
-  "pulp-test-design-debug-contracts": {
-   "disposition": "triage-pending"
-  },
   "pulp-test-design-export": {
    "disposition": "lane"
   },

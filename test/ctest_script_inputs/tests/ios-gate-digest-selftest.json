@@ -20,7 +20,6 @@
    "tools/cli/cmd_build.cpp",
    "tools/cli/gpu_health",
    "tools/deps/manifest.json",
-   "tools/design",
    "tools/design-ab",
    "tools/import-design",
    "tools/import-design/browser_capture/capture.mjs",

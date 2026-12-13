@@ -1062,7 +1062,8 @@ ai_shader_design:
   design_debug_harness:
     status: experimental
     notes: >
-      `pulp design-debug` runs the design chat pipeline headlessly and emits
+      `pulp design-debug` forwards to `vellum design-debug`, which runs the
+      design chat pipeline headlessly and emits
       before/after/diff screenshots plus a JSON report containing provider/model/
       reasoning-effort metadata, target bounds, prompt/response files, and
       screenshot diff statistics. Supports replaying saved responses. The default

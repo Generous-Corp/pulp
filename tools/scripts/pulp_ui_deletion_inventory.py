@@ -20,7 +20,7 @@ OUTPUT = Path("docs/status/pulp-ui-deletion-inventory-summary.json")
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
 SUBSYSTEMS = (
     "core/canvas", "core/render", "core/view", "core/view/js",
-    "core/timeline_view", "tools/import-design", "tools/design-ab", "tools/design",
+    "core/timeline_view", "tools/import-design", "tools/design-ab",
 )
 LEDGER = "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake"
 HOST_ROOT = "integrations/legacy-platform-hosts/"
@@ -63,7 +63,7 @@ C_COMMENT = re.compile(
     r"""(?P<literal>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|//[^\n]*|/\*.*?\*/""", re.S
 )
 TOOL_INVOCATION = re.compile(
-    r"""\bpulp["']?(?:\s+|\s*,\s*["'])(import-design|export-tokens|design-debug)\b"""
+    r"""\bpulp["']?(?:\s+|\s*,\s*["'])(import-design|export-tokens)\b"""
 )
 
 
@@ -487,8 +487,7 @@ def inventory(root: Path) -> dict:
             if reference not in structured[owner, path]:
                 add(owner, path, "reference", "", reference)
         for command in TOOL_INVOCATION.findall(source):
-            owner = "tools/design" if command == "design-debug" else "tools/import-design"
-            add(owner, path, "tool_invocation", "", "pulp " + command)
+            add("tools/import-design", path, "tool_invocation", "", "pulp " + command)
 
     result = {owner: [] for owner in SUBSYSTEMS}
     for (owner, path, kind, target), refs in sorted(entries.items()):

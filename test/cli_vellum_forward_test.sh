@@ -1,6 +1,7 @@
 #!/bin/sh
 # Shell out to the built pulp-cpp with a stub `vellum` and check that `pulp ui`
-# forwards its arguments and exit status, and that `pulp import-design`
+# and `pulp design-debug` forward their arguments and exit status, and that
+# `pulp import-design`
 # without the importer names the `vellum import` spelling instead. Then lay the
 # copy out like an installed SDK and check that, with no `vellum` on PATH,
 # `pulp ui` reaches the Vellum the SDK carries for exactly the pinned version.
@@ -39,6 +40,22 @@ grep -q "provided by the Vellum CLI, which was not found" "$work/out" ||
 grep -qF "sh \"\$bootstrap_dir/install.sh\" --version $pin" "$work/out" ||
   fail "missing-vellum message does not name the pinned install command: $(cat "$work/out")"
 
+# design-debug has no Pulp runner: it reaches `vellum design-debug` unchanged.
+rm -f "$work/argv"
+status=0
+VELLUM_STUB_ARGV="$work/argv" PULP_VELLUM_CLI="$work/vellum" \
+  "$work/bin/pulp-cpp" design-debug --prompt "warm analog EQ" --target k1 > "$work/out" 2>&1 || status=$?
+[ "$status" = 7 ] || fail "pulp design-debug returned $status, expected the stub's 7: $(cat "$work/out")"
+printf '%s\n' design-debug --prompt "warm analog EQ" --target k1 > "$work/expected"
+cmp -s "$work/argv" "$work/expected" || fail "design-debug forwarded argv differs: $(cat "$work/argv")"
+
+status=0
+PULP_VELLUM_CLI="$work/missing-vellum" PATH=/usr/bin:/bin \
+  "$work/bin/pulp-cpp" design-debug --prompt x > "$work/out" 2>&1 || status=$?
+[ "$status" = 2 ] || fail "pulp design-debug without vellum returned $status, expected 2"
+grep -q "run: vellum design-debug" "$work/out" ||
+  fail "missing-vellum message does not name vellum design-debug: $(cat "$work/out")"
+
 rm -f "$work/argv"
 status=0
 VELLUM_STUB_ARGV="$work/argv" PULP_VELLUM_CLI="$work/vellum" \
@@ -72,6 +89,42 @@ bundled
 printf '%s\n' "$real_sdk" ui build --out out > "$work/expected"
 cmp -s "$work/argv" "$work/expected" ||
   fail "bundled Vellum got: $(cat "$work/argv"); expected: $(cat "$work/expected")"
+
+# design-debug through the bundle names the SDK's runner in sdk/bin, where the
+# SDK installs it; Vellum 0.2.6 itself only looks in <root>/bin.
+mkdir -p "$sdk/sdk/bin"
+printf '#!/bin/sh\nexit 0\n' > "$sdk/sdk/bin/vellum-design-debug"
+chmod +x "$sdk/sdk/bin/vellum-design-debug"
+cat > "$sdk/vellum_cli.py" <<'STUB'
+import os, sys
+with open(os.environ["VELLUM_STUB_ARGV"], "w", encoding="utf-8") as out:
+    out.write(os.environ.get("VELLUM_DESIGN_DEBUG", "") + "\n")
+    out.write("\n".join(sys.argv[1:]) + "\n")
+sys.exit(5)
+STUB
+rm -f "$work/argv"
+status=0
+env -u PULP_VELLUM_CLI -u VELLUM_DESIGN_DEBUG VELLUM_STUB_ARGV="$work/argv" PATH=/usr/bin:/bin \
+  "$work/bin/pulp-cpp" design-debug --prompt x > "$work/out" 2>&1 || status=$?
+[ "$status" = 5 ] || fail "design-debug with the bundled Vellum returned $status: $(cat "$work/out")"
+printf '%s\n' "$real_sdk/sdk/bin/vellum-design-debug" design-debug --prompt x > "$work/expected"
+cmp -s "$work/argv" "$work/expected" ||
+  fail "bundled design-debug got: $(cat "$work/argv"); expected: $(cat "$work/expected")"
+# A runner the caller names wins.
+rm -f "$work/argv"
+status=0
+env -u PULP_VELLUM_CLI VELLUM_DESIGN_DEBUG=/opt/own-runner VELLUM_STUB_ARGV="$work/argv" PATH=/usr/bin:/bin \
+  "$work/bin/pulp-cpp" design-debug --prompt x > "$work/out" 2>&1 || status=$?
+[ "$(head -1 "$work/argv")" = /opt/own-runner ] ||
+  fail "a caller's VELLUM_DESIGN_DEBUG was replaced: $(cat "$work/argv")"
+cat > "$sdk/vellum_cli.py" <<'STUB'
+import os, sys
+with open(os.environ["VELLUM_STUB_ARGV"], "w", encoding="utf-8") as out:
+    out.write(os.environ.get("VELLUM_SDK_ROOT", "") + "\n")
+    out.write("\n".join(sys.argv[1:]) + "\n")
+sys.exit(5)
+STUB
+rm -rf "$sdk/sdk"
 
 # PULP_VELLUM_CLI, then PATH, still win over the bundle.
 rm -f "$work/argv"
@@ -118,4 +171,4 @@ bundled
 [ "$status" = 2 ] || fail "pulp ui without any Vellum returned $status, expected 2"
 grep -qF "install.sh\" --version $pin" "$work/out" ||
   fail "no-Vellum message does not name the pinned install command: $(cat "$work/out")"
-echo "PASS: pulp ui forwards to vellum, including the Vellum the SDK bundles; import-design names vellum import"
+echo "PASS: pulp ui forwards to vellum, including the Vellum the SDK bundles; design-debug forwards to vellum design-debug; import-design names vellum import"

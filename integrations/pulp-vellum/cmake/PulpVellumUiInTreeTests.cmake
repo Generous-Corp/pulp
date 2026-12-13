@@ -241,7 +241,6 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-css-gradient-render|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-css-translator-gaps-1434|pulp-ui"
     "pulp-test-data-display-link-floor|pulp-ui"
-    "pulp-test-design-debug-contracts|design-import"
     "pulp-test-design-export|design-import"
     "pulp-test-design-fidelity|design-import"
     "pulp-test-design-frame-momentary|pulp-ui"
