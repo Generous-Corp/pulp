@@ -72,7 +72,7 @@ Report make_report(const Batch& batch) {
         root.setMember("environment", embedded(plan.environment_json));
         auto controls = array(), chunks = array(), run_evidence = array();
         std::vector<ControlResult> evaluated;
-        bool voided = false, incomplete = false, unavailable = false;
+        bool voided = false, incomplete = false, unavailable = false, errored = false;
         int cursor = 0;
         for (const auto& chunk : batch.chunks) {
             auto c = object();
@@ -87,6 +87,9 @@ Report make_report(const Batch& batch) {
             voided = voided || chunk.status == "void";
 
             unavailable = unavailable || chunk.status == "unavailable";
+            // Worker, release and persistence failures are sealed as "error" chunks
+            // (run_chunk exit code 2); the report must not turn them into 0 or 3.
+            errored = errored || chunk.status == "error";
             auto checks = evaluate_controls(plan, chunk);
             for (const auto& check : checks) {
                 auto v = object();
@@ -419,7 +422,7 @@ Report make_report(const Batch& batch) {
         root.setMember("events",
                        voided || plan.controls_only || plan.fairness_only ? array() : events);
         root.setMember("memory", memory);
-        const int exit_code = voided ? 1 : unavailable ? 3 : 0;
+        const int exit_code = voided ? 1 : errored ? 2 : unavailable ? 3 : 0;
         root.setMember("exit_code", exit_code);
         markdown
             << "\nSame means the entire interval is within the margin, not identity. Results apply "

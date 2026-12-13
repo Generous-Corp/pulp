@@ -145,3 +145,25 @@ TEST_CASE("Bench controls-only report exits 0 when every control passes", "[benc
     const auto report = make_report(h.batch);
     REQUIRE(report.exit_code == 0);
 }
+
+TEST_CASE("Bench report exits 2 when a chunk ended in error in every report mode",
+          "[bench-report]") {
+    for (int mode = 0; mode < 3; ++mode) {
+        bench_fixture::Harness h;
+        h.batch.plan.controls_only = mode == 1;
+        h.batch.plan.fairness_only = mode == 2;
+        auto hooks = h.hooks();
+        hooks.worker = [](const auto&, const auto&) -> pulp::bench::WorkerResult {
+            throw std::runtime_error("worker error");
+        };
+        REQUIRE(run_chunk(h.batch, hooks).exit_code == 2);
+        REQUIRE(h.batch.chunks.back().status == "error");
+        REQUIRE(make_report(h.batch).exit_code == 2);
+        // The sealed journal replays to the same exit status.
+        std::string error;
+        auto replayed = replay(h.batch.plan, h.journal, error);
+        INFO(error);
+        REQUIRE(replayed);
+        REQUIRE(make_report(*replayed).exit_code == 2);
+    }
+}
