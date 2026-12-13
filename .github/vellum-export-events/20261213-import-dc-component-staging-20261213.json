@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261213-import-dc-component-staging-20261213",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-13T22:10:40Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/src/design_import_native_common.cpp"
+  ],
+  "vellum_inherits": false,
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum framework requires no source change; this Pulp adapter preserves the imported asset orientation at the Pulp integration boundary.",
+  "rationale": "Pulp-only compatibility correction for imported browser reference assets. The framework transfer is in effect, and Vellum does not need a re-export because its framework renderer already owns the generic image-origin contract.",
+  "covers_commits": [
+    "0b4ac1ccd848a7b4262fad62d6cba57d6c3d2793"
+  ]
+}
