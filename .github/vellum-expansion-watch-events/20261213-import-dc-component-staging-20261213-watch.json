@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261213-import-dc-component-staging-20261213-watch",
+  "created_at": "2026-12-13T22:04:39Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "chromium-authoring-frontend",
+    "design-ir-contract",
+    "design-output-and-packaging",
+    "design-source-ingest",
+    "render-assets-and-backends"
+  ],
+  "rationale": "Adds contained staging for Claude dc-import component files and x-import module attributes, plus a scoped top-left-origin reflection for browser reference assets. This closes the current Claude export/import fidelity gap and adds no design-import, Chromium, rendering, or packaging authority transfer.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-html-project-stager",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

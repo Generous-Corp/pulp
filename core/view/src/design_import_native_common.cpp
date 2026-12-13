@@ -2537,6 +2537,19 @@ std::unique_ptr<View> make_widget(const IRNode& node,
             append_undecodable_image_diagnostic(node, path, *asset, uri, diagnostics);
             auto image = std::make_unique<ImageView>();
             image->set_image_source(uri);
+            // Browser captures use a top-left pixel origin. Native canvas
+            // image views on macOS paint decoded bitmaps with the platform
+            // bottom-left origin, so captured reference planes need an
+            // explicit local y reflection. Keep this scoped to the importer
+            // reference asset instead of changing ordinary authored images.
+            if (const auto reference = attr(node, "asset_ref");
+                reference && reference->starts_with("reference:browser")) {
+                const auto height = node.style.height.value_or(0.0f);
+                if (height > 0.0f) {
+                    image->set_transform_origin(0.0f, 0.0f);
+                    image->set_transform_matrix(1.0f, 0.0f, 0.0f, -1.0f, 0.0f, height);
+                }
+            }
             // Forward the importer-sampled per-shape gradient. Storing it is
             // inert until a fill value is driven (set_fill_value), so it never
             // alters a plainly-rendered image — the shape-fill stays opt-in.
