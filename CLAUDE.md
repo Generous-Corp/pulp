@@ -1304,7 +1304,7 @@ When you modify files in `core/`, `examples/`, or `tools/cli/`:
    - `reference/modules.md` — module descriptions
    - `reference/cli.md` — CLI reference
    - `reference/capabilities.md` — capability listings
-   - Example pages in `docs/examples/` if examples changed
+   - The page under `docs/examples/` that documents an example, if that example changed
 4. Run `tools/check-docs.sh` (or `pulp docs check`) to validate consistency.
 
 ### CI / Config Docs Maintenance Rule
