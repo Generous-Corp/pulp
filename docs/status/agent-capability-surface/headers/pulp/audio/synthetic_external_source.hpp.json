@@ -1,7 +1,7 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/synthetic_external_source.hpp",
-  "fingerprint": "sha256:942951eb48d79b25741c77bb762a7dd2d16d5c2f836f839988115b227f563d04",
+  "fingerprint": "sha256:e68f31aee51f497c7216ef7b2f5516e9182274476c160d4966097e560b2c475c",
   "include": "pulp/audio/synthetic_external_source.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
