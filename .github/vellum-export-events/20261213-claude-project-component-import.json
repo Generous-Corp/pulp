@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261213-claude-project-component-import",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-13T00:31:38Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/include/pulp/view/widgets.hpp",
+    "core/view/src/design_import_native_common.cpp",
+    "core/view/src/widgets/visualizers.cpp"
+  ],
+  "vellum_inherits": true,
+  "rationale": "Native faithful browser captures need an explicit vertical orientation correction when painted through ImageView. This is shared view/import behavior and should be carried by the next Vellum re-export.",
+  "covers_commits": [
+    "5093e7a93840376375f17e65e69e0614e72e1f83"
+  ]
+}
