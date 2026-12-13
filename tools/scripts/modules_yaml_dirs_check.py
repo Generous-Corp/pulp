@@ -12,9 +12,7 @@ that file's ceiling in LINE_CEILINGS (a markdown table row, which cannot be
 wrapped, gets MAX_TABLE_ROW). A paragraph or summary that runs on as one line
 makes every branch that adds a component to it conflict with every other, so
 list one component per line: sentence-per-line paragraphs, a `components:` list
-in YAML. The ceilings sit at the longest lines the manifests hold today, so the
-rule stops lines growing; lowering a ceiling is the step that follows
-reformatting a manifest.
+in YAML.
 
 Exit 0 when every check passes, 1 with one line per problem otherwise.
 Usage: modules_yaml_dirs_check.py [--root ROOT] [--modules FILE] [--reference FILE]
@@ -27,11 +25,10 @@ import sys
 from pathlib import Path, PurePosixPath
 
 ALLOWED_PREFIXES = ("core", "integrations")
-# Per-file ceiling for a non-table line: the longest line each manifest holds
-# today. Reformatting a manifest lowers its ceiling in the same change.
+# Per-file ceiling for a non-table line.
 LINE_CEILINGS = {
-    "docs/status/modules.yaml": 1002,
-    "docs/reference/modules.md": 8290,
+    "docs/status/modules.yaml": 400,
+    "docs/reference/modules.md": 400,
 }
 MAX_TABLE_ROW = 1100
 _NAME = re.compile(r"^\s*-\s+name:\s*(\S.*?)\s*$")

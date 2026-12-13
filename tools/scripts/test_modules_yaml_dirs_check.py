@@ -79,14 +79,10 @@ class ModulesYamlDirsCheck(unittest.TestCase):
         """Ceilings of 400, as a reformatted manifest would carry."""
         return mock.patch.dict(check.LINE_CEILINGS, {k: 400 for k in check.LINE_CEILINGS})
 
-    def test_ceilings_equal_the_longest_line_in_the_manifests(self) -> None:
-        # A ceiling above the longest line lets that file grow back; below it
-        # the repository fails its own check.
+    def test_the_manifests_in_the_repository_stay_within_their_ceilings(self) -> None:
         repo = Path(__file__).resolve().parents[2]
-        for label, ceiling in check.LINE_CEILINGS.items():
-            lines = (repo / label).read_text(encoding="utf-8").splitlines()
-            longest = max(len(x) for x in lines if not x.startswith("|"))
-            self.assertEqual(longest, ceiling, label)
+        for label in check.LINE_CEILINGS:
+            self.assertEqual(check.long_lines(repo / label, label), [], label)
 
     def test_line_longer_than_the_ceiling_fails_and_at_it_passes(self) -> None:
         reference = self.root / "modules.md"
