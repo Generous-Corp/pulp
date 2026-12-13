@@ -1,0 +1,10 @@
+{
+ "name": "cxx-library-portability",
+ "record": {
+  "entry": "tools/scripts/cxx_library_portability_check.py",
+  "inputs": [
+   "tools/scripts/cxx_library_portability_check.py"
+  ],
+  "kind": "python"
+ }
+}

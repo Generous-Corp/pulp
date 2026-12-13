@@ -4167,3 +4167,7 @@ failure in some unrelated suite. Register a suite that enables it (as
 `pulp-test-timeline-graph-binding` and `pulp-test-timeline-offline-renderer`
 do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 `realtime-pool-resource-locks` ctest fails a registration that leaves it out.
+
+## Timeline tests use `std::thread`, never `std::jthread`
+
+Apple libc++ ships `std::jthread` and `std::stop_token` only behind `-fexperimental-library`, so a timeline test using them compiles on Linux and Windows and then breaks every macOS build, sanitizer lanes included. Use `std::thread` with a scope guard that joins on every path (an early `REQUIRE` failure must not destroy a joinable thread) and an `std::atomic<bool>` stop flag; `test_timeline_scale.cpp` has `StoppableThread` for the reader-until-stopped shape. `cxx-library-portability` rejects the banned spellings in tracked C++ sources.
