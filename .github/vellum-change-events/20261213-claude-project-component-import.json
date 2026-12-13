@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "event_id": "20261213-claude-project-component-import",
+  "kind": "change",
+  "created_at": "2026-12-13T03:53:18Z",
+  "slices": [
+    "capture-primitives"
+  ],
+  "rationale": "Backport a narrowly scoped macOS Skia PNG encoder correction required by Pulp DesignIR browser/native fidelity. The change preserves the existing Pulp screenshot API and does not move Vellum authority or change the renderer boundary. It replaces the CoreGraphics re-encode with Skia RGBA encoding so top-left raster rows remain stable.",
+  "tests": [
+    "Vellum freeze",
+    "Vellum trusted freeze",
+    "ctest --test-dir build -R pulp-test-html-project-stager"
+  ],
+  "disposition": "pulp-only"
+}

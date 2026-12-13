@@ -8,11 +8,13 @@
 #include <pulp/canvas/skia_canvas.hpp>
 #include <pulp/canvas/skia_text_raster_policy.hpp>
 #include "include/core/SkCanvas.h"
+#include "include/core/SkData.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkSurfaceProps.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImageInfo.h"
 #include "include/core/SkPixmap.h"
+#include "include/encode/SkPngEncoder.h"
 #endif
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
@@ -22,64 +24,6 @@
 namespace pulp::view {
 
 namespace {
-
-std::vector<uint8_t> encode_rgba_to_png(const uint8_t* pixels,
-                                        uint32_t pixel_w,
-                                        uint32_t pixel_h,
-                                        size_t row_bytes) {
-    if (!pixels || pixel_w == 0 || pixel_h == 0) return {};
-
-    @autoreleasepool {
-        CGColorSpaceRef color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        if (!color_space) return {};
-
-        CGBitmapInfo bitmap_info =
-            static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
-            static_cast<CGBitmapInfo>(kCGBitmapByteOrderDefault);
-
-        CGDataProviderRef provider = CGDataProviderCreateWithData(
-            nullptr, pixels, row_bytes * pixel_h, nullptr);
-        if (!provider) {
-            CGColorSpaceRelease(color_space);
-            return {};
-        }
-
-        CGImageRef image = CGImageCreate(
-            pixel_w, pixel_h,
-            8, 32,
-            row_bytes,
-            color_space,
-            bitmap_info,
-            provider,
-            nullptr,
-            false,
-            kCGRenderingIntentDefault);
-
-        CGDataProviderRelease(provider);
-        CGColorSpaceRelease(color_space);
-        if (!image) return {};
-
-        NSMutableData* data = [NSMutableData data];
-        CGImageDestinationRef dest = CGImageDestinationCreateWithData(
-            (__bridge CFMutableDataRef)data,
-            (__bridge CFStringRef)UTTypePNG.identifier,
-            1, nullptr
-        );
-        if (!dest) {
-            CGImageRelease(image);
-            return {};
-        }
-
-        CGImageDestinationAddImage(dest, image, nullptr);
-        CGImageDestinationFinalize(dest);
-        CFRelease(dest);
-        CGImageRelease(image);
-
-        std::vector<uint8_t> result(data.length);
-        memcpy(result.data(), data.bytes, data.length);
-        return result;
-    }
-}
 
 // Offscreen capture is not a live frame or an audio callback. Its backend may
 // legitimately allocate while rasterizing (for example, Skia builds paths for
@@ -148,7 +92,12 @@ std::vector<uint8_t> render_to_png_skia(View& root, uint32_t width, uint32_t hei
     uint32_t pixel_w = static_cast<uint32_t>(width * scale);
     uint32_t pixel_h = static_cast<uint32_t>(height * scale);
     auto color_space = SkColorSpace::MakeSRGB();
-    SkImageInfo info = SkImageInfo::Make(pixel_w, pixel_h, kN32_SkColorType,
+    // Keep the raster and encoded representations explicitly RGBA. On Apple,
+    // kN32_SkColorType is BGRA in memory, and routing that buffer through
+    // CoreGraphics makes the image orientation depend on the provider's
+    // coordinate convention. Skia's encoder consumes the same top-left
+    // raster rows that readPixels returns, preserving browser/native parity.
+    SkImageInfo info = SkImageInfo::Make(pixel_w, pixel_h, kRGBA_8888_SkColorType,
                                          kPremul_SkAlphaType, color_space);
     const SkSurfaceProps props = canvas::surface_props_for(text_raster);
     auto surface = SkSurfaces::Raster(info, &props);
@@ -170,8 +119,13 @@ std::vector<uint8_t> render_to_png_skia(View& root, uint32_t width, uint32_t hei
     SkPixmap pixmap(info, pixels.data(), static_cast<size_t>(pixel_w) * 4u);
     if (!surface->readPixels(pixmap, 0, 0)) return {};
 
-    return encode_rgba_to_png(pixels.data(), pixel_w, pixel_h,
-                              static_cast<size_t>(pixel_w) * 4u);
+    SkPixmap pixmap_for_png(info, pixels.data(), static_cast<size_t>(pixel_w) * 4u);
+    sk_sp<SkData> png = SkPngEncoder::Encode(pixmap_for_png, SkPngEncoder::Options{});
+    if (!png || png->isEmpty())
+        return {};
+
+    const auto* bytes = static_cast<const uint8_t*>(png->data());
+    return std::vector<uint8_t>(bytes, bytes + png->size());
 }
 
 // Raw-RGBA producer (no PNG encode). Forces R,G,B,A byte order via an explicit
