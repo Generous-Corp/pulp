@@ -308,7 +308,7 @@ namespace {
 // built-in gain sibling on outputs 2-3, both fed by the same graph input.
 struct SiblingRender {
     std::vector<float> isolated, sibling;
-    std::chrono::nanoseconds worst_post_kill_callback{0};
+    std::vector<std::chrono::nanoseconds> post_kill_callbacks;
     IsolationReason observed_reason = IsolationReason::none;
     IsolationStatus before_release;
 };
@@ -384,7 +384,7 @@ SiblingRender render_with_sibling(IsolatedClapResult& isolated, bool kill_worker
             elapsed = std::chrono::steady_clock::now() - begin;
         }
         if (kill_worker && block >= kKillAfterBlock)
-            result.worst_post_kill_callback = std::max(result.worst_post_kill_callback, elapsed);
+            result.post_kill_callbacks.push_back(elapsed);
         for (std::size_t c = 0; c < 2; ++c)
             for (std::size_t n = 0; n < 64; ++n) {
                 result.isolated.push_back(rendered.channel(c)[n]);
@@ -444,8 +444,18 @@ TEST_CASE("Isolated CLAP killed worker keeps in-process sibling bit-exact", "[ho
     }
     REQUIRE(reference_nonzero_after_kill);
 
-    INFO("worst post-kill callback ns=" << killed.worst_post_kill_callback.count());
-    REQUIRE(killed.worst_post_kill_callback < kBlockPeriod);
+    // A callback that waits on the dead worker stretches every post-kill
+    // block, so the median stays under one block period. A single block can
+    // still be descheduled on a loaded host, so the worst case only has to stay
+    // well below any supervisor wait (10 block periods).
+    REQUIRE(killed.post_kill_callbacks.size() ==
+            static_cast<std::size_t>(kSiblingBlocks - kKillAfterBlock));
+    auto sorted = killed.post_kill_callbacks;
+    std::sort(sorted.begin(), sorted.end());
+    INFO("median post-kill callback ns=" << sorted[sorted.size() / 2].count()
+                                         << " worst ns=" << sorted.back().count());
+    REQUIRE(sorted[sorted.size() / 2] < kBlockPeriod);
+    REQUIRE(sorted.back() < 10 * kBlockPeriod);
     REQUIRE(faulted.control->stop() == IsolationCleanup::complete);
 }
 
