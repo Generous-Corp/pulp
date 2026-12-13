@@ -1714,9 +1714,12 @@ jobs:
                     stacked_refusal="stacked: live queue strategy is not ALLGREEN"
                     if [ "${BUMP_QUEUE_STRATEGY:-}" = ALLGREEN ]; then
                       stacked_refusal="stacked: preceding entry has no independent merge-group validation"
+                      git cat-file -e "$MERGE_GROUP_BASE_SHA^{commit}" 2>/dev/null \
+                        || git fetch --no-tags --depth=1 origin "$MERGE_GROUP_BASE_SHA" \
+                        || true
                       prior_run=$(GH_TOKEN="${{ github.token }}" gh api \
                         "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?event=merge_group&head_sha=$MERGE_GROUP_BASE_SHA&per_page=100" \
-                        --jq '.workflow_runs[] | select(.event == "merge_group" and (.head_branch | startswith("gh-readonly-queue/"))) | .head_sha' 2>/dev/null || true)
+                        --jq '.workflow_runs[] | select(.event == "merge_group" and (.head_branch | startswith("gh-readonly-queue/")) and .status == "completed" and .conclusion == "success") | .head_sha' 2>/dev/null || true)
                       if printf '%s\n' "$prior_run" | grep -Fxq "$MERGE_GROUP_BASE_SHA"; then
                         stacked_refusal=
                         bump_verifier_base="$MERGE_GROUP_BASE_SHA"
@@ -1745,9 +1748,10 @@ jobs:
                     git cat-file -e "$candidate_base^{commit}" 2>/dev/null \
                       || git fetch --no-tags --depth=1 origin "$candidate_base" \
                       || true
-                    if [ "$candidate_base" = "$bump_verifier_base" ]; then
-                      trusted_verifier_base="$candidate_base"
-                    else
+                    # A candidate based directly on the queue entry would
+                    # make that entry the verifier source. Only the protected
+                    # parent reached through the cumulative merge is trusted.
+                    if [ "$candidate_base" != "$bump_verifier_base" ]; then
                       cumulative_parents=()
                       cumulative_parent_count=0
                       while IFS= read -r parent; do
@@ -1764,11 +1768,6 @@ jobs:
                     fi
                   fi
                 fi
-              fi
-              # Stacked entries never supply executable verifier code: their
-              # original candidate parent must be the resolved protected tip.
-              if [ "$stacked" = true ] && [ "$trusted_verifier_base" != "$base" ]; then
-                trusted_verifier_base=
               fi
               # The repository variable, never PR content, decides whether the
               # merge-ref proof is offered. A base verifier that predates the

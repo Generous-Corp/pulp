@@ -266,6 +266,20 @@ class StackedClassify(unittest.TestCase):
     def test_prior_group_must_have_its_own_validation(self):
         self.assertIn("::refused: stacked:", self.run_shape(prior_run=False))
 
+    def test_prior_group_validation_must_be_successful(self):
+        # Failed, cancelled, and in-progress runs must not satisfy the lookup.
+        text = BUILD.read_text(encoding="utf-8")
+        self.assertIn(
+            '.status == "completed" and .conclusion == "success"',
+            text,
+        )
+
+    def test_prior_group_commit_is_fetched_before_its_parents_are_read(self):
+        self.assertIn(
+            'git fetch --no-tags --depth=1 origin "$MERGE_GROUP_BASE_SHA"',
+            BUILD.read_text(encoding="utf-8"),
+        )
+
 
 class Report(unittest.TestCase):
     def test_outcome_buckets(self):
