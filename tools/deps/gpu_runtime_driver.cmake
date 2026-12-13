@@ -1,5 +1,7 @@
 # Evaluate tools/cmake/PulpGpuRuntime.cmake with real CMake and record what it does.
 #
+# Threat model: this check defends against accidental misconfiguration, drift and agent error. It does not defend against a hostile author with commit access, who could edit this check itself in the same PR; human and agent review of the diff is the control for that. The deny list and shape-only ID checks are recorded boundaries of that model, not defects.
+#
 # tools/deps/audit.py runs this from a stub project(Pulp NONE) in a real
 # configure (a CMakeLists.txt that include()s this file; it also runs under
 # cmake -P) and asserts on the record, so
