@@ -1,0 +1,9 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/synthetic_external_source.hpp",
+  "fingerprint": "sha256:e68f31aee51f497c7216ef7b2f5516e9182274476c160d4966097e560b2c475c",
+  "include": "pulp/audio/synthetic_external_source.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Deterministic provider fixture for external audio source conformance tests; no shipped generator capability."
+}

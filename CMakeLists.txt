@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.290.1
+    VERSION 1.291.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -779,6 +779,7 @@ add_subdirectory(ship)
 add_subdirectory(tools/probe-guard)
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tools/audio)
+    add_subdirectory(tools/bench)
     # The RT allocation probe for SDK consumers' tests (Pulp::rt-allocation-probe).
     add_subdirectory(tools/testing/rt_allocation_probe)
     # Test-only texture-upload recorder (HARN-5); never linked into a shipped target.

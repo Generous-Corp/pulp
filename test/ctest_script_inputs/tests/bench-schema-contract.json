@@ -1,0 +1,14 @@
+{
+ "name": "bench-schema-contract",
+ "record": {
+  "entry": "test/test_bench_schema.py",
+  "inputs": [
+   "test/test_bench_schema.py",
+   "tools/bench/default_gate.json",
+   "tools/bench/schemas/report-v1.schema.json",
+   "tools/scripts",
+   "tools/scripts/json_schema_lite.py"
+  ],
+  "kind": "python"
+ }
+}
