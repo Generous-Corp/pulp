@@ -69,6 +69,19 @@ class FakeAudioDevice : public audio::AudioDevice {
     }
     void stop() override { ++calls_.stopped; running_ = false; }
 
+    void invoke(const std::vector<float>& input_samples, int frames) {
+        std::vector<const float*> in_ptrs{input_samples.data()};
+        std::vector<float> output(static_cast<std::size_t>(frames) * 2, 0.0f);
+        std::vector<float*> out_ptrs{output.data(), output.data() + frames};
+        audio::BufferView<const float> input(in_ptrs.data(), 1, static_cast<std::size_t>(frames));
+        audio::BufferView<float> output_view(out_ptrs.data(), 2, static_cast<std::size_t>(frames));
+        audio::CallbackContext context{config_.sample_rate, frames, 0};
+        if (callback_)
+            callback_(input, output_view, context);
+        last_output_ = std::move(output);
+    }
+    const std::vector<float>& last_output() const { return last_output_; }
+
     bool is_open() const override { return open_; }
     bool is_running() const override { return running_; }
     audio::DeviceInfo info() const override {
@@ -90,6 +103,7 @@ private:
     audio::AudioCallback callback_;
     bool open_ = false;
     bool running_ = false;
+    std::vector<float> last_output_;
 };
 
 class FakeAudioSystem : public audio::AudioSystem {
@@ -141,11 +155,21 @@ public:
         g_probe_first_callback.context = runtime_context();
     }
     void prepare(const PrepareContext&) override {}
-    void process(audio::BufferView<float>&,
-                 const audio::BufferView<const float>&,
+    void process(audio::BufferView<float>& output,
+                 const audio::BufferView<const float>& input,
                  midi::MidiBuffer&,
                  midi::MidiBuffer&,
-                 const ProcessContext&) override {}
+                 const ProcessContext& context) override {
+        const auto frames = static_cast<std::size_t>(context.num_samples);
+        for (std::size_t channel = 0; channel < output.num_channels(); ++channel) {
+            auto* destination = output.channel_ptr(channel);
+            const auto* source = input.num_channels() == 0
+                ? nullptr
+                : input.channel_ptr(std::min(channel, input.num_channels() - 1));
+            for (std::size_t frame = 0; frame < frames; ++frame)
+                destination[frame] = source ? source[frame] : 0.0f;
+        }
+    }
 };
 
 std::unique_ptr<Processor> make_capture_probe() {
@@ -205,6 +229,9 @@ struct StandaloneAudioDeviceTestAccess {
     }
     static audio::AudioDevice* device(StandaloneApp& app) {
         return app.audio_device_.get();
+    }
+    static audio::AudioDevice* input_device(StandaloneApp& app) {
+        return app.audio_input_device_.get();
     }
 };
 }  // namespace pulp::format
@@ -302,6 +329,16 @@ TEST_CASE("Standalone dual-device input owns a separate lifecycle",
     CHECK(calls.devices_created == 2);
     CHECK(calls.opened == 2);
     CHECK(calls.started == 2);
+
+    auto* input_device = dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::input_device(app));
+    auto* output_device = dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::device(app));
+    REQUIRE(input_device != nullptr);
+    REQUIRE(output_device != nullptr);
+    std::vector<float> source(4096, 0.25f);
+    input_device->invoke(source, 4096);
+    output_device->invoke({}, 4096);
+    REQUIRE(output_device->last_output().size() == 8192);
+    CHECK(output_device->last_output()[0] == Catch::Approx(0.25f));
 
     app.stop();
     CHECK(calls.stopped == 2);
