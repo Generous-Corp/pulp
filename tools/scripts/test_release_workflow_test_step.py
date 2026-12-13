@@ -226,6 +226,54 @@ class ReleaseCliDispatchAttestsItsTag(unittest.TestCase):
         env = step.get("env") or {}
         self.assertIn("github.sha", str(env.get("RUN_SHA", "")))
         self.assertIn("inputs.version", str(env.get("RELEASE_VERSION", "")))
+        self.assertIn('expected_ref="refs/tags/$RELEASE_VERSION"', step["run"])
+        self.assertIn('if [ "$RUN_REF" != "$expected_ref" ]', step["run"])
+
+    def _run_guard(self, *, run_ref: str, run_sha: str, tag_sha: str) -> subprocess.CompletedProcess[str]:
+        _, step = self._guard()
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_gh = Path(tmp) / "gh"
+            fake_gh.write_text(
+                "#!/bin/sh\nprintf '%s\\n' \"$TAG_SHA\"\n",
+                encoding="utf-8",
+            )
+            fake_gh.chmod(0o755)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "PATH": f"{tmp}{os.pathsep}{env['PATH']}",
+                    "TAG_SHA": tag_sha,
+                    "REPO": "Generous-Corp/pulp",
+                    "RELEASE_VERSION": "v1.2.3",
+                    "RUN_SHA": run_sha,
+                    "RUN_REF": run_ref,
+                }
+            )
+            return subprocess.run(
+                ["/bin/bash", "-c", step["run"]],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+
+    def test_guard_rejects_branch_dispatch_at_the_tag_commit(self) -> None:
+        result = self._run_guard(
+            run_ref="refs/heads/main",
+            run_sha="abc123",
+            tag_sha="abc123",
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("exact tag ref refs/tags/v1.2.3", result.stdout + result.stderr)
+
+    def test_guard_accepts_matching_tag_dispatch_at_the_tag_commit(self) -> None:
+        result = self._run_guard(
+            run_ref="refs/tags/v1.2.3",
+            run_sha="abc123",
+            tag_sha="abc123",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("dispatch ref matches v1.2.3", result.stdout)
 
     def test_guard_runs_before_the_build_job(self) -> None:
         # resolve-macos-runner gates build-cli, so a guard there stops every leg.
