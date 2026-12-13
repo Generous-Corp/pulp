@@ -3884,8 +3884,11 @@ the changed-surface script families file `.shipyard/changed-surface-families.tom
 (`changed-surface-script-families-drift`, which must map every new script and
 list every new reader of `.agents/skills/*/SKILL.md`). When the selector sets
 `families_dir = .shipyard/changed-surface-families`, the generator writes sharded
-TOML files under that directory (each under 1,000 lines and 60,000 bytes) and
-refuses a legacy file beside it; the planner must support `families_dir` before
+TOML files under that directory (each under 1,000 lines and 60,000 bytes; reader
+families spread over `SHARD_BUCKETS` stable hash buckets, and
+`test_shards_keep_headroom_on_the_live_inventory` fails once any shard passes
+85% of a cap, so raise `SHARD_BUCKETS` then, never rename a script to dodge a
+bucket) and refuses a legacy file beside it; the planner must support `families_dir` before
 the selector switches. Regenerate all three from
 a configured build: `script_test_inputs.py --build-dir B --write`,
 `source_selftests.py write --build-dir B` (`--add <name>` for a new entry), and
