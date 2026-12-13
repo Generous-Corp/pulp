@@ -826,6 +826,8 @@ bool StandaloneApp::start() {
         runtime::log_error("Standalone: failed to open audio device");
         return false;
     }
+    config_.sample_rate = audio_device_->sample_rate();
+    config_.buffer_size = audio_device_->buffer_size();
 
     if (config_.input_channels > 0 && !config_.audio_input_device_id.empty() &&
         config_.audio_input_device_id == audio_device_->info().id) {
@@ -890,9 +892,6 @@ bool StandaloneApp::start() {
     // The null device is a session choice, never a saved device.
     if (!config_.audio_device_id.empty() && !null_device)
         config_.audio_device_id = audio_device_->info().id;
-    config_.sample_rate = audio_device_->sample_rate();
-    config_.buffer_size = audio_device_->buffer_size();
-
     if (auto test_signal =
             detail::test_signal_config_from_environment(config_.sample_rate)) {
         test_signal_.set_config(*test_signal);
@@ -934,6 +933,12 @@ bool StandaloneApp::start() {
     if (!ok) {
         runtime::log_error("Standalone: failed to start audio");
         running_.store(false);
+        if (audio_input_device_) {
+            audio_input_device_->stop();
+            audio_input_device_->close();
+            audio_input_device_.reset();
+        }
+        audio_device_->close();
         return false;
     }
 

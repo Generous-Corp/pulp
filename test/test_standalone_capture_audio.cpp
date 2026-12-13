@@ -48,6 +48,7 @@ struct DeviceCalls {
     int started = 0;
     int stopped = 0;
     int closed = 0;
+    bool fail_output_start = false;
 };
 
 class FakeAudioDevice : public audio::AudioDevice {
@@ -63,6 +64,8 @@ class FakeAudioDevice : public audio::AudioDevice {
     void close() override { ++calls_.closed; open_ = false; }
     bool start(audio::AudioCallback callback) override {
         ++calls_.started;
+        if (calls_.fail_output_start && id_ == "output-device")
+            return false;
         callback_ = std::move(callback);
         running_ = true;
         return true;
@@ -341,9 +344,31 @@ TEST_CASE("Standalone dual-device input owns a separate lifecycle",
     output_device->invoke({}, 4096);
     REQUIRE(output_device->last_output().size() == 8192);
     CHECK(output_device->last_output()[0] == Catch::Approx(0.25f));
+    output_device->invoke({}, 4097);
+    REQUIRE(output_device->last_output().size() == 8194);
+    CHECK(output_device->last_output()[0] == 0.0f);
+    CHECK(output_device->last_output()[4096] == 0.0f);
 
     app.stop();
     CHECK(calls.stopped == 2);
+    CHECK(calls.closed == 2);
+}
+
+TEST_CASE("Standalone dual-device start failure tears down input",
+          "[format][standalone][audio-device][external-input]") {
+    DeviceCalls calls;
+    calls.fail_output_start = true;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+    auto cfg = base_config();
+    cfg.audio_device_id = "output-device";
+    cfg.audio_input_device_id = "input-device";
+    cfg.input_channels = 1;
+    app.set_config(cfg);
+
+    CHECK_FALSE(app.start());
+    CHECK(calls.started == 2);
+    CHECK(calls.stopped == 1);
     CHECK(calls.closed == 2);
 }
 
