@@ -1,0 +1,9 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/external_source.hpp",
+  "fingerprint": "sha256:1fed05b474db210c89f3d8f4dc478fbd817717704bfe52a2e964cf72718c4ea1",
+  "include": "pulp/audio/external_source.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Provider-neutral external audio source descriptors, lifecycle, timestamps, and realtime reader seam; application integration infrastructure without a generator capability."
+}
