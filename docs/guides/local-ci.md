@@ -3239,6 +3239,14 @@ evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
 
+**Contexts are read from their own check suite.** A required context produced
+by a workflow other than `build.yml` is read from that merge-group run's check
+suite (`check-suites/<id>/check-runs`, paginated), never from the commit-wide
+`commits/<sha>/check-runs` list. Main's tip collects several hundred check runs
+from `workflow_run`, `issue_comment` and scheduled workflows, so a commit-wide
+first page misses the merge-group contexts and reports them as missing. The
+read costs one call per producing workflow.
+
 **Shipyard reads the signal.** `.shipyard/config.toml` sets
 `[base_health] auto_jump = "dry-run"`: `shipyard base-health --act` records
 "would jump PR #n" once per poisoned episode that names a `candidate_fix_pr`,
