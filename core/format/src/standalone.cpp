@@ -844,9 +844,9 @@ bool StandaloneApp::start() {
         if (channels == 0 ||
             !external_input_handoff_.prepare(
                 {channels, channels, audio_input_device_->sample_rate(), config_.sample_rate,
-                 static_cast<std::uint64_t>(std::max(config_.buffer_size * 8, 1024)),
-                 static_cast<std::uint32_t>(std::max(config_.buffer_size, 1)),
-                 static_cast<std::uint32_t>(std::max(config_.buffer_size, 1))})) {
+                 static_cast<std::uint64_t>(std::max(max_callback_block_ * 8, 1024)),
+                 static_cast<std::uint32_t>(max_callback_block_),
+                 static_cast<std::uint32_t>(max_callback_block_)})) {
             audio_input_device_->close();
             audio_input_device_.reset();
             return false;
