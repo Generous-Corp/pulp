@@ -2318,6 +2318,75 @@ def exercise_merge_group_protected_base() -> int:
     return checks
 
 
+def exercise_pull_request_merge_parent() -> int:
+    """A pull_request run is judged against the main tip its merge ref was
+    built on, so a protected commit that landed after the event cannot read as
+    the branch's own unrecorded addition, while a parent the protected branch
+    never accepted is not adopted."""
+    checks = 0
+
+    def git(cwd: pathlib.Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "-c", "user.email=t@example.com",
+             "-c", "user.name=t", *args],
+            cwd=cwd, text=True, encoding="utf-8", capture_output=True,
+            check=True).stdout.strip()
+
+    with tempfile.TemporaryDirectory(prefix="pulp-agent-pr-merge-parent-") as temp:
+        base = pathlib.Path(temp)
+        seed = base / "seed"
+        seed.mkdir()
+        git(seed, "init", "-q", "-b", "main")
+        (seed / "a.txt").write_text("main\n", encoding="utf-8")
+        git(seed, "add", "a.txt")
+        git(seed, "commit", "-q", "-m", "event base")
+        event_base = git(seed, "rev-parse", "HEAD")
+        git(seed, "checkout", "-q", "-b", "pr")
+        git(seed, "commit", "-q", "--allow-empty", "-m", "pr head")
+        pr_head = git(seed, "rev-parse", "HEAD")
+        git(seed, "checkout", "-q", "main")
+        git(seed, "commit", "-q", "--allow-empty", "-m", "landed after the event")
+        main_tip = git(seed, "rev-parse", "HEAD")
+        git(seed, "checkout", "-q", "--detach", main_tip)
+        git(seed, "merge", "-q", "--no-ff", "-m", "merge ref", pr_head)
+        merge = git(seed, "rev-parse", "HEAD")
+        git(seed, "checkout", "-q", "main")
+        origin = base / "origin.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(origin)], check=True)
+        work = base / "work"
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-single-branch",
+                        f"file://{origin}", str(work)], check=True)
+        git(work, "fetch", "-q", "--depth=1", "origin", merge)
+        git(work, "checkout", "-q", "--detach", merge)
+        resolve = capability_history._pull_request_merge_parent
+
+        def event(base_sha: str, head_sha: str = pr_head) -> dict:
+            return {"base": {"sha": base_sha, "ref": "main"}, "head": {"sha": head_sha}}
+
+        assert resolve(work, event(event_base), event_base) == main_tip
+        checks += 1
+        # Controls: an event already at the merge parent, a head the merge does
+        # not contain, and an event with no head keep the event base.
+        assert resolve(work, event(main_tip), main_tip) == main_tip
+        assert resolve(work, event(event_base, main_tip), event_base) == event_base
+        assert resolve(work, {"base": {"sha": event_base, "ref": "main"}}, event_base) == event_base
+        checks += 3
+        # A checkout of the PR head itself is no merge ref.
+        git(work, "fetch", "-q", "--depth=1", "origin", pr_head)
+        git(work, "checkout", "-q", "--detach", pr_head)
+        assert resolve(work, event(event_base), event_base) == event_base
+        git(work, "checkout", "-q", "--detach", merge)
+        checks += 1
+        # A merge parent the protected branch does not hold is never adopted.
+        git(seed, "checkout", "-q", "--detach", event_base)
+        git(seed, "commit", "-q", "--allow-empty", "-m", "unrelated tip")
+        stray = git(seed, "rev-parse", "HEAD")
+        git(seed, "push", "-q", str(origin), f"{stray}:refs/heads/main", "--force")
+        assert resolve(work, event(event_base), event_base) == event_base
+        checks += 1
+    return checks
+
+
 def main() -> int:
     result = run("--json")
     assert result.returncode == 0, result.stderr
@@ -2342,6 +2411,7 @@ def main() -> int:
     checks += exercise_release_guard_wiring()
     checks += exercise_authority_navigation()
     checks += exercise_merge_group_protected_base()
+    checks += exercise_pull_request_merge_parent()
     print(f"agent-capabilities: {checks} negative/evolution/surface/compatibility checks passed")
     return 0
 
