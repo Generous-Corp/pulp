@@ -65,7 +65,10 @@ native render with the source. [Importing designs](../guides/importing-designs.m
 render, trace and ship. The MCP server and skills give coding agents the same
 operations. Capability control decides which operations an agent may run on a
 live plugin, and `pulp authority` points an agent at the registry that owns
-each area. [Agent integrations](../agent-integrations.md)
+each area. [Agent integrations](../agent-integrations.md),
+[Capability control over MCP](../guides/capability-control-mcp.md)
+Code: `inspect/include/pulp/inspect/control_grants.hpp`, `tools/cli/cmd_authority.cpp`.
+Tests: `test/test_control_grants.cpp`.
 
 ## Status
 

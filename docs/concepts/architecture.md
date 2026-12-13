@@ -108,6 +108,7 @@ declared by a node, or unproven.
 Code: `test/native_components/rt_intercept_test_support.cpp`,
 `core/runtime/include/pulp/runtime/scoped_no_alloc.hpp`,
 `core/host/include/pulp/host/graph_rt_report.hpp`.
+Tests: `test/test_dsp_runtime_no_alloc.cpp`, `test/test_graph_rt_report.cpp`.
 
 **Host parameter edits carry provenance.** An editor edit has to reach the host
 as a gesture, and host automation must never be echoed back. Deciding this by
@@ -115,18 +116,22 @@ asking "is a gesture open?" failed when automation arrived while the user held
 a knob. Writes now record where they came from at the point of writing, and the
 value is read once so the host sees one consistent change.
 Code: `core/format/include/pulp/format/host_parameter_edit.hpp`.
+Tests: `test/test_host_parameter_edit.cpp`.
 
 **Latency compensation never mixes delays.** Parallel paths are aligned to the
 largest declared latency. When a latency changes, the aligner resets cleanly
 instead of briefly playing two delays at once. `process()` does not allocate.
 Code: `core/signal/include/pulp/signal/path_latency_aligner.hpp`,
 `core/host/include/pulp/host/graph_timing_contract.hpp`.
+Tests: `test/test_routing_primitives.cpp`.
 
 **DSP hot reload fails closed.** A rebuilt processor library swaps into a
 running plugin with a crossfade of about 12 ms, but only after its reload ABI,
 build fingerprint and parameter contract match the running one. A bad rebuild
 never reaches the audio thread.
 Code: `core/format/include/pulp/format/reload/reloadable_shell_core.hpp`.
+Tests: `test/test_reloadable_shell.cpp`, `test/test_param_contract.cpp`,
+`test/test_build_fingerprint.cpp`.
 
 **Baked graphs carry plans, never code.** A `.pulpbake` file holds the inputs
 to a graph plan, which `prepare()` recompiles deterministically. Custom nodes
@@ -134,6 +139,7 @@ are looked up in the host's registry by type and version. The parser only runs
 after the file's Ed25519 signature verifies.
 Code: `core/host/include/pulp/host/baked_codec.hpp`,
 `core/host/include/pulp/host/baked_graph_processor.hpp`.
+Tests: `test/test_baked_codec.cpp`.
 
 **Oversampling is measured, not assumed.** The default polyphase IIR and the
 linear-phase FIR are tested below -100 dB of aliasing, using least-squares tone
@@ -148,6 +154,7 @@ document schemas are versioned.
 Code: `core/timeline/include/pulp/timeline/transaction.hpp`,
 `core/timeline/include/pulp/timeline/file_journal.hpp`,
 `core/timeline/include/pulp/timeline/schema_registry.hpp`.
+Tests: `test/test_timeline_file_journal.cpp`.
 
 **A passing test has to be able to fail.** A check that cannot see a defect
 passes silently. The project's test rules ask for a negative control on every

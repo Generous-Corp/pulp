@@ -39,6 +39,7 @@ and makes the same decision.
 automation back to the host.
 **Cost.** More plumbing in each adapter.
 Code: `core/format/include/pulp/format/host_parameter_edit.hpp`.
+Tests: `test/test_host_parameter_edit.cpp`.
 
 ## Real-time safety enforced in tests
 
@@ -50,6 +51,7 @@ builds pay nothing.
 each path.
 Code: `test/native_components/rt_intercept_test_support.cpp`,
 `core/runtime/include/pulp/runtime/scoped_no_alloc.hpp`.
+Tests: `test/test_dsp_runtime_no_alloc.cpp`.
 
 ## Fail-closed hot reload
 
@@ -58,6 +60,8 @@ fingerprint and parameter contract match.
 **Why.** A bad rebuild never reaches the audio thread.
 **Cost.** Changing parameters or latency needs a full reload.
 Code: `core/format/include/pulp/format/reload/reloadable_shell_core.hpp`.
+Tests: `test/test_reloadable_shell.cpp`, `test/test_param_contract.cpp`,
+`test/test_build_fingerprint.cpp`.
 
 ## Baked graphs carry plans, never code
 
@@ -67,6 +71,7 @@ parsed. Custom node code comes from the host's registry.
 **Cost.** The host must ship the same node pack and version.
 Code: `core/host/include/pulp/host/baked_codec.hpp`,
 `core/host/include/pulp/host/baked_graph_processor.hpp`.
+Tests: `test/test_baked_codec.cpp`.
 
 ## Measurements state their floor
 
