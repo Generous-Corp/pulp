@@ -1,130 +1,95 @@
 # Agent integrations
 
-Pulp is designed to work with any AI coding agent. Nothing about the
-SDK or CLI assumes a specific agent. Editor integrations are additive.
+Pulp works with any coding agent. The CLI and SDK assume no particular agent,
+and each integration below adds to them without replacing them.
 
 ## Layers
 
-| Layer | What it is | Who needs it |
+| Layer | What it is | Who uses it |
 |---|---|---|
-| **Pulp CLI + SDK** | The framework itself: `pulp` binary + libraries | **Everyone.** Universal foundation. |
-| **Skills** (`.agents/skills/`) | Markdown SKILL.md files that document subsystems | Auto-loaded by both Claude Code and Codex |
-| **Slash commands** (`.claude/commands/`) | Claude Code shortcuts like `/build`, `/ship` | Claude Code users only |
-| **MCP server** (`tools/mcp/pulp-mcp`) | Native tools (build/test/inspect) for MCP-aware agents | Currently Claude Code; extensible |
+| CLI and SDK | The `pulp` binary and the libraries | Everyone |
+| Skills (`.agents/skills/`) | One `SKILL.md` per subsystem, with its rules and traps | Claude Code and Codex read the same files |
+| MCP server (`pulp-mcp`) | Typed tools for building, testing, rendering, timeline editing and live control | Any MCP client; the Claude plugin wires it up |
+| Claude Code plugin | Slash commands, hooks and the MCP config | Claude Code |
 
-## What each agent gets out of the box
+The other layers build on the CLI. Slash commands call `pulp`, and most MCP
+tools share their code with the matching `pulp` command. A few MCP tools keep
+state that only the server holds: the timeline diff, undo and redo run on an
+MCP-local `DocumentSession` and have no `pulp seq` equivalent. See
+[MCP tools](#mcp-tools).
 
-### Bare CLI (no agent, or any agent)
+## Any agent, or none
 
-**macOS / Linux**
+Install the CLI with the [getting started](guides/getting-started.md) steps.
+`pulp build`, `pulp test`, `pulp run` and `pulp ship` then work from any
+shell or agent.
 
-```bash
-curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh
-pulp create my-plugin && cd my-plugin && pulp run
-```
+For a task that crosses subsystems, run `pulp authority list` first. It names
+the owning registry or command for each area, and `pulp authority query <id>`
+routes one of them, for example `pulp authority query dsp`.
 
-**Windows (PowerShell)**
+## Codex
 
-```powershell
-irm https://www.generouscorp.com/pulp/install.ps1 | iex
-pulp create my-plugin
-cd my-plugin
-pulp run
-```
+Codex reads `AGENTS.md`, which points to `CLAUDE.md`, and finds the skills in
+`.agents/skills/`. There is nothing extra to install.
 
-The macOS/Linux installer normally adds the matching SDK after the CLI; the
-Windows installer currently installs the CLI only. Check `pulp sdk status` and
-run `pulp sdk install` if no matching SDK is listed. With that SDK present,
-`pulp build`, `pulp test`, `pulp run`, and `pulp ship` are available; type
-completion and AI assistance are whatever your editor provides.
+## Claude Code
 
-When a task spans subsystems, start with `pulp authority list`, then route an
-exact ID or alias with `pulp authority query dsp` or
-`pulp authority query timeline`.
-
-### Codex
-
-Codex automatically reads `AGENTS.md` (which redirects to `CLAUDE.md`)
-and discovers `.agents/skills/` for subsystem-specific guidance —
-audio formats, view system, CI flow, hosting other plugins. Same
-skills the Claude Code plugin exposes; no separate install.
-
-```bash
-# Same CLI install as above — Codex picks up the skills automatically
-curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh
-```
-
-On Windows, use the PowerShell installer from the bare CLI section.
-
-### Claude Code (with the optional plugin)
-
-Install Pulp CLI first (above), then add the plugin for slash-command
-shortcuts and the native MCP server:
+Install the CLI first, then the plugin:
 
 ```bash
 claude plugin marketplace add Generous-Corp/pulp
 claude plugin install pulp
 ```
 
-The plugin extends Claude Code with:
+The plugin adds:
 
-- **Slash commands**: `/build`, `/test`, `/create`, `/design`, `/ship`,
-  `/import-design`, `/version`, `/upgrade` — convenience wrappers over
-  the CLI.
-- **MCP server**: Claude can call build/test and other installed tools as MCP
-  calls instead of shell-and-parse. Live plugin work uses the generated,
-  exact-instance `pulp_control_*` tools over the shared control client; see
-  [Capability control over MCP](guides/capability-control-mcp.md).
-  `pulp_control_profiles` is the canonical static profile metadata tool.
-  `pulp_inspect_profiles` remains a compatibility alias until Pulp 0.800.0 on
-  2026-10-01. Legacy raw Inspector discovery and RPC are not exposed.
-  For project screenshot artifacts, call `pulp_validate` with
-  `screenshot=true` or run `pulp run --headless --screenshot <png>`;
-  both use the same capture contract documented for the CLI. The
-  `pulp_screenshot` MCP tool is a demo/script fixture renderer, not a
-  live plugin capture API.
-  Timeline projects have five native tools:
-  `pulp_timeline_project_open`, `pulp_timeline_command_apply`,
-  `pulp_timeline_validate`, `pulp_timeline_explain`, and
-  `pulp_timeline_render`. They share the implementation used by `pulp seq` and
-  `pulp render`; the [Timeline SDK guide](guides/timeline-sdk.md) shows the
-  end-to-end typed-command workflow and which realtime features remain C++ SDK
-  responsibilities.
-- **Timeline skill**: requests about arrangements, clips, tempo/meter,
-  automation, takes and comps, freeze, capture, journals, playback, or
-  DAWproject import load the subsystem playbook. The skill selects CLI, MCP, or
-  C++ rather than implying that realtime capture or device I/O is an MCP
-  operation.
-- **Setup hook**: when a Claude Code session starts in a project that
-  has the plugin installed but `pulp` is not on PATH, prints a
-  one-time install banner. Informational, never blocks the session.
+- **Slash commands** that wrap the CLI, such as `/create`, `/test`, `/run`,
+  `/validate`, `/ship`, `/import-design` and `/upgrade`. The
+  [plugin guide](guides/claude-code-plugin.md) lists all of them.
+- **The MCP server.** Claude calls tools instead of parsing shell output.
+- **Hooks.** At session start they report a missing `pulp` CLI, inject the
+  worktree's lineage record and the decisions contract, and supply current
+  agent instructions when the checkout's copy is stale. After edits they flag
+  docs, skills and version files that may need to change with the code.
 
-If `pulp` is missing when a slash command is invoked, the command
-itself also prints the install command before failing. Pulp CLI is
-always the dependency the plugin sits on top of.
+If `pulp` is not on PATH, the setup hook prints the install command, and each
+slash command prints it before failing.
 
-The period after legacy Inspector authority deletion was an intentional
-temporary capability reduction. Phases 4–7 retain the canonical replacement
-work: trusted launch and host adapters, broker-routed typed execution, client
-migration, and shipping proof. The old Inspector mutation, evaluation, and
-screenshot tool names were removed without a read-only alias. Their canonical
-replacements and the disposition of `pulp_create` and fixture-only Motion tools
-are published in the MCP control guide. Trace start/stop and all generated
-broker-authorizable live operations use canonical control and never fall back
-to the legacy transport; registry entries without a broker authority path are
-omitted.
+## MCP tools
 
-## Why the split
+The server's tool list is the source of truth: ask your client for it, or read
+`tools/mcp/pulp_mcp.cpp`. The main groups:
 
-The Claude plugin is a **convenience layer**, not the primary install.
-Splitting it from the CLI:
+- **Project tools**: `pulp_create`, `pulp_build`, `pulp_test`,
+  `pulp_validate` and `pulp_status`.
+- **Audio tools**: `pulp_audio_render`, `pulp_audio_compare`,
+  `pulp_audio_scope` and related tools render a plugin offline and inspect the
+  result.
+- **Timeline tools**: 14 `pulp_timeline_*` tools open, edit, validate,
+  explain, render, import and export timeline projects. Most share their code
+  with `pulp seq` and `pulp render`. Diff, undo and redo are MCP-local
+  `DocumentSession` operations with no `pulp seq` session command. See the
+  [Timeline SDK guide](guides/timeline-sdk.md).
+- **Live control**: the `pulp_control_*` tools act on one running plugin
+  instance through the shared control client. `pulp_control_profiles` lists
+  the static profiles. See [Capability control over MCP](guides/capability-control-mcp.md).
+- **Screenshots**: for a project, call `pulp_validate` with `screenshot=true`
+  or run `pulp run --headless --screenshot <png>`. `pulp_screenshot` renders
+  a built-in demo, a JavaScript fixture or a Vellum authoring bundle. It does
+  not capture a live plugin.
 
-- Means Codex / Cursor / bare-editor users aren't blocked on a
-  Claude-specific install.
-- Lets the CLI ship updates on its own cadence (`pulp upgrade`)
-  independent of the plugin's release cycle (`plugin-vX.Y.Z` tags).
-- Keeps the marketplace listing honest — the plugin is what it says
-  it is (commands + skills + MCP), not a CLI installer in disguise.
+`pulp_inspect_profiles` is a deprecated alias for `pulp_control_profiles`.
+Removing the legacy Inspector's discovery, RPC, mutation, evaluation and screenshot tools
+was a temporary capability reduction. No alias replaces them. The
+[MCP control guide](guides/capability-control-mcp.md) lists the typed
+replacements.
 
-If you have feedback on integrations for an agent we haven't covered
-yet, open an issue with the `agent-integration` label.
+## Why the plugin is separate
+
+The plugin adds convenience on top of the CLI and does not install it.
+
+- Codex, Cursor and plain-editor users need no Claude-specific install.
+- The CLI updates on its own schedule with `pulp upgrade`, and the plugin has
+  its own `plugin-vX.Y.Z` releases.
+- The plugin contains only commands, skills, hooks and MCP config.

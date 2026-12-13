@@ -634,6 +634,6 @@ future-dated member fails packaging before publication.
 
 - [versioning.md](versioning.md) — how version bumps happen on the PR side (the inputs to `auto-release.yml`)
 - [release-watchdog.md](release-watchdog.md) — what catches silent failures in this pipeline
-- [getting-started.md](getting-started.md) — what end users see after a release ships
+- [Getting Started](getting-started.md): what end users see after a release ships
 - `.agents/skills/ci/SKILL.md` — CI operations, including local validation via `shipyard pr`
 - `.agents/skills/ship/SKILL.md` — what happens at publish time (signing, notarization, packaging)

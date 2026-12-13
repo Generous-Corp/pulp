@@ -190,6 +190,11 @@ hand-editing the lock.
   vendor tools. Those have their own checksum and licensing paths.
 - Build through `pulp build`/`pulp dev` or the governed CI wrapper; mise controls
   tool versions, not build parallelism or runner admission.
+- mise does not install the C++ compiler, git-lfs, or the platform packages
+  (Xcode Command Line Tools, ALSA and desktop headers on Linux, Visual Studio on
+  Windows). The source-build guide lists them under
+  `docs/guides/build.md#prerequisites`; point a new host there before blaming a
+  pin.
 
 ## Updating pins
 
