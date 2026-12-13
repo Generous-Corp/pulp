@@ -101,6 +101,8 @@ REPO_PREFIXES = ("tools/", "test/", "hooks/", ".githooks/", ".github/", "docs/",
                  ".claude/", ".claude-plugin/")
 LITERAL_RE = re.compile(r"""["'](?P<p>(?:%s)[A-Za-z0-9_./@+-]+)["']""" % "|".join(re.escape(p) for p in REPO_PREFIXES))
 NODE_IMPORT_RE = re.compile(r"""(?:from\s+|import\s*\(?\s*|require\s*\(\s*)["'](?P<s>\.{1,2}/[^"']+)["']""")
+# Prose-tree files a checker enforces rules on, so they are data inputs.
+DOC_DATA_INPUTS = frozenset({"docs/reference/modules.md"})
 # Node test files `node --test` may list after the first one.
 NODE_SOURCE_SUFFIXES = (".mjs", ".js", ".cjs")
 SHELL_SOURCE_LINE_RE = re.compile(r"""^\s*(?:source|\.)\s+(?P<rest>.+)$""")
@@ -512,7 +514,8 @@ class Walker:
                 rel = _rel(cand, self.root)
                 if rel is None or rel in (".", ""):
                     continue
-                if rel.startswith("docs/") and not rel.startswith("docs/status/"):
+                if (rel.startswith("docs/") and not rel.startswith("docs/status/")
+                    and rel not in DOC_DATA_INPUTS):
                     continue
                 if cand.exists():
                     found.append(cand)

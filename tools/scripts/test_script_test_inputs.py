@@ -495,6 +495,11 @@ class ShellRootVariableTests(unittest.TestCase):
         got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/docs/guides/planted.md"\n')
         self.assertEqual(got, [])
 
+    def test_enforced_reference_doc_is_an_input(self) -> None:
+        write(self.root, "docs/reference/modules.md", "x\n")
+        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/docs/reference/modules.md"\n')
+        self.assertEqual(got, ["docs/reference/modules.md"])
+
 
 class WrappedCommandTests(unittest.TestCase):
     """Commands whose script sits behind a wrapper the classifier unwraps."""
