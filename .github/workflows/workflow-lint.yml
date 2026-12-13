@@ -211,6 +211,8 @@ jobs:
           python3 tools/scripts/test_unserved_job_check.py
           python3 tools/scripts/test_merge_stall_watchdog.py
           python3 tools/scripts/test_stale_run_reaper.py
+          python3 tools/scripts/test_nightly_full_build_workflow.py
+          python3 tools/ci/test_nightly_ctest_report.py
           python3 tools/scripts/test_gpu_provenance_ci_wiring.py
 
       - name: Vellum product smoke driver tests

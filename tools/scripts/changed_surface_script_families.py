@@ -68,7 +68,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 HERE = Path(__file__).resolve().parent
@@ -84,6 +84,11 @@ FAMILIES_FILE = Path(inventory.LEGACY_FAMILIES_FILE)
 FAMILIES_DIR = Path(inventory.FAMILIES_DIR)
 SHARD_MAX_LINES = 1000
 SHARD_MAX_BYTES = 60_000
+# A shard that fills past this share of either cap fails the headroom check
+# while it still has room, so no unrelated change is the one that tips it over.
+SHARD_HEADROOM_FRACTION = 0.85
+# Reader families spread over this many hash buckets by their first path.
+SHARD_BUCKETS = 64
 FAMILY_TABLE = "[[families]]"
 SCRIPT_DIR = "tools/scripts/"
 SKILL_DOC_PATTERN = ".agents/skills/*/SKILL.md"
@@ -344,7 +349,11 @@ def generate(root: Path, tests: list[dict], model: inventory.CodeModel) -> list[
     skill_docs = [p for p in tracked if SKILL_DOC_RE.match(p)]
     families: list[dict[str, Any]] = []
     for readers, paths in sorted(groups.items(), key=lambda item: item[1][0]):
-        families.append(_family(f"script-readers-{_digest(readers)}", paths, list(readers), products))
+        families.append(_family(reader_family_name(paths), paths, list(readers), products))
+    names = [family["name"] for family in families]
+    if len(names) != len(set(names)):
+        raise GenerationError("two script reader groups share a first script stem: "
+                              + ", ".join(sorted({n for n in names if names.count(n) > 1})))
     if skill_docs and skill_readers and not skill_readers & blocked_readers:
         families.append(_family("agent-skill-docs", [SKILL_DOC_PATTERN], sorted(skill_readers), products))
 
@@ -388,6 +397,16 @@ def environment_bound(tests: list[dict]) -> set[str]:
     return bound
 
 
+def reader_family_name(paths: Iterable[str]) -> str:
+    """Name a reader group after its first script, never after its readers.
+
+    Adding or removing a reader then edits only the family's `tests` list. A
+    name derived from the reader set renamed the family instead, and that
+    rename conflicted with any concurrent change that inserted a family next
+    to it. Groups partition the top-level scripts, so the name is unique."""
+    return "script-readers-" + PurePosixPath(min(paths)).stem
+
+
 def _digest(readers: Iterable[str]) -> str:
     return hashlib.sha256("\0".join(sorted(readers)).encode()).hexdigest()[:12]
 
@@ -426,6 +445,24 @@ def render(families: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def shard_bucket(anchor: str) -> int:
+    """Stable bucket for a reader family, from its first path alone."""
+    return int(_digest([anchor]), 16) % SHARD_BUCKETS
+
+
+def shard_headroom_problems(shards: dict[str, str]) -> list[str]:
+    """Name every shard past SHARD_HEADROOM_FRACTION of its line or byte cap."""
+    problems = []
+    for name, body in sorted(shards.items()):
+        lines, size = body.count("\n"), len(body.encode("utf-8"))
+        if (lines > SHARD_HEADROOM_FRACTION * SHARD_MAX_LINES
+                or size > SHARD_HEADROOM_FRACTION * SHARD_MAX_BYTES):
+            problems.append(
+                f"{name} holds {lines}/{SHARD_MAX_LINES} lines and "
+                f"{size}/{SHARD_MAX_BYTES} bytes (over {SHARD_HEADROOM_FRACTION:.0%})")
+    return problems
+
+
 def render_shards(families: list[dict[str, Any]]) -> dict[str, str]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for family in families:
@@ -433,7 +470,7 @@ def render_shards(families: list[dict[str, Any]]) -> dict[str, str]:
         # A group's reader set can change without moving its shard.
         if name.startswith("script-readers-"):
             anchor = family["paths"][0]
-            name = "script-readers-" + _digest([anchor])[:1]
+            name = f"script-readers-{shard_bucket(anchor):02d}"
         groups.setdefault(name, []).append(family)
     shards = {}
     for group, members in sorted(groups.items()):

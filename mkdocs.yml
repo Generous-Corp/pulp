@@ -13,7 +13,7 @@
 #   URL (the legacy generator didn't publish those either).
 
 site_name: Pulp
-site_description: Cross-platform audio plugin and application framework. MIT-licensed.
+site_description: A C++20 framework for audio plugins and audio apps. MIT licensed.
 site_url: https://generouscorp.com/pulp/
 repo_url: https://github.com/Generous-Corp/pulp
 repo_name: Generous-Corp/pulp
@@ -124,7 +124,8 @@ nav:
   - About:
       - Vision: concepts/vision.md
       - Overview: concepts/overview.md
-      - Architecture: concepts/architecture.md
+      - How It Works: concepts/architecture.md
+      - Design Decisions: concepts/decisions.md
   - Getting Started:
       - Your First Plugin: guides/getting-started.md
       - Add a Parameter and a Knob: guides/first-parameter.md

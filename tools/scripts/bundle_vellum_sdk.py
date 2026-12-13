@@ -467,23 +467,32 @@ def unsafe_entry(root: Path) -> str | None:
     return None
 
 
-def without_bytecode(manifest: bytes) -> bytes:
-    """<manifest> minus the regular `*.pyc` files an interpreter caches under a `__pycache__` directory.
+def remove_cached_bytecode(sdk_root: Path, snapshot: bytes) -> bool:
+    """Delete the interpreter's `*.pyc` files under <sdk_root>; whether any were removed.
 
-    Running one of the staged Python scripts without -B writes these beside it.
-    They are not part of the archive, so their presence is not drift. Nothing
-    else is forgiven: a `.pyc` outside `__pycache__`, a non-bytecode file inside
-    it, a link or an executable entry all stay in the comparison.
+    Only a regular file named `*.pyc` directly inside a real `__pycache__`
+    directory is removed, and never one the manifest <snapshot> lists (an
+    archive's own files are not derived). Links, other names and other places
+    are left for the comparison to refuse. A `__pycache__` directory this
+    leaves empty is removed too, so the tree matches the staging it came from.
     """
-    kept = []
-    for line in manifest.decode("utf-8").splitlines():
-        kind, _, rest = line.partition("\t")
-        path = rest.rpartition("\t")[2]
-        parts = path.split("/")
-        if kind == "file" and len(parts) >= 2 and parts[-2] == "__pycache__" and parts[-1].endswith(".pyc"):
+    listed = {line.rpartition("\t")[2] for line in snapshot.decode("utf-8").splitlines()}
+    removed = False
+    for here, dirs, files in os.walk(sdk_root, followlinks=False):
+        directory = Path(here)
+        if directory.name != "__pycache__" or directory.is_symlink():
             continue
-        kept.append(line)
-    return ("\n".join(kept) + "\n").encode("utf-8")
+        for name in files:
+            path = directory / name
+            if (name.endswith(".pyc") and path.relative_to(sdk_root).as_posix() not in listed
+                    and stat.S_ISREG(path.lstat().st_mode)):
+                path.unlink()
+                removed = True
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    return removed
 
 
 def staged_tree_error(sdk_root: Path, digest: str, expected_manifest: str) -> str | None:
@@ -504,8 +513,13 @@ def staged_tree_error(sdk_root: Path, digest: str, expected_manifest: str) -> st
     if actual != expected_manifest:
         return (f"its staging manifest hashes to {actual}, not pulp.lock's "
                 f"vellum.sdk_manifest_digest {expected_manifest}")
-    if without_bytecode(manifest_bytes(sdk_root, digest, STAGING_FILES)) != without_bytecode(snapshot):
-        return "its files differ from the anchored staging manifest"
+    if manifest_bytes(sdk_root, digest, STAGING_FILES) != snapshot:
+        # Running a staged script without -B leaves cached bytecode beside it.
+        # That is derived, not part of the archive: remove it, then require the
+        # exact match, so the verified tree is always the anchored one.
+        if not remove_cached_bytecode(sdk_root, snapshot) or \
+                manifest_bytes(sdk_root, digest, STAGING_FILES) != snapshot:
+            return "its files differ from the anchored staging manifest"
     return None
 
 

@@ -23,7 +23,6 @@
    "core/view/src/script_inspector_bridge.cpp",
    "docs/status",
    "docs/status/cli-commands.yaml",
-   "docs/status/pulp-ui-deletion-inventory-summary.json",
    "inspect/CMakeLists.txt",
    "inspect/src",
    "integrations/legacy-platform-hosts",
