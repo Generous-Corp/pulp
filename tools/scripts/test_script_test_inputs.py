@@ -511,6 +511,18 @@ class ShellRootVariableTests(unittest.TestCase):
         got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/docs/guides/planted.md"\n')
         self.assertEqual(got, [])
 
+    def test_enforced_reference_doc_is_an_input(self) -> None:
+        doc = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, doc, "x\n")
+        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/' + doc + '"\n')
+        self.assertEqual(got, [doc])
+        # A Python script quoting the same path declares it too; other prose docs stay out.
+        entry = write(self.root, "tools/scripts/test_lit.py",
+                      "REF = '" + doc + "'\nOTHER = 'docs/guides/planted.md'\n")
+        rec = sti.inputs_for({"name": "lit", "command": ["python3", str(entry)], "properties": []},
+                             self.root, tracked=set())
+        self.assertEqual([p for p in rec["inputs"] if p.startswith("docs/")], [doc])
+
 
 class WrappedCommandTests(unittest.TestCase):
     """Commands whose script sits behind a wrapper the classifier unwraps."""
