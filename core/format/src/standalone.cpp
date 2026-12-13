@@ -845,6 +845,7 @@ bool StandaloneApp::start() {
         input_config.output_channels = 0;
         if (!audio_input_device_->open(input_config)) {
             audio_input_device_.reset();
+            audio_device_->close();
             return false;
         }
         const auto channels = static_cast<std::uint32_t>(
@@ -856,6 +857,7 @@ bool StandaloneApp::start() {
                  static_cast<std::uint64_t>(handoff_block * 8), handoff_block, handoff_block})) {
             audio_input_device_->close();
             audio_input_device_.reset();
+            audio_device_->close();
             return false;
         }
         external_input_storage_.assign(
