@@ -14347,3 +14347,8 @@ The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the defaul
   one run shows both and the check fails if either does. It stays skipped when
   the build itself failed. The merge-group `--stop-on-failure` is deliberate and
   unchanged.
+
+The web-plugins lane runs `render_stall_budget.test.mjs` (the load-relative
+render-stall verdict used by `superconvolver_runner.mjs`) before the
+SuperConvolver runner, so a change to that verdict is proven on synthetic
+timings rather than on a runner's scheduler.
