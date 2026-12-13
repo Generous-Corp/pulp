@@ -182,25 +182,31 @@ def target_names(root):
     return unbuilt, skipped | default_only | {"pulp-render", "pulp-timeline-view"}
 
 
-def project_registration(command, body, local_functions, fragment_dir):
+def project_registration(command, body, local_functions, fragment_dir, root, list_dir):
     """Keep control flow and record registration inputs without side effects.
 
     The audited tree is untrusted pull-request CMake, so nothing it names is
     executed unchecked: a deferred call is kept only when it targets a function the
     manifests define (whose bodies are projected too) and is otherwise dropped, and a fragment include is resolved
-    to a file inside the generated fragment directory by its basename alone.
+    to a file inside the generated fragment directory by its basename alone;
+    sibling includes and the selftest manifest read use literal paths, never a
+    variable the audited tree can set.
     """
     if command == "include":
         arg = first_cmake_argument(body)
         if re.search(r'(?:/cmake/|CURRENT_LIST_DIR\}/)[^/]+\.cmake$', arg):
-            return f'include("${{CMAKE_CURRENT_LIST_DIR}}/{Path(arg).name}" OPTIONAL)'
+            name = Path(arg).name
+            if not re.fullmatch(r"[\w.-]+\.cmake", name):
+                return ""
+            return f'include("{list_dir.as_posix()}/{name}" OPTIONAL)'
         if arg == "${_pulp_test_fragment}":
             return f'_audit_include_fragment("{fragment_dir.as_posix()}" "{arg}")'
     elif command == "file":
         if first_cmake_argument(body) == "GLOB" and "fragments/*.cmake" in body:
             return 'file(GLOB _pulp_test_fragments "${CMAKE_CURRENT_LIST_DIR}/fragments/*.cmake")'
         if body.strip() == 'READ "${_pulp_source_selftest_manifest}" _pulp_source_selftest_json':
-            return f"file({body})"
+            return (f'file(READ "{(root / "tools/ci/source_selftests.json").as_posix()}" '
+                    "_pulp_source_selftest_json)")
     elif command == "cmake_language":
         if match := re.match(r'\s*DEFER\s+DIRECTORY\s+"?\$\{\w+\}"?\s+CALL\s+(.*)', body, re.S):
             callee = match[1].split(None, 1)[0].strip('"').lower()
@@ -299,7 +305,8 @@ def registration_trace(root, *, vellum):
             next_line = 1
             for _, command, body in calls:
                 command = command.lower()
-                statement = project_registration(command, body, local_functions, work / "fragments")
+                statement = project_registration(command, body, local_functions, work / "fragments",
+                                                 root, projected.parent)
                 if statement:
                     lines[next_line] = command
                     output.append(statement)

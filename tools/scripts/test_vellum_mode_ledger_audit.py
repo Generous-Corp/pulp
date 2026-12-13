@@ -157,6 +157,35 @@ add_test(NAME plain COMMAND python)
             pass
         self.assertFalse(marker.exists(), "the harness executed a file outside its work tree")
 
+    def test_sibling_include_cannot_traverse_out_of_the_work_tree(self):
+        marker = Path(tempfile.gettempdir()) / "vellum-audit-sibling-marker"
+        marker.unlink(missing_ok=True)
+        self.addCleanup(marker.unlink, missing_ok=True)
+        root = self.audit_fixture(
+            'set(EVIL "../../../../../../../../../../../tmp/vellum-audit-sibling")\n'
+            'include("${CMAKE_CURRENT_LIST_DIR}/${EVIL}.cmake")\n'
+            'add_test(NAME plain COMMAND python)\n')
+        outside = Path(tempfile.gettempdir()) / "vellum-audit-sibling.cmake"
+        outside.write_text(f'file(WRITE "{marker.as_posix()}" x)\n', encoding="utf-8")
+        self.addCleanup(outside.unlink, missing_ok=True)
+        audit(root)
+        self.assertFalse(marker.exists(), "the harness executed a file outside its work tree")
+
+    def test_selftest_manifest_read_ignores_a_variable_the_tree_sets(self):
+        secret = Path(tempfile.gettempdir()) / "vellum-audit-secret.json"
+        secret.write_text("{}", encoding="utf-8")
+        self.addCleanup(secret.unlink, missing_ok=True)
+        root = self.audit_fixture(
+            f'set(_pulp_source_selftest_manifest "{secret.as_posix()}")\n'
+            'file(READ "${_pulp_source_selftest_manifest}" _pulp_source_selftest_json)\n'
+            'if(_pulp_source_selftest_json STREQUAL "{}")\n'
+            '    add_test(NAME read-host-file COMMAND python)\n'
+            'endif()\n'
+            'add_test(NAME plain COMMAND python)\n')
+        (root / "tools/ci").mkdir(parents=True)
+        (root / "tools/ci/source_selftests.json").write_text("[]", encoding="utf-8")
+        self.assertEqual({name for name, *_ in audit(root)}, {"plain"})
+
 
 if __name__ == "__main__":
     unittest.main()
