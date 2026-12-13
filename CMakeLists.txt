@@ -779,6 +779,7 @@ add_subdirectory(ship)
 add_subdirectory(tools/probe-guard)
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tools/audio)
+    add_subdirectory(tools/bench)
     # The RT allocation probe for SDK consumers' tests (Pulp::rt-allocation-probe).
     add_subdirectory(tools/testing/rt_allocation_probe)
     # Test-only texture-upload recorder (HARN-5); never linked into a shipped target.

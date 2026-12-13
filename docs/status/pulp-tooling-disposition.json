@@ -840,6 +840,139 @@
         ]
       },
       {
+        "name": "bench",
+        "disposition": "excluded",
+        "arguments": [
+          {
+            "name": "--a",
+            "kind": "option"
+          },
+          {
+            "name": "--b",
+            "kind": "option"
+          },
+          {
+            "name": "--format",
+            "kind": "option"
+          },
+          {
+            "name": "--suite",
+            "kind": "option"
+          },
+          {
+            "name": "--pairs",
+            "kind": "option"
+          },
+          {
+            "name": "--rates",
+            "kind": "option"
+          },
+          {
+            "name": "--blocks",
+            "kind": "option"
+          },
+          {
+            "name": "--stimulus",
+            "kind": "option"
+          },
+          {
+            "name": "--state-a",
+            "kind": "option"
+          },
+          {
+            "name": "--state-b",
+            "kind": "option"
+          },
+          {
+            "name": "--content-manifest",
+            "kind": "option"
+          },
+          {
+            "name": "--gate-profile",
+            "kind": "option"
+          },
+          {
+            "name": "--gate-cmd",
+            "kind": "option"
+          },
+          {
+            "name": "--margin",
+            "kind": "option"
+          },
+          {
+            "name": "--out",
+            "kind": "option"
+          },
+          {
+            "name": "--resume",
+            "kind": "option"
+          },
+          {
+            "name": "--chunk-minutes",
+            "kind": "option"
+          },
+          {
+            "name": "--max-attempts",
+            "kind": "option"
+          },
+          {
+            "name": "--worker-timeout-ms",
+            "kind": "option"
+          },
+          {
+            "name": "--label-a",
+            "kind": "option"
+          },
+          {
+            "name": "--label-b",
+            "kind": "option"
+          },
+          {
+            "name": "--json",
+            "kind": "flag"
+          },
+          {
+            "name": "--allow-onscreen",
+            "kind": "flag"
+          },
+          {
+            "name": "--bit-identical",
+            "kind": "flag"
+          },
+          {
+            "name": "--deep",
+            "kind": "flag"
+          }
+        ],
+        "subcommands": [
+          {
+            "name": "ab",
+            "arguments": [],
+            "subcommands": []
+          },
+          {
+            "name": "fairness",
+            "arguments": [],
+            "subcommands": []
+          },
+          {
+            "name": "report",
+            "arguments": [],
+            "subcommands": []
+          },
+          {
+            "name": "env",
+            "arguments": [],
+            "subcommands": []
+          },
+          {
+            "name": "controls",
+            "arguments": [],
+            "subcommands": []
+          }
+        ]
+      },
+      {
         "name": "build",
         "disposition": "candidate-shared-later",
         "arguments": [

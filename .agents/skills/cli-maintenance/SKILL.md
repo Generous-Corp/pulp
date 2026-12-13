@@ -8,6 +8,16 @@ requires:
 
 # CLI Maintenance
 
+## Plugin benchmark delegation
+
+`pulp bench` is C++-owned. Both front ends dispatch it before update or broker
+startup, which would perturb quiet measurements and JSON output. Keep Rust help,
+unchanged-argv delegation tests, C++ dispatch, the CLI manifest and the explicit
+CLI-only MCP/slash classification synchronized. Platform workers are currently
+unavailable; preserve exit 2 for missing workers and exit 3 for missing probes.
+The coordinator and deterministic replay contract live in
+`docs/guides/plugin-ab-bench.md`. Do not replace unavailable evidence with zeros.
+
 ## When to use this skill
 
 - Adding a new subcommand to the CLI
