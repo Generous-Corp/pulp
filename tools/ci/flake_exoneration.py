@@ -542,8 +542,12 @@ def read_artifact_member(repo: str, run_id: str, artifact: str, member: str) -> 
 
 
 def suite_executed(obs) -> bool:
-    """The commit's macOS suite ran and reported, whatever its other contexts say."""
-    if obs is None or not obs.is_evidence or obs.execution != bpd.EXECUTED:
+    """The commit's macOS suite ran and reported, whatever its other contexts say.
+
+    Judged from the suite context alone: another required context still
+    pending (which leaves the observation short of evidence) must not send
+    the walk past a base whose suite did run, onto an older JUnit."""
+    if obs is None:
         return False
     # No suite context means the suite's state is unknown, never that it ran:
     # the observation's own run_id could then be another workflow's.

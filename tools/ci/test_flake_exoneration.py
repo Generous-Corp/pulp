@@ -238,6 +238,18 @@ class BaseEvidenceTests(unittest.TestCase):
                         walk_fn=lambda r, sha: walked.append(sha))
         self.assertEqual(walked, ["base1"])
 
+    def test_a_pending_context_elsewhere_does_not_skip_a_base_whose_suite_ran(self) -> None:
+        ctx = (fx.bpd.ContextResult("drift", "", run_id=""),
+               fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.EXECUTED,
+                                    run_id="56"))
+        pending = self.obs("base1", run_id="56", contexts=ctx)
+        self.assertFalse(pending.is_evidence, "control: the observation as a whole is not evidence yet")
+        self.assertTrue(fx.suite_executed(pending))
+        walked = []
+        got = fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: pending,
+                              walk_fn=lambda r, sha: walked.append(sha))
+        self.assertEqual((walked, got[1:]), ([], ("base1", 0)), "the base itself is read, not an ancestor")
+
     def test_the_suite_run_is_read_not_the_first_red_context(self) -> None:
         ctx = (fx.bpd.ContextResult("drift", "failure", run_id="55"),
                fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.EXECUTED,
