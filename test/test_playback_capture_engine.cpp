@@ -431,6 +431,10 @@ TEST_CASE("capture host punch aligns click cutoff audio and MIDI with document b
         require_compiled_tempo_map(std::array{TempoPoint{{0}, 60.0}}, RationalRate{rate, 1});
     constexpr std::uint32_t end_frame = 15'000;
     constexpr std::uint32_t frames = 40'000;
+    // At 60 BPM the host clock below advances two timeline samples per buffer frame, so session
+    // boundaries (timeline samples) are twice the buffer-frame indices used by the click
+    // predicate, the MIDI offsets and the expected take length.
+    constexpr std::uint32_t timeline_samples_per_frame = 2;
     for (const std::uint32_t first_frame : {0u, 3'000u}) {
         CAPTURE(first_frame);
         auto config = capture_config(frames);
@@ -440,10 +444,10 @@ TEST_CASE("capture host punch aligns click cutoff audio and MIDI with document b
         CaptureEngine engine;
         REQUIRE(engine.prepare(config));
         CaptureCommand start;
-        start.session.count_in_start = {2 * first_frame};
-        start.session.punch_in = {2 * first_frame};
+        start.session.count_in_start = {timeline_samples_per_frame * first_frame};
+        start.session.punch_in = {timeline_samples_per_frame * first_frame};
         start.session.has_punch_out = true;
-        start.session.punch_out = {30'000};
+        start.session.punch_out = {timeline_samples_per_frame * end_frame};
         start.session.metronome_enabled = true;
         start.session.metronome_interval = {kTicksPerQuarter * 6'000 / rate};
         start.session.metronome_level = 0.5f;
@@ -459,7 +463,8 @@ TEST_CASE("capture host punch aligns click cutoff audio and MIDI with document b
             midi.add(note);
         }
         auto output = monitor.view();
-        const auto snapshot = host_capture_block(map, 0, frames, 2.0 * kTicksPerQuarter / rate);
+        const auto snapshot = host_capture_block(
+            map, 0, frames, double(timeline_samples_per_frame) * kTicksPerQuarter / rate);
         CaptureProcessResult result;
         std::size_t allocations = 0;
         {
