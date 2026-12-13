@@ -26,7 +26,7 @@ from pathlib import Path
 SCAN_DIRS = ("core", "test", "tools", "examples", "apple", "inspect", "ship")
 SOURCE_SUFFIXES = (".cpp", ".cc", ".cxx", ".hpp", ".h", ".hh", ".mm", ".inl")
 
-BANNED = re.compile(r"\bstd::(?:jthread|stop_token|stop_source|stop_callback|nostopstate)\b"
+BANNED = re.compile(r"\bstd\s*::\s*(?:jthread|stop_token|stop_source|stop_callback|nostopstate)\b"
                     r"|#\s*include\s*<stop_token>")
 
 _STRIP = re.compile(
@@ -41,12 +41,13 @@ def _blank(match: re.Match) -> str:
 
 
 def scan_text(text: str) -> list[tuple[int, str]]:
+    # Comments and literals are blanked first, so a spelling split by a comment
+    # or by whitespace (even across lines) is matched on the remaining text.
     stripped = _STRIP.sub(_blank, text)
     hits = []
-    for number, line in enumerate(stripped.splitlines(), 1):
-        found = BANNED.search(line)
-        if found:
-            hits.append((number, found.group(0)))
+    for found in BANNED.finditer(stripped):
+        line = stripped.count("\n", 0, found.start()) + 1
+        hits.append((line, re.sub(r"\s+", "", found.group(0))))
     return hits
 
 
@@ -100,6 +101,20 @@ class SelfTest(unittest.TestCase):
         multi = 'auto s = R"(\n"quoted"\nstd::jthread\n)";\nstd::jthread real;\n'
         self.assertEqual(scan_text(multi), [(5, "std::jthread")])
         self.assertEqual(scan_text('auto s = u8R"(a " std::stop_token)";'), [])
+
+    def test_spaced_and_commented_spellings_are_flagged(self):
+        for snippet in ("std :: jthread t;", "std /*c*/ :: /*c*/ jthread t;",
+                        "std::\n    jthread t;", "std // c\n :: stop_token s;",
+                        "::std::jthread t;", "std\t::\tstop_source s;"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(len(scan_text(snippet)), 1, snippet)
+        self.assertEqual(scan_text("std::\n  jthread t;")[0][0], 1)
+
+    def test_other_namespaces_do_not_match(self):
+        for snippet in ("mystd::jthread t;", "my_std::stop_token s;",
+                        "std::thread t;", "std :: thread t;"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(scan_text(snippet), [], snippet)
 
     def test_digit_separators_do_not_hide_later_code(self):
         # 1'000 is a digit separator, not the start of a char literal.
