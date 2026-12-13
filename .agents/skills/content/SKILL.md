@@ -192,3 +192,5 @@ The design-import `pulp ui build/check` surface emits and verifies an owned UI
 source snapshot with a deterministic manifest. Keep its source/build contract
 and clean-output validation in the UI/importer lane; do not route generated UI
 source through content-pack extraction.
+
+`pulp create` documentation shares `docs/reference/cli.md` with the content commands. Editing the create section there does not change the content-pack contract.
