@@ -42,7 +42,7 @@ SURFACE_TAG_PATTERNS: dict[str, re.Pattern[str]] = {
     "plugin": re.compile(r"^plugin-v\d+\.\d+\.\d+"),
 }
 
-_TIP_RE = re.compile(r"\*\*Tip commit:\*\*\s*`([0-9a-fA-F]{7,40})`")
+_TIP_RE = re.compile(r"\*\*Tip commit:\*\*\s*`([0-9a-fA-F]{64}|[0-9a-fA-F]{7,40})`")
 _SURFACES_RE = re.compile(r"\*\*Uncovered surfaces:\*\*\s*`([^`]*)`")
 
 

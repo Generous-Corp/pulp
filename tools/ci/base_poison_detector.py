@@ -835,7 +835,7 @@ def observe(
     )
 
 
-BATCH_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-\d+-([0-9a-f]{40})$")
+BATCH_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-\d+-((?:[0-9a-f]{64}|[0-9a-f]{40}))$")
 
 
 def _base_sha(run: dict) -> str:
@@ -1026,14 +1026,43 @@ def heads_newest_first(runs: list[dict]) -> list[tuple[str, list[dict]]]:
     )
 
 
+CHECK_RUNS_PAGE = 100
+# A suite holds one workflow's jobs, so this bounds a pathological loop rather
+# than a real read.
+CHECK_RUNS_MAX_PAGES = 10
+
+
+def suite_check_runs(repo: str, suite_id: str) -> list[dict]:
+    """Every check run in one check suite, following pagination.
+
+    A commit-wide read is the wrong instrument: main's tip collects hundreds of
+    check runs from workflow_run, issue_comment and schedule workflows, so the
+    merge-group contexts fall off page 1 and read as missing. A suite holds
+    only the jobs of the one workflow run that owns it, so reading it by id is
+    both exact and bounded to one call per producing workflow.
+    """
+    runs: list[dict] = []
+    for page in range(1, CHECK_RUNS_MAX_PAGES + 1):
+        payload = _json(
+            f"repos/{repo}/check-suites/{suite_id}/check-runs"
+            f"?per_page={CHECK_RUNS_PAGE}&page={page}"
+        )
+        batch = payload.get("check_runs") or []
+        runs.extend(batch)
+        total = payload.get("total_count")
+        if len(batch) < CHECK_RUNS_PAGE or (isinstance(total, int) and len(runs) >= total):
+            break
+    return runs
+
+
 def head_jobs(repo: str, head_sha: str, by_path: dict[str, dict]) -> list[dict]:
     """The jobs that can own a required context on one merge-group head.
 
     build.yml's jobs come from the jobs API, because `macos` needs its steps to
     tell an executed suite from a receipt reuse. Every other producing workflow
-    is read in ONE check-runs call for the commit (an Actions job IS a check
-    run), kept only when its check suite belongs to one of those merge_group
-    runs -- so a push run on the same landed commit is never read as the gate.
+    is read from its own check suite (an Actions job IS a check run), and only
+    the suites of those merge_group runs are read -- so a push run on the same
+    landed commit is never read as the gate.
     """
     jobs: list[dict] = []
     build = by_path.get(BUILD_WORKFLOW)
@@ -1045,13 +1074,8 @@ def head_jobs(repo: str, head_sha: str, by_path: dict[str, dict]) -> list[dict]:
         for path, run in by_path.items()
         if path != BUILD_WORKFLOW and run.get("check_suite_id")
     }
-    if suites:
-        payload = _json(f"repos/{repo}/commits/{head_sha}/check-runs?per_page=100")
-        for check in payload.get("check_runs") or []:
-            owner = suites.get((check.get("check_suite") or {}).get("id"))
-            if owner is None:
-                continue
-            path, run = owner
+    for suite_id, (path, run) in suites.items():
+        for check in suite_check_runs(repo, str(suite_id)):
             jobs.append(
                 {
                     "name": check.get("name"),

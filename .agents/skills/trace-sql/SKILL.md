@@ -767,3 +767,7 @@ Compare `covered_s` with the requested `PULP_TRACE_SECONDS`. A 240 s capture
 that covers 19 s with a `traced_buf_incremental_sequences_dropped` stat is a
 wrapped ring, not a short session (Pulp's session now re-emits incremental
 state every 5 s, so this reads as at most a few seconds lost after a wrap).
+
+## Commit IDs are 40 or 64 hex
+
+The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

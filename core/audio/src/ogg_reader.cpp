@@ -14,6 +14,8 @@
 #include <stb_vorbis.c>
 #undef STB_VORBIS_HEADER_ONLY
 
+extern "C" int pulp_vorbis_reached_eos(const stb_vorbis* decoder);
+
 namespace pulp::audio {
 namespace {
 
@@ -92,7 +94,11 @@ public:
         // VORBIS_cant_find_last_page set and nothing clears it, so the error
         // is read here and the one read after decoding measures the decode.
         const uint64_t claimed_frames = stb_vorbis_stream_length_in_samples(v);
-        (void)stb_vorbis_get_error(v);
+        const int length_error = stb_vorbis_get_error(v);
+        if (limits.refuse_truncated && (claimed_frames == 0 || length_error != VORBIS__no_error)) {
+            stb_vorbis_close(v);
+            return std::nullopt;
+        }
 
         // Decode as int16 and scale, matching stb_vorbis's whole-file decode.
         std::vector<short> shorts(static_cast<size_t>(detail::kDecodeChunkFrames) * channels);
@@ -111,8 +117,10 @@ public:
         // With no declared length the stream's own end is the only evidence
         // of completeness, so a decoder error there is a refusal.
         const int decode_error = stb_vorbis_get_error(v);
+        const bool incomplete = limits.refuse_truncated && !pulp_vorbis_reached_eos(v);
         stb_vorbis_close(v);
-        if (claimed_frames == 0u && decode_error != VORBIS__no_error)
+        if (incomplete ||
+            ((limits.refuse_truncated || claimed_frames == 0u) && decode_error != VORBIS__no_error))
             return std::nullopt;
         return data;
     }

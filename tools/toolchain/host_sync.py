@@ -204,7 +204,7 @@ def read_pins(repo: Path, ref: str, dest: Path, env: Dict[str, str], run: Runner
     code, out, err = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
                          None, git_env, TIMEOUT["probe"])
     sha = out.strip()
-    if code != 0 or not re.match(r"^[0-9a-f]{40}$", sha):
+    if code != 0 or not re.match(r"^([0-9a-f]{64}|[0-9a-f]{40})$", sha):
         steps.append(Step("export", "failed", f"{ref} does not name a commit in {repo}: {tail(err)}"))
         return None, steps
     missing: List[str] = []

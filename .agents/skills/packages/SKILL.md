@@ -669,3 +669,7 @@ boundary when the dependency row changes.
 The `vellum-gpu-runtime` row is derived from `pulp.lock`: its version and commit
 must match the lock's Vellum tag and sha, and `audit.py --strict` fails when they
 differ. Edit the lock and the row together.
+
+## Commit IDs are 40 or 64 hex
+
+`validate_registry.py` accepts a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 as a package commit.

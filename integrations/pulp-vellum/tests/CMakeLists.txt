@@ -23,11 +23,18 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     # against Vellum's and runs the remote UX update gate with no Pulp view.
     add_executable(pulp-test-pulp-vellum
         ${PULP_ROOT_DIR}/test/test_pulp_vellum_param_bridge.cpp
+        test_first_frame_settle.cpp
         test_reload_capabilities_vellum.cpp)
     target_link_libraries(pulp-test-pulp-vellum PRIVATE
         pulp::vellum Catch2::Catch2WithMain Threads::Threads)
     include(Catch)
     catch_discover_tests(pulp-test-pulp-vellum PROPERTIES LABELS pulp-vellum)
+    # The first-frame settle's round override, read once per process: run in a
+    # process of its own with the variable set.
+    add_test(NAME pulp-vellum-first-frame-settle-rounds-env
+        COMMAND pulp-test-pulp-vellum "[.settle-rounds-env]")
+    set_tests_properties(pulp-vellum-first-frame-settle-rounds-env PROPERTIES
+        ENVIRONMENT "PULP_VELLUM_FIRST_FRAME_SETTLE_ROUNDS=0" LABELS pulp-vellum)
 
     # The SDK's GPU adapter probe, which `pulp doctor gpu` reaches through
     # `vellum diagnose-gpu`.
@@ -272,6 +279,31 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         set_tests_properties(pulp-vellum-editor-bootstrap-failure PROPERTIES
             LABELS pulp-vellum-editor)
 
+        # The `pulp create --ui vellum` editor views, expanded from their
+        # templates the way the CLI expands them, for the editor test's cases
+        # on the generated output meter: it moves with sound, stays clean on
+        # an unchanged reading, and clears on the final quiet one.
+        set(_tpl_view_dir "${CMAKE_CURRENT_BINARY_DIR}/create-template-views")
+        file(MAKE_DIRECTORY "${_tpl_view_dir}")
+        foreach(_tpl_type effect instrument)
+            set(_tpl_in "${PULP_ROOT_DIR}/tools/templates/${_tpl_type}/view.hpp.template")
+            file(READ "${_tpl_in}" _tpl_text)
+            string(REPLACE "{{NAMESPACE}}" "tpl_${_tpl_type}" _tpl_text "${_tpl_text}")
+            string(REPLACE "{{CLASS_NAME}}" "Tpl_${_tpl_type}" _tpl_text "${_tpl_text}")
+            # Rewrite only on change, so a reconfigure does not recompile the
+            # editor test.
+            set(_tpl_out "${_tpl_view_dir}/tpl_${_tpl_type}_view.hpp")
+            set(_tpl_old "")
+            if(EXISTS "${_tpl_out}")
+                file(READ "${_tpl_out}" _tpl_old)
+            endif()
+            if(NOT _tpl_old STREQUAL _tpl_text)
+                file(WRITE "${_tpl_out}" "${_tpl_text}")
+            endif()
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_tpl_in}")
+        endforeach()
+        target_include_directories(pulp-test-pulp-vellum-editor PRIVATE "${_tpl_view_dir}")
+
         # A VST3 host opening a Vellum editor through the view-free contract
         # view. The cases define make_plug_view() themselves, so the
         # create_view() path's view layer is never linked.
@@ -378,8 +410,9 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 pulp-vellum-scripted Vellum::MirrorView_script Catch2::Catch2WithMain
                 Threads::Threads "-framework AppKit" "-framework ImageIO"
                 "-framework CoreGraphics")
-            # A measurement, not a contract: about 40 s across both, so it is
-            # `slow` and stays off the required macOS gate.
+            # A measurement, not a contract: about 20 s across both on a Mac
+            # and about three times that on a hosted runner, so it is `slow`
+            # and stays off the required macOS gate.
             foreach(_ffab_stack IN LISTS _ffab_stacks)
                 add_test(NAME pulp-editor-first-frame-ab-${_ffab_stack}
                     COMMAND ${CMAKE_COMMAND} -E env --unset=PULP_EDITOR_OPEN ${_ffab_env}

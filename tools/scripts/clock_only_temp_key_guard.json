@@ -6,10 +6,6 @@
       "count": 1,
       "reason": "sequencer-owned path: changing it needs a pending sequencer-exposure row, so it moves to the helper with the next timeline change that carries one"
     },
-    "test/test_timeline_agent.cpp": {
-      "count": 1,
-      "reason": "sequencer-owned path: changing it needs a pending sequencer-exposure row, so it moves to the helper with the next timeline change that carries one"
-    },
     "test/test_timeline_cli_offline_render.cpp": {
       "count": 1,
       "reason": "sequencer-owned path: changing it needs a pending sequencer-exposure row, so it moves to the helper with the next timeline change that carries one"

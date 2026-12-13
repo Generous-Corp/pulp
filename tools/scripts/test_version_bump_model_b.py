@@ -66,6 +66,28 @@ class ModelBGateTests(GateFixtureTestCase):
                                capture_output=True, text=True).stdout.strip()
         self.assertEqual(dirty, "", f"apply wrote files: {dirty}")
 
+    def test_override_for_an_untouched_surface_warns_and_still_passes(self):
+        self._commit("notes/scratch.txt", "notes\n",
+                     'chore: republish\n\nVersion-Bump: sdk=patch reason="republish"')
+        rc, out = self._report()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warning: Version-Bump: sdk=patch is ignored", out)
+        self.assertIn("trigger_paths", out)
+
+    def test_override_for_a_touched_surface_does_not_warn(self):
+        self._commit("core/runtime/src/foo.cpp", "int foo() { return 2; }\n",
+                     'chore: tune\n\nVersion-Bump: sdk=patch reason="tune"')
+        rc, out = self._report()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("is ignored", out)
+
+    def test_a_skip_override_never_warns(self):
+        self._commit("notes/scratch.txt", "notes\n",
+                     'chore: x\n\nVersion-Bump: sdk=skip reason="nothing to ship"')
+        rc, out = self._report()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("is ignored", out)
+
 
 if __name__ == "__main__":
     unittest.main()

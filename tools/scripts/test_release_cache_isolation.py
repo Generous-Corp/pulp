@@ -333,7 +333,7 @@ class ThirdPartyClonesArePinned(unittest.TestCase):
                 self.assertNotIn('"$HOME/choc-src"', text)
                 for match in re.finditer(r"CHOC_COMMIT: (\S+)", text):
                     sites += 1
-                    self.assertRegex(match.group(1), r"^[0-9a-f]{40}$")
+                    self.assertRegex(match.group(1), r"^([0-9a-f]{64}|[0-9a-f]{40})$")
                 self.assertEqual(text.count("danielraffel/choc.git"),
                                  text.count('test "$(git -C "$dest" rev-parse HEAD)" = "$CHOC_COMMIT"'),
                                  "every choc fetch must verify the commit it checked out")

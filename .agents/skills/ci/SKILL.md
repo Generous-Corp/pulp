@@ -264,6 +264,37 @@ branch to this repository's head owner, and emits an Actions error plus a
 failing status when the description GET or PATCH fails; the next drain retries
 the reconciliation.
 
+## A fresh worktree links the VST3/AU SDKs itself; a raw configure without them only warns
+
+`external/vst3sdk` and `external/AudioUnitSDK` are symlinks into the shared
+FetchContent cache. A worktree without them configures fine under raw CMake and
+silently builds without VST3 and AU, which a late `PULP_HAS_AUSDK not TRUE`
+failure then exposes. `.githooks/post-checkout` runs `./setup.sh
+--link-cached-sdks` on a fresh worktree: offline, never a download, never fails
+the checkout, and prints one line naming `./setup.sh --deps-only` when the cache
+lacks a pinned SDK. A script that creates its own worktree with
+`git worktree add` gets this for free, but must still run `./setup.sh
+--deps-only` (or `pulp build`) before configuring if that line appears. A git
+checkout configured without the SDKs and without
+`PULP_REQUIRE_CHECKOUT_DEPENDENCIES=ON` now emits a CMake WARNING; `pulp build`
+sets the flag, so it fails instead. Covered by the `post-checkout-sdk-links` ctest.
+
+## Platform closure export uses the first configure reply
+
+Seed the `codemodel-v2` query before configuring a fresh build tree. CMake
+discovers queries before it evaluates `CMakeLists.txt`, so the query Pulp
+writes during configure only serves subsequent runs. An embedded Pulp with
+tests off writes neither closure input.
+
+`CMAKE_BUILD_TYPE=Release` only selects a single-config generator's build
+type. Set `CMAKE_CONFIGURATION_TYPES=Release` as well for Xcode and other
+multi-config generators, and check the exported codemodel's configuration.
+The manifest CLI reports missing required targets in JSON and can still exit
+successfully. Check `missing_targets` before uploading. Optional targets may
+be absent without appearing in that field. Configure against the immutable
+Skia cache generation so the manifest can identify the pinned Skia link input.
+Apply `external_link_violations` before uploading the manifests.
+
 ## A `run:` step stops at the first failing command
 
 GitHub's default shell for `run:` is `bash -e {0}` (no pipefail), so a step
@@ -286,6 +317,13 @@ instead of piping `printf` into it. `tools/ci/test_android_fixture_lane.py`
 reproduces the case through a fake `adb` (marker first, then 200k lines).
 
 ## Build emitters always use the governor
+
+The PR-head affected-test step schedules merge-only script tests from their
+declared reads even when the build projection falls back to the full suite.
+For runtime scans, share the reader's path predicate with the selector in
+`tools/ci/pr_head_affected_tests.py`. A literal-input inventory cannot infer
+which files a Git-backed scan opens. Replay the original changed-file list
+and check that the test is in the merge-only priority set.
 
 The PR-head affected-test step reads a marker written immediately before the
 governed build. Keep that marker inside the build directory and before the
@@ -390,16 +428,26 @@ graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
 ## GPU-audio proof targets are compiled, never run, by the macOS gate
 
-The arm64 macOS legs of `build.yml` and `build-macos.yml` configure
-`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`, so the full build compiles and links
-the GPU-audio hardware-evidence binaries against the pinned Dawn. Their ctest
+`build-macos.yml`'s arm64 leg configures `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`,
+so the full build compiles and links the GPU-audio hardware-evidence binaries
+against the pinned Dawn. `build.yml`'s required arm64 gate builds in the Vellum
+UI mode (`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options,
+with the pinned Vellum SDK fetched and verified at configure). The mode refuses
+the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn
+is Vellum's provider library, so the gate configures it OFF and its allowlist
+step expects no gpu-proof test at all, read from the build's own cache. Their ctest
 registrations carry the `gpu-proof` label, which `tools/ci/ctest_gate_args.py`
 excludes on every gate lane (the protected merge receipt's required selection
 carries the same literal; so do `changed_surface_inventory.EXCLUDED_LABEL_REGEX`
-and Shipyard's macOS test stage). A step after configure compares `ctest -N -L
+and Shipyard's macOS test stage). The default-mode build in `build-macos.yml`
+still configures the proof, and its step after configure compares `ctest -N -L
 gpu-proof` with the reviewed allowlist `tools/ci/gpu_proof_tests.txt`, so a
-dropped proof target cannot pass by absence and a new one is a reviewed diff,
-and fails if the gate's own `-LE` selection contains any of them: ctest adds a
+dropped proof target cannot pass by absence and a new one is a reviewed diff.
+The required arm64 gate in `build.yml` runs in the Vellum mode instead: it
+requires exactly one `PULP_UI_FROM_VELLUM_IN_TREE=ON` and one
+`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` cache record, requires `Vellum_DIR`
+to be the pinned SDK the resolver verified, and expects an empty roster. Both
+fail if the gate's own `-LE` selection contains a proof test: ctest adds a
 required fixture's setup test even under `-LE`, so no ordinary test may require
 a gpu-proof fixture. With the proof ON the gate selects exactly the tests it
 selects with it OFF. `pulp_gpu_proof_begin()`/`pulp_gpu_proof_end()` bracket
@@ -1436,6 +1484,10 @@ case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
 A merge group that carries one earlier queue entry ahead of the bump may take the bump fast path only when the ALLGREEN ruleset is live, the earlier entry's head has its own independent build merge-group run, and the verifier loaded from protected main reproduces the cumulative tree. Stacked entries never use the allowlist fallback and never supply their own verifier code. Every `classify` exit leaves a `bump-fast-path` notice, and `bump_fastpath_report.py` counts stacked refusals separately.
 
+### A parked Linux test is an expiring record, not a permanent skip
+
+`LINUX_TEST_QUARANTINES` in `tools/ci/ctest_gate_args.py` lists the Linux-only tests excluded from the ctest gate, each with a record and an expiry date. The exclusion is an anchored name match and applies to the Linux runner only. Once a record expires, the gate step fails with the test name and record, so the test must be fixed or the record renewed on purpose.
+
 ## Runner timing metrics
 
 When asked whether Pulp's local runners are fast, stuck, regressing, or worth
@@ -1555,8 +1607,8 @@ workflow is dispatchable only once it exists on the default branch).
 
 ## `toolchain` warnings on a build leg are drift reports, not the failure
 
-Every `build.yml` leg runs `tools/toolchain/check_env.py --format github`
-before configuring and annotates the run with `::warning title=toolchain ...`
+Each `build.yml` build leg runs `tools/toolchain/check_env.py --format github`
+after installing build-time Node dependencies and emits `::warning title=toolchain ...`
 lines: one per tool whose version differs from `tools/toolchain/manifest.toml`.
 While the manifest is in warn mode the step never fails a leg, so a red leg
 with toolchain warnings failed somewhere else; read the failing step, not the
@@ -2146,6 +2198,18 @@ consequences worth knowing before you debug:
   `python3 tools/scripts/consumption_census.py --build-dir <build> --write`. A
   host that cannot configure reports it NOT CHECKED. The pre-push hook's own
   merge-tree script-state check does not run it.
+  The census holds one profile per feature set and a build tree measures one, so
+  the same lane then runs `tools/scripts/census_profiles.py --check --cached`: it
+  configures a throwaway tree (configure only, one governed core) for each other
+  profile this host can reach and fails on a stale one, which is what a CMake
+  change that refreshed only the author's own profile used to leave behind. A
+  profile with no VST3 or AU SDK is configured from a symlink view of the
+  checkout without them; the checkout is never touched. Results are cached per
+  digest of the tracked CMake files, header inventory and census (under the git
+  common dir, never committed), so an unchanged input costs no configure.
+  Regenerate all of them in one command: `python3 tools/scripts/census_profiles.py
+  --write`. `PULP_GATES_CENSUS_LOCAL_ONLY=1` checks only the local build's profile
+  and lists the rest NOT CHECKED.
 - `gates.sh` now runs this lane scoped to your diff
   (`source_selftests.py run --changed-from "$BASE"`): an entry runs when its own
   script changed or its source names a changed file (full path, a distinctive
@@ -3822,7 +3886,11 @@ and each one fails a different check on the PR head if it is hand-edited:
 compares each entry's TIMEOUT, RESOURCE_LOCK and argv to the registration), and
 the changed-surface script families file `.shipyard/changed-surface-families.toml`
 (`changed-surface-script-families-drift`, which must map every new script and
-list every new reader of `.agents/skills/*/SKILL.md`). Regenerate all three from
+list every new reader of `.agents/skills/*/SKILL.md`). When the selector sets
+`families_dir = .shipyard/changed-surface-families`, the generator writes sharded
+TOML files under that directory (each under 1,000 lines and 60,000 bytes) and
+refuses a legacy file beside it; the planner must support `families_dir` before
+the selector switches. Regenerate all three from
 a configured build: `script_test_inputs.py --build-dir B --write`,
 `source_selftests.py write --build-dir B` (`--add <name>` for a new entry), and
 `changed_surface_script_families.py --build-dir B --write` (the build needs a
@@ -5201,6 +5269,13 @@ tools/scripts/host_vitals.sh --json     # machine-readable
   validated (e.g. via `shipyard pr`), push with `PULP_SKIP_DIFF_COVER=1 git push`
   and it completes in seconds. (Learned 2026-07-07 after ~an hour lost mis-blaming
   MTU/SSH for a diff-cover build during a deps-bump push.)
+  A push that only merges `origin/main` into the head the remote already holds
+  skips that build on its own: `tools/scripts/prepush_merge_only_push.py` needs
+  every new commit to be a merge of main whose `git merge-tree` of its parents
+  is clean and equals the commit's own tree, reached from the previously pushed
+  head by first parents. The hook prints `DIFF COVERAGE BUILD SKIPPED:
+  merge-only push`. A hand-edited merge, a conflict resolution, any other
+  commit, or any detection error runs the full build; CI still runs coverage.
   On a tartci gate host (m3, `TARTCI_ROLE` not `light`) the hook refuses the
   build and reports `diff coverage: NOT CHECKED`; that refusal is never what
   blocks the push (with `PULP_SKIP_DIFF_COVER=1` or
@@ -6112,6 +6187,21 @@ bisectable.
       a comment of a reachable script such as `version_at_land.py`: the
       changed-surface reachability scan treats the mention as a call and
       unmaps that test and everything it imports from its bounded family.
+  - **A plugin-only patch intent is held, not lost.** With no bump PR open
+      and only `plugin=patch` pending, the PR-route drain reports `held` and
+      opens nothing. The intent rides the next bump another surface needs (or
+      a higher plugin level). Otherwise `plugin_patch_drain_due` releases it
+      on any event once the oldest held intent is 24 hours old or landed
+      before the latest 06:00 UTC; an intent landing after that moment waits
+      for the next one. `release_now` bypasses the hold, and an open bump PR
+      is always driven. The pending-intent alarm allows a plugin-only patch
+      24h + 210 min (1650 min), aged from the landed unit's time like the drain
+      decision, on the PR route only (the alarm reads `PULP_BUMP_ROUTE`; the
+      direct route never holds). Once any other intent lands, the plugin intent
+      gets the normal 210 min counted from that landing, but never a later
+      deadline than it already had. The hold needs a confirmed absence of a
+      bump PR (a failed lookup does not hold), and a due release skips new-PR
+      coalescing.
   - **Intent is read `--no-merges`-scoped.** `version_at_land.intent_trailers`
     reads `Version-Bump:` trailers only from the range's NON-merge commits
     (`git_range_trailers(..., no_merges=True)`). A "Merge origin/main into
@@ -14232,3 +14322,24 @@ concurrency group keeps at most one pending run, so bursts do not pile up. A
 push-triggered refusal opens the tracking issue but does not comment on it
 again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
 posted on every merge.
+
+## Commit IDs are 40 or 64 hex
+
+The workflows that check a merge, base, head or review-verdict commit (`build.yml`, `macos-ci-arm-refusal.yml`, `macos-tier-record.yml`, `review-verdict.yml`, `wclap-cloudflare.yml`) accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Platform closure manifests use relative source paths
+
+`vellum_closure.py manifest --portable` (run by `vellum-platform-closure.yml`) must write Pulp-relative source paths, `@external` rows for pinned FetchContent sources, and `@build/_deps/` for dependency-generated includes. A runner's absolute checkout or build root in a manifest is a defect: Vellum's planner cannot resolve it on another host, so the exporter refuses to write one. When a new target source resolves outside the checkout, add its pinned `@external` row rather than loosening the refusal, and check a changed export against a second host's record before trusting it.
+
+### Manual diagnosis jobs in `cross-platform-check.yml`
+
+The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted
+`ubuntu-24.04`. A job in a scheduled workflow still needs the schedule fork guard even
+when its own condition cannot match a schedule, because the guard check reads the job
+entry, not its logic. Its governed build line is counted by
+`tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake
+--build` line to this workflow means updating that count.
+
+## workflow-lint scope and verdict run the default branch's helper
+
+The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the default branch into `trusted-workflow/` and run `workflow_lint_scope.py` from there, so a PR that edits the scope helper cannot make the required check skip itself. `test_workflow_lint.py` asserts both jobs keep that checkout and never call the helper by its candidate path.

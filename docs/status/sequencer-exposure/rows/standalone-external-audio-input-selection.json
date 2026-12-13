@@ -1,0 +1,66 @@
+{
+  "id": "standalone-external-audio-input-selection",
+  "title": "Standalone external audio input selection persists an input device for dual-device capture",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "standalone-external-audio-input-selection-20261212",
+  "owned_paths": [
+    "core/format/include/pulp/format/standalone_config.hpp",
+    "core/format/include/pulp/format/standalone_settings_model.hpp",
+    "core/format/src/standalone.cpp",
+    "core/format/src/standalone_settings_model.cpp",
+    "test/test_standalone_settings_model.cpp",
+    "docs/status/sequencer-exposure/rows/standalone-external-audio-input-selection.json",
+    "test/test_standalone_capture_audio.cpp"
+  ],
+  "evidence": [
+    {
+      "path": "core/format/include/pulp/format/standalone_config.hpp",
+      "needles": [
+        "audio_input_device_id"
+      ]
+    },
+    {
+      "path": "core/format/src/standalone.cpp",
+      "needles": [
+        "standalone.audio_input_device_id",
+        "audio_input_device_"
+      ]
+    },
+    {
+      "path": "test/test_standalone_settings_model.cpp",
+      "needles": [
+        "input picker persists a selected device",
+        "audio_route_would_feedback"
+      ]
+    },
+    {
+      "path": "test/test_standalone_capture_audio.cpp",
+      "needles": [
+        "Standalone dual-device input owns a separate lifecycle"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "The change extends standalone application configuration and settings persistence. It does not add a plugin SDK contract."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI command, flag, or output contract changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation, schema, or handler changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "The standalone settings model selects an input device through existing application configuration. It adds no broker operation, grant, or control profile."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The change adds application audio routing infrastructure and no generator-facing design capability."
+    }
+  }
+}

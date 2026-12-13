@@ -362,6 +362,10 @@ prepush_claim_check_final
                                       ("refs/tags/held", "a" * 40),
                                       ("refs/heads/free", "a" * 40)], "held")
         self.assertEqual(result.returncode, 0, result.stderr)
+        # A deletion in a SHA-256 repository sends 64 zeros.
+        result = self.run_hook_check([("refs/heads/held", "0" * 64),
+                                      ("refs/heads/free", "a" * 64)], "held")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     LANE_CLAIM = "repair-claim: repair-lane/repair until 2099-01-02T03:04Z"
 

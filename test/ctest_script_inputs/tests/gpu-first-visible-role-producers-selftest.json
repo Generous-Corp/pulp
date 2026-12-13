@@ -67,6 +67,7 @@
    "tools/packages/tool-registry.json",
    "tools/scripts",
    "tools/scripts/cli_mcp_parity_baseline.json",
+   "tools/scripts/connected_git_history.py",
    "tools/scripts/fetch_skia_for_release.py",
    "tools/scripts/fetch_v8_for_release.py",
    "tools/scripts/git_read_memo.py",

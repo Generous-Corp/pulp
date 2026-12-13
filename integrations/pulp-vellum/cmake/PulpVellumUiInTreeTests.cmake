@@ -157,6 +157,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "import-design-ir-observe-half-pixel-label|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
     "import-design-ir-observe-interactions|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
     "import-design-ir-observe-malformed|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-design-ir-observe-variable-font-label|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
     "import-ui-frames-observe|unbuilt-tool:pulp-ui-frames-observe|PULP_ENABLE_GPU"
     "importer-lab-capture-scale|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"
     "inspect-control-link-closure-control|view-core-control"

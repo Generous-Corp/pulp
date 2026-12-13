@@ -32,6 +32,11 @@ target_compile_features(pulp-gpu-device-api INTERFACE cxx_std_20)
 add_library(pulp-gpu-device)
 add_library(pulp::gpu-device ALIAS pulp-gpu-device)
 if(PULP_HAS_GPU_RUNTIME)
+    # ELF uses the C symbol directly; Darwin decorates it with an underscore.
+    set(_pulp_gpu_anchor_prefix "_")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(_pulp_gpu_anchor_prefix "")
+    endif()
     # macOS: the device layer is gpu-runtime's (tools/cmake/PulpGpuRuntime.cmake).
     # The Pulp headers forward to it under PULP_GPU_RUNTIME, so a pulp::render
     # GpuSurface is a gpu_runtime::GpuSurface, and the image has one Dawn
@@ -65,15 +70,16 @@ if(PULP_HAS_GPU_RUNTIME)
         # loads it.
         target_sources(pulp-gpu-device PRIVATE src/gpu_provider_dawn_bootstrap.cpp)
         target_link_options(pulp-gpu-device INTERFACE
-            "LINKER:-u,_pulp_gpu_provider_dawn_bootstrap_anchor")
+            "LINKER:-u,${_pulp_gpu_anchor_prefix}pulp_gpu_provider_dawn_bootstrap_anchor")
     else()
         target_sources(pulp-gpu-device PRIVATE src/gpu_runtime_hooks.cpp)
         target_link_libraries(pulp-gpu-device
             PUBLIC pulp::gpu-device-api VellumGpuRuntime::Device
             PRIVATE pulp::runtime VellumGpuRuntime::SkiaLogBridge
         )
-        target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,_pulp_gpu_runtime_hooks_anchor")
+        target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,${_pulp_gpu_anchor_prefix}pulp_gpu_runtime_hooks_anchor")
     endif()
+    unset(_pulp_gpu_anchor_prefix)
 else()
     target_sources(pulp-gpu-device PRIVATE
         src/gpu_diagnostics.cpp
@@ -153,7 +159,9 @@ if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU AND PULP_SKIA_PROVIDES_DAWN AND NOT CMAKE_C
         # shipped and links no UI, so it keeps its own static device and Dawn,
         # isolated from the provider: the in-tree Vellum integration links it
         # (PulpVellumUiInTree.cmake), since core names no Vellum target.
-        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device-api pulp::runtime)
+        # Pulp runtime would pull in the UI provider when tracing forwards
+        # to its Perfetto session.
+        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device-api)
     else()
         target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device)
     endif()

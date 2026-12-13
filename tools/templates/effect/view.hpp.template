@@ -1,20 +1,75 @@
 #pragma once
 
 #include <pulp/vellum/editor_env.hpp>
+#include <vellum/canvas/canvas.hpp>
+#include <vellum/value/value_feed.hpp>
 #include <vellum/view/parameter_binding.hpp>
 #include <vellum/view/view.hpp>
 #include <vellum/view/widgets.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <memory>
+#include <optional>
 
 namespace {{NAMESPACE}} {
 
+// A level bar for the processor's "output" meter channel. The root view
+// samples it from editor_idle(), which the editor calls on the host's idle
+// tick; no timer and no frame clock are involved. It marks itself for repaint
+// only when the bar would visibly move, and the processor stops publishing
+// once its bar holds still, so a steady or quiet plug-in draws no frames.
+class {{CLASS_NAME}}OutputBar final : public ::vellum::view::View {
+public:
+    void sample(::vellum::value::ValueFeed* feed) {
+        if (feed == nullptr) return; // a host can open the editor without visuals
+        if (!channel_)
+            channel_ = feed->find("output", ::vellum::value::ChannelShape::meter);
+        if (!channel_) return;
+        std::array<float, 8> rms{};
+        std::array<float, 8> peak{};
+        const std::size_t count = std::min(feed->read_meter(*channel_, rms, peak), peak.size());
+        float loudest = 0.0f;
+        for (std::size_t i = 0; i < count; ++i) loudest = std::max(loudest, peak[i]);
+        const float level = fraction_of_range(loudest);
+        // The processor already publishes only a change of at least half a
+        // percent of the bar (against its last published frame), so draw every
+        // published change: filtering again against the last drawn level would
+        // let the bar drift from the published frame by more than that step.
+        if (level == level_) return;
+        level_ = level;
+        request_repaint();
+    }
+
+    float level() const { return level_; }
+
+    void paint(::vellum::canvas::Canvas& canvas) override {
+        const auto bounds = local_bounds();
+        canvas.set_fill_color(::vellum::canvas::Color::rgba8(38, 38, 44));
+        canvas.fill_rect(0.0f, 0.0f, bounds.width, bounds.height);
+        canvas.set_fill_color(::vellum::canvas::Color::rgba8(84, 196, 128));
+        canvas.fill_rect(0.0f, 0.0f, bounds.width * level_, bounds.height);
+    }
+
+private:
+    // Maps a linear peak to the bar's -60 dBFS..0 dBFS range.
+    static float fraction_of_range(float peak) {
+        if (peak <= 0.001f) return 0.0f;
+        return std::clamp((20.0f * std::log10(peak) + 60.0f) / 60.0f, 0.0f, 1.0f);
+    }
+
+    std::optional<std::size_t> channel_;
+    float level_ = 0.0f;
+};
+
 // The editor's root view: one Vellum knob bound to the "Mix" parameter
 // through the editor's ParamPortModel. Dragging the knob is a host gesture;
-// automation and preset loads move it.
+// automation and preset loads move it. Below it, a bar shows the output level.
 class {{CLASS_NAME}}View final : public ::vellum::view::View {
 public:
-    explicit {{CLASS_NAME}}View(::pulp::vellum::EditorEnv& env) {
+    explicit {{CLASS_NAME}}View(::pulp::vellum::EditorEnv& env) : visuals_(env.visuals) {
         flex().align_items = ::vellum::view::FlexAlign::center;
         flex().justify_content = ::vellum::view::FlexJustify::center;
         auto knob = std::make_unique<::vellum::view::Knob>();
@@ -25,13 +80,26 @@ public:
         add_child(std::move(knob));
         mix_binding_ = ::vellum::view::bind_parameter(*mix_knob_, env.params,
                                                       env.params.resolve("Mix"));
+
+        auto meter = std::make_unique<{{CLASS_NAME}}OutputBar>();
+        meter->flex().preferred_width = 100.0f;
+        meter->flex().preferred_height = 6.0f;
+        meter->flex().margin_top = 12.0f;
+        output_meter_ = meter.get();
+        add_child(std::move(meter));
     }
 
+    // Called by the editor on every host idle tick.
+    void editor_idle() { output_meter_->sample(visuals_); }
+
     ::vellum::view::Knob& mix_knob() { return *mix_knob_; }
+    {{CLASS_NAME}}OutputBar& output_meter() { return *output_meter_; }
 
 private:
     ::vellum::view::Knob* mix_knob_ = nullptr;
     ::vellum::view::ParameterBinding mix_binding_;
+    {{CLASS_NAME}}OutputBar* output_meter_ = nullptr;
+    ::vellum::value::ValueFeed* visuals_ = nullptr;
 };
 
 } // namespace {{NAMESPACE}}

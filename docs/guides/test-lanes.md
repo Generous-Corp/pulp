@@ -278,7 +278,10 @@ stopped compiling and no Pulp check noticed.
   ports or adds one must be judged by it before it lands. So do pull requests
   that touch `test/cmake/test_create_templates_default.cmake` or its CLAP host
   probe, because with a Vellum SDK `cmake-create-templates-default` opens the
-  `--ui vellum` effect and instrument editors and joins this lane. Pull
+  `--ui vellum` effect and instrument editors and joins this lane. So do
+  pull requests that touch the effect or instrument `view.hpp.template`: the
+  editor test expands both and checks that the generated output meter
+  repaints only when it moves. Pull
   requests that touch the standalone contract window
   (`core/format/src/standalone_contract_editor*` and its detail header) or its
   test (`test/test_standalone_contract_editor.mm` and the recording editor it
@@ -1087,3 +1090,7 @@ Windows leg broken.
 The files under `docs/evidence/hosted-macos-advisory/` are labeled pre-change
 baselines. A post-merge follow-up must capture hosted-macOS running plus queued
 jobs and the Vellum required-check queue wait at the same hour of day.
+
+## Commit IDs are 40 or 64 hex
+
+The Vellum SDK consumer lane (`tools/ci/vellum_sdk_consumer.py`) reads a tree ID in a full lowercase object ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

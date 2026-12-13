@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261203-c4a-row10-flip-watch",
+  "created_at": "2026-12-03T05:16:02Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "The required macOS arm64 gate and the darwin-arm64 release SDK build in the Vellum UI mode (PULP_UI_FROM_VELLUM_IN_TREE): Pulp's UI target names come from the pulp.lock-pinned Vellum SDK, and the release checks on Pulp's own view archives apply only outside the mode. Consumers keep the same target names; no authority moves.",
+  "tests": [
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261210-traced-wgsl-host-link-watch",
+  "created_at": "2026-12-10T02:23:27Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "The WGSL validator in core/render/CMakeLists.txt keeps its static Dawn device link. Removing the unused Pulp runtime link prevents the host tool from pulling in the editor provider through Perfetto. The tool remains a build-time validator and the repository authority is unchanged.",
+  "tests": [
+    "Configure the Vellum UI SDK with PULP_TRACING=ON and the one-device guard enabled.",
+    "Run the validator on Dawn Null against valid WGSL and the invalid identifier fixture.",
+    "Check the validator dynamic dependencies and run the stamp-directory fixture.",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base origin/main --head HEAD"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

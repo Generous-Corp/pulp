@@ -1632,6 +1632,36 @@ STALE_ID = "20261014-34d16417a460"
 EVENTS = drift.EXPORT_EVENT_DIRECTORY
 
 
+class JudgedChangesTreeIdTests(unittest.TestCase):
+    """merge-tree output is trusted as a tree ID only at exactly 40 or 64 hex."""
+
+    def run_with_tree(self, tree: str) -> list:
+        calls: list = []
+
+        def fake_git(repo, *args, check=True):
+            if args[0] == "merge-tree":
+                return subprocess.CompletedProcess(args, 0, (tree + "\n").encode(), b"")
+            return subprocess.CompletedProcess(args, 0, b"forkpoint\n", b"")
+
+        def fake_changes(repo, base, head):
+            calls.append((base, head))
+            return []
+
+        with mock.patch.object(drift, "_git", fake_git), mock.patch.object(drift, "_changes", fake_changes):
+            drift._judged_changes(pathlib.Path("."), "main", "head")
+        return calls
+
+    def test_exact_widths_use_the_merged_tree(self):
+        for width in (40, 64):
+            with self.subTest(width=width):
+                self.assertEqual(self.run_with_tree("a" * width), [("main", "a" * width)])
+
+    def test_intermediate_widths_fall_back_to_the_fork_point(self):
+        for width in (41, 50, 63, 65):
+            with self.subTest(width=width):
+                self.assertEqual(self.run_with_tree("a" * width), [("forkpoint", "head")])
+
+
 class RepinEventsTests(unittest.TestCase):
     """`--repin-events` repairs what a re-pin or a merged parent event breaks.
 

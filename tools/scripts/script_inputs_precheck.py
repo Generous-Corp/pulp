@@ -29,7 +29,6 @@ printed), 1 when one does not, 2 when the range cannot be read.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import subprocess
@@ -193,10 +192,11 @@ def check(root: Path, base: str, head: str = "HEAD") -> tuple[list[str], list[st
     if not changed:
         return [], []
     merge_base = _git(root, "merge-base", base, head).strip()
-    try:
-        listed = set(((script_inputs_store.load_ref(root, head) or {}).get("tests") or {}))
-    except script_inputs_store.StoreError:
-        listed = set()
+    inventory = script_inputs_store.load_ref(root, head, strict=True)
+    tests = {} if inventory is None else inventory.get("tests")
+    if not isinstance(tests, dict):
+        raise script_inputs_store.StoreError("expected a tests object in the manifest")
+    listed = set(tests)
     missing: list[str] = []
     advisories: list[str] = []
     for path in changed:
@@ -217,7 +217,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         missing, advisories = check(args.root, args.base, args.head)
-    except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
+    except (subprocess.CalledProcessError, script_inputs_store.StoreError,
+            OSError, UnicodeError) as error:
         detail = getattr(error, "stderr", "") or str(error)
         print(f"script-inputs-precheck: cannot read {args.base}...{args.head}: "
               f"{detail.strip()}", file=sys.stderr)

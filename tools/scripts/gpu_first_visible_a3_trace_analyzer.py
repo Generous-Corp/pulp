@@ -15,7 +15,7 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
-GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
+GIT_REVISION = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 RECEIPT_SCHEMA = "pulp.gpu-first-visible-prepared-trace-analyzer.v1"
 SOURCE_PREFIXES = (
     "experimental/pulp-rs",

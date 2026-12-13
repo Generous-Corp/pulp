@@ -28,7 +28,7 @@
     "open_pr_audit_complete": true,
     "open_pr_rows": [],
     "open_vellum_overlap_count": 0,
-    "pulp_main_commit": "2e4e319f72c5580285f5a736ffc2f19acfdb1241"
+    "pulp_main_commit": "f91331404e9f245d01a33dc16eedab484c4f13c2"
   },
   "routing_projection": {
     "expansion_id": "full-design-import-render-v1",
@@ -55,7 +55,7 @@
     "router_contract_test_path": ".agents/skills/pulp-vellum-change-routing/scripts/test_route_change.py",
     "router_contract_test_sha256": "7d0f9619a3e89e6ebbd6619a1ec224e54012709aabe09434885864ef5843b3bd",
     "router_dependency_path": ".agents/skills/pulp-vellum-change-routing/scripts/routing_evidence.py",
-    "router_dependency_sha256": "b5070e57c03bfacec828c7eec8a15bf0e479de412971bb6413d976a8b29efef5",
+    "router_dependency_sha256": "5babf9257943ee7c187d11bb3b38be7b1b5a4d9d6583e2772c0699babb58df37",
     "router_path": ".agents/skills/pulp-vellum-change-routing/scripts/route_change.py",
     "router_sha256": "7659fb2be23ae16f071165acd8a898af9f57159e52bd50f79975cb62c2fbe2c7",
     "schema_version": 3,

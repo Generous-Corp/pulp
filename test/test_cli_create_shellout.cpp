@@ -15,6 +15,7 @@
 #include <system_error>
 #include <vector>
 #include <fstream>
+#include <initializer_list>
 
 namespace fs = std::filesystem;
 
@@ -86,6 +87,15 @@ std::string read_file(const fs::path& path) {
     std::ostringstream out;
     out << f.rdbuf();
     return out.str();
+}
+
+std::string git_query(const fs::path& directory, std::initializer_list<std::string> args) {
+    std::vector<std::string> command{"-C", native_path_string(directory)};
+    command.insert(command.end(), args.begin(), args.end());
+    pulp::platform::ProcessOptions options;
+    options.timeout_ms = 30000;
+    const auto result = pulp::platform::ChildProcess::run("git", command, options);
+    return result.exit_code == 0 ? result.stdout_output : std::string{};
 }
 
 void write_file(const fs::path& path, const std::string& text) {
@@ -319,6 +329,140 @@ TEST_CASE("pulp create rejects standalone output paths inside the checkout",
             != std::string::npos);
     REQUIRE(r.stderr_output.find("Use --in-tree to scaffold under examples/")
             != std::string::npos);
+}
+
+TEST_CASE("pulp create initializes the requested Git object format",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-git-format");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+
+    for (const auto& format : {std::string("sha256"), std::string("sha1")}) {
+        const auto out_dir = tmp.path / format;
+        std::vector<std::string> args{"create",     "Git " + format,
+                                      "--output",   native_path_string(out_dir),
+                                      "--no-build", "--ci"};
+        if (format == "sha1")
+            args.insert(args.end(), {"--object-format", format});
+        const auto r = run_create(args, source_root());
+        INFO(format << "\n" << r.stdout_output << r.stderr_output);
+        REQUIRE_FALSE(r.timed_out);
+        REQUIRE(r.exit_code == 0);
+        CHECK(git_query(out_dir, {"rev-parse", "--show-object-format"}) == format + "\n");
+        const auto head = git_query(out_dir, {"rev-parse", "HEAD"});
+        REQUIRE(head.size() == (format == "sha256" ? 65u : 41u));
+        CHECK(std::all_of(head.begin(), head.end() - 1,
+                          [](unsigned char c) { return std::isxdigit(c) != 0; }));
+    }
+}
+
+TEST_CASE("pulp create's initial commit ignores the user's signing and hook configuration",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-hostile-git-config");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+    const auto hooks = tmp.path / "hooks";
+    fs::create_directories(hooks);
+    for (const char* hook : {"pre-commit", "commit-msg", "post-commit"}) {
+        std::ofstream script(hooks / hook);
+        script << "#!/bin/sh\nexit 1\n";
+    }
+    for (const char* hook : {"pre-commit", "commit-msg", "post-commit"})
+        fs::permissions(hooks / hook, fs::perms::owner_all, fs::perm_options::add);
+    const auto global_config = tmp.path / "gitconfig";
+    {
+        std::ofstream config(global_config);
+        config << "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
+               << "[core]\n\thooksPath = " << hooks.generic_string() << "\n"
+               << "[init]\n\ttemplateDir = " << (tmp.path / "no-templates").generic_string()
+               << "\n";
+    }
+    ScopedEnvVar git_global("GIT_CONFIG_GLOBAL", native_path_string(global_config).c_str());
+    const auto out_dir = tmp.path / "hostile";
+    const auto r = run_create(
+        {"create", "Hostile Git", "--output", native_path_string(out_dir), "--no-build", "--ci"},
+        source_root());
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE_FALSE(r.timed_out);
+    REQUIRE(r.exit_code == 0);
+    CHECK(fs::exists(out_dir / ".git"));
+    CHECK_FALSE(git_query(out_dir, {"rev-parse", "HEAD"}).empty());
+}
+
+TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repositories",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-no-git");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+    const auto standalone = tmp.path / "no-git";
+    auto r = run_create({"create", "No Git", "--output", native_path_string(standalone),
+                         "--no-build", "--ci", "--no-git"},
+                        source_root());
+    REQUIRE(r.exit_code == 0);
+    CHECK_FALSE(fs::exists(standalone / ".git"));
+
+    const auto examples_cmake = source_root() / "examples" / "CMakeLists.txt";
+    const auto original = read_file(examples_cmake);
+    const auto in_tree = source_root() / "examples" / "GitFlagProbe";
+    std::error_code ec;
+    fs::remove_all(in_tree, ec);
+    // In-tree create runs the doctor "Build configured" gate, which looks for
+    // <root>/build/CMakeCache.txt. CI configures in build-macos etc., so stub
+    // the marker for the probe when the checkout has no `build/` of its own.
+    const auto build_dir = source_root() / "build";
+    const bool had_build_dir = fs::exists(build_dir);
+    const auto cache_marker = build_dir / "CMakeCache.txt";
+    bool created_marker = false;
+    if (!fs::exists(cache_marker)) {
+        fs::create_directories(build_dir, ec);
+        std::ofstream marker(cache_marker);
+        created_marker = marker.good();
+    }
+    r = run_create({"create", "Git Flag Probe", "--in-tree", "--output",
+                    native_path_string(in_tree), "--no-build", "--ci", "--git"},
+                   source_root());
+    // Observe the result before cleanup so a regression cannot be erased first.
+    const bool in_tree_has_git = fs::exists(in_tree / ".git");
+    std::ofstream restore(examples_cmake);
+    restore << original;
+    restore.close();
+    fs::remove_all(in_tree, ec);
+    if (created_marker)
+        fs::remove(cache_marker, ec);
+    if (!had_build_dir)
+        fs::remove(build_dir, ec);
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE(r.exit_code == 0);
+    CHECK_FALSE(in_tree_has_git);
+}
+
+TEST_CASE("pulp create skips Git setup inside an existing work tree",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-existing-worktree");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+    const auto parent = tmp.path / "parent-repo";
+    fs::create_directories(parent);
+    REQUIRE(pulp::platform::ChildProcess::run("git",
+                                              {"-C", native_path_string(parent), "init", "-q"}, {})
+                .exit_code == 0);
+    const auto out_dir = parent / "child";
+    const auto r = run_create({"create", "Existing Worktree", "--output",
+                               native_path_string(out_dir), "--no-build", "--ci"},
+                              source_root());
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE(r.exit_code == 0);
+    CHECK_FALSE(fs::exists(out_dir / ".git"));
+    CHECK((r.stdout_output + r.stderr_output).find("already inside an existing Git work tree") !=
+          std::string::npos);
 }
 
 TEST_CASE("pulp create puts the processor body in its own source listed under SOURCES",
@@ -1074,14 +1218,15 @@ TEST_CASE("pulp-cpp create without --ui leaves the editor enabled",
     CHECK(read_file(out_dir / "CMakeLists.txt").find("NO_EDITOR") == std::string::npos);
 }
 
-TEST_CASE("pulp-cpp create rejects unavailable and unknown --ui values",
+TEST_CASE("pulp-cpp create rejects --ui values other than vellum and none",
           "[cli][create][shellout][ui-mode]") {
     if (!pulp_binary_exists()) {
         SKIP("pulp binary not built");
     }
     TempDir tmp("pulp-create-ui-reject");
 
-    for (const char* mode : {"rmlui"}) {
+    // rmlui was once advertised by --help; it is not a UI stack Pulp offers.
+    for (const char* mode : {"rmlui", "bogus"}) {
         const auto out_dir = tmp.path / (std::string("Ui_") + mode);
         auto r = run_create({"create", "UiReject", "--ui", mode, "--type", "effect", "--output",
                              native_path_string(out_dir), "--no-build", "--ci"},
@@ -1090,19 +1235,23 @@ TEST_CASE("pulp-cpp create rejects unavailable and unknown --ui values",
         INFO(r.stderr_output);
         REQUIRE_FALSE(r.timed_out);
         REQUIRE(r.exit_code != 0);
-        CHECK(r.stderr_output.find(std::string("--ui ") + mode) != std::string::npos);
-        CHECK(r.stderr_output.find("not available yet") != std::string::npos);
+        CHECK(r.stderr_output.find(std::string("--ui ") + mode +
+                                   " is not a UI stack; use vellum or none") != std::string::npos);
         CHECK_FALSE(fs::exists(out_dir));
     }
+}
 
-    const auto bogus_dir = tmp.path / "UiBogus";
-    auto bogus = run_create({"create", "UiBogus", "--ui", "bogus", "--type", "effect", "--output",
-                             native_path_string(bogus_dir), "--no-build", "--ci"},
-                            source_root());
-    INFO(bogus.stderr_output);
-    REQUIRE_FALSE(bogus.timed_out);
-    REQUIRE(bogus.exit_code != 0);
-    CHECK_FALSE(fs::exists(bogus_dir));
+TEST_CASE("pulp-cpp create --help lists only the UI stacks it accepts",
+          "[cli][create][shellout][ui-mode]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    auto r = run_create({"create", "--help"}, source_root());
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE_FALSE(r.timed_out);
+    REQUIRE(r.exit_code == 0);
+    CHECK(r.stdout_output.find("--ui <vellum|none>") != std::string::npos);
+    CHECK(r.stdout_output.find("rmlui") == std::string::npos);
 }
 
 TEST_CASE("pulp-cpp create --ui vellum refuses templates that use a script UI",
@@ -1161,16 +1310,18 @@ TEST_CASE("pulp-cpp create --ui vellum emits a Vellum editor package and configu
                       fs::copy_options::overwrite_existing, choc_copy_ec);
         REQUIRE_FALSE(choc_copy_ec);
     }
-    // Stubs carry only the surface the effect template's view uses, so the
+    // Stubs carry only the surface the effect template's view uses (the knob
+    // and the output meter), so the
     // generated sources compile without a Vellum SDK. They sit in their own
     // include directory, reachable only through the Vellum targets as in a
     // real SDK, so a view compiled outside the editor package fails here too.
     const auto vellum_include = sdk / "vellum-include";
     write_file(vellum_include / "pulp" / "vellum" / "editor_env.hpp", R"(
 #pragma once
+namespace vellum::value { class ValueFeed; }
 namespace pulp::vellum {
 struct ParamModel { int resolve(const char*) { return 0; } };
-struct EditorEnv { ParamModel params; };
+struct EditorEnv { ParamModel params; ::vellum::value::ValueFeed* visuals = nullptr; };
 }
 )");
     write_file(vellum_include / "pulp" / "vellum" / "editor.hpp", R"(
@@ -1184,17 +1335,51 @@ template <typename ViewType> format::EditorFactory* editor_factory() { return nu
     write_file(vellum_include / "vellum" / "view" / "view.hpp", R"(
 #pragma once
 #include <memory>
+#include <vellum/canvas/canvas.hpp>
 namespace vellum::view {
 enum class FlexAlign { center };
 enum class FlexJustify { center };
-struct Flex { FlexAlign align_items{}; FlexJustify justify_content{}; float preferred_width = 0; float preferred_height = 0; };
+struct Flex { FlexAlign align_items{}; FlexJustify justify_content{}; float preferred_width = 0; float preferred_height = 0; float margin_top = 0; };
+struct Rect { float x = 0, y = 0, width = 0, height = 0; };
 class View {
 public:
     virtual ~View() = default;
     Flex& flex() { return flex_; }
     void add_child(std::unique_ptr<View>) {}
+    virtual void paint(::vellum::canvas::Canvas&) {}
+    Rect local_bounds() const { return {}; }
+    void request_repaint() {}
 private:
     Flex flex_;
+};
+}
+)");
+    write_file(vellum_include / "vellum" / "canvas" / "canvas.hpp", R"(
+#pragma once
+#include <cstdint>
+namespace vellum::canvas {
+struct Color { static Color rgba8(std::uint8_t, std::uint8_t, std::uint8_t, std::uint8_t = 255) { return {}; } };
+class Canvas {
+public:
+    void set_fill_color(Color) {}
+    void fill_rect(float, float, float, float) {}
+};
+}
+)");
+    write_file(vellum_include / "vellum" / "value" / "value_feed.hpp", R"(
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+namespace vellum::value {
+enum class ChannelShape : std::uint8_t { scalar, meter };
+class ValueFeed {
+public:
+    virtual ~ValueFeed() = default;
+    virtual std::size_t read_meter(std::size_t, std::span<float>, std::span<float>) { return 0; }
+    std::optional<std::size_t> find(std::string_view, ChannelShape) const { return std::nullopt; }
 };
 }
 )");
@@ -1215,7 +1400,8 @@ template <typename W, typename M, typename H> ParameterBinding bind_parameter(W&
                "set(PACKAGE_VERSION_COMPATIBLE TRUE)\n");
     const auto pulp_include_dirs = include + ";" + source + "/core/format/include;" + source +
                                    "/core/audio/include;" + source + "/core/runtime/include;" +
-                                   source + "/core/state/include;" + source + "/core/midi/include";
+                                   source + "/core/state/include;" + source +
+                                   "/core/midi/include;" + source + "/core/dataplane/include";
     write_file(cfg / "PulpConfig.cmake",
                "set(PULP_SDK_DIR \"" + native_path_string(sdk) +
                    "\")\n"

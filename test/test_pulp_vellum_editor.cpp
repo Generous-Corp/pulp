@@ -7,6 +7,8 @@
 #include <pulp/vellum/editor.hpp>
 #include <pulp/vellum/interaction_adapter.hpp>
 #include <pulp/vellum/view_editor.hpp>
+#include "tpl_effect_view.hpp"
+#include "tpl_instrument_view.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <choc/text/choc_JSON.h>
@@ -53,6 +55,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <span>
 #include <iterator>
 #include <filesystem>
 #include <fstream>
@@ -260,6 +263,15 @@ class EmptyView final : public ::vellum::view::View {
     explicit EmptyView(pulp::vellum::EditorEnv&) {}
 };
 
+// A root drawn only in 2D, which asks to be painted on the CPU.
+class CpuPaintView final : public ::vellum::view::View {
+  public:
+    explicit CpuPaintView(pulp::vellum::EditorEnv&) {}
+    static bool editor_paints_on_cpu() {
+        return true;
+    }
+};
+
 // Counts the editor's idle ticks and records the bounds it was laid out to.
 int g_idle_ticks = 0;
 float g_idle_width = 0.0f;
@@ -415,6 +427,45 @@ TEST_CASE("Vellum editor reports a Dawn bootstrap failure on attach",
     const auto errors = capture.records_at_least(pulp::runtime::LogLevel::Error);
     REQUIRE(errors.size() == 1);
     CHECK(errors.front().message.find(reason) != std::string::npos);
+
+    // A root painted on the CPU needs no Dawn proc table, so the same refused
+    // bootstrap does not stop it from opening.
+    pulp::vellum::EditorFactory<CpuPaintView> cpu_factory;
+    auto cpu_editor = cpu_factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(cpu_editor);
+    CHECK(hosts_created == 1);
+}
+
+TEST_CASE("A Vellum root that paints on the CPU gets a host with no GPU", "[pulp-vellum][editor]") {
+    FactoryReset reset;
+    std::optional<bool> use_gpu;
+    std::optional<bool> root_requires_gpu;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View& root, const ::vellum::view::PluginViewHost::Options& options) {
+            use_gpu = options.use_gpu;
+            root_requires_gpu = root.requires_gpu_host();
+            return std::make_unique<StubHost>();
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+
+    SECTION("the CPU root") {
+        pulp::vellum::EditorFactory<CpuPaintView> factory;
+        auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+        REQUIRE(editor);
+        REQUIRE(use_gpu.has_value());
+        CHECK_FALSE(*use_gpu);
+        CHECK_FALSE(*root_requires_gpu);
+    }
+    SECTION("a root without the opt-in keeps the GPU host") {
+        pulp::vellum::EditorFactory<EmptyView> factory;
+        auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+        REQUIRE(editor);
+        REQUIRE(use_gpu.has_value());
+        CHECK(*use_gpu);
+        CHECK(*root_requires_gpu);
+    }
 }
 
 TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-vellum][editor]") {
@@ -3742,3 +3793,169 @@ TEST_CASE("An editor-factory package has its editor prewarm serviced off the mai
     CHECK(after.scripts_compiled == before.scripts_compiled + 1);
 }
 #endif
+
+// ── `pulp create --ui vellum` editor views ──────────────────────────────────
+//
+// The generated editor views, expanded from their templates
+// (integrations/pulp-vellum/tests/CMakeLists.txt) and driven through the
+// editor's idle tick with a meter feed: the output bar moves with sound, asks
+// for no repaint while the reading is unchanged, and clears on the final quiet
+// reading.
+
+namespace create_template_view {
+
+class TemplateContext final : public pulp::format::EditorContext {
+  public:
+    explicit TemplateContext(pulp::format::ParamPort& params) : params_(params) {}
+    pulp::format::ParamPort& params() override {
+        return params_;
+    }
+    pulp::format::VisualPort* visuals() override {
+        return nullptr;
+    }
+    bool request_resize(const pulp::format::EditorSize&) override {
+        return false;
+    }
+    bool host_action(const pulp::format::HostActionRequest&) override {
+        return false;
+    }
+    pulp::format::EditorHostKind host_kind() const override {
+        return pulp::format::EditorHostKind::plugin;
+    }
+
+  private:
+    pulp::format::ParamPort& params_;
+};
+
+// One stereo meter channel called "output", published by hand.
+class MeterFeed final : public ::vellum::value::ValueFeed {
+  public:
+    void publish(float peak) {
+        peak_ = peak;
+        ++count_;
+    }
+
+    std::size_t channel_count() const noexcept override {
+        return 1;
+    }
+    ::vellum::value::ChannelInfo channel(std::size_t) const noexcept override {
+        return {"output", "", ::vellum::value::ChannelShape::meter, 0.0f};
+    }
+    bool read_scalar(std::size_t, float&) noexcept override {
+        return false;
+    }
+    std::size_t read_meter(std::size_t index, std::span<float> rms,
+                           std::span<float> peak) noexcept override {
+        if (index != 0 || count_ == 0)
+            return 0;
+        for (std::size_t ch = 0; ch < 2; ++ch) {
+            if (ch < rms.size())
+                rms[ch] = peak_ * 0.7f;
+            if (ch < peak.size())
+                peak[ch] = peak_;
+        }
+        return 2;
+    }
+    std::size_t read_vector(std::size_t, std::span<float>) noexcept override {
+        return 0;
+    }
+    std::size_t read_events(std::size_t,
+                            std::span<::vellum::value::ChannelEvent>) noexcept override {
+        return 0;
+    }
+    std::uint32_t publish_count(std::size_t index) const noexcept override {
+        return index == 0 ? count_ : 0;
+    }
+
+  private:
+    float peak_ = 0.0f;
+    std::uint32_t count_ = 0;
+};
+
+struct Params {
+    pulp::state::StateStore store;
+    std::unique_ptr<pulp::format::StateStoreParamPort> port;
+    std::unique_ptr<pulp::vellum::ParamPortModel> model;
+
+    explicit Params(const char* name) {
+        pulp::state::ParamInfo info;
+        info.id = 1;
+        info.name = name;
+        info.range = {0.0f, 100.0f, 100.0f};
+        store.add_parameter(info);
+        port = std::make_unique<pulp::format::StateStoreParamPort>(store);
+        model = std::make_unique<pulp::vellum::ParamPortModel>(*port);
+    }
+};
+
+std::uint64_t repaint_requests() {
+    return ::vellum::view::View::damage_request_count();
+}
+
+template <typename RootView> void check_meter_idle(const char* param) {
+    Params params(param);
+    TemplateContext context(*params.port);
+    MeterFeed feed;
+    pulp::vellum::EditorEnv env{context, *params.model, &feed};
+    RootView view(env);
+    auto& meter = view.output_meter();
+
+    // Nothing published yet: idle draws nothing.
+    auto before = repaint_requests();
+    view.editor_idle();
+    CHECK(meter.level() == 0.0f);
+    CHECK(repaint_requests() == before);
+
+    // Sound moves the bar and asks for a repaint.
+    feed.publish(0.5f);
+    before = repaint_requests();
+    view.editor_idle();
+    const float level = meter.level();
+    CHECK(level > 0.0f);
+    CHECK(repaint_requests() > before);
+
+    // The same reading, republished, stays clean. (The processor's deadband,
+    // not the view, drops readings too close to move the bar.)
+    before = repaint_requests();
+    view.editor_idle();
+    feed.publish(0.5f);
+    view.editor_idle();
+    CHECK(meter.level() == level);
+    CHECK(repaint_requests() == before);
+
+    // The final quiet reading clears the bar, once.
+    feed.publish(0.0f);
+    before = repaint_requests();
+    view.editor_idle();
+    CHECK(meter.level() == 0.0f);
+    CHECK(repaint_requests() > before);
+    before = repaint_requests();
+    view.editor_idle();
+    CHECK(repaint_requests() == before);
+}
+
+template <typename RootView> void check_no_visuals(const char* param) {
+    // A host may open the editor without a visual feed.
+    Params params(param);
+    TemplateContext context(*params.port);
+    pulp::vellum::EditorEnv env{context, *params.model};
+    RootView view(env);
+    const auto before = repaint_requests();
+    view.editor_idle();
+    CHECK(view.output_meter().level() == 0.0f);
+    CHECK(repaint_requests() == before);
+}
+
+} // namespace create_template_view
+
+TEST_CASE("create effect --ui vellum: the output meter repaints only when it moves",
+          "[create-template][pulp-vellum][editor]") {
+    create_template_view::check_meter_idle<tpl_effect::Tpl_effectView>("Mix");
+    create_template_view::check_no_visuals<tpl_effect::Tpl_effectView>("Mix");
+}
+
+TEST_CASE("create instrument --ui vellum: the output meter repaints only when it moves",
+          "[create-template][pulp-vellum][editor]") {
+    create_template_view::check_meter_idle<tpl_instrument::Tpl_instrumentView>("Gain");
+    create_template_view::check_no_visuals<tpl_instrument::Tpl_instrumentView>("Gain");
+}

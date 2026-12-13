@@ -464,6 +464,25 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     the grace drops under that sum or the workflow default and the script
     default disagree. Raising `PULP_BUMP_COALESCE_MINUTES` means raising the
     grace with it.
+  - **Plugin-only patch intents are held.** With no bump PR open and only
+    `plugin=patch` pending, the PR-route drain reports `held` and opens no bump
+    PR: a plugin patch number only signals a marketplace update. The intent is
+    applied with the next bump another surface needs or a higher plugin level.
+    Otherwise `plugin_patch_drain_due` releases it, on any event (schedule,
+    push or dispatch), once the oldest held intent is 24 hours old or landed
+    before the most recent 06:00 UTC; an intent that lands after that moment
+    waits for the next one, so a day releases at most one held batch.
+    `release_now: true` bypasses the hold, and an open bump PR is always
+    driven. Every merged intent is still applied and released; only
+    plugin-only patches are batched. The pending-intent alarm allows such an
+    intent 24 hours plus the normal 210-minute grace (1650 minutes), aged from
+    the time the change landed on main, the same clock the drain decision
+    uses, and only on the PR route (the direct route never holds, so it keeps
+    210 minutes; the alarm reads `PULP_BUMP_ROUTE`). Once any other intent
+    lands, the plugin intent gets the normal 210-minute grace counted from
+    that landing, but the deadline never moves later than the one it already
+    had. The hold needs a confirmed absence of a bump PR (a failed lookup does
+    not hold), and a due release skips new-PR coalescing.
   - **No regression / no double-bump.** `_strictly_increasing` drops any
     assignment that does not exceed the surface's version at the fresh head, so a
     stale drain can never walk a version backward (independent of whether the

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <type_traits>
+
 // Private root shared by the production session and the recording boundary
 // test. Lifecycle forwarding stays in one implementation.
 #include <pulp/runtime/log.hpp>
@@ -46,6 +48,14 @@ template <typename Session> class ScriptedEditorRoot final : public ::vellum::vi
 #endif
         if (supports_reload_)
             reload_generation_ = processor_.editor_reload_generation();
+    }
+
+    /// The document session pulp::vellum::Editor settles right after the open
+    /// (settle_first_frame()), for a session that is a ScriptedEditorSession.
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session()
+        requires std::is_convertible_v<Session*, ::vellum::view::ScriptedEditorSession*>
+    {
+        return &session_;
     }
 
     /// A script that did not load opens no editor, so the host falls back to

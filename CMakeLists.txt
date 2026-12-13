@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.287.0
+    VERSION 1.291.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -775,8 +775,11 @@ add_subdirectory(ship)
 # above), so the tool follows its own consumers — tools/cli, tools/mcp, and the
 # test suite are all NOT IOS — rather than becoming a consumerless target that
 # fails the iPhoneSimulator configure on a missing pulp::host.
+# Header-only launch guard every host probe links (tools/probe-guard).
+add_subdirectory(tools/probe-guard)
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tools/audio)
+    add_subdirectory(tools/bench)
     # The RT allocation probe for SDK consumers' tests (Pulp::rt-allocation-probe).
     add_subdirectory(tools/testing/rt_allocation_probe)
     # Test-only texture-upload recorder (HARN-5); never linked into a shipped target.
@@ -793,43 +796,14 @@ if(PROJECT_IS_TOP_LEVEL)
     endif()
 endif()
 
-# ── Testing ─────────────────────────────────────────────────────────────────
-# Tests are not built on iOS or Android — they assume a desktop POSIX shell,
-# linkable hosting libraries (pulp::host scans VST3/CLAP plugins on disk),
-# and a CTest harness that doesn't run inside a sandboxed iOS .app. Mobile
-# CI runs the test suite on macOS / Linux runners and the iPhoneSimulator
-# configure smoke separately.
-if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
-    # The design-import test cluster (~40 targets) links the authoring symbols
-    # gated by PULP_ENABLE_DESIGN_IMPORT, and they are interleaved with other
-    # view tests. Rather than risk silently un-gating via a stray link, require
-    # the option ON to build the test suite. A stripped/shipped build uses
-    # PULP_BUILD_TESTS=OFF (and PULP_BUILD_EXAMPLES=OFF); run the full suite with
-    # the default PULP_ENABLE_DESIGN_IMPORT=ON.
-    if(NOT PULP_ENABLE_DESIGN_IMPORT)
-        message(FATAL_ERROR
-            "PULP_BUILD_TESTS=ON requires PULP_ENABLE_DESIGN_IMPORT=ON. "
-            "For a stripped build set -DPULP_PROFILE=release (tools/cmake/PulpProfiles.cmake).")
-    endif()
-    enable_testing()
-    # ctest runs every registered test with PULP_TEST_OFFSCREEN=1 unless the
-    # caller already set it, so window hosts present into a transparent,
-    # non-activating window instead of on the user's screen. A caller opts in
-    # to visible windows with PULP_TEST_SHOW_WINDOWS=1 (see
-    # pulp/platform/test_visibility.hpp).
-    file(WRITE "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake"
-        "if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})\n    set(ENV{PULP_TEST_OFFSCREEN} 1)\nendif()\n")
-    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-        "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake")
-    # The file-api query is retained in the build tree so the Vellum closure
-    # receipt can be regenerated from the exact configured target graph. The
-    # gate is enforcing; only explicitly pending P4/P12/P13/P17 debts remain
-    # allowlisted and are removed as those carve PRs land.
+# Top-level exports also use configurations where the test suite is disabled.
+# Preserve the desktop test receipt for consumers that enable Pulp's tests.
+if(PROJECT_IS_TOP_LEVEL OR (PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS))
+    # Keep the file-api query in the build tree for subsequent configures.
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/.cmake/api/v1/query")
     file(WRITE "${CMAKE_BINARY_DIR}/.cmake/api/v1/query/codemodel-v2" "")
-    # The file api does not carry custom properties, so each D3 unit target's
-    # public-header manifest (PULP_UNIT_HEADERS) is written beside it for the
-    # closure tool: one "target<TAB>source dir<TAB>headers" line per target.
+    # The file API omits custom target properties. Export the public header
+    # manifest as one target, source directory and header list per line.
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json" _pulp_vellum_units)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json")
@@ -857,6 +831,36 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
     endforeach()
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/vellum-unit-headers.txt"
         CONTENT "${_pulp_vellum_header_lines}")
+endif()
+
+# ── Testing ─────────────────────────────────────────────────────────────────
+# The test suite requires a desktop POSIX shell,
+# linkable hosting libraries (pulp::host scans VST3/CLAP plugins on disk),
+# and a CTest harness that doesn't run inside a sandboxed iOS .app. Mobile
+# CI runs the test suite on macOS / Linux runners and the iPhoneSimulator
+# configure smoke separately.
+if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
+    # The design-import test cluster (~40 targets) links the authoring symbols
+    # gated by PULP_ENABLE_DESIGN_IMPORT, and they are interleaved with other
+    # view tests. Rather than risk silently un-gating via a stray link, require
+    # the option ON to build the test suite. A stripped/shipped build uses
+    # PULP_BUILD_TESTS=OFF (and PULP_BUILD_EXAMPLES=OFF); run the full suite with
+    # the default PULP_ENABLE_DESIGN_IMPORT=ON.
+    if(NOT PULP_ENABLE_DESIGN_IMPORT)
+        message(FATAL_ERROR
+            "PULP_BUILD_TESTS=ON requires PULP_ENABLE_DESIGN_IMPORT=ON. "
+            "For a stripped build set -DPULP_PROFILE=release (tools/cmake/PulpProfiles.cmake).")
+    endif()
+    enable_testing()
+    # ctest runs every registered test with PULP_TEST_OFFSCREEN=1 unless the
+    # caller already set it, so window hosts present into a transparent,
+    # non-activating window instead of on the user's screen. A caller opts in
+    # to visible windows with PULP_TEST_SHOW_WINDOWS=1 (see
+    # pulp/platform/test_visibility.hpp).
+    file(WRITE "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake"
+        "if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})\n    set(ENV{PULP_TEST_OFFSCREEN} 1)\nendif()\n")
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+        "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake")
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     # The D3 manifest describes the GPU-backed Vellum extraction graph. Keep
     # its positive graph receipt/gate on GPU-enabled configurations: the
@@ -1654,3 +1658,10 @@ set(PULP_DESIGN_PANEL_PACK_CSS "" CACHE FILEPATH
     "Design-pack stylesheet for test/fixtures/agent-panels")
 set(PULP_DESIGN_PANEL_PACK_FONTS "" CACHE PATH
     "Directory of the design pack's @font-face files")
+
+# Inspect final native link closures after the formats and examples add links.
+include("${PULP_ROOT_DIR}/tools/cmake/PulpWebGpuLinkGuard.cmake")
+_pulp_vellum_skia_dawn_target(_pulp_vellum_dawn_target)
+if(PULP_ENABLE_GPU OR TARGET webgpu OR TARGET "${_pulp_vellum_dawn_target}")
+    _pulp_check_webgpu_link_providers("${PULP_ROOT_DIR}")
+endif()

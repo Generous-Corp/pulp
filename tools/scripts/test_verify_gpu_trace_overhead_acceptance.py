@@ -9,6 +9,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import git_read_memo
@@ -532,6 +533,58 @@ class VerifyGpuTraceOverheadAcceptanceTests(unittest.TestCase):
         ]["providers"]["v8"]["required_members"].pop()
         errors = MODULE.verify(receipt, ROOT)
         self.assertTrue(any("V8 provider" in error for error in errors))
+
+    def _gitlink_repository(self, temporary: str, object_format: str) -> tuple[Path, str, str]:
+        repository = Path(temporary) / object_format
+        repository.mkdir()
+        run = lambda *command: CONTRACT.subprocess.run(  # noqa: E731
+            list(command), cwd=repository, check=True, capture_output=True, text=True
+        )
+        run("git", "init", "-q", f"--object-format={object_format}")
+        run("git", "config", "user.email", "test@example.com")
+        run("git", "config", "user.name", "Test")
+        (repository / "source.cpp").write_text("exact\n", encoding="utf-8")
+        run("git", "add", "source.cpp")
+        run("git", "commit", "-qm", "source")
+        target = CONTRACT._git_text(repository, "rev-parse", "HEAD")
+        run("git", "update-index", "--add", "--cacheinfo", f"160000,{target},vendor/sub")
+        run("git", "commit", "-qm", "gitlink")
+        return repository, CONTRACT._git_text(repository, "rev-parse", "HEAD"), target
+
+    def test_gitlink_inventory_reads_native_width_and_fails_closed(self):
+        # 13441-r7-f3: a SHA-256 gitlink is part of the inventory, and an
+        # unreadable inventory is an error, not an empty match.
+        with tempfile.TemporaryDirectory() as temporary:
+            for object_format, width in (("sha1", 40), ("sha256", 64)):
+                repository, head, target = self._gitlink_repository(
+                    temporary, object_format
+                )
+                self.assertEqual(len(target), width)
+                self.assertEqual(
+                    MODULE._gitlinks(repository, head), {"vendor/sub": target}
+                )
+                self.assertIsNone(MODULE._gitlinks(repository, "0" * width))
+
+    def test_installed_source_claim_requires_the_exact_gitlink_inventory(self):
+        receipt = self.structural_receipt()
+        claim = receipt["installed_source_identity"]["build_provenance"][
+            "source_tree_claim"
+        ]
+        expected = dict(claim["excluded_gitlinks"])
+        expected["vendor/sha256-sub"] = "c" * 64
+        message = "retained exact Git source"
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(
+                unittest.mock.patch.object(MODULE, "_gitlinks", return_value=expected)
+            )
+            errors = MODULE.verify(receipt, ROOT)
+            self.assertTrue(any(message in error for error in errors))
+            claim["excluded_gitlinks"] = expected
+            errors = MODULE.verify(receipt, ROOT)
+            self.assertFalse(any(message in error for error in errors), errors)
+        with unittest.mock.patch.object(MODULE, "_gitlinks", return_value=None):
+            errors = MODULE.verify(receipt, ROOT)
+            self.assertTrue(any(message in error for error in errors))
 
     def test_consumed_adjacent_skia_source_provider_cannot_be_omitted(self):
         receipt = self.structural_receipt()

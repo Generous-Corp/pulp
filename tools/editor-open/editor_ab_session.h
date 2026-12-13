@@ -31,7 +31,7 @@ void wait_first_content(double t0, int gen) {
         }
         if (now_ms() >= deadline)
             break;
-        pump(1);
+        pump(1); // CGImage contents are judged as they are set (probe_set_contents)
         if (g_open_cpu_draws != seen) {
             seen = g_open_cpu_draws;
             const double end = g_last_cpu_draw_end;
@@ -57,6 +57,7 @@ OpenResult open_editor_now(Plugin* pl) {
     r.gen = ++g_gen;
     g_open_inwin_drawables = 0;
     g_open_cpu_draws = 0;
+    g_open_cpu_contents = 0;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_content = {r.gen, -1, ""};
@@ -104,13 +105,20 @@ OpenResult open_editor_now(Plugin* pl) {
         stop();
         return r;
     }
-    hook_draw_rect(g_window.contentView);
+    // Hooking the view tree and ordering the window in also autorelease references to the editor's
+    // views (AppKit's key-view loop sorts them into an array), so they drain in their own pools:
+    // otherwise the first open's editor outlives its close until the probe exits.
+    @autoreleasepool {
+        hook_draw_rect(g_window.contentView);
+        judge_existing_contents(g_window.contentView, r.gen, now_ms());
+    }
     stop();
     g_seek_content = true; // stop() ended the attach count; the content wait continues
-    if (first) {
-        [g_window orderFrontRegardless];
-        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
-    }
+    if (first)
+        @autoreleasepool {
+            [g_window orderFrontRegardless];
+            [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        }
     r.attach_ok = true;
     g_editor_open = true;
     r.attached_ms = now_ms() - t0;
@@ -132,17 +140,21 @@ OpenResult open_editor_now(Plugin* pl) {
 }
 // Close the editor and take its views out of the window. Draining the autorelease pool matters:
 // main() runs inside one pool, and without it every closed editor would look leaked.
-void close_editor_now(Plugin* pl) {
+// Returns the wall time of the close (the plug-in's destroy plus taking its views out), or -1 when
+// no editor was open.
+double close_editor_now(Plugin* pl) {
     ++g_gen;
     g_target = nil; // the last hit view; holding it would keep the old editor
     if (!g_editor_open)
-        return;
+        return -1;
     g_editor_open = false;
+    const double t0 = now_ms();
     @autoreleasepool {
         pl->close_editor();
         for (NSView* sub in [g_window.contentView.subviews copy])
             [sub removeFromSuperview];
     }
+    return now_ms() - t0;
 }
 struct ReopenRec {
     int index = 0, gen = 0;
@@ -165,104 +177,8 @@ double pct(std::vector<double> v, double q) {
     std::sort(v.begin(), v.end());
     return v[std::min(v.size() - 1, (size_t)(q * (v.size() - 1) + 0.5))];
 }
-// The observations are JSON: every string goes through quote(), so a bundle path, plug-in name
-// or step label holding a quote, backslash or control character stays one intact JSON string.
-// Non-finite numbers are written as null.
-class Json {
-  public:
-    std::string out;
-    Json& obj(const char* k = nullptr) {
-        item(k);
-        out += '{';
-        first_.push_back(true);
-        return *this;
-    }
-    Json& arr(const char* k = nullptr) {
-        item(k);
-        out += '[';
-        first_.push_back(true);
-        return *this;
-    }
-    Json& end_obj() {
-        out += '}';
-        first_.pop_back();
-        return *this;
-    }
-    Json& end_arr() {
-        out += ']';
-        first_.pop_back();
-        return *this;
-    }
-    Json& str(const char* k, const std::string& v) {
-        item(k);
-        quote(v);
-        return *this;
-    }
-    Json& num(const char* k, double v, int prec = 4) {
-        item(k);
-        if (!std::isfinite(v)) {
-            out += "null";
-            return *this;
-        }
-        char b[64];
-        snprintf(b, sizeof b, "%.*f", prec, v);
-        out += b;
-        return *this;
-    }
-    Json& integer(const char* k, long long v) {
-        item(k);
-        out += std::to_string(v);
-        return *this;
-    }
-    Json& boolean(const char* k, bool v) {
-        item(k);
-        out += v ? "true" : "false";
-        return *this;
-    }
+using pulp::tools::editor_ab::Json;
 
-  private:
-    std::vector<bool> first_{true};
-    void item(const char* k) {
-        if (!first_.back())
-            out += ',';
-        first_.back() = false;
-        if (k) {
-            quote(k);
-            out += ':';
-        }
-    }
-    void quote(const std::string& v) {
-        out += '"';
-        for (unsigned char c : v) {
-            switch (c) {
-            case '"':
-                out += "\\\"";
-                break;
-            case '\\':
-                out += "\\\\";
-                break;
-            case '\n':
-                out += "\\n";
-                break;
-            case '\r':
-                out += "\\r";
-                break;
-            case '\t':
-                out += "\\t";
-                break;
-            default:
-                if (c < 0x20) {
-                    char b[8];
-                    snprintf(b, sizeof b, "\\u%04x", c);
-                    out += b;
-                } else {
-                    out += (char)c;
-                }
-            }
-        }
-        out += '"';
-    }
-};
 // Write a whole file; false (with the reason on stderr) when it cannot be created or completed.
 bool write_file(const std::string& path, const void* data, size_t n) {
     FILE* f = fopen(path.c_str(), "wb");

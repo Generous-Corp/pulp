@@ -368,7 +368,7 @@ def borrowed_watch_coverage(root: pathlib.Path, base: str, head: str, *,
     if not log:
         return []
     adders = {line for line in log.splitlines()
-              if len(line) == 40 and all(c in "0123456789abcdef" for c in line)}
+              if len(line) in (40, 64) and all(c in "0123456789abcdef" for c in line)}
     # The branch's own copies never count: its real upstream, and on every
     # remote (GitHub need not be "origin") the same-named branch, main, HEAD
     # and merge-queue refs.
@@ -980,7 +980,7 @@ def export_verdict(root: pathlib.Path, base: str, head: str,
 
 
 # Mirrors vellum_receipt_drift.VELLUM_REF_RE; a selftest keeps the two equal.
-VELLUM_REF_PATTERN = r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@([0-9a-f]{40}))$"
+VELLUM_REF_PATTERN = r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@((?:[0-9a-f]{64}|[0-9a-f]{40})))$"
 
 
 def build_export_event(report: dict, *, event_id: str, created_at: str, inherits,

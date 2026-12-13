@@ -33,6 +33,25 @@ cmake --build build
 
 Every format bundle carries the Vellum runtime libraries it needs.
 
+The generated editor has a knob bound to the template's parameter and an
+output level bar. The processor publishes an `output` meter channel only when
+the bar's level changes by a step it can show (half a percent of its length), including
+the fall to silence; the view reads it on the
+host's idle tick and repaints only when the bar moves, so an idle editor draws
+no frames. The generated test checks that publishing pattern. The bar shows the
+last published meter snapshot, which updates when the loudest peak moves by a
+visible step (blocks that leave it inside that step do not refresh the other
+channel or the RMS). It reflects the last block the host processed: a host that stops processing mid-sound (a
+suspended transport, a bypassed track) leaves it at that level until audio
+runs again. The view follows three rules worth keeping in your own editors:
+read meters on the idle tick rather than on a timer, repaint only when the
+drawn value changes, and publish only when the published value would visibly change, so a steady or silent output publishes nothing.
+
+The effect and instrument processor templates are shared by every `--ui`
+choice, so every generated plug-in publishes the `output` meter and measures
+its peak and RMS each block, whichever UI it uses. Only the Vellum editor
+draws it.
+
 ## Vellum in a Pulp source build
 
 Configuring the Pulp checkout itself (`pulp build` or plain CMake) resolves
@@ -70,9 +89,10 @@ than the pinned one, since that pairing has not been tested. `latest` never
 falls back to the pinned release: offline, configure stops and names the
 releases already staged.
 
-A pinned release must match the `sdk_digest` in `pulp.lock`, and its staged
-copy's manifest must match `sdk_manifest_digest`; configure refuses a staging
-that does not and names the directory to remove. For `latest` and
+The lock lists platforms with a prebuilt Vellum SDK. A pinned archive must
+match `vellum.sdk[platform].digest` in `pulp.lock`, and its staged copy's
+manifest must match that entry's `manifest_digest`. Configure refuses a
+staging that differs and names the directory to remove. For `latest` and
 an explicit tag the checks are for integrity, not authorship: the release must
 be immutable, and the archive must match both its own `SHA256SUMS` and the
 digest GitHub records for it.

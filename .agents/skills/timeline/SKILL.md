@@ -76,6 +76,12 @@ suspect the missing tail before suspecting the DSP. The tail is charged against
 the same in-memory render budget as the sequence and is refused with its own
 message when it does not fit, so a tail is never silently truncated to make one.
 
+Timeline compilation and rendering resolve local asset locators and verify
+the encoded SHA-256 before decoding. Give FLAC, AIFF/AIFF-C, MP3, and Ogg
+Vorbis files their matching extensions. WAV assets can also use extensionless
+package paths. `pulp render` and `pulp_timeline_render` share this loader and
+write WAV.
+
 `command_apply` carries both halves of that sentence as optional arguments,
 and both are session-only — a stateless apply opens its own document and
 keeps no retry record, so it refuses them rather than accepting and ignoring
@@ -838,6 +844,18 @@ join that list or every document carrying it fails to deserialize with
 `item_kind_name()` / the decode parser are two hand-maintained tables that must
 gain the same spelling; the encoder's `switch` is exhaustive and will complain,
 but the decoder's `if`-chain silently returns a failure for the unknown name.
+
+### Timeline-agent test temp directories come from the shared helper
+
+The `TempDirectory` fixture in `test/test_timeline_agent.cpp` uses
+`pulp::test::make_unique_temp_dir` from `test/support/unique_temp_dir.hpp`.
+The shared allocator adds the process id and a per-process serial and skips
+existing directories, so equal clock readings cannot share a directory.
+The fixture accepts a clock callback; its regression tests supply a frozen
+reading to exercise repeated and concurrent allocations deterministically.
+This fixture no longer has an exception in
+`tools/scripts/clock_only_temp_key_guard.json`. Other timeline test fixtures
+have separate entries there.
 
 ## Editing contracts
 

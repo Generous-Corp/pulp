@@ -272,6 +272,18 @@ def case_refresh_plus_own_commit_not_pure(fx: Fixture) -> None:
     assert "pure main-refresh" not in res.stderr
 
 
+def case_a_new_branch_zero_id_is_no_previous_head_at_either_width(fx: Fixture) -> None:
+    # A push that creates a branch sends the all-zero ID at the repository's
+    # native width: 64 zeros in a SHA-256 repository. Neither names a head.
+    pure_refresh(fx)
+    for zero in ("0" * 40, "0" * 64):
+        fx.log.unlink(missing_ok=True)
+        res = fx.run(zero)
+        assert res.returncode == 0, (zero, res.stderr)
+        entries = fx.entries()
+        assert entries and all(e["head_before"] is None for e in entries), (zero, entries)
+
+
 def case_normal_commit_skipped(fx: Fixture) -> None:
     feat = fx.setup()
     fx.commit("feat.txt", "more feature\n", "more work")
@@ -469,7 +481,8 @@ def case_agent_skip_and_disable_still_run_the_static_floor(fx: Fixture) -> None:
 
     # A push that does not send HEAD (a branch deletion, a tag) is not judged by HEAD's diff.
     head = fx.git("rev-parse", "HEAD")
-    for records in (f"(delete) {ZERO} refs/heads/feat {feat}\n", f"refs/tags/v1 {head} refs/tags/v1 {ZERO}\n"):
+    for records in (f"(delete) {ZERO} refs/heads/feat {feat}\n", f"refs/tags/v1 {head} refs/tags/v1 {ZERO}\n",
+                    f"(delete) {'0' * 64} refs/heads/feat {feat}\n"):  # SHA-256 deletion
         marker.unlink(missing_ok=True)
         res = fx.run_hook(feat, records=records, STUB_SF_MARKER=str(marker), PULP_SKIP_PREPUSH="1",
                           SHIPYARD_AGENT_ID="repair-lane", STUB_SF_RC_PYTHON="1")

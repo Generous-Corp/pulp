@@ -1118,9 +1118,14 @@ frame must already look like the plug-in"). AU v2 matters most here: Logic compo
 returned NSView's layer the moment `uiViewForAudioUnit:` returns, before any
 display-link frame. That is why the factory calls
 `ViewBridge::prepare_first_frame(*host)` right after `notify_attached()` and
-before returning: the document mounts and its first frame is presented into
-the not-yet-windowed CAMetalLayer, so the returned view already holds the UI
-(out of process, AUHostingService sends it on arrival). The factory call now
+before returning: the document mounts now, and its first frame is presented
+as the view joins the host's window, at that window's backing scale and in the
+same Core Animation transaction as the insertion, so the view holds the UI the
+first time it is composited (out of process, AUHostingService sends it on
+arrival and inserts it right away). It is not presented into the windowless
+layer: the factory cannot know the scale the view will be shown at, and a
+frame drawn there at the main screen's scale is a blurry first frame and an
+extra present once the window's scale is applied. The factory call now
 costs the mount (Spectr: ~150 ms warm, ~400–650 ms cold); keep it on the
 critical path rather than returning an empty view, which showed "small, then
 empty, then UI" in Logic (`view-bridge`, "Editor open").

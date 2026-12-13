@@ -112,7 +112,7 @@ LIVENESS_CHALLENGE_KEYS = {
 }
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 GPU_EVIDENCE_ID = re.compile(r"^[0-9a-f]{32}$")
-GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
+GIT_REVISION = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 OUTPUT_CAP_BYTES = 1024 * 1024
 _active_child: subprocess.Popen[bytes] | None = None
 BUILD_IDENTITY_KEYS = {

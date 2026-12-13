@@ -507,9 +507,10 @@ bool pulp_resize_logic_auv2_editor(NSView* editor_view,
     bridge->notify_attached();
 
     // Content-first: the host shows this view the moment the call returns
-    // (out of process, AUHostingService sends it on arrival), so the view's
-    // layer must already hold the mounted document. See
-    // ViewBridge::prepare_first_frame().
+    // (out of process, AUHostingService sends it on arrival), so the document
+    // is mounted now. The view has no window yet, so the GPU host presents the
+    // frame as the view joins one, at that window's scale and in the same
+    // transaction as the insertion. See ViewBridge::prepare_first_frame().
     bridge->prepare_first_frame(*host);
 
     // Transfer C++ ownership to an ObjC wrapper attached to the NSView.

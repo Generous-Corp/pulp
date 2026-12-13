@@ -1215,7 +1215,7 @@ jobs:
             echo "::error title=$title::#$DISPATCH_PR_NUMBER is '$state $head_repo $head_ref $head_sha', not '$expected'; dispatch on its head branch at its current head"
             exit 1
           fi
-          if [ "$mergeable" != true ] || ! [[ "$merge_sha" =~ ^[0-9a-f]{40}$ ]]; then
+          if [ "$mergeable" != true ] || ! [[ "$merge_sha" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
             echo "::error title=$title::#$DISPATCH_PR_NUMBER has no merge commit to test (mergeable=$mergeable); resolve conflicts or dispatch again"
             exit 1
           fi
@@ -1225,7 +1225,7 @@ jobs:
           fi
           read -r -a parent_list <<< "$parents"
           if [ "${#parent_list[@]}" -ne 2 ] || [ "${parent_list[1]}" != "$GITHUB_SHA" ] \
-              || ! [[ "${parent_list[0]}" =~ ^[0-9a-f]{40}$ ]]; then
+              || ! [[ "${parent_list[0]}" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
             echo "::error title=$title::merge commit $merge_sha has parents '$parents', not '<base> $GITHUB_SHA'"
             exit 1
           fi
@@ -1278,7 +1278,7 @@ jobs:
           else
             echo "::warning title=$title::no protected resolver that walks to main on '$MERGE_GROUP_BASE_REF'; failing closed"
           fi
-          if ! [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "$base" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             echo "::warning title=$title::base_sha $MERGE_GROUP_BASE_SHA does not reach $MERGE_GROUP_BASE_REF's tip; classify builds natively and the HOLD check fails the group"
             base=origin/main
           fi
@@ -1317,7 +1317,7 @@ jobs:
             echo "::notice title=$title::$MERGE_GROUP_BASE_REF has no HOLD check yet; not checked"
             exit 0
           fi
-          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             echo "::error title=$title::main's tip could not be resolved from this group (got '${MERGE_GROUP_MAIN_BASE:-}'), so the entries ahead of it cannot be checked. Fix: $fix"
             exit 1
           fi
@@ -1365,7 +1365,7 @@ jobs:
           trap 'rm -f "$breaker"' EXIT
           git show "FETCH_HEAD:tools/ci/queue_breaker.py" >"$breaker"
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
               echo "::error title=$title::queue breaker: open, but main's tip could not be resolved from this group (got '${MERGE_GROUP_MAIN_BASE:-}'), so the entries ahead of it cannot be judged; failing closed. Fix: re-run this merge group's classify job, or re-queue its pull requests"
               exit 1
             fi
@@ -1493,11 +1493,11 @@ jobs:
             report not_applicable not_read
             exit 0
           fi
-          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             report kept main_base_unresolved
             exit 0
           fi
-          if ! [[ "${MERGE_GROUP_BASE_SHA:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "${MERGE_GROUP_BASE_SHA:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             report kept delta_unreadable
             exit 0
           fi
@@ -1615,7 +1615,7 @@ jobs:
           native_build_required=true
           ios_compile_required=true
           agent_capability_installed_sdk_required=true
-          if [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if [[ "$base" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
               # A failed bounded fetch is not a failed gate: the classifier
               # cannot resolve the tree and safely requests the native build.
@@ -1704,7 +1704,7 @@ jobs:
                   group_parent_count=$((group_parent_count + 1))
                 done < <(
                   git cat-file -p "$EVENT_HEAD_SHA" 2>/dev/null \
-                    | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                    | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                 )
                 if [ "$base" != "$MERGE_GROUP_BASE_SHA" ]; then
                   stacked=true
@@ -1738,7 +1738,7 @@ jobs:
                     candidate_parent_count=$((candidate_parent_count + 1))
                   done < <(
                     git cat-file -p "$candidate" 2>/dev/null \
-                      | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                      | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                   )
                   if [ "$candidate_parent_count" -eq 1 ]; then
                     candidate_base="${candidate_parents[0]}"
@@ -1755,7 +1755,7 @@ jobs:
                         cumulative_parent_count=$((cumulative_parent_count + 1))
                       done < <(
                         git cat-file -p "$bump_verifier_base" 2>/dev/null \
-                          | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                          | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                       )
                       if [ "$cumulative_parent_count" -eq 2 ] \
                           && [ "${cumulative_parents[0]}" = "$candidate_base" ]; then
@@ -1782,7 +1782,7 @@ jobs:
               bump_refusal=
               if [ -n "$stacked_refusal" ]; then
                 bump_refusal="$stacked_refusal"
-              elif [[ ! "$trusted_verifier_base" =~ ^[0-9a-f]{40}$ ]]; then
+              elif [[ ! "$trusted_verifier_base" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
                 bump_refusal="shape: no trusted verifier base (a pull request on a moved base, or a group base that is neither the candidate's parent nor one queue entry past it)"
               elif ! git show "$trusted_verifier_base:tools/scripts/generated_version_bump_check.py" \
                   >"$trusted_bump_check" 2>/dev/null; then
@@ -2072,7 +2072,7 @@ jobs:
           set -euo pipefail
           source_revision="$(
             git show '${{ needs.classify.outputs.a2t_evidence_head }}:evidence/receipt.json' \
-              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else sys.exit(1)'
+              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value) else sys.exit(1)'
           )"
           git fetch --no-tags --depth=1 origin "$source_revision"
           python3 tools/scripts/a2t_structural_verification_ci.py --verify-only
@@ -2897,29 +2897,6 @@ jobs:
         if: runner.os == 'macOS'
         run: npm ci --prefix tools/import-design/jsx-runtime --no-audit --no-fund
 
-      # Names every tool this leg runs at a version other than
-      # tools/toolchain/manifest.toml pins, as ::warning:: annotations, so
-      # drift between gate VMs, hosts and hosted runners is visible on every
-      # run. Report only: the manifest is in warn mode, the script exits 0 on
-      # a mismatch, and continue-on-error keeps even an unreadable manifest
-      # (exit 3) from failing the leg. It reads versions and installs
-      # nothing. It runs on whatever python3 the runner has (3.9 compatible)
-      # because it is what checks that interpreter.
-      # Measured: 0.45 s on the macOS gate VM, 0.10 s on hosted Linux. Each
-      # version probe is capped at 5 s, and the step at 2 minutes.
-      - name: Toolchain report against the manifest (warn only)
-        continue-on-error: true
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          py="$(command -v python3 || command -v python || true)"
-          if [ -z "$py" ]; then
-            echo "::warning title=toolchain::no python3 or python on PATH; toolchain report skipped"
-            exit 0
-          fi
-          "$py" tools/toolchain/check_env.py --format github \
-            || echo "::warning title=toolchain::check_env.py exited $?; the report above is incomplete"
-
       - name: Configure
         # On PR and Shipyard workflow_dispatch validation, skip the examples tree
         # (PulpDrums / PulpSynth / PulpMpeSynth / PulpPluck /
@@ -2992,13 +2969,32 @@ jobs:
           # (tools/cmake/PulpLinkMaps.cmake). The map is a side output, the
           # linked bytes are unchanged, and it does nothing off Apple linkers.
           cmake_args=(-DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF -DPULP_RECORD_LINK_MAPS=ON)
-          # Compile, never run, the GPU-audio hardware-evidence targets: the
-          # arm64 gate has the GPU, tests and the pinned Skia/Dawn, so exact
-          # provider proof configures here, and the `gpu-proof` label keeps the
-          # tests out of every ctest selection (tools/ci/ctest_gate_args.py).
-          # Their receipts stay owner-run on a physical GPU.
+          # The GPU-audio hardware-evidence targets (exact provider proof) are
+          # compiled, never run, in a default (non-Vellum-UI) build;
+          # the `gpu-proof` label keeps them out of every ctest selection
+          # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
+          # a physical GPU.
+          #
+          # The required gate builds Pulp the way the macOS SDK ships: its UI
+          # target names come from the pulp.lock-pinned Vellum SDK, which
+          # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
+          # own UI directories are left out. Vellum ships a darwin-arm64 SDK
+          # only, so the mode is Apple Silicon's. The exact-provider proof
+          # binds GPU audio to Pulp's own Skia/Dawn, which this mode does not
+          # link (Dawn is Vellum's provider library), so it is off here and
+          # runs in a default build (PulpGpuAudioProviderIdentity.cmake).
           if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
-            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON)
+            # Verified pinned resolution, keeping the shared staged SDK: in
+            # pinned mode the resolver re-hashes an already-staged tree against
+            # pulp.lock's manifest digest before configure loads it, so reuse
+            # costs no download and proves the same thing a fresh stage would.
+            # What is forbidden is a runner-local SDK winning instead.
+            export PULP_VELLUM=pinned
+            unset Vellum_DIR
+            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
+              -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON)
           fi
           # Ask CMake for its codemodel: the pull-request step that runs the
           # tests a diff reaches maps changed files to targets through it.
@@ -3014,19 +3010,44 @@ jobs:
         shell: bash
 
       - name: Verify GPU-audio proof targets are configured and never run
-        # The configure registers exactly the reviewed gpu-proof set
-        # (tools/ci/gpu_proof_tests.txt): a dropped proof target cannot pass by
-        # absence, and a new one is a reviewed allowlist diff. ctest adds a
-        # required fixture's setup even under -LE, so the selection this gate
-        # runs is checked too: it must contain no gpu-proof test.
+        # This arm64 gate builds in the Vellum UI mode, which refuses the
+        # exact-provider proof: the cache must say so exactly once each, the
+        # SDK must be the pinned one the resolver verified, and no gpu-proof
+        # test may be configured. The full reviewed roster
+        # (tools/ci/gpu_proof_tests.txt) is checked by the default-mode builds
+        # that still configure the proof. ctest adds a required fixture's setup
+        # even under -LE, so the selection this gate runs is checked too: it
+        # must contain no gpu-proof test.
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         shell: bash
         run: |
           set -euo pipefail
           names() { sed -n 's/^ *Test *#[0-9]*: //p' | LC_ALL=C sort; }
           labelled="$(ctest --test-dir "$PULP_BUILD_DIR" -N -L '^gpu-proof$' | names)"
-          if ! diff -u tools/ci/gpu_proof_tests.txt <(printf '%s\n' "$labelled"); then
-            echo "::error title=gpu-audio-proof::the configured gpu-proof tests differ from tools/ci/gpu_proof_tests.txt"
+          cache="$PULP_BUILD_DIR/CMakeCache.txt"
+          ui_on="$(grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON$' "$cache" || true)"
+          ui_off="$(grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF$' "$cache" || true)"
+          proof_on="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON$' "$cache" || true)"
+          proof_off="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF$' "$cache" || true)"
+          if [ "$ui_on" -ne 1 ] || [ "$ui_off" -ne 0 ] || [ "$proof_on" -ne 0 ] || [ "$proof_off" -ne 1 ]; then
+            echo "::error title=gpu-audio-proof::arm64 gate requires exactly one UI=ON and proof=OFF cache record"; exit 1
+          fi
+          # The SDK this gate tested is the pinned one the resolver staged and
+          # verified, not one a runner supplied.
+          resolved="$(sed -n 's/^_PULP_VELLUM_RESOLVED_DIR:INTERNAL=//p' "$cache")"
+          vellum_dir="$(sed -n 's/^Vellum_DIR:[A-Z]*=//p' "$cache")"
+          if [ -z "$resolved" ] || [ "$vellum_dir" != "$resolved" ]; then
+            echo "::error title=gpu-audio-proof::Vellum_DIR '$vellum_dir' is not the pinned SDK the resolver verified ('$resolved')"; exit 1
+          fi
+          # A cached selection outlives the exported one, so a reused build dir
+          # configured for latest or a tag would test a different SDK.
+          selection="$(sed -n 's/^PULP_VELLUM:[A-Z]*=//p' "$cache")"
+          if [ -n "$selection" ] && [ "$selection" != pinned ]; then
+            echo "::error title=gpu-audio-proof::the build dir selects Vellum '$selection', not the pinned release"; exit 1
+          fi
+          # Vellum mode refuses the exact-provider proof, so its roster must be empty.
+          if ! diff -u /dev/null <([ -z "$labelled" ] || printf '%s\n' "$labelled"); then
+            echo "::error title=gpu-audio-proof::the Vellum-mode gate configured gpu-proof tests; it must configure none"
             exit 1
           fi
           eval "$(python3 tools/ci/ctest_gate_args.py \
@@ -3104,6 +3125,30 @@ jobs:
           done
           echo "::error::could not install $prefix/package-lock.json after 3 attempts; the Three.js bundler would fail the build" >&2
           exit 1
+
+      # Check the npm lockfile installs after provisioning them in this job.
+      # Names every tool this leg runs at a version other than
+      # tools/toolchain/manifest.toml pins, as ::warning:: annotations, so
+      # drift between gate VMs, hosts and hosted runners is visible on every
+      # run. Report only: the manifest is in warn mode, the script exits 0 on
+      # a mismatch, and continue-on-error keeps even an unreadable manifest
+      # (exit 3) from failing the leg. It reads versions and installs
+      # nothing. It runs on whatever python3 the runner has (3.9 compatible)
+      # because it is what checks that interpreter.
+      # Measured: 0.45 s on the macOS gate VM, 0.10 s on hosted Linux. Each
+      # version probe is capped at 5 s, and the step at 2 minutes.
+      - name: Toolchain report against the manifest (warn only)
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python || true)"
+          if [ -z "$py" ]; then
+            echo "::warning title=toolchain::no python3 or python on PATH; toolchain report skipped"
+            exit 0
+          fi
+          "$py" tools/toolchain/check_env.py --format github \
+            || echo "::warning title=toolchain::check_env.py exited $?; the report above is incomplete"
 
       - name: Test configure-only drift checks before the build (pull request head)
         # The `pr-fast-configure` members of the fast tier
@@ -3389,7 +3434,7 @@ jobs:
             # A clean merge of main into a head whose full lane passed: the
             # merged tree's drift checks ran here; Build and the tests it feeds
             # run in the merge group (decisions contract row 31).
-            [[ "$PULP_CLEAN_MERGE_FROM" =~ ^[0-9a-f]{40}$ ]] || PULP_CLEAN_MERGE_FROM=""
+            [[ "$PULP_CLEAN_MERGE_FROM" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]] || PULP_CLEAN_MERGE_FROM=""
             echo "::notice title=shipyard-test-tier::{\"schema\":\"shipyard-test-tier/v1\",\"tier\":\"clean-merge\",\"selector\":\"pr-fast+pr-guard\",\"carried_from\":\"$PULP_CLEAN_MERGE_FROM\",\"full_suite_runs_in\":\"merge_group\"}"
             {
               echo "### macos: clean-merge lane, no build on this head"
@@ -3624,6 +3669,9 @@ jobs:
           stop_on_failure="${stop_on_failure:-}"
           echo "ctest gate args: label_exclude=$label_exclude stop_on_failure=${stop_on_failure:-<none>}"
           exclude='STFT|VisualizationBridge|Clipboard|Toolbar add items'
+          if [ -n "${test_exclude:-}" ]; then
+            exclude="${exclude}|${test_exclude}"
+          fi
           if [ "${RUNNER_OS}" = "macOS" ]; then
             # macOS self-hosted required gate stability:
             # these tests currently fail only on the local runner image
@@ -4146,7 +4194,7 @@ jobs:
           set -euo pipefail
           source_revision="$(
             git show '${{ needs.classify.outputs.a2t_evidence_head }}:evidence/receipt.json' \
-              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else sys.exit(1)'
+              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value) else sys.exit(1)'
           )"
           git fetch --no-tags --depth=1 origin "$source_revision"
           if [ '${{ needs.classify.outputs.a2t_receipt_attestation_required }}' = true ]; then
@@ -4218,7 +4266,7 @@ jobs:
         # on failure so `shipyard apply-derived` can commit them to a pull
         # request with no configure and no build (see .shipyard/config.toml
         # [derived_files]). Only this leg: artifact names are unique per run.
-        # The families check writes its expected file to
+        # The families check writes its expected output to
         # $RUNNER_TEMP/changed-surface-families-expected (next step). Never
         # blocks the gate.
         if: failure() && matrix.key == 'macos'
@@ -4232,8 +4280,8 @@ jobs:
           # A rerun keeps the run id: replace the earlier attempt's files.
           overwrite: true
 
-      - name: Upload expected changed-surface families file (macos)
-        # changed_surface_script_families.py --check writes the file --write
+      - name: Upload expected changed-surface families (macos)
+        # changed_surface_script_families.py --check writes the replacements --write
         # would produce to $RUNNER_TEMP/changed-surface-families-expected on
         # blocking drift. Its own artifact because apply-derived roots each
         # artifact at one directory (.shipyard/ here); see [derived_files].

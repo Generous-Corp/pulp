@@ -38,7 +38,7 @@ OPENAI_TEAM_ID = "2DC432GLL2"
 OPENAI_AUTHORITY = "Developer ID Application: OpenAI OpCo, LLC (2DC432GLL2)"
 AUTHORIZED_GIT_SIGNING_FINGERPRINT = "SHA256:rxAigIze6ikPj3KR1cyL81fmaT0k2qVpwoBxC74gYMc"
 CODEX_VERSION_RE = re.compile(r"codex-cli ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?)")
-SHA40_RE = re.compile(r"[0-9a-f]{40}")
+SHA40_RE = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 )

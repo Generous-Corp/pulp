@@ -100,7 +100,7 @@ def require_nonempty_string(value, label, errors):
 
 def require_sha(value, label, errors):
     require(isinstance(value, str) and
-            re.fullmatch(r"[0-9a-f]{40}", value) is not None,
+            re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value) is not None,
             f"{label} must be a 40-character lowercase hex commit",
             errors)
 

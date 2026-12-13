@@ -58,7 +58,7 @@ def event_range(env: dict[str, str]) -> tuple[str, str] | None:
         base, head = env.get("PUSH_BEFORE", ""), env.get("PUSH_AFTER", "")
     else:
         return None
-    if not base or not head or base == ZERO_SHA:
+    if not base or not head or base in (ZERO_SHA, "0" * 64):  # new ref, either width
         return None
     return base, head
 

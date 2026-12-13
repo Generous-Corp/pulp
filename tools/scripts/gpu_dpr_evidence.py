@@ -422,7 +422,7 @@ def source_digest(
         return hashlib.sha256(data).hexdigest()
     if scenario["kind"].startswith("external_forge"):
         if (
-            not isinstance(forge_sha, str) or len(forge_sha) != 40
+            not isinstance(forge_sha, str) or len(forge_sha) not in (40, 64)
             or any(character not in "0123456789abcdef" for character in forge_sha)
         ):
             raise EvidenceError(f"{scenario['id']}: exact Forge SHA is required")

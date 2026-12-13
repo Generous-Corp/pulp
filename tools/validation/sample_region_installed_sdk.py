@@ -345,7 +345,7 @@ def main() -> int:
                         default=Path(__file__).resolve().parents[1] / "ci/governed-build.sh")
     args = parser.parse_args()
     sdk, output = args.sdk_prefix.resolve(), args.output_dir.resolve()
-    require(len(args.source_sha) == 40 and all(c in "0123456789abcdef" for c in args.source_sha),
+    require(len(args.source_sha) in (40, 64) and all(c in "0123456789abcdef" for c in args.source_sha),
             "source-sha must be a full lowercase Git commit SHA")
     require(args.build_jobs > 0, "build-jobs must be positive")
     require(not output.exists() or not any(output.iterdir()), "output directory must be empty")

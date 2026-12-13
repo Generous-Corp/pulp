@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import pathlib
 import os
 import subprocess
@@ -115,11 +117,47 @@ class WatchdogUnitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_periodic_output_resets_stall_clock(self) -> None:
-        result = self.run_watchdog(
-            "import time; [(print(i, flush=True), time.sleep(.08)) for i in range(5)]",
-            stall=.12,
+        args = argparse.Namespace(
+            poll_seconds=1, stall_seconds=3, confirm_seconds=2,
+            stop_grace_seconds=1, max_idle_cpu=0.5)
+        cases = (
+            ("periodic output", {2, 4, 6}, False, 8),
+            ("no output", set(), True, 5),
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, output_times, expected_stall, expected_time in cases:
+            with self.subTest(name=name):
+                now = 0.0
+                process = mock.Mock(pid=42, returncode=0)
+                process.poll.side_effect = [None] * 8 + [0]
+                reader = mock.Mock()
+
+                def advance_clock(seconds: float) -> None:
+                    nonlocal now
+                    now += seconds
+                    if now in output_times:
+                        # Deliver a line before the watchdog evaluates this poll.
+                        process.stdout.readline.side_effect = ["tick\n", ""]
+                        reader_args = reader.call_args.kwargs
+                        reader_args["target"](*reader_args["args"])
+
+                with mock.patch.object(WATCHDOG.subprocess, "Popen", return_value=process), \
+                        mock.patch.object(WATCHDOG.threading, "Thread", reader), \
+                        mock.patch.object(WATCHDOG, "time", monotonic=lambda: now, sleep=advance_clock), \
+                        mock.patch.object(WATCHDOG, "process_snapshot", return_value=({}, {42: 1.0})), \
+                        mock.patch.object(WATCHDOG, "capture_diagnostic"), \
+                        mock.patch.object(WATCHDOG, "stop_process_group") as stop, \
+                        contextlib.redirect_stdout(io.StringIO()) as output, \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    rc, stalled = WATCHDOG.run_once(["unused"], args)
+
+                self.assertEqual(stalled, expected_stall)
+                self.assertEqual(now, expected_time)
+                self.assertEqual(output.getvalue(), "tick\n" * len(output_times))
+                if expected_stall:
+                    stop.assert_called_once_with(process, args.stop_grace_seconds)
+                else:
+                    self.assertEqual(rc, 0)
+                    stop.assert_not_called()
 
     @unittest.skipUnless(ps_runs(), "needs ps; this sandbox forbids it")
     def test_orphaned_pipe_state_restarts_once_then_fails(self) -> None:

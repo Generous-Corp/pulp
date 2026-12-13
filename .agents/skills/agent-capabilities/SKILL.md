@@ -97,6 +97,10 @@ updated to the directories.
   same command once. `--write` never restamps a fingerprint, and drops the
   fragment of a header no binding names. `REVIEWED_HEADERS` rows in
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
+- **Reviewed infrastructure headers carry a literal fingerprint.**
+  When reviewing a change to an infrastructure header, update that literal and
+  regenerate its header record. Cite the stable include path in exposure rows
+  so ordinary header edits do not invalidate unrelated evidence.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -1413,9 +1417,10 @@ and only some of them run in `gates.sh`:
 - `docs/doxygen/Doxyfile` `INPUT` (`doxygen_installed_header_check.py`);
 - `codecov.yml` components and `ci/coverage-surfaces.yaml` component sets
   (`test_codecov_config.py`, `test_coverage_surface_contract.py`);
-- `docs/status/consumption-profiles.json`, regenerated per profile with
-  `consumption_census.py --write` from a configure of each feature set it
-  records;
+- `docs/status/consumption-profiles.json`, regenerated for every profile this
+  host can configure with `python3 tools/scripts/census_profiles.py --write`
+  (one configure-only tree per feature set; a single tree's
+  `consumption_census.py --write` refreshes only its own profile);
 - `docs/status/modules.yaml` and `docs/reference/modules.md`. A package
   outside `core/` (`integrations/pulp-native`) gives its entry a `path:`
   (`path: integrations/pulp-native`); without one, `tools/check-docs.sh`
@@ -2190,6 +2195,11 @@ and changes no installed capability key. Run
 `python3 tools/docs_generate.py generate` so the generated limitations block
 follows the matrix, and do not touch the capability manifest for it.
 
+The Docs column of `capabilities.md` links a guide or reference page, never an
+example plugin page. The docs no longer carry per-example showcase pages, so a
+capability that an in-tree example demonstrates links the guide that explains
+the capability (for the GPU audio rows, `guides/gpu-audio-sdk.md`).
+
 ## Editing `processor.hpp` needs a fingerprint refresh in the catalog-performance script
 
 `tools/scripts/agent_capability_catalog_performance.py` pins
@@ -2314,3 +2324,7 @@ effect needs to release the pitch that actually sounded after the shift has
 changed. Reserve and limit the destination buffer before processing, and
 keep processing subsequent blocks to deliver any deferred releases. The
 caller owns sidecars and selects the range and poly-pressure policies.
+
+## Commit IDs are 40 or 64 hex
+
+`agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

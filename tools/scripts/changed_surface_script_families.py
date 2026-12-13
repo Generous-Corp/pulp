@@ -39,8 +39,8 @@ script can reach without naming it.
         # afterwards; allowed on the gate and dev-overflow hosts (configure_only.py)
     changed_surface_script_families.py --static --base origin/main # no build: map flips only
 
-The families live in `.shipyard/changed-surface-families.toml`, which the
-selection names as its `families_file`. `--check` is diff-scoped like
+The selector's `families_file` or `families_dir` setting chooses the output.
+`--check` is diff-scoped like
 `script_test_inputs.py --check`: drift blocks a change that touches a script,
 a skill doc, the script-inputs list, this generator, the config or the
 families file, because
@@ -80,10 +80,10 @@ import script_inputs_store  # noqa: E402
 
 CONFIG = Path(".shipyard") / "config.toml"
 SCRIPT_INPUTS = script_inputs_store.FRAGMENT_DIR
-# Shipyard reads this from the protected base through the selection's
-# `families_file` key, appends its families to the inline ones, and treats it
-# as a policy path.
-FAMILIES_FILE = Path(".shipyard") / "changed-surface-families.toml"
+FAMILIES_FILE = Path(inventory.LEGACY_FAMILIES_FILE)
+FAMILIES_DIR = Path(inventory.FAMILIES_DIR)
+SHARD_MAX_LINES = 1000
+SHARD_MAX_BYTES = 60_000
 FAMILY_TABLE = "[[families]]"
 SCRIPT_DIR = "tools/scripts/"
 SKILL_DOC_PATTERN = ".agents/skills/*/SKILL.md"
@@ -426,6 +426,78 @@ def render(families: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_shards(families: list[dict[str, Any]]) -> dict[str, str]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for family in families:
+        name = family["name"]
+        # A group's reader set can change without moving its shard.
+        if name.startswith("script-readers-"):
+            anchor = family["paths"][0]
+            name = "script-readers-" + _digest([anchor])[:1]
+        groups.setdefault(name, []).append(family)
+    shards = {}
+    for group, members in sorted(groups.items()):
+        body = render(sorted(members, key=lambda family: family["name"]))
+        name = group + ".toml"
+        if body.count("\n") >= SHARD_MAX_LINES or len(body.encode("utf-8")) >= SHARD_MAX_BYTES:
+            raise GenerationError(f"shard {name} exceeds the line or byte limit")
+        shards[name] = body
+    return shards
+
+
+def configured_storage(root: Path) -> Path:
+    import tomllib
+
+    config = root / CONFIG
+    sharded = False
+    if config.exists():
+        policy = tomllib.loads(config.read_text(encoding="utf-8")).get(
+            "targets", {}).get("mac", {}).get("changed_surface_selection", {})
+        sharded = "families_dir" in policy
+        if sharded and ("families_file" in policy or policy["families_dir"] != FAMILIES_DIR.as_posix()):
+            raise GenerationError(f"set only families_dir = {FAMILIES_DIR.as_posix()!r} for shards")
+    if (root / FAMILIES_FILE).exists() and ((root / FAMILIES_DIR).exists() or sharded):
+        raise GenerationError(f"{FAMILIES_FILE} conflicts with {FAMILIES_DIR}")
+    if not sharded and (root / FAMILIES_DIR).exists():
+        raise GenerationError(f"{FAMILIES_DIR} requires the families_dir selector setting")
+    return FAMILIES_DIR if sharded else FAMILIES_FILE
+
+
+def read_outputs(root: Path, storage: Path) -> dict[str, str]:
+    if storage == FAMILIES_FILE:
+        path = root / storage
+        return {storage.name: path.read_text(encoding="utf-8")} if path.is_file() else {}
+    directory = root / storage
+    if directory.is_symlink():
+        raise GenerationError(f"{directory} must be a directory of regular TOML files")
+    if not directory.exists():
+        return {}
+    outputs = {}
+    for path in sorted(directory.iterdir()):
+        if path.suffix != ".toml" or path.is_symlink() or not path.is_file():
+            raise GenerationError(f"unexpected entry in families directory: {path}")
+        outputs[path.name] = path.read_bytes().decode("utf-8")
+    return outputs
+
+
+def write_outputs(directory: Path, current: dict[str, str], updated: dict[str, str]) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in updated.items():
+        if current.get(name) != text:
+            target = directory / name
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+                staged = Path(stream.name)
+                try:
+                    stream.write(text.encode("utf-8"))
+                    stream.close()
+                    staged.chmod(0o644)
+                    staged.replace(target)
+                finally:
+                    staged.unlink(missing_ok=True)
+    for name in sorted(current.keys() - updated.keys()):
+        (directory / name).unlink()
+
+
 # Static pre-check. `--check` needs a configured build (the ctest inventory and
 # the codemodel reply), so a fresh worktree cannot run it before a push, and a
 # script added without regenerating the families file used to surface only on
@@ -492,6 +564,14 @@ class Snapshot:
         if sha not in self.blobs:
             self.load([rel])
         return self.blobs.get(sha, "")
+
+
+def snapshot_families(snap: Snapshot) -> str:
+    paths = sorted(p for p in snap.files if inventory.is_generated_families_path(p))
+    if FAMILIES_FILE.as_posix() in paths and len(paths) > 1:
+        raise GenerationError(f"{FAMILIES_FILE} conflicts with {FAMILIES_DIR}")
+    snap.load(paths)
+    return "\n".join(snap.text(path) for path in paths)
 
 
 class Prediction:
@@ -605,7 +685,7 @@ def static_drift(root: Path, base: str, head: str = "HEAD") -> tuple[list[str], 
     for side, snap in snaps.items():
         listing = script_inputs_store.load_ref(root, revs[side])
         declared[side] = listing["tests"] if listing else {}
-        owners[side] = parse_families(snap.text(str(FAMILIES_FILE)))
+        owners[side] = parse_families(snapshot_families(snap))
     scripts = set(top_level_scripts(snaps["base"].files)) | set(top_level_scripts(snaps["head"].files))
     affected = {p for p in changed if p in scripts}
     if declared["base"] != declared["head"]:
@@ -632,7 +712,7 @@ def static_main(root: Path, base: str | None, head: str = "HEAD") -> int:
         return 2
     try:
         blocking, advisory, examined = static_drift(root, base, head)
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, GenerationError) as error:
         print(f"changed-surface script families (static): cannot predict: {error}", file=sys.stderr)
         return 2
     for line in advisory:
@@ -642,7 +722,7 @@ def static_main(root: Path, base: str | None, head: str = "HEAD") -> int:
         print(f"changed-surface script families (static): OK, {examined} affected script(s) "
               f"predicted against {base}")
         return 0
-    print(f"changed-surface script families (static): {FAMILIES_FILE} was not regenerated for "
+    print("changed-surface script families (static): the families were not regenerated for "
           f"{len(blocking)} script(s) this change maps or unmaps:", file=sys.stderr)
     for line in blocking[:12]:
         print(f"  {line}", file=sys.stderr)
@@ -672,9 +752,9 @@ def main(argv: list[str]) -> int:
                              "script_test_inputs.py --check resolves it; none means a full check)")
     parser.add_argument("--head", default="HEAD", help="--static: the revision to check (default HEAD)")
     parser.add_argument("--emit-expected", default=os.environ.get("PULP_FAMILIES_EMIT_DIR") or None,
-                        metavar="DIR", help="with --check, on blocking drift write the families file "
-                        "--write would produce to DIR/" + FAMILIES_FILE.name + " (the layout of the "
-                        "`" + EXPECTED_ARTIFACT + "` artifact, rooted at .shipyard/; default: "
+                        metavar="DIR", help="with --check, write the expected replacements "
+                        "under DIR in the `" + EXPECTED_ARTIFACT + "` artifact layout "
+                        "(rooted at .shipyard/; default: "
                         "$PULP_FAMILIES_EMIT_DIR when set; never implied by RUNNER_TEMP, so a "
                         "fixture run cannot write into the uploaded artifact)")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -703,7 +783,12 @@ def main(argv: list[str]) -> int:
 def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
     """--write or --check against the configured build ``build_dir``."""
     args.build_dir = build_dir
-    families_path = root / FAMILIES_FILE
+    try:
+        storage = configured_storage(root)
+        current_files = read_outputs(root, storage)
+    except (OSError, ValueError, GenerationError) as error:
+        print(f"changed-surface script families: cannot read outputs: {error}", file=sys.stderr)
+        return 2
     if not inventory.codemodel_reply_available(args.build_dir):
         # Without the file-API reply the producer targets cannot be read. The
         # gate and the Shipyard lane both request it before configuring.
@@ -725,7 +810,7 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
         # gate-profile build may write or judge it.
         reasons = "; ".join(off_profile)
         if args.write:
-            print(f"changed-surface script families: refusing to write file={FAMILIES_FILE}; "
+            print(f"changed-surface script families: refusing to write file={storage}; "
                   f"cause_class=INCOMPLETE_CONFIGURE; evidence={reasons}; "
                   "fix=`pulp build --clean`; safe_to_auto_apply=no; "
                   "verify=`python3 tools/scripts/changed_surface_script_families.py "
@@ -736,28 +821,37 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
               f"build ({reasons}); the families file holds the gate's and is checked on one")
         return SKIP_EXIT
     try:
-        current = families_path.read_text(encoding="utf-8") if families_path.is_file() else ""
         model = inventory.load_codemodel_targets(args.build_dir)
-        updated = render(generate(root, tests, model))
+        generated = generate(root, tests, model)
+        updated_files = (render_shards(generated) if storage == FAMILIES_DIR
+                         else {storage.name: render(generated)})
+        if storage == FAMILIES_DIR and not updated_files:
+            raise GenerationError("the selector requires at least one families shard")
+        if args.write:
+            directory = root / (storage if storage == FAMILIES_DIR else storage.parent)
+            write_outputs(directory, current_files, updated_files)
+            return 0
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, GenerationError) as error:
         print(f"changed-surface script families: cannot generate: {error}", file=sys.stderr)
         return 2
-    if args.write:
-        if updated != current:
-            families_path.write_text(updated, encoding="utf-8")
-        return 0
-    if updated == current:
-        print(f"changed-surface script families: OK, {current.count(FAMILY_TABLE)} "
+    if updated_files == current_files:
+        print(f"changed-surface script families: OK, {len(generated)} "
               f"generated families checked against {args.build_dir}")
         return 0
+    current = "\n".join(current_files.values())
+    updated = "\n".join(updated_files.values())
     fix = ("regenerate with\n  python3 tools/scripts/changed_surface_script_families.py "
            "--configure-only --write   (or --build-dir <configured dir> --write)")
     base = script_test_inputs.resolve_base(root, args.base)
     touched = sorted(script_test_inputs.changed_files(root, base)) if base else None
     scope = set(touched) if touched is not None else None
-    removed = globally_removed_registered_tests(root, base, current, updated)
+    try:
+        removed = globally_removed_registered_tests(root, base, current, updated)
+    except GenerationError as error:
+        print(f"changed-surface script families: cannot read base outputs: {error}", file=sys.stderr)
+        return 2
     if removed:
-        print("changed-surface script families: file=" + str(FAMILIES_FILE) +
+        print("changed-surface script families: file=" + str(storage) +
               "; cause_class=REMOVED_BASE_ENTRY; test=" + ",".join(removed) +
               "; evidence=tests remain registered on main and current CTest output but are absent "
               "from the committed inventory; fix=`pulp build --clean`; safe_to_auto_apply=no; "
@@ -768,21 +862,25 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
         if not script_test_inputs.advisory_here():
             # Blocking whatever the diff scope; whether fragment drift defers
             # the artifact still uses the fragment check's own scope.
-            emit_families(root, args, tests, updated, base, scope)
+            emit_families(root, args, tests, storage, current_files, updated_files, base, scope)
             return 1
     if touched is not None and not any(blocks_on(path) for path in touched):
-        print(f"changed-surface script families: file={FAMILIES_FILE}; cause_class=ADVISORY_DRIFT; "
+        print(f"changed-surface script families: file={storage}; cause_class=ADVISORY_DRIFT; "
               f"evidence=generated family mapping differs but this change touches none of its inputs; "
               f"fix={fix}; safe_to_auto_apply=no; verify=`python3 tools/scripts/changed_surface_script_families.py "
               "--build-dir <gate-build> --check`")
         return 0
-    print(f"changed-surface script families: file={FAMILIES_FILE}; cause_class=INVENTORY_DRIFT; "
+    print(f"changed-surface script families: file={storage}; cause_class=INVENTORY_DRIFT; "
           f"evidence=generated family mapping differs; fix={fix}; safe_to_auto_apply=no; "
           "verify=`python3 tools/scripts/changed_surface_script_families.py --build-dir <gate-build> --check`",
           file=sys.stderr)
+    stale_outputs = sorted(name for name in current_files.keys() | updated_files.keys()
+                           if current_files.get(name) != updated_files.get(name))
+    for name in stale_outputs[:12]:
+        print(f"  stale output: {name}", file=sys.stderr)
     for line in describe_drift(current, updated)[:12]:
         print(f"  {line}", file=sys.stderr)
-    emit_families(root, args, tests, updated, base, scope)
+    emit_families(root, args, tests, storage, current_files, updated_files, base, scope)
     if script_test_inputs.advisory_here():
         print("::warning title=changed-surface script families stale (advisory in a merge group)::"
               "regenerate on the next push")
@@ -790,24 +888,27 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
     return 1
 
 
-def emit_families(root: Path, args: argparse.Namespace, tests: list[dict], updated: str,
+def emit_families(root: Path, args: argparse.Namespace, tests: list[dict], storage: Path,
+                  current: dict[str, str], updated: dict[str, str],
                   base: str | None, touched: set[str] | None) -> None:
-    """On blocking drift, write the expected families file under
-    --emit-expected unless emit_refusal names a reason not to."""
+    """Emit replacements that apply-derived can repair without deleting files."""
     if not getattr(args, "emit_expected", None):
         return
     refusal = emit_refusal(root, args.build_dir, tests, base, touched)
+    if current.keys() - updated.keys():
+        refusal = "regeneration must remove obsolete files"
     if refusal:
-        print(f"changed-surface script families: no expected {FAMILIES_FILE} written to "
+        print(f"changed-surface script families: no expected {storage} written to "
               f"{args.emit_expected}: {refusal}", file=sys.stderr)
         return
-    target = Path(args.emit_expected) / FAMILIES_FILE.name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(updated, encoding="utf-8")
-    print(f"changed-surface script families: expected {FAMILIES_FILE} written to {target}. "
-          f"No-configure repair: `shipyard apply-derived --pr <n> --push`, or download the "
-          f"`{EXPECTED_ARTIFACT}` artifact of this run and copy it to {FAMILIES_FILE}.",
-          file=sys.stderr)
+    directory = Path(args.emit_expected)
+    if storage == FAMILIES_DIR:
+        directory /= storage.name
+    replacements = {name: text for name, text in updated.items() if current.get(name) != text}
+    write_outputs(directory, {}, replacements)
+    print(f"changed-surface script families: expected {storage} written under {directory}. "
+          f"Apply with `shipyard apply-derived --pr <n> --push` using the "
+          f"`{EXPECTED_ARTIFACT}` artifact.", file=sys.stderr)
 
 
 def emit_refusal(root: Path, build_dir: Path, tests: list[dict], base: str | None,
@@ -831,8 +932,11 @@ def emit_refusal(root: Path, build_dir: Path, tests: list[dict], base: str | Non
         return "this build tree may be stale (" + stale_note.split("; ")[0] + "); reconfigure first"
     declared = (script_inputs_store.load(root) or {}).get("tests") or {}
     current = {"tests": script_test_inputs.script_entries({"tests": tests}, root, build_dir)}
-    stale = sorted(name for kind, name, paths in script_test_inputs.drift(current, {"tests": declared})
-                   if script_test_inputs.drift_owned(kind, name, paths, current, root, base, touched))
+    try:
+        stale = sorted(name for kind, name, paths in script_test_inputs.drift(current, {"tests": declared})
+                       if script_test_inputs.drift_owned(kind, name, paths, current, root, base, touched))
+    except script_inputs_store.StoreError as exc:
+        return f"cannot read the requested base: {exc}"
     if stale:
         return ("the checked-in script-input fragments differ from this configure ("
                 + ", ".join(stale[:5]) + (", ..." if len(stale) > 5 else "")
@@ -896,11 +1000,9 @@ def globally_removed_registered_tests(root: Path, base: str | None,
     if not base:
         return []
     try:
-        proc = subprocess.run(["git", "-C", str(root), "show", f"{base}:{FAMILIES_FILE.as_posix()}"],
-                              capture_output=True, text=True, encoding="utf-8", check=True)
+        baseline = family_tests(snapshot_families(Snapshot(root, base, {})))
     except (OSError, subprocess.CalledProcessError):
         return []
-    baseline = family_tests(proc.stdout)
     current = family_tests(regenerated)
     present = family_tests(committed)
     return sorted((baseline & current) - present)
@@ -908,8 +1010,8 @@ def globally_removed_registered_tests(root: Path, base: str | None,
 
 def blocks_on(path: str) -> bool:
     """A changed path that a stale generated family could bound wrongly."""
-    return (path in {str(CONFIG), str(FAMILIES_FILE),
-                     "tools/scripts/changed_surface_script_families.py"}
+    return (path in {str(CONFIG), "tools/scripts/changed_surface_script_families.py"}
+            or inventory.is_generated_families_path(path)
             or script_inputs_store.is_store_path(path)
             or (path.startswith(SCRIPT_DIR) and path.endswith(".py"))
             or bool(SKILL_DOC_RE.match(path)))

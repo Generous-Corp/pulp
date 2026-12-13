@@ -58,11 +58,11 @@ TEST_LINE_RE = re.compile(
 CTEST_START_RE = re.compile(_TS + r"Test project ")
 CTEST_SUMMARY_RE = re.compile(_TS + r"\d+% tests passed, (?P<failed>\d+) tests? failed out of (?P<total>\d+)")
 GIT_LOG_CMD_RE = re.compile(_TS + r"\[command\]\S*git log -1 --format=%H\s*$")
-SHA_LINE_RE = re.compile(_TS + r"(?P<sha>[0-9a-f]{40})\s*$")
+SHA_LINE_RE = re.compile(_TS + r"(?P<sha>(?:[0-9a-f]{64}|[0-9a-f]{40}))\s*$")
 GATE_ARGS_RE = re.compile(_TS + r"ctest gate args: label_exclude=(?P<exclude>\S*)")
 # Workflow commands render without their title in job logs; match the rendered
 # line, never the step script that echoes it (which is also in the log).
-RECEIPT_ISSUED_RE = re.compile(_TS + r"##\[notice\]exact-tree receipt for [0-9a-f]{40} on base [0-9a-f]{40}")
+RECEIPT_ISSUED_RE = re.compile(_TS + r"##\[notice\]exact-tree receipt for (?:[0-9a-f]{64}|[0-9a-f]{40}) on base (?:[0-9a-f]{64}|[0-9a-f]{40})")
 RECEIPT_NOT_ISSUED_RE = re.compile(_TS + r"##\[warning\].* the merge group will validate in full")
 # Bump when parse_job_log's output changes, so cached parses are redone.
 PARSER_VERSION = 4
@@ -153,7 +153,7 @@ API = "https://api.github.com"
 REPOSITORY = "Generous-Corp/pulp"
 WORKFLOW = "build.yml"
 RUN_LISTING_SETTLE_DAYS = 2
-QUEUE_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-(?P<pr>\d+)-(?P<base>[0-9a-f]{40})$")
+QUEUE_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-(?P<pr>\d+)-(?P<base>(?:[0-9a-f]{64}|[0-9a-f]{40}))$")
 REUSE_RECORD_ARTIFACT = "reuse-record-macos"
 # The first merge-group and PR-head jobs that write a reuse record (the
 # per-target codemodel recording landed then); earlier jobs never had one.
@@ -739,7 +739,7 @@ class Collector:
         under `cache/`), or None when it cannot be read or parsed."""
         res = self._git("show", f"{rev}:{path}", check=False)
         text = None if res.returncode else res.stdout
-        if text is None and self.gh is not None and re.fullmatch(r"[0-9a-f]{40}", rev):
+        if text is None and self.gh is not None and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", rev):
             def fetch() -> str | None:
                 url = f"{API}/repos/{self.gh.repository}/contents/{path}?ref={rev}"
                 try:

@@ -41,6 +41,16 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
+# Inline on purpose: this entry point must not import an unbound helper
+# module, so the object-ID predicate lives in the file the proof binds.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def is_object_id(value: object) -> bool:
+    """Accept one full lowercase SHA-1 (40) or SHA-256 (64) Git object ID."""
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
+
+
 
 def _load_local_source(module_name: str, filename: str) -> types.ModuleType:
     """Load a trusted sibling from source bytes without consulting ``.pyc``."""
@@ -76,10 +86,14 @@ NON_HUMAN_IDENTITY_TOKENS = frozenset({
 NON_HUMAN_IDENTITY_PHRASES = frozenset({
     "artificialintelligence", "reasoningsystem",
 })
+# Every sibling module the recorder or verifier loads must appear here, or the
+# executing-source proof omits code that ran (a test enforces this).
 A2T_EXECUTING_SOURCE_PATHS = frozenset({
     "tools/scripts/gpu_trace_overhead_acceptance.py",
     "tools/scripts/verify_gpu_trace_overhead_acceptance.py",
+    "tools/scripts/connected_git_history.py",
     "tools/scripts/json_schema_lite.py",
+    "tools/scripts/script_argv.py",
     "tools/scripts/sdk_capability_handoff.py",
     "tools/scripts/sdk_provenance.py",
 })
@@ -124,6 +138,11 @@ A2T_ANALYZER_SOURCE_PATHS = {
 A2T_SCOPE_MANIFEST_PATH = "tools/scripts/gpu_trace_overhead_scope.json"
 # Immutable authority for scope discovery, accepted implementation identity,
 # blob deltas, and producer attribution.  It must never move for history cost.
+# These anchors, and the accepted stable patch id in the scope manifest, are
+# SHA-1 IDs of the canonical Pulp history. Local source sealing supports
+# SHA-256 repositories, but the full A2T scope proof does not: in a SHA-256
+# history the anchors do not resolve and the proof fails closed until
+# equivalent protected SHA-256 anchors are pinned.
 A2T_SCOPE_BASE = "d694994433aec73396caffd8bb10bdc77e15379f"
 # Rolling diagnostic-history pin.  Re-pin on protected main when the 75%
 # headroom guard fires, retaining roughly 25% of the bounded window.
@@ -763,8 +782,19 @@ def plan_identity(
         origin,
     ):
         raise ValueError("planning repository does not use the canonical pulp-planning origin")
-    if not valid_lower_hex(revision, 40) or not valid_lower_hex(expected_sha256, 64):
+    if not is_object_id(revision) or not valid_lower_hex(expected_sha256, 64):
         raise ValueError("plan revision and SHA-256 must be exact lowercase digests")
+    # A 40-hex value in a SHA-256 repository is an abbreviation; bind only the
+    # full commit ID Git resolves.
+    try:
+        resolved = _git_text(
+            planning_repository, "rev-parse", "--verify", "--end-of-options",
+            f"{revision}^{{commit}}",
+        )
+    except ValueError:
+        resolved = ""
+    if resolved != revision:
+        raise ValueError("plan revision is not the full commit ID Git resolves it to")
     completed = subprocess.run(
         ["git", "-C", str(planning_repository), "show", f"{revision}:{PLAN_PATH}"],
         check=False,
@@ -776,7 +806,7 @@ def plan_identity(
     if digest != expected_sha256:
         raise ValueError("accepted plan bytes do not match the declared SHA-256")
     blob = _git_text(planning_repository, "rev-parse", f"{revision}:{PLAN_PATH}")
-    if not valid_lower_hex(blob, 40):
+    if not is_object_id(blob):
         raise ValueError("accepted plan does not resolve to an exact Git blob")
     return {
         "repository": "danielraffel/pulp-planning",
@@ -1162,9 +1192,17 @@ def retain_existing_directory(path: Path, label: str) -> RetainedDirectoryClaim:
         raise
 
 
-def _git_blob_digest_descriptor(descriptor: int) -> str:
+def _git_object_hasher(object_format: str) -> Any:
+    if object_format == "sha1":
+        return hashlib.sha1()
+    if object_format == "sha256":
+        return hashlib.sha256()
+    raise ValueError(f"unsupported Git object format: {object_format}")
+
+
+def _git_blob_digest_descriptor(descriptor: int, object_format: str = "sha1") -> str:
     metadata = os.fstat(descriptor)
-    digest = hashlib.sha1()
+    digest = _git_object_hasher(object_format)
     digest.update(f"blob {metadata.st_size}\0".encode())
     offset = 0
     while offset < metadata.st_size:
@@ -1180,8 +1218,10 @@ def _git_blob_digest_descriptor(descriptor: int) -> str:
     return digest.hexdigest()
 
 
-def _git_blob_digest_bytes(data: bytes) -> str:
-    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+def _git_blob_digest_bytes(data: bytes, object_format: str = "sha1") -> str:
+    digest = _git_object_hasher(object_format)
+    digest.update(b"blob " + str(len(data)).encode() + b"\0" + data)
+    return digest.hexdigest()
 
 
 # The Windows UCRT fixes its low-level descriptor table at 8192 entries
@@ -1213,8 +1253,9 @@ class RetainedTreeClaim:
 
     def __init__(
         self, root: Path, label: str, expected: dict[str, tuple[str, str]],
-        *, watch_directory_writes: bool = True,
+        *, watch_directory_writes: bool = True, object_format: str = "sha1",
     ):
+        self.object_format = object_format
         self.root = root
         self.label = label
         self.expected = expected
@@ -1313,12 +1354,14 @@ class RetainedTreeClaim:
                 raise ValueError(f"{self.label} source identity drift: {relative}")
             if symlink:
                 target = os.readlink(relative, dir_fd=self.root_descriptor)
-                actual_blob = _git_blob_digest_bytes(os.fsencode(target))
+                actual_blob = _git_blob_digest_bytes(
+                    os.fsencode(target), self.object_format
+                )
             else:
                 executable = bool(metadata.st_mode & 0o111)
                 if executable != (mode == "100755"):
                     raise ValueError(f"{self.label} source mode drift: {relative}")
-                actual_blob = _git_blob_digest_descriptor(descriptor)
+                actual_blob = _git_blob_digest_descriptor(descriptor, self.object_format)
             if expected_blob and actual_blob != expected_blob:
                 raise ValueError(f"{self.label} source blob drift: {relative}")
             self.file_claims.append({
@@ -1378,8 +1421,10 @@ class RetainedTreeClaim:
             actual_blob = (
                 _git_blob_digest_bytes(os.fsencode(os.readlink(
                     claim["relative"], dir_fd=self.root_descriptor
-                )))
-                if symlink else _git_blob_digest_descriptor(claim["descriptor"])
+                )), self.object_format)
+                if symlink else _git_blob_digest_descriptor(
+                    claim["descriptor"], self.object_format
+                )
             )
             if (
                 identity != claim["identity"]
@@ -1427,8 +1472,11 @@ def retain_git_source_tree(
     *, overlays: dict[str, bytes] | None = None,
 ) -> tuple[RetainedTreeClaim, dict[str, Any]]:
     overlays = overlays or {}
-    if _git_text(repository, "rev-parse", "--show-object-format") != "sha1":
-        raise ValueError("exact source sealing currently requires SHA-1 Git objects")
+    object_format = _git_text(repository, "rev-parse", "--show-object-format")
+    if object_format not in {"sha1", "sha256"}:
+        raise ValueError(f"exact source sealing does not support Git object format {object_format}")
+    # Every ID in the inventory has the repository's native width.
+    object_width = 40 if object_format == "sha1" else 64
     completed = subprocess.run(
         ["git", "ls-tree", "-rz", "-r", revision],
         cwd=repository, check=False, capture_output=True,
@@ -1449,7 +1497,7 @@ def retain_git_source_tree(
         path = Path(relative)
         if (
             path.is_absolute() or ".." in path.parts or path.as_posix() != relative
-            or not re.fullmatch(r"[0-9a-f]{40}", blob)
+            or not valid_lower_hex(blob, object_width)
         ):
             raise ValueError(f"unsafe exact source inventory for {label}")
         if mode == "160000" and kind == "commit":
@@ -1458,11 +1506,13 @@ def retain_git_source_tree(
         if mode not in {"100644", "100755", "120000"} or kind != "blob":
             raise ValueError(f"unsupported exact source row for {label}: {relative}")
         if relative in overlays:
-            blob = _git_blob_digest_bytes(overlays[relative])
+            blob = _git_blob_digest_bytes(overlays[relative], object_format)
         expected[relative] = (mode, blob)
     if set(overlays) - set(expected):
         raise ValueError(f"{label} overlay does not name a tracked regular file")
-    claim = RetainedTreeClaim(repository, label, expected)
+    claim = RetainedTreeClaim(
+        repository, label, expected, object_format=object_format
+    )
     evidence = claim.evidence()
     evidence.update({
         "revision": revision,
@@ -3043,7 +3093,7 @@ def _producer_introduction(
             ["git", "rev-parse", f"{revision}^"],
             cwd=repository, check=False, capture_output=True, text=True,
         )
-        if parent.returncode != 0 or not valid_lower_hex(parent.stdout.strip(), 40):
+        if parent.returncode != 0 or not is_object_id(parent.stdout.strip()):
             continue
         before = subprocess.run(
             ["git", "show", f"{parent.stdout.strip()}:{path}"],
@@ -3062,7 +3112,7 @@ def _producer_introduction(
             after.stdout.decode(errors="replace")
         ) if after.returncode == 0 else ()
         if has_added_product_producer(before_signatures, after_signatures):
-            if not valid_lower_hex(revision, 40):
+            if not is_object_id(revision):
                 break
             return revision, subject
     raise ValueError(f"cannot identify product producer introduction for {path}")
@@ -3116,8 +3166,8 @@ def _non_a2t_producer_authorities(
         changed = row["changed_paths"]
         signatures = row["added_producer_signatures"]
         if (
-            not valid_lower_hex(revision, 40)
-            or not valid_lower_hex(parent, 40)
+            not is_object_id(revision)
+            or not is_object_id(parent)
             or not isinstance(subject, str)
             or not subject
             or not isinstance(owner, str)
@@ -3380,8 +3430,11 @@ def _stable_patch_id(repository: Path, revision: str) -> str:
         ["git", "-C", str(repository), "show", revision],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
     )
+    # patch-id hashes with the object format of the repository it runs in (a
+    # SHA-256 repository gives 64 hex), so run it in ``repository``, never in
+    # whatever directory this process started from.
     patch_id_run = subprocess.run(
-        ["git", "patch-id", "--stable"], input=patch.stdout,
+        ["git", "-C", str(repository), "patch-id", "--stable"], input=patch.stdout,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
     )
     if patch.returncode != 0 or patch_id_run.returncode != 0 or not patch_id_run.stdout:
@@ -3391,7 +3444,11 @@ def _stable_patch_id(repository: Path, revision: str) -> str:
         else patch_id_run.stdout
     )
     patch_id = output.split()[0]
-    if not valid_lower_hex(patch_id, 40):
+    # The width follows the repository's object format. The accepted A2T
+    # manifest pins a SHA-1 patch id, so a SHA-256 history never matches it
+    # and the scope proof fails closed (see the anchor note above).
+    width = 64 if _git_text(repository, "rev-parse", "--show-object-format") == "sha256" else 40
+    if not valid_lower_hex(patch_id, width):
         raise ValueError("accepted A2T implementation has an invalid stable patch id")
     return patch_id
 
@@ -3465,15 +3522,15 @@ def _a2t_scope_touching_revision_ids(
             f"revisions behind source, over the {A2T_SCOPE_HISTORY_LIMIT} limit; "
             "re-pin A2T_SCOPE_HISTORY_BASE on protected main"
         )
-    if any(not valid_lower_hex(revision, 40) for revision in revisions):
+    if any(not is_object_id(revision) for revision in revisions):
         raise ValueError("rolling A2T scope history contains an invalid revision")
     return revisions
 
 
 def a2t_scope_inventory(repository: Path, source_revision: str) -> dict[str, Any]:
     """Recompute the immutable-base-to-source, path-scoped A2T tree delta."""
-    if not valid_lower_hex(source_revision, 40):
-        raise ValueError("A2T scope source revision must be exact lowercase 40-hex")
+    if not is_object_id(source_revision):
+        raise ValueError("A2T scope source revision must be exact lowercase 40- or 64-hex")
     manifest = _load_a2t_scope_manifest(repository, source_revision)
     authoritative_paths, _accepted_paths, external_producers = (
         authoritative_a2t_scope_paths(repository, source_revision)
@@ -3623,7 +3680,7 @@ def git_blobs(repository: Path, revision: str, paths: set[str]) -> dict[str, str
             _mode, kind, value = metadata.split()
         except ValueError:
             continue
-        if kind == "blob" and valid_lower_hex(value, 40):
+        if kind == "blob" and is_object_id(value):
             blobs[path] = value
     return blobs
 
@@ -3645,7 +3702,7 @@ def checkout_blobs(repository: Path, paths: set[str]) -> dict[str, str]:
         return {}
     return {
         path: value for path, value in zip(sorted(paths), values)
-        if valid_lower_hex(value, 40)
+        if is_object_id(value)
     }
 
 
@@ -3720,7 +3777,7 @@ def source_binding_errors(receipt: Any, repository: Path) -> list[str]:
     errors: list[str] = []
     revision = receipt.get("source_revision")
     integration_head = receipt.get("integration_head")
-    if not isinstance(integration_head, str) or not valid_lower_hex(integration_head, 40):
+    if not isinstance(integration_head, str) or not is_object_id(integration_head):
         errors.append("integration_head must be an exact Git SHA")
     elif integration_head != revision:
         errors.append("integration_head does not match source_revision")
@@ -3746,14 +3803,14 @@ def source_binding_errors(receipt: Any, repository: Path) -> list[str]:
         return errors
     historical = (
         git_blobs(repository, integration_head, expected)
-        if isinstance(integration_head, str) and valid_lower_hex(integration_head, 40)
+        if isinstance(integration_head, str) and is_object_id(integration_head)
         else {}
     )
     head = git_blobs(repository, "HEAD", expected)
     checkout = checkout_blobs(repository, expected)
     for path in sorted(expected):
         value = declared.get(path)
-        if not isinstance(value, str) or not valid_lower_hex(value, 40):
+        if not isinstance(value, str) or not is_object_id(value):
             errors.append(f"source blob {path} must be an exact Git blob SHA")
             continue
         if historical.get(path) != value:
@@ -4029,7 +4086,9 @@ def bind_independent_human_review_document(
         raise ValueError(
             "independent human-review document is not the exact source-revision Git blob"
         )
-    blob = _git_blob_digest_bytes(data)
+    blob = _git_blob_digest_bytes(
+        data, _git_text(repository, "rev-parse", "--show-object-format")
+    )
     if _git_text(repository, "rev-parse", f"{source_revision}:{relative}") != blob:
         raise ValueError("independent human-review Git blob identity disagrees")
     if _git_text(repository, "rev-parse", f"HEAD:{relative}") != blob:
@@ -4144,14 +4203,14 @@ def main() -> int:
     processor = args.trace_processor.resolve()
     if args.warmups < 0 or args.trials < 2 or args.fresh_start_trials < 1:
         parser.error("warmups >= 0, trials >= 2, and fresh-start-trials >= 1 are required")
-    if not valid_lower_hex(args.plan_revision, 40):
-        parser.error("plan-revision must be a lowercase 40-character Git revision")
+    if not is_object_id(args.plan_revision):
+        parser.error("plan-revision must be a lowercase 40- or 64-character Git revision")
     if not valid_lower_hex(args.plan_sha256, 64):
         parser.error("plan-sha256 must be a lowercase 64-character SHA-256 digest")
-    if not valid_lower_hex(args.source_revision, 40):
-        parser.error("source-revision must be a lowercase 40-character Git revision")
-    if not valid_lower_hex(args.mcp_source_revision, 40):
-        parser.error("mcp-source-revision must be a lowercase 40-character Git revision")
+    if not is_object_id(args.source_revision):
+        parser.error("source-revision must be a lowercase 40- or 64-character Git revision")
+    if not is_object_id(args.mcp_source_revision):
+        parser.error("mcp-source-revision must be a lowercase 40- or 64-character Git revision")
     if not source_revisions_match(args.source_revision, args.mcp_source_revision):
         parser.error(
             "mcp-source-revision must equal source-revision; the measured CLI and "

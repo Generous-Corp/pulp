@@ -64,7 +64,7 @@
   "surfaces": {
     "installed_sdk": {
       "disposition": "exposed",
-      "rationale": "GraphDocumentInspection and GraphSerializer::inspect_document are public, read-only, bounded host APIs. The P0 receipt composes those existing identity primitives with the installed consumers, retaining separate canonical-byte layer digests and fail-closed partition/mutation evidence without adding a runtime seam.",
+      "rationale": "GraphDocumentInspection and GraphSerializer::inspect_document are public, read-only, bounded host APIs. The P0 receipt composes those existing identity primitives with the installed consumers, retaining separate canonical-byte layer digests and fail-closed partition/mutation evidence without adding a runtime seam. The receipt's source head accepts a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.",
       "evidence": [
         {
           "kind": "sdk_header",

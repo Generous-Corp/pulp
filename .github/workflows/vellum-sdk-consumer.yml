@@ -37,6 +37,8 @@ on:
       - 'integrations/pulp-vellum-graph/**'
       - 'integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake'
       - 'test/test_pulp_vellum_editor.cpp'
+      - 'tools/templates/effect/view.hpp.template'
+      - 'tools/templates/instrument/view.hpp.template'
       - 'test/test_pulp_vellum_audio.cpp'
       - 'test/cmake/test_pulp_vellum_editor_package.cmake'
       # The bridge's PULP_ENABLE_PULP_VELLUM option and test-directory

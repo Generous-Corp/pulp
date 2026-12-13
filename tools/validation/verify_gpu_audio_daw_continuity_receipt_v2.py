@@ -85,7 +85,7 @@ hosts = _load("gpu_fault_hosts", REPO / "tools/testing/daw-smoke/gpu_fault_hosts
 
 EXIT_OK, EXIT_NOT_OK, EXIT_INVALID = 0, 1, 2
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-COMMIT = re.compile(r"^[0-9a-f]{40}$")
+COMMIT = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 REQUIRED_ARTIFACTS = ("stimulus.wav", "ir.f32", "events.jsonl", "capture.bin", "preflight.json",
                       "claim")
 # A live run binds the host-side evidence that the plug-in was where the

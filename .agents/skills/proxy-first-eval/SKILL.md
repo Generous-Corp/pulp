@@ -167,12 +167,19 @@ Control:     CPU-only + positive saturation/late/drop controls; n per cell
 
 ## Tools
 
-- `shipyard metrics gate-cost` — gate minutes per merged PR, batch fullness,
+- `pulp bench report <directory>` reanalyses recorded paired measurements with
+  bootstrap intervals, Holm correction and mandatory per-chunk controls. A blind
+  control withholds verdicts; same means within the declared margin, not identity.
+  Platform capture workers are unavailable in this build. Synthetic coordinator
+  controls do not establish live instrument sensitivity. See
+  `docs/guides/plugin-ab-bench.md` for the complete evidence boundary.
+
+- `shipyard metrics gate-cost`: gate minutes per merged PR, batch fullness,
   receipt reuse. `shipyard metrics compare` for before/after windows; treat
   its timing columns as context.
-- `tools/scripts/build_speed_scorecard.py report --split <ISO-time>` — build
+- `tools/scripts/build_speed_scorecard.py report --split <ISO-time>`: build
   proxies split at the change.
-- `tools/scripts/reuse_policy_replay.py collect|score` — replays a
+- `tools/scripts/reuse_policy_replay.py collect|score`: replays a
   test-result reuse policy over merge-queue history: benefit, false skips,
   flake-skips, coverage, and the named incident scenarios.
 - `audio-harness` skill (C++ lane, gating) and quality-lab / `/audio-compare`

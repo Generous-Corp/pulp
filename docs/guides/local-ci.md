@@ -861,6 +861,7 @@ Each routed workflow resolves its runner with `windows_runner_selector.py
 | Workflow | Job | Lane by default on | Hosted when |
 |---|---|---|---|
 | `cross-platform-check.yml` | Windows build + test | the nightly, a dispatch | opted in |
+| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names a ref, hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
 | `software-gpu-proof.yml` | Windows WARP proof | the nightly, a dispatch | opted in |
 | `control-shipping-native.yml` | `windows-x64` leg | the nightly, a dispatch | opted in (the only way a pull request runs it; otherwise deferred) |
 | `coverage.yml` | Coverage report (Windows, Clang) | a schedule while the lane is idle, a dispatch | opted in (the only way a pull request runs it) |
@@ -2439,6 +2440,24 @@ line. Host-side setup and the deeper lease/role/memory-axis mechanics live in
 the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 `scripts/host_profile.py`, `tartci host-profile` / `tartci leases`).
 
+## The required macOS gate builds in the Vellum UI mode
+
+On Apple Silicon the required `macos` gate configures with
+`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it needs,
+the same way the darwin-arm64 release SDK is built. Pulp's UI target names
+(`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
+`pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
+`~/.local/share/pulp/vellum/<tag>` and verifies by digest; Pulp's own UI
+directories are not built. Vellum ships a darwin-arm64 SDK only, so Intel and
+the other platforms keep Pulp's own UI.
+
+The gate's exact GPU-audio provider proof is off in this mode: it binds GPU
+audio to Pulp's own Skia/Dawn, and in the mode Dawn is Vellum's provider
+library, so the proof runs in a default build instead. A gate failure that names a missing `pulp::view` header
+or target is usually a consumer that still reaches for Pulp's own UI, not a
+broken Vellum SDK; check `PulpVellumUiInTree.cmake`'s skip and retire lists
+first.
+
 ## `brew update` in the macOS gate is advisory, not a gate
 
 `build.yml`'s macOS legs run `brew update --quiet` before installing ccache,
@@ -2578,8 +2597,9 @@ optional and is not part of the checked set.
 
 ## Every build leg reports its toolchain against the manifest
 
-Before configuring, each `build.yml` leg runs `tools/toolchain/check_env.py
---format github`. It prints one `::warning::` annotation per tool whose version
+After installing build-time Node dependencies, each `build.yml` build leg
+runs `tools/toolchain/check_env.py --format github`. It prints one
+`::warning::` annotation per tool whose version
 differs from `tools/toolchain/manifest.toml` (`python3`, `cmake`, `ninja`,
 `node`, `rustc`, `clang-format`, `mise`, and the npm lockfile installs), with
 the found version, its path and the fix. The step is report only: the manifest
@@ -2929,7 +2949,13 @@ inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
 `.shipyard/changed-surface-families.toml`, which the selection names as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
-policy path), plus `agent-skill-docs` for
+policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
+the generator writes TOML shards under that directory. Each shard holds
+fewer than 1,000 lines and 60,000 bytes. The output requires one source
+setting and rejects a legacy file beside the directory. Use a Shipyard
+planner that supports `families_dir` before switching the selector.
+
+The generator also emits `agent-skill-docs` for
 `.agents/skills/*/SKILL.md` and a `script-surface-whole-tree` family that adds
 the drift, lint, registry, sync, guard, census, inventory and probe tests to
 any of those changes. A `script-surface-environment-bound` family likewise
@@ -3213,6 +3239,14 @@ evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
 
+**Contexts are read from their own check suite.** A required context produced
+by a workflow other than `build.yml` is read from that merge-group run's check
+suite (`check-suites/<id>/check-runs`, paginated), never from the commit-wide
+`commits/<sha>/check-runs` list. Main's tip collects several hundred check runs
+from `workflow_run`, `issue_comment` and scheduled workflows, so a commit-wide
+first page misses the merge-group contexts and reports them as missing. The
+read costs one call per producing workflow.
+
 **Shipyard reads the signal.** `.shipyard/config.toml` sets
 `[base_health] auto_jump = "dry-run"`: `shipyard base-health --act` records
 "would jump PR #n" once per poisoned episode that names a `candidate_fix_pr`,
@@ -3484,6 +3518,8 @@ in flight finish, so a suite failing at test 101 runs about 8 more, not 21,663.
 
 Both event-dependent ctest decisions (this flag, and the label set) live in
 `tools/ci/ctest_gate_args.py` so they are stated once and tested.
+Linux-only parked tests live in `LINUX_TEST_QUARANTINES` in the same file. Each entry names the test, a tracking record and an expiry date; `build.yml` passes the resulting `test_exclude` to ctest as an anchored name exclusion, only on the Linux runner. After the expiry date the step fails instead of silently skipping.
+
 `tools/ci/test_ctest_gate_args.py` (ctest `ctest-gate-args-selftest`) pins the
 rules AND asserts `build.yml` still calls the module and still passes both
 outputs to ctest, because a decision module that is correct but unreferenced
@@ -9346,3 +9382,7 @@ worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
 NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
+
+## Commit IDs are 40 or 64 hex
+
+The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queue checks in `build.yml`, `macos-ci-arm-refusal.yml` and `macos-tier-record.yml` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63. The Apple `cdhash` stays 40 hex.

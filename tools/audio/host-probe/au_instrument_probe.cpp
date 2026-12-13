@@ -13,6 +13,7 @@
 //                       [--seconds 2.0] [--list-params] [--set-param ID=VAL]
 //                       [--hits MS:VEL,MS:VEL,...] [--allow-silent]
 
+#include "pulp_probe_guard.h"
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/audio/buffer.hpp>
 #include <pulp/host/plugin_slot.hpp>
@@ -178,6 +179,7 @@ RenderResult render_note(pulp::host::PluginSlot& slot, int note, int velocity,
 }  // namespace
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     std::string want_name;
     std::string out_path = "/tmp/au_probe.wav";
     int forced_note = -1;

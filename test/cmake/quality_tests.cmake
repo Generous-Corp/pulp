@@ -183,6 +183,11 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 120)
 
+    add_test(NAME pulp-ui-deletion-inventory-selftest
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
     # elsewhere a line naming one may only guard on it or comment on it.
@@ -583,6 +588,14 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME canvas-path-flush-lint-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_canvas_path_flush.py")
 
+    # Host probes under tools/ call the shared launch guard (tools/probe-guard)
+    # first in main(), so a probe started outside a cmux shell cannot raise a
+    # macOS privacy prompt.
+    add_test(NAME probe-guard-lint COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/probe_guard_lint.py")
+    add_test(NAME probe-guard-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_probe_guard_lint.py")
+
     # Skip-not-pass lint: a case that cannot meet its precondition must report
     # Catch2's SKIP(), which ctest surfaces as ***Skipped. SUCCEED(), WARN(),
     # and a bare `return;` all leave the case PASSING, so the suite's pass count
@@ -962,6 +975,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vellum-trusted-merge-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_trusted_merge.py")
     set_tests_properties(vellum-trusted-merge-selftest PROPERTIES TIMEOUT 120)
+
+    # The review-verdict workflow accepts only complete 40- or 64-hex IDs.
+    add_test(NAME review-verdict-workflow-sha-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_review_verdict_workflow_sha.py")
+    set_tests_properties(review-verdict-workflow-sha-selftest PROPERTIES TIMEOUT 120)
 
     # Advisory drift report over transferred UI paths: planted-change control,
     # non-UI and frozen exclusions, and the exit-2 contract for missing records.
@@ -1784,7 +1802,7 @@ if(Python3_Interpreter_FOUND)
                 # gate-inventory: see script-test-inputs-drift.
                 set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                     LABELS gate-inventory)
-                # Emit the expected families file for the CI failure artifact from
+                # Emit the expected families for the CI failure artifact from
                 # this real check only (never from the selftests, which run the
                 # same main() on fixtures). See .github/workflows/build.yml.
                 if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
@@ -2158,6 +2176,14 @@ endif()
 if(UNIX)
     add_test(NAME setup-source-cache
         COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_setup_source_cache.sh")
+endif()
+
+# .githooks/post-checkout links the VST3/AudioUnit SDKs into a fresh worktree
+# from the shared cache (offline) and warns, without failing the checkout, when
+# the cache lacks them.
+if(UNIX)
+    add_test(NAME post-checkout-sdk-links
+        COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_post_checkout_sdk_links.sh")
 endif()
 
 # setup.sh's shared source cache after a killed priming run: a lock whose owner

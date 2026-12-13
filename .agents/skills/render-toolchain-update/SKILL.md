@@ -642,6 +642,15 @@ A consumer that locks a renderer milestone can also refuse a closure exported
 against a different Skia archive, so the Pulp side must be on the new milestone
 before a downstream re-export.
 
+When aligning an attested re-cut within the same milestone, compare each
+platform's release URL and archive digest with Vellum's renderer lock.
+The Linux x64 asset's release tag also feeds the visual-harness Dockerfile.
+Android closure exports use the manifest's prebuilt selectors for both ABIs.
+For x64, the fetcher accepts `android-x86_64` and reads the identically named
+`release_assets` key. With `android-x64`, the plain fetch warns and exits 0
+without fetching. Keyed-cache mode returns an error. Normal Android builds
+can use the source builder.
+
 The Skia and V8 fetchers download through the shared `tools/scripts/download_retry.py`
 policy (6 attempts, 5-60s jittered backoff, 5xx/timeouts only; 4xx and sha256
 mismatches fail at once). A test that copies `fetch_skia_for_release.py` into a
@@ -691,6 +700,10 @@ census after a bump.
 from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
 lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
 fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+The PR-head selector uses the same scan scope and also treats `pulp.lock` as
+an input. When a pin reader moves, check that the version gate still reaches
+the new path through that predicate so the first run can catch the change
+before the merge queue.
 The audit's agreement files (`tools/deps/manifest.json`, `DEPENDENCIES.md`,
 `NOTICE.md`) and history (CHANGELOG, reports) are outside its scope. So a bump
 edits the lock and those agreement files, nothing else.
@@ -790,3 +803,11 @@ lacks the field. Rules that keep the anchor honest:
 - **Install provenance checks the anchor first.** It checks the anchor before it opens
   any manifest path, and every path must stay inside the installed tree: relative, no
   `.` or `..` segments, and no parent directory that resolves outside the tree.
+
+## Commit IDs are 40 or 64 hex
+
+`pulp_lock_update.py`, `validate_hosts.py`, `validate_render_update.py`, `build-skia.sh` and `verify_skia_m153_capabilities.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pin.
+
+## The release dispatch guard is covered by a behavioural test
+
+`test_release_workflow_test_step.py` now executes the `release-cli.yml` tag guard against a fake `gh` instead of only matching its text. Keep that test when changing the guard; it is the only place the exact-tag-ref rule is proven to refuse.

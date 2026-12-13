@@ -16,21 +16,30 @@
 /// the root is ready: at attach for a root without `editor_content_ready()`,
 /// otherwise on the first idle tick where it returns true, and never later than
 /// `editor_presentation_timeout()` (default 500 ms) after attach.
+///
+/// Painting on the CPU is opt-in too. A root that returns true from
+/// `editor_paints_on_cpu()` is drawn with Skia's raster backend into the host
+/// layer, and the editor creates no Metal or Dawn device. It suits a root that
+/// draws only 2D content (paths, text, images, SVG); a root that hosts GPU
+/// content (a WebGPU or 3D view) keeps the GPU host.
 
 #include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
 #include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/processor.hpp>
+#include <pulp/events/main_thread_dispatcher.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/vellum/detail/view_automation.hpp>
 #include <pulp/vellum/editor_env.hpp>
 #include <pulp/vellum/editor_keys.hpp>
+#include <pulp/vellum/first_frame_settle.hpp>
 #include <pulp/vellum/param_port_model.hpp>
 #include <pulp/vellum/visual_port_feed.hpp>
 
 #include <vellum/view/plugin_view_host.hpp>
+#include <vellum/view/scripted_editor_session.hpp>
 #if __has_include(<vellum/view/scripted_ui_prewarm.hpp>)
 #include <vellum/view/scripted_ui_prewarm.hpp>
 #define PULP_VELLUM_EDITOR_HAS_PREWARM 1
@@ -152,6 +161,14 @@ template <typename Options> bool request_caller_presents_first_frame(Options& op
 }
 } // namespace detail
 
+/// When an open is followed by a first-frame settle, whether attach skips its
+/// own present and leaves the settle's frame as the open's only one. On: the
+/// attach frame and the settled frame otherwise reach the screen within one
+/// refresh of each other, a frame the host composites and replaces at once.
+/// Attach still returns at once; the settle task presents one main-queue turn
+/// later, or attach presents itself when no task can be queued.
+inline constexpr bool kSkipAttachPresentWhenSettling = true;
+
 template <typename ViewType>
 class Editor final : public format::Editor, public format::EditorAttachDiagnostics {
     static_assert(std::is_base_of_v<::vellum::view::View, ViewType>,
@@ -208,12 +225,22 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                 size_ = preferred;
         }
         layout_root();
-        if (!register_editor_dawn_bootstrap(bundle_id, &bootstrap_error_))
-            return;
-        root_->set_requires_gpu_host(true);
+        // A root that paints on the CPU opens with no GPU stack: no Dawn proc
+        // table, device, Graphite context or pipelines, and no wait on a GPU
+        // frame when the editor is parented.
+        bool paints_on_cpu = false;
+        if constexpr (requires(const ViewType& view) {
+                          { view.editor_paints_on_cpu() } -> std::convertible_to<bool>;
+                      })
+            paints_on_cpu = static_cast<const ViewType&>(*root_).editor_paints_on_cpu();
+        if (!paints_on_cpu) {
+            if (!register_editor_dawn_bootstrap(bundle_id, &bootstrap_error_))
+                return;
+            root_->set_requires_gpu_host(true);
+        }
         ::vellum::view::PluginViewHost::Options options;
         options.size = {size_.width, size_.height};
-        options.use_gpu = true;
+        options.use_gpu = !paints_on_cpu;
         // A host that never shows the window (a headless capture) needs no
         // presentable surface; the editor renders for frame capture only.
         if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
@@ -252,6 +279,7 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     // requests a frame. A host is not required to clear the root's pointer to
     // it, so clear it here before the host goes away.
     ~Editor() override {
+        *alive_ = false;
         detach();
         invalidate();
     }
@@ -300,6 +328,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         // content-first open, which this editor does not do. An editor open is
         // compared across UI layers from editor_attach_begin above to the
         // host's editor_first_present.
+        // Set when attach leaves the open's frame to the first-frame settle.
+        bool attach_skipped_present = false;
         if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
             // Present the opened tree before attach returns. A host that
@@ -308,14 +338,22 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             // host presented the tree it had then, and this replaces it. A
             // Vellum macOS host that presents its open frames with the Core
             // Animation transaction shows the opened editor first.
-            if (!defers_presentation_)
-                host_->present_first_frame();
+            if (!defers_presentation_) {
+                attach_skipped_present =
+                    kSkipAttachPresentWhenSettling && first_frame_settle_wanted();
+                if (!attach_skipped_present)
+                    host_->present_first_frame();
+            }
         }
         if (defers_presentation_ && !presentation_resumed_) {
             presentation_pending_ = true;
             attached_at_ = std::chrono::steady_clock::now();
             resume_presentation_when_ready(/*timeout_applies=*/false);
         }
+        // Whether or not the root has editor_opened(), and whether its
+        // presentation is deferred: the session hook alone opts in.
+        if (first_frame_settle_wanted())
+            schedule_first_frame_settle(attach_skipped_present);
         return attached_;
     }
 
@@ -451,6 +489,7 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     };
 
     void close_attachment() {
+        ++attach_generation_;
         presentation_pending_ = false;
         if (env_.lifetime_)
             env_.lifetime_->open = false;
@@ -461,6 +500,112 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if constexpr (requires(ViewType& view) { view.editor_closing(); })
             root_->editor_closing();
         closing_ = false;
+    }
+
+    // A scripted root offers its session through an optional
+    // `vellum::view::ScriptedEditorSession* editor_first_frame_session()`.
+    // When that session's document is still pending or settling after the
+    // open's first frame, one main-queue block evaluates it and runs its
+    // settle rounds back to back (settle_first_frame()), then presents. The
+    // block runs right after the host's set_parent/attach call returns, so the
+    // host is not held for it, and the rounds do not wait for display-link
+    // frames. An editor that closes first, or reattaches, skips the block. A
+    // process with no main-thread backend keeps the idle-driven settle.
+    // Whether the open frame is followed by a first-frame settle: the root
+    // offers a session, and its document is pending or still settling.
+    bool first_frame_settle_wanted() {
+        if constexpr (requires(ViewType& view) {
+                          {
+                              view.editor_first_frame_session()
+                          } -> std::convertible_to<::vellum::view::ScriptedEditorSession*>;
+                      }) {
+            ::vellum::view::ScriptedEditorSession* session = root_->editor_first_frame_session();
+            return session != nullptr && (session->document_load_pending() || session->settling());
+        } else {
+            return false;
+        }
+    }
+
+    void schedule_first_frame_settle(bool attach_skipped_present) {
+        if constexpr (requires(ViewType& view) {
+                          {
+                              view.editor_first_frame_session()
+                          } -> std::convertible_to<::vellum::view::ScriptedEditorSession*>;
+                      }) {
+            const std::shared_ptr<bool> alive = alive_;
+            const std::uint64_t generation = attach_generation_;
+            PULP_TRACE_INSTANT("render", "editor_first_frame_settle_scheduled");
+            const bool queued = events::MainThreadDispatcher::call_async([this, alive, generation] {
+                if (!*alive || generation != attach_generation_)
+                    return;
+                run_first_frame_settle();
+            });
+            // No main-thread backend: the idle tick settles the document, and
+            // an attach that skipped its present presents now instead.
+            if (!queued && attach_skipped_present && host_ != nullptr)
+                host_->present_first_frame();
+        }
+    }
+
+    void run_first_frame_settle() {
+        if constexpr (requires(ViewType& view) {
+                          {
+                              view.editor_first_frame_session()
+                          } -> std::convertible_to<::vellum::view::ScriptedEditorSession*>;
+                      }) {
+            const std::shared_ptr<bool> alive = alive_;
+            const std::uint64_t generation = attach_generation_;
+            // Still the attachment this task was queued for: not destroyed,
+            // closed, reattached or closing.
+            auto on_this_attach = [&]() -> bool {
+                return *alive && generation == attach_generation_ && attached_ && !closing_ &&
+                       !invalidated_ && host_ != nullptr && root_ != nullptr;
+            };
+            if (!on_this_attach())
+                return;
+            if (::vellum::view::ScriptedEditorSession* session =
+                    root_->editor_first_frame_session()) {
+                // The settle ends early when the editor closes or its session
+                // changes; evaluating the document runs script, which can do
+                // either, so that is checked before any round as well.
+                auto same_session = [&]() -> bool {
+                    return on_this_attach() && root_->editor_first_frame_session() == session;
+                };
+                // The pump is the idle work a frame runs for this root; a root
+                // without editor_idle() is pumped by polling its session. A
+                // poll can close the editor: a root's editor_idle() must not
+                // touch the root after a poll that did, and the settle checks
+                // the attachment again before it does anything more.
+                auto pump = [&]() -> bool {
+                    if constexpr (requires(ViewType& view) { view.editor_idle(); }) {
+                        root_->editor_idle();
+                    } else {
+                        (void)session->poll();
+                    }
+                    return same_session();
+                };
+                FirstFrameSettleResult result;
+                {
+                    PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
+                    result = settle_first_frame(*session, pump, first_frame_settle_bounds(),
+                                                same_session);
+                }
+                if (result.load_failed)
+                    runtime::log_error("Vellum editor: document failed to load: {}", result.error);
+            }
+            // However the settle ended, an editor still on this attachment
+            // shows its open now: attach may have left that frame to this task.
+            if (!on_this_attach())
+                return;
+            // A deferred root keeps its readiness gate: the settle only
+            // brings its content forward, and the gate decides when it shows.
+            if (defers_presentation_) {
+                if (presentation_pending_)
+                    resume_presentation_when_ready(/*timeout_applies=*/false);
+                return;
+            }
+            host_->present_first_frame();
+        }
     }
 
     // Ends a deferred open once the root is ready or its timeout has passed.
@@ -538,6 +683,10 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     // Set when the host's key offers follow the native key-equivalent pass,
     // which already offered the root's global hook the press.
     bool keys_after_native_pass_ = false;
+    // Lets a queued first-frame settle tell whether this editor still exists
+    // and is still on the attach it was scheduled for.
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+    std::uint64_t attach_generation_ = 0;
 };
 
 template <typename ViewType> class EditorFactory final : public format::EditorFactory {

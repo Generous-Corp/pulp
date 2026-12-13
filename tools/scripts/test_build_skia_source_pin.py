@@ -309,7 +309,7 @@ class SkiaSourceFallbackPinTests(unittest.TestCase):
         self._manifest(self._builder(FAKE_BUILDER))
         result = self._run(SKIA_EXPECTED_COMMIT=self.skia_pinned[:12])
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("SKIA_EXPECTED_COMMIT must be a full 40-character", result.stderr)
+        self.assertIn("SKIA_EXPECTED_COMMIT must be a full 40- or 64-character", result.stderr)
         self.assertFalse((self.pulp / "external").exists())
 
     def test_checkout_owned_output_must_not_be_a_symlink(self) -> None:

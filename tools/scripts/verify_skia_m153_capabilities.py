@@ -158,7 +158,7 @@ def _source_sha() -> str:
         capture_output=True,
     )
     value = result.stdout.strip()
-    if result.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", value):
+    if result.returncode != 0 or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value):
         raise RuntimeError("could not bind universal capability proof to exact source HEAD")
     return value
 
