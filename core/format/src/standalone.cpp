@@ -1179,6 +1179,7 @@ void StandaloneApp::stop() {
 namespace {
 
 constexpr std::string_view kKeyAudioDevice    = "standalone.audio_device_id";
+constexpr std::string_view kKeyAudioInputDevice = "standalone.audio_input_device_id";
 constexpr std::string_view kKeyMidiInput      = "standalone.midi_input_id";
 constexpr std::string_view kKeySampleRate     = "standalone.sample_rate";
 constexpr std::string_view kKeyBufferSize     = "standalone.buffer_size";
@@ -1202,6 +1203,7 @@ StandaloneConfig StandaloneApp::load_persisted_config(std::string_view app_name,
     const auto& user = props.user_settings();
 
     if (auto v = user.get_string(kKeyAudioDevice))    cfg.audio_device_id = *v;
+    if (auto v = user.get_string(kKeyAudioInputDevice)) cfg.audio_input_device_id = *v;
     if (auto v = user.get_string(kKeyMidiInput))      cfg.midi_input_id   = *v;
     if (auto v = user.get_double(kKeySampleRate))     cfg.sample_rate     = *v;
     if (auto v = user.get_int(kKeyBufferSize))        cfg.buffer_size     = static_cast<int>(*v);
@@ -1224,6 +1226,7 @@ bool StandaloneApp::save_persisted_config(std::string_view app_name,
     auto& user = props.user_settings();
 
     user.set_string(kKeyAudioDevice, config.audio_device_id);
+    user.set_string(kKeyAudioInputDevice, config.audio_input_device_id);
     user.set_string(kKeyMidiInput, config.midi_input_id);
     user.set_double(kKeySampleRate, config.sample_rate);
     user.set_int(kKeyBufferSize, config.buffer_size);
