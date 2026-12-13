@@ -1135,7 +1135,14 @@ int cmd_create(const std::vector<std::string>& args) {
                 if (object_format != "sha1")
                     init_args.push_back("--object-format=" + object_format);
                 init_args.push_back("--initial-branch=main");
-                const auto initialized = run_create_git(out_dir, init_args);
+                auto initialized = run_create_git(out_dir, init_args);
+                if (!initialized.ok && object_format == "sha1") {
+                    // --initial-branch needs Git 2.28; older Git names the branch afterwards.
+                    initialized = run_create_git(out_dir, {"init", "-q"});
+                    if (initialized.ok)
+                        initialized = run_create_git(out_dir,
+                                                     {"symbolic-ref", "HEAD", "refs/heads/main"});
+                }
                 if (!initialized.ok) {
                     std::cerr << "Error: could not initialize the Git repository in "
                               << out_dir.string() << "\n";

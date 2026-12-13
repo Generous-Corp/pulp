@@ -377,8 +377,8 @@ TEST_CASE("pulp create's initial commit ignores the user's signing and hook conf
     {
         std::ofstream config(global_config);
         config << "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
-               << "[core]\n\thooksPath = " << native_path_string(hooks) << "\n"
-               << "[init]\n\ttemplateDir = " << native_path_string(tmp.path / "no-templates")
+               << "[core]\n\thooksPath = " << hooks.generic_string() << "\n"
+               << "[init]\n\ttemplateDir = " << (tmp.path / "no-templates").generic_string()
                << "\n";
     }
     ScopedEnvVar git_global("GIT_CONFIG_GLOBAL", native_path_string(global_config).c_str());
