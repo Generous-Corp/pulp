@@ -6,7 +6,8 @@ import shutil
 import tempfile
 import unittest
 
-from vellum_mode_ledger_audit import LEDGER, ROOT, audit, graph, registration_trace
+from vellum_mode_ledger_audit import (DATA, LEDGER, ROOT, audit, graph, registration_trace,
+                                      render, snapshot_is_current)
 
 # Unbuilt-binary registrations the checked-in ledger does not yet cover. This is a
 # ceiling: a registration outside it fails, and the change that records an entry
@@ -24,6 +25,21 @@ class WindowsLedgerAuditTest(unittest.TestCase):
         needs = {name for name, status, _, _ in self.rows if status == "needs-ledger"}
         self.assertEqual(needs - PENDING_LEDGER, set())
         self.assertEqual(Counter(name for name, *_ in self.rows).most_common(1)[0][1], 1)
+
+    def test_checked_in_snapshot_matches_the_audit_when_present(self):
+        # The snapshot lands after the rule; once it exists it must be current.
+        if (ROOT / DATA).exists():
+            self.assertTrue(snapshot_is_current(ROOT, self.rows))
+
+    def test_stale_or_missing_snapshot_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertFalse(snapshot_is_current(root, self.rows))
+            (root / DATA).parent.mkdir(parents=True)
+            (root / DATA).write_text(render(self.rows), encoding="utf-8")
+            self.assertTrue(snapshot_is_current(root, self.rows))
+            (root / DATA).write_text(render(self.rows) + "stale\t\t\t\n", encoding="utf-8")
+            self.assertFalse(snapshot_is_current(root, self.rows))
 
     def test_windows_inventory_has_both_control_and_affected_suites(self):
         self.assertEqual(self.by_name["pulp-test-native-gl-surface-win32"], "runs-fine")

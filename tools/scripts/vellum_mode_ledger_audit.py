@@ -397,6 +397,12 @@ def render(rows):
     return output.getvalue()
 
 
+def snapshot_is_current(root, rows):
+    """True when the checked-in ledger snapshot equals the freshly audited rows."""
+    path = root / DATA
+    return path.is_file() and path.read_text(encoding="utf-8") == render(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=["windows"])
@@ -409,7 +415,7 @@ def main():
     if args.write:
         (ROOT / DATA).write_text(output, encoding="utf-8")
     elif args.check:
-        if (ROOT / DATA).read_text(encoding="utf-8") != output:
+        if not snapshot_is_current(ROOT, rows):
             parser.exit(1, f"{DATA} is stale; regenerate with --platform windows --write\n")
         missing = [name for name, status, _, _ in rows if status == "needs-ledger"]
         if missing:
