@@ -1283,7 +1283,13 @@ bool ChildProcess::start_impl(const std::string& command, const std::vector<std:
         std::atomic<bool> session_finished{false};
         std::atomic<bool> output_drain_failed{false};
         std::thread output_drainer([this, spawned_pid, &session_finished, &output_drain_failed] {
-            while (!session_finished.load(std::memory_order_acquire)) {
+            // Whether the session had finished is read BEFORE the drain, so
+            // one complete drain always follows the session's end. Output the
+            // child wrote ahead of its reply is therefore delivered to the
+            // callback (and a throwing callback fails the session) even when
+            // the session finishes before this thread first runs.
+            for (bool last_pass = false; !last_pass;) {
+                last_pass = session_finished.load(std::memory_order_acquire);
                 try {
                     std::lock_guard<std::recursive_mutex> drain_lock(impl_->mutex);
                     if (impl_->pid != spawned_pid || !impl_->started || impl_->finished)
@@ -1316,7 +1322,8 @@ bool ChildProcess::start_impl(const std::string& command, const std::vector<std:
                     output_drain_failed.store(true, std::memory_order_release);
                     break;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (!last_pass)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         });
         bool completed = false;
