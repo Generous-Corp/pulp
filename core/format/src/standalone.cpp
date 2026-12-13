@@ -841,18 +841,17 @@ bool StandaloneApp::start() {
         }
         const auto channels = static_cast<std::uint32_t>(
             std::min(input_config.input_channels, audio_input_device_->info().max_input_channels));
+        const auto handoff_block = static_cast<std::uint32_t>(std::max(config_.buffer_size, 4096));
         if (channels == 0 ||
             !external_input_handoff_.prepare(
                 {channels, channels, audio_input_device_->sample_rate(), config_.sample_rate,
-                 static_cast<std::uint64_t>(std::max(max_callback_block_ * 8, 1024)),
-                 static_cast<std::uint32_t>(max_callback_block_),
-                 static_cast<std::uint32_t>(max_callback_block_)})) {
+                 static_cast<std::uint64_t>(handoff_block * 8), handoff_block, handoff_block})) {
             audio_input_device_->close();
             audio_input_device_.reset();
             return false;
         }
         external_input_storage_.assign(
-            channels, std::vector<float>(static_cast<std::size_t>(max_callback_block_), 0.0f));
+            channels, std::vector<float>(static_cast<std::size_t>(handoff_block), 0.0f));
         external_input_ptrs_.resize(channels);
         if (!audio_input_device_->start([this](const auto& in, auto&, const auto&) {
                 external_input_handoff_.push(in, in.num_samples());
