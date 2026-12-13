@@ -6,22 +6,44 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from pulp_ui_deletion_inventory import LEDGER, OUTPUT, ROOT, inventory, main, render_summary
+from pulp_ui_deletion_inventory import LEDGER, ROOT, inventory, main, render_json, render_summary
+
+
+class _Sink:
+    def __init__(self, text):
+        self.text = text
+
+    def write(self, data):
+        self.text.write(data.decode("utf-8"))
+
+
+# A committed summary would change in nearly every UI pull request and conflict
+# whenever main moved, so it is generated on demand and must stay untracked.
+UNTRACKED_SUMMARY = "docs/status/pulp-ui-deletion-inventory-summary.json"
+
+
+def summary_of(root):
+    document = inventory(root)
+    full = render_json(document).encode("utf-8")
+    return json.loads(render_summary(document, full)), full
 
 
 class DeletionInventoryTest(unittest.TestCase):
-    def test_cli_and_checked_in_inventory_are_parseable(self):
+    def test_cli_inventory_and_summary_agree(self):
         script = ROOT / "tools/scripts/pulp_ui_deletion_inventory.py"
         full = subprocess.check_output([sys.executable, str(script)], cwd=ROOT)
-        summary = json.loads((ROOT / OUTPUT).read_text(encoding="utf-8"))
+        summary_bytes = subprocess.check_output([sys.executable, str(script), "--summary"], cwd=ROOT)
+        summary = json.loads(summary_bytes)
         data = json.loads(full)
         self.assertEqual(summary["full_inventory_sha256"], hashlib.sha256(full).hexdigest())
-        self.assertEqual(summary, json.loads(render_summary(data, full)))
+        self.assertEqual(summary_bytes.decode("utf-8"), render_summary(data, full))
+        self.assertEqual(summary["generate_summary"],
+                         "python3 tools/scripts/pulp_ui_deletion_inventory.py --summary")
         self.assertEqual(data["schema_version"], 1)
         self.assertEqual(set(data["subsystems"]), {
             "core/canvas", "core/render", "core/view", "core/view/js",
@@ -30,8 +52,21 @@ class DeletionInventoryTest(unittest.TestCase):
         for owner, entries in data["subsystems"].items():
             with self.subTest(owner=owner):
                 self.assertTrue(entries)
+                self.assertEqual(summary["subsystems"][owner]["consumer_edges"], len(entries))
                 for entry in entries:
                     self.assertTrue((ROOT / entry["path"]).is_file(), entry)
+
+    def test_summary_is_not_committed(self):
+        # A checked-in copy of a whole-tree digest is a merge conflict for every
+        # concurrent UI change; keep it generated.
+        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", UNTRACKED_SUMMARY],
+                                 cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(tracked.returncode, 0, f"{UNTRACKED_SUMMARY} is tracked again")
+        self.assertFalse((ROOT / UNTRACKED_SUMMARY).exists())
+        # Control: the same probe sees a file that is tracked.
+        control = subprocess.run(["git", "ls-files", "--error-unmatch", "--", LEDGER],
+                                 cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(control.returncode, 0, control.stderr)
 
     def test_summary_tracks_counts_and_rejects_same_count_drift(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -47,19 +82,17 @@ class DeletionInventoryTest(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents, encoding="utf-8")
-            (root / OUTPUT).parent.mkdir(parents=True)
             subprocess.run(["git", "init", "-q", str(root)], check=True)
             subprocess.run(["git", "add", "--", *files], cwd=root, check=True)
 
-            def run(mode):
-                with patch("pulp_ui_deletion_inventory.ROOT", root), patch.object(
-                    sys, "argv", ["pulp_ui_deletion_inventory.py", mode]
-                ):
-                    return main()
-
-            self.assertEqual(run("--write"), 0)
-            self.assertEqual(run("--check"), 0)
-            summary = json.loads((root / OUTPUT).read_text(encoding="utf-8"))
+            out = StringIO()
+            with patch("pulp_ui_deletion_inventory.ROOT", root), patch.object(
+                sys, "argv", ["pulp_ui_deletion_inventory.py", "--summary"]
+            ), patch.object(sys, "stdout", SimpleNamespace(buffer=_Sink(out))):
+                self.assertEqual(main(), 0)
+            summary, _ = summary_of(root)
+            self.assertEqual(json.loads(out.getvalue()), summary)
+            self.assertFalse((root / UNTRACKED_SUMMARY).exists())
             self.assertEqual(summary["subsystems"]["core/view"], {
                 "deletion_paths": 1, "consumer_edges": 2, "blocking_edges": 2,
             })
@@ -72,14 +105,7 @@ class DeletionInventoryTest(unittest.TestCase):
 
             subprocess.run(["git", "mv", f"{host}/editor.ico", f"{host}/renamed.ico"],
                            cwd=root, check=True)
-            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as raised:
-                run("--check")
-            self.assertEqual(raised.exception.code, 1)
-            self.assertIn("--write", error.getvalue())
-
-            self.assertEqual(run("--write"), 0)
-            self.assertEqual(run("--check"), 0)
-            refreshed = json.loads((root / OUTPUT).read_text(encoding="utf-8"))
+            refreshed, _ = summary_of(root)
             self.assertNotEqual(summary.pop("full_inventory_sha256"),
                                 refreshed.pop("full_inventory_sha256"))
             self.assertEqual(summary, refreshed)
