@@ -80,7 +80,9 @@ class FakeAudioDevice : public audio::AudioDevice {
             callback_(input, output_view, context);
         last_output_ = std::move(output);
     }
-    const std::vector<float>& last_output() const { return last_output_; }
+    const std::vector<float>& last_output() const {
+        return last_output_;
+    }
 
     bool is_open() const override { return open_; }
     bool is_running() const override { return running_; }
@@ -155,17 +157,15 @@ public:
         g_probe_first_callback.context = runtime_context();
     }
     void prepare(const PrepareContext&) override {}
-    void process(audio::BufferView<float>& output,
-                 const audio::BufferView<const float>& input,
-                 midi::MidiBuffer&,
-                 midi::MidiBuffer&,
-                 const ProcessContext& context) override {
+    void process(audio::BufferView<float>& output, const audio::BufferView<const float>& input,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const ProcessContext& context) override {
         const auto frames = static_cast<std::size_t>(context.num_samples);
         for (std::size_t channel = 0; channel < output.num_channels(); ++channel) {
             auto* destination = output.channel_ptr(channel);
-            const auto* source = input.num_channels() == 0
-                ? nullptr
-                : input.channel_ptr(std::min(channel, input.num_channels() - 1));
+            const auto* source =
+                input.num_channels() == 0
+                    ? nullptr
+                    : input.channel_ptr(std::min(channel, input.num_channels() - 1));
             for (std::size_t frame = 0; frame < frames; ++frame)
                 destination[frame] = source ? source[frame] : 0.0f;
         }
@@ -330,8 +330,10 @@ TEST_CASE("Standalone dual-device input owns a separate lifecycle",
     CHECK(calls.opened == 2);
     CHECK(calls.started == 2);
 
-    auto* input_device = dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::input_device(app));
-    auto* output_device = dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::device(app));
+    auto* input_device =
+        dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::input_device(app));
+    auto* output_device =
+        dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::device(app));
     REQUIRE(input_device != nullptr);
     REQUIRE(output_device != nullptr);
     std::vector<float> source(4096, 0.25f);

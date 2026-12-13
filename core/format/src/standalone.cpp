@@ -819,7 +819,8 @@ bool StandaloneApp::start() {
     audio_config.sample_rate = config_.sample_rate;
     audio_config.buffer_size = config_.buffer_size;
     audio_config.output_channels = config_.output_channels;
-    audio_config.input_channels = config_.audio_input_device_id.empty() ? config_.input_channels : 0;
+    audio_config.input_channels =
+        config_.audio_input_device_id.empty() ? config_.input_channels : 0;
 
     if (!audio_device_->open(audio_config)) {
         runtime::log_error("Standalone: failed to open audio device");
@@ -828,7 +829,8 @@ bool StandaloneApp::start() {
 
     if (config_.input_channels > 0 && !config_.audio_input_device_id.empty() &&
         config_.audio_input_device_id == audio_device_->info().id) {
-        runtime::log_error("Standalone: input device resolves to the output device; refusing feedback route");
+        runtime::log_error(
+            "Standalone: input device resolves to the output device; refusing feedback route");
         audio_device_->close();
         return false;
     }
