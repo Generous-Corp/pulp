@@ -64,19 +64,14 @@ the enforcement or runtime behavior described by the linked guides.
 - **Offline A/B.** `pulp audio render` runs a plugin bundle with no audio
   device. Render a reference and a candidate, then let the optional Audio
   Quality Lab show where they differ. [Audio Quality Lab](guides/audio-quality-lab.md)
-- **Perfetto tracing (documented intent).** `pulp build --trace` is the documented way to request a
-  traced build and a `.pftrace` for ui.perfetto.dev. The tracing guide records
-  the intended default and the documented `pulp ship` guard with its
-  `--allow-tracing` override; this page does not claim an end-to-end release
-  guarantee.
+- **Perfetto tracing (unverified design intent).** The tracing guide documents
+  the proposed `pulp build --trace` workflow and its `pulp ship` guard.
   [Tracing](guides/tracing.md#never-ship-a-traced-build-and-how-the-guard-works)
 - **Design import.** `pulp import-design` turns Figma, HTML, Claude Design,
   Stitch, v0, Pencil and React exports into native UI code, then compares the
   native render with the source. [Importing designs](guides/importing-designs.md)
-- **DSP hot reload (documented intent).** Build a plugin's DSP as a reload library with
-  `pulp_add_reload_logic()`. The hot-reload guide records the intended 12 ms
-  crossfade design and its ABI, build-fingerprint and parameter-contract
-  conditions; this page does not claim an end-to-end runtime guarantee.
+- **DSP hot reload (unverified design intent).** The hot-reload guide documents
+  the proposed reload-library workflow and its compatibility conditions.
   [DSP hot reload](guides/dsp-hot-reload.md#the-gates-fail-closed)
 
 ## Reference

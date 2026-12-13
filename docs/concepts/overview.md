@@ -69,8 +69,6 @@ live-plugin requests are enforced or that a registry is correctly selected.
 Consult the linked implementation and tests for follow-up, not as a receipt.
 [Agent integrations](../agent-integrations.md),
 [Capability control over MCP](../guides/capability-control-mcp.md)
-Code: `inspect/include/pulp/inspect/control_grants.hpp`, `tools/cli/cmd_authority.cpp`.
-Tests: `test/test_control_grants.cpp`.
 
 ## Status
 

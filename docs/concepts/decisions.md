@@ -32,61 +32,12 @@ is kept as a separate offset on top of the base value.
 overwrites automation.
 **Cost.** The store does not ramp values per sample. Smoothing is the DSP's job.
 
-## Host edits record provenance
+## Unverified design topics
 
-**Decision.** Host and processor writes are marked where they happen. Any other
-write on the editor thread is an editor edit, and only those are reported to
-the host. VST3 and AU v2 use the shared helper. CLAP keeps its own event queue
-and makes the same decision.
-**Why.** Inferring the source from whether a gesture was open echoed host
-automation back to the host.
-**Cost.** More plumbing in each adapter.
-Code: `core/format/include/pulp/format/host_parameter_edit.hpp`.
-Tests: `test/test_host_parameter_edit.cpp`.
-
-## Real-time safety tested on supported hosts
-
-**Decision.** On macOS and Linux, the real-time test suites intercept
-allocation and locks and abort inside a no-allocation scope. This is the
-project's test mechanism for exercising the real-time paths; it is not a
-runtime guarantee for every node.
-**Why.** A regression can fail a test before it glitches a session, and release
-builds pay nothing.
-**Cost.** Release builds carry no guard, so coverage depends on tests reaching
-each path.
-Code: `test/native_components/rt_intercept_test_support.cpp`,
-`core/runtime/include/pulp/runtime/scoped_no_alloc.hpp`.
-Tests: `test/test_dsp_runtime_no_alloc.cpp`.
-
-## Hot reload compatibility gates
-
-**Decision.** The reload path checks the reload ABI, build fingerprint and
-parameter contract before attempting to swap a rebuilt DSP library.
-**Why.** The design is intended to keep a bad rebuild off the audio thread.
-**Cost.** Changing parameters or latency needs a full reload.
-Code: `core/format/include/pulp/format/reload/reloadable_shell_core.hpp`.
-Tests: `test/test_reloadable_shell.cpp`, `test/test_param_contract.cpp`,
-`test/test_build_fingerprint.cpp`.
-
-## Baked graphs carry plans rather than code
-
-**Decision.** A `.pulpbake` file is designed to store plan inputs and to be
-verified before it is parsed. Custom node code comes from the host's registry.
-**Why.** The intended loading path keeps foreign code out of a baked file.
-**Cost.** The host must ship the same node pack and version.
-Code: `core/host/include/pulp/host/baked_codec.hpp`,
-`core/host/include/pulp/host/baked_graph_processor.hpp`.
-Tests: `test/test_baked_codec.cpp`.
-
-## Measurements state their detection floor
-
-**Decision.** The project's test guidance asks each analyzer to state what it
-cannot detect, keep gates above that floor, and prove the floor with a negative
-control. `tools/scripts/confirm_failure.sh` can run the control for a fix.
-**Why.** A gate that cannot see the defect is worse than no gate, because it
-passes silently.
-**Cost.** More test code, and advisory tools such as the Audio Quality Lab
-cannot hold a required gate.
+The following topics are recorded as design intent only: host edit provenance,
+real-time test coverage, hot-reload compatibility, baked-graph contents, and
+measurement detection floors. Their implementation and enforcement status is
+unverified in this overview, so no decision below is a runtime guarantee.
 
 ## A native GPU UI in a separate framework
 

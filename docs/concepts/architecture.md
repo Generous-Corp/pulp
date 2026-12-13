@@ -104,70 +104,15 @@ path has been independently verified.
 **Verification status: unverified.** The pointers below identify implementation
 and test areas for follow-up; they are not end-to-end enforcement receipts.
 
-**Design intent: exercise real-time safety in tests.** On macOS and Linux, the
-real-time test suites replace the allocation and lock functions and abort when
-one is called inside a no-allocation scope. This gives the test suite a way to
-catch a regression before it reaches a session; it is test coverage, not a
-blanket runtime guarantee. Graphs get a static report that labels each
-real-time claim as proven by the framework, declared by a node, or unproven.
-Code: `test/native_components/rt_intercept_test_support.cpp`,
-`core/runtime/include/pulp/runtime/scoped_no_alloc.hpp`,
-`core/host/include/pulp/host/graph_rt_report.hpp`.
-Tests: `test/test_dsp_runtime_no_alloc.cpp`, `test/test_graph_rt_report.cpp`.
+The current unverified design topics are:
 
-**Design intent: host parameter edits carry provenance.** The parameter-edit
-path records where each write came from. The design goal is for an editor edit
-to reach the host as a gesture without echoing host automation. Deciding this
-by asking "is a gesture open?" failed when automation arrived while the user
-held a knob. The value is read once so the host sees one consistent change.
-Code: `core/format/include/pulp/format/host_parameter_edit.hpp`.
-Tests: `test/test_host_parameter_edit.cpp`.
+- real-time safety and graph claim reporting;
+- host and processor parameter provenance;
+- latency alignment and reset behavior;
+- DSP reload compatibility checks;
+- signed baked-graph plans and host node lookup;
+- oversampling measurements and detection floors; and
+- transactional timeline edits and journal recovery.
 
-**Design intent: avoid mixed delays in latency compensation.** Parallel paths
-are aligned to the largest declared latency. When a latency changes, the
-aligner resets cleanly rather than intentionally playing two delays at once.
-`process()` does not allocate in the documented path.
-Code: `core/signal/include/pulp/signal/path_latency_aligner.hpp`,
-`core/host/include/pulp/host/graph_timing_contract.hpp`.
-Tests: `test/test_routing_primitives.cpp`.
-
-**Design intent: check compatibility before DSP hot reload.** A rebuilt
-processor library is intended to swap into a running plugin with a crossfade
-of about 12 ms only after its reload ABI, build fingerprint and parameter
-contract match the running one. The design keeps an incompatible rebuild off
-the audio path.
-Code: `core/format/include/pulp/format/reload/reloadable_shell_core.hpp`.
-Tests: `test/test_reloadable_shell.cpp`, `test/test_param_contract.cpp`,
-`test/test_build_fingerprint.cpp`.
-
-**Design intent: baked graphs carry plans rather than code.** A `.pulpbake`
-file holds the inputs to a graph plan, which `prepare()` recompiles
-deterministically. Custom nodes are looked up in the host's registry by type
-and version. The loader's documented path verifies the file's Ed25519
-signature before parsing it.
-Code: `core/host/include/pulp/host/baked_codec.hpp`,
-`core/host/include/pulp/host/baked_graph_processor.hpp`.
-Tests: `test/test_baked_codec.cpp`.
-
-**Test coverage: measure oversampling.** The default polyphase IIR and
-the linear-phase FIR have tests that report aliasing below -100 dB, using
-least-squares tone fitting where a windowed FFT would hit its own leakage floor.
-The low-latency `fir_biquad` kind is documented as rejecting about 7 dB.
-Code: `core/signal/include/pulp/signal/oversampling.hpp`,
-`test/test_oversampling_quality.cpp`, `test/test_oversampling_polyphase.cpp`.
-
-**Design intent: use transaction and journal primitives for timeline edits.** Edits are commands
-applied through transactions, saves go through a journal with crash-recovery
-logic, and document schemas are versioned. The journal test exercises the
-recovery path.
-Code: `core/timeline/include/pulp/timeline/transaction.hpp`,
-`core/timeline/include/pulp/timeline/file_journal.hpp`,
-`core/timeline/include/pulp/timeline/schema_registry.hpp`.
-Tests: `test/test_timeline_file_journal.cpp`.
-
-**Test guidance: a passing test should be able to fail.** A check that cannot see a defect
-passes silently. The project's test guidance asks for a negative control on
-every absence claim and a stated detection floor for each audio measurement.
-`tools/scripts/confirm_failure.sh` automates the control for a fix: it breaks
-the fix, rebuilds, and reports whether the test failed.
-Code: `tools/scripts/confirm_failure.sh`, `tools/scripts/test_confirm_failure.sh`.
+These topics need implementation evidence and independent receipts before this
+page can describe them as enforced behavior.
