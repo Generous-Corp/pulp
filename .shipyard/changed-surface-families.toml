@@ -7890,6 +7890,51 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-049e5b4202c6"
+paths = ["tools/scripts/test_prepush_merge_only_push.py"]
+tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-merge-only-push",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-0fc06b7084a5"
 paths = ["tools/scripts/test_prepush_queue_rebase_hint.py"]
 tests = [
@@ -11761,6 +11806,7 @@ tests = [
   "prepush-claim-check",
   "prepush-format-gate-wiring",
   "prepush-gate-output",
+  "prepush-merge-only-push",
   "prepush-queue-rebase-hint",
   "prepush-receipt",
   "prepush-refresh-push",
@@ -12167,6 +12213,7 @@ paths = [
   "tools/scripts/test_prepush_claim_check.py",
   "tools/scripts/test_prepush_format_gate.py",
   "tools/scripts/test_prepush_gate_output.py",
+  "tools/scripts/test_prepush_merge_only_push.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
   "tools/scripts/test_probe_guard_lint.py",
@@ -12844,6 +12891,7 @@ paths = [
   "tools/scripts/test_prepush_claim_check.py",
   "tools/scripts/test_prepush_format_gate.py",
   "tools/scripts/test_prepush_gate_output.py",
+  "tools/scripts/test_prepush_merge_only_push.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
   "tools/scripts/test_probe_guard_lint.py",
