@@ -14379,3 +14379,7 @@ The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the defaul
   one run shows both and the check fails if either does. It stays skipped when
   the build itself failed. The merge-group `--stop-on-failure` is deliberate and
   unchanged.
+
+## Sanitizers run on schedule and dispatch only
+
+`sanitizers.yml` has no `pull_request` trigger: ASan, TSan, UBSan and RTSan run from the nightly schedule and `workflow_dispatch`. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The base-health detector only admits `merge_group` events, so adding the workflow to its `workflow_run` list does not feed it.
