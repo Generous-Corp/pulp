@@ -1005,7 +1005,10 @@ The `WAMv2 + WebCLAP (Linux, headless Chrome)` lane
   blocking rebuild still does. An absolute guard backs the relative one: a median
   over one quantum fails the run, and a call over 5 quanta counts as a stall
   whatever the median, because a loop that is blocked on every call has no
-  outlier to find. A lone call over 5 quanta does not fail the run by itself.
+  outlier to find. Calls over 5 quanta anywhere in the run (a sliced rebuild can block at its final
+  swap, long after the change) fail it once they exceed a small allowance, so a lone
+  preempted call does not. A stall that recurs at the same offset after the change in over
+  half of the changes also fails, wherever that offset falls.
 - **Real pixels + a real gesture.** The browser fixture asserts a WebGL2 context,
   GPU and raster content floors, text ink, a synthesized drag producing a
   bracketed `gestureBegin → setParameterValue → gestureEnd`, a host→UI repaint,

@@ -33,12 +33,21 @@ export function median(values) {
  *                                           that is uniformly blocked has no outlier)
  * @param {number}   [opts.window=4]         calls after a change that the change owns
  * @param {number}   [opts.maxAffectedFraction=0.5] changes allowed to own a stall
+ * @param {number}   [opts.severeAllowanceFraction=0.1] calls over the ceiling ANYWHERE in the run (not
+ *                                           only just after a change: a sliced rebuild can block
+ *                                           at its final swap) may number at most max(2, this
+ *                                           fraction of the changes)
+ * @param {number}   [opts.maxRepeatFraction=0.5] a stall that recurs at the SAME offset after
+ *                                           the change in more than this fraction of the
+ *                                           changes fails the run, wherever that offset is
+ *                                           (a regression repeats with the change; scheduler
+ *                                           preemption lands at unrelated offsets)
  * @returns {{ok:boolean, medianMs:number, thresholdMs:number, triggers:number,
- *            affected:number, worstMs:number}}
+ *            affected:number, severeCalls:number, worstMs:number}}
  */
 export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
   const { stallFactor = 8, minStallMs = 0, window = 4, maxAffectedFraction = 0.5,
-          hardCeilingFactor = 5 } = opts;
+          hardCeilingFactor = 5, severeAllowanceFraction = 0.1, maxRepeatFraction = 0.5 } = opts;
   if (!durationsMs.length || !triggerCalls.length) {
     throw new Error("judgeRenderStalls needs at least one render call and one trigger");
   }
@@ -53,10 +62,29 @@ export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
       if (durationsMs[i] > thresholdMs) { affected++; break; }
     }
   }
-  let worstMs = 0;
-  for (const d of durationsMs) worstMs = Math.max(worstMs, d);
+  // Per-offset recurrence: for each call over the threshold, the offset since the change that
+  // precedes it; count the changes that show a stall at each offset.
+  const sorted = Array.from(triggerCalls).sort((a, b) => a - b);
+  const perOffset = new Map();
+  for (let k = 0; k < sorted.length; k++) {
+    const end = k + 1 < sorted.length ? sorted[k + 1] : durationsMs.length;
+    for (let i = sorted[k]; i < end; i++) {
+      if (durationsMs[i] > thresholdMs) {
+        perOffset.set(i - sorted[k], (perOffset.get(i - sorted[k]) || 0) + 1);
+      }
+    }
+  }
+  let repeatMax = 0;
+  for (const n of perOffset.values()) repeatMax = Math.max(repeatMax, n);
+  const repeatOk = repeatMax <= maxRepeatFraction * triggerCalls.length;
+  let worstMs = 0, severeCalls = 0;
+  for (const d of durationsMs) {
+    worstMs = Math.max(worstMs, d);
+    if (d > hardCeilingMs) severeCalls++;
+  }
+  const severeOk = severeCalls <= Math.max(2, severeAllowanceFraction * triggerCalls.length);
   return {
-    ok: !uniformlySlow && affected <= maxAffectedFraction * triggerCalls.length,
-    medianMs, thresholdMs, uniformlySlow, triggers: triggerCalls.length, affected, worstMs,
+    ok: !uniformlySlow && severeOk && repeatOk && affected <= maxAffectedFraction * triggerCalls.length,
+    medianMs, thresholdMs, uniformlySlow, severeCalls, repeatMax, triggers: triggerCalls.length, affected, worstMs,
   };
 }

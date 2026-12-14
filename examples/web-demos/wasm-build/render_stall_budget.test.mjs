@@ -92,6 +92,36 @@ const judge = (d, t) => judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS });
   }
 }
 {
+  // A sliced rebuild that blocks at its final swap, well after the window that follows the change.
+  for (const late of [10, 23]) {
+    const [d, t] = sweep({});
+    for (const i of t) d[i + late] = 15;
+    const v = judge(d, t);
+    check(`a 15 ms call ${late} calls after every change fails`, !v.ok, JSON.stringify(v));
+    const noWindowOnly = judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS, severeAllowanceFraction: 10, maxRepeatFraction: 10 });
+    check(`control: the window alone misses it (late=${late})`, noWindowOnly.ok, JSON.stringify(noWindowOnly));
+  }
+  const [d, t] = sweep({ noise: 0.03 });
+  d[100] = 20; d[500] = 20;
+  check("two isolated 20 ms preemptions in a noisy run do not fail", judge(d, t).ok);
+}
+{
+  // Below the ceiling (10 ms vs 13.3 ms) but recurring at the same offset after every change.
+  for (const late of [10, 17]) {
+    const [d, t] = sweep({});
+    for (const i of t) d[i + late] = 10;
+    const v = judge(d, t);
+    check(`a 10 ms call ${late} calls after every change fails (recurring offset)`, !v.ok, JSON.stringify(v));
+    const noRepeat = judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS, maxRepeatFraction: 10 });
+    check(`control: without the recurrence check it passes (late=${late})`, noRepeat.ok, JSON.stringify(noRepeat));
+  }
+  for (const noise of [0.03, 0.08]) {
+    const [d, t] = sweep({ noise });
+    const v = judge(d, t);
+    check(`busy-runner spikes at unrelated offsets still pass (noise ${noise})`, v.ok, JSON.stringify(v));
+  }
+}
+{
   let threw = false;
   try { judgeRenderStalls([], []); } catch { threw = true; }
   check("empty input is refused rather than read as a pass", threw);
