@@ -358,7 +358,8 @@ target_include_directories(pulp-test-audio-tone-regression PRIVATE ${CMAKE_SOURC
 catch_discover_tests(pulp-test-audio-tone-regression)
 add_executable(pulp-test-render-scenario test_render_scenario.cpp)
 target_link_libraries(pulp-test-render-scenario PRIVATE pulp-audio-test-support Catch2::Catch2WithMain)
-target_include_directories(pulp-test-render-scenario PRIVATE ${CMAKE_SOURCE_DIR}/examples/pulp-gain ${CMAKE_SOURCE_DIR}/examples/pulp-tone)
+target_sources(pulp-test-render-scenario PRIVATE ${CMAKE_SOURCE_DIR}/examples/agent-toolkit-synth/agent_toolkit_synth.cpp)
+target_include_directories(pulp-test-render-scenario PRIVATE ${CMAKE_SOURCE_DIR}/examples/pulp-gain ${CMAKE_SOURCE_DIR}/examples/pulp-tone ${CMAKE_SOURCE_DIR}/examples/agent-toolkit-synth ${CMAKE_SOURCE_DIR}/examples/pulp-multi-out)
 catch_discover_tests(pulp-test-render-scenario)
 # Per-callback cost at state transitions. The operation-count gate is
 # deterministic and stays on the required lane; its CPU-time twin

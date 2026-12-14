@@ -27,6 +27,8 @@
 #include <memory>
 #include <vector>
 
+#include "agent_toolkit_synth.hpp"
+#include "multi_out_synth.hpp"
 #include "pulp_gain.hpp"
 #include "pulp_tone.hpp"
 
@@ -504,4 +506,67 @@ TEST_CASE("RenderScenario matrix runner sweeps sample rate × block size",
                                     cell.sample_rate, 440.0, 10.0)
                   .passed);
     }
+}
+
+// Shipped examples apply MIDI at each event's sample_offset: a note-on and
+// note-off inside one block still sound between them.
+namespace example_midi_offsets {
+
+constexpr int kBlock = 512;
+constexpr std::int64_t kOn = 16;
+constexpr std::int64_t kOff = 300;
+
+std::vector<MidiScriptEvent> same_block_note() {
+    return {{kOn, pulp::midi::MidiEvent::note_on(0, 69, 100)},
+            {kOff, pulp::midi::MidiEvent::note_off(0, 69, 0)}};
+}
+
+double energy(std::span<const float> samples, std::size_t begin, std::size_t end) {
+    double acc = 0.0;
+    for (std::size_t i = begin; i < end; ++i)
+        acc += static_cast<double>(samples[i]) * samples[i];
+    return acc;
+}
+
+std::unique_ptr<pulp::format::Processor> make_multi_out() {
+    return pulp::examples::multi_out::create_multi_out_synth();
+}
+
+} // namespace example_midi_offsets
+
+TEST_CASE("agent-toolkit synth sounds a note-on/off pair inside one block",
+          "[example-midi-offsets][agent-toolkit]") {
+    const auto result = RenderScenario(&create_agent_toolkit_synth)
+                            .name("agent-toolkit.same-block")
+                            .block_size(example_midi_offsets::kBlock)
+                            .channels(0, 2)
+                            .duration_frames(example_midi_offsets::kBlock)
+                            .midi(example_midi_offsets::same_block_note())
+                            .render();
+    INFO(result.scenario);
+    const auto ch = std::as_const(result.output).channel(0);
+    REQUIRE(example_midi_offsets::energy(ch, example_midi_offsets::kOn,
+                                         example_midi_offsets::kOff) > 1.0);
+    // Silent before the note-on and after the note-off, so the audio is
+    // anchored to the offsets rather than just being non-zero somewhere.
+    REQUIRE(example_midi_offsets::energy(ch, 0, example_midi_offsets::kOn) == 0.0);
+    REQUIRE(example_midi_offsets::energy(ch, example_midi_offsets::kOff,
+                                         example_midi_offsets::kBlock) == 0.0);
+}
+
+TEST_CASE("multi-out synth sounds a note-on/off pair inside one block",
+          "[example-midi-offsets][multi-out]") {
+    const auto result = RenderScenario(&example_midi_offsets::make_multi_out)
+                            .name("multi-out.same-block")
+                            .block_size(example_midi_offsets::kBlock)
+                            .channels(0, 2)
+                            .duration_frames(example_midi_offsets::kBlock)
+                            .midi(example_midi_offsets::same_block_note())
+                            .render();
+    INFO(result.scenario);
+    const auto ch = std::as_const(result.output).channel(0);
+    REQUIRE(example_midi_offsets::energy(ch, example_midi_offsets::kOn,
+                                         example_midi_offsets::kOff) > 1e-3);
+    // Nothing is audible before the note-on frame.
+    REQUIRE(example_midi_offsets::energy(ch, 0, example_midi_offsets::kOn) == 0.0);
 }
