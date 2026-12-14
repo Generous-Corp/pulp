@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Report an off-gate lane's result as ONE tracking issue per lane.
+
+Lanes that run nightly, postsubmit or by manual dispatch sit off the required
+gate, so a red run blocks nobody and is easy to miss. Each such lane calls
+.github/workflows/offgate-report.yml from a final ``if: always()`` job, which
+runs this script:
+
+* red run (failure, cancelled, startup_failure, timed_out, or a missing run
+  found by the heartbeat): find the open ``off-gate red: <lane>`` issue, or
+  create it, and append a comment with the run link, head sha and first
+  failing step. Never a second open issue for one lane.
+* green run: comment on that issue and close it.
+* anything else (skipped, neutral, empty): no write. A lane that stops running
+  is caught by ``heartbeat``, which reads tools/ci/offgate-lanes.json.
+
+Writes happen only when the caller sets ``report_issue`` and the ref is
+``refs/heads/main``, so a fork pull request or a branch dispatch can never open
+or close main's issue. Every write is best effort: a failed write is a
+warning, and the script always exits 0 so the report can never turn a lane
+red or block a pull request.
+
+``plan`` is the dry run: it takes recorded API JSON and prints the writes the
+live run would make.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import pathlib
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+RED = {"failure", "cancelled", "startup_failure", "timed_out", "missing"}
+GREEN = {"success"}
+SEVERITIES = ("main-broken", "release", "advisory")
+PARKED_PLATFORMS = {"linux", "windows"}
+MAIN_REF = "refs/heads/main"
+BASE_LABEL = "ci-offgate"
+TITLE_PREFIX = "off-gate red: "
+MANIFEST = pathlib.Path(__file__).resolve().parent / "offgate-lanes.json"
+LABEL_COLORS = {BASE_LABEL: "b60205"}
+
+
+def issue_title(lane: str) -> str:
+    return f"{TITLE_PREFIX}{lane}"
+
+
+def issue_labels(severity: str, platform: str) -> list[str]:
+    labels = [BASE_LABEL, f"severity:{severity}"]
+    if platform.lower() in PARKED_PLATFORMS:
+        labels.append(f"PARKED/{platform.lower()}")
+    return labels
+
+
+def classify(conclusion: str) -> str:
+    """Return ``red``, ``green`` or ``noop`` for a calling run's conclusion."""
+    value = (conclusion or "").strip().lower()
+    if value in RED:
+        return "red"
+    if value in GREEN:
+        return "green"
+    return "noop"
+
+
+def comment_body(inp: dict, kind: str) -> str:
+    lines = [
+        f"**{'Red' if kind == 'red' else 'Green'}:** `{inp['lane']}` finished `{inp['conclusion']}`.",
+        "",
+        f"- Run: {inp.get('run_url') or '(no run link)'}",
+        f"- Head: `{inp.get('sha') or 'unknown'}`",
+    ]
+    if kind == "red":
+        lines.append(f"- First failure: {inp.get('detail') or 'not recorded; open the run'}")
+    else:
+        lines.append("- This issue closes; the lane is passing again.")
+    return "\n".join(lines)
+
+
+def create_body(inp: dict) -> str:
+    return "\n".join(
+        [
+            f"Off-gate lane `{inp['lane']}` ({inp['severity']}, {inp['platform']}) is red.",
+            "",
+            "This lane runs off the required gate, so nothing blocks on it. This one",
+            "issue tracks it: each further red run adds a comment, and the next green",
+            "run closes it. The lane's expected cadence is in `tools/ci/offgate-lanes.json`.",
+            "",
+            comment_body(inp, "red"),
+        ]
+    )
+
+
+def plan(inp: dict, open_issues: list[dict]) -> dict:
+    """Pure decision: which issue writes does this run call for."""
+    kind = classify(inp.get("conclusion", ""))
+    out = {"kind": kind, "writes": False, "reason": "", "actions": []}
+    if not inp.get("report_issue", True):
+        out["reason"] = "report_issue is false"
+        return out
+    if inp.get("ref") != MAIN_REF:
+        out["reason"] = f"ref {inp.get('ref')!r} is not {MAIN_REF}; issue writes are main-only"
+        return out
+    if kind == "noop":
+        out["reason"] = f"conclusion {inp.get('conclusion')!r} is neither red nor green"
+        return out
+    title = issue_title(inp["lane"])
+    matches = sorted(
+        (i for i in open_issues if i.get("title") == title and "pull_request" not in i),
+        key=lambda i: i["number"],
+    )
+    out["writes"] = True
+    if kind == "red":
+        if matches:
+            out["actions"].append({"op": "comment", "number": matches[0]["number"], "body": comment_body(inp, "red")})
+        else:
+            labels = issue_labels(inp["severity"], inp["platform"])
+            out["actions"].append({"op": "ensure_labels", "labels": labels})
+            out["actions"].append({"op": "create", "title": title, "labels": labels, "body": create_body(inp)})
+    elif matches:
+        out["actions"].append({"op": "comment", "number": matches[0]["number"], "body": comment_body(inp, "green")})
+        out["actions"].append({"op": "close", "number": matches[0]["number"]})
+    else:
+        out["writes"] = False
+        out["reason"] = "green and no open issue"
+    return out
+
+
+# --------------------------------------------------------------------- manifest
+
+def validate_manifest(data: object) -> list[str]:
+    """Return a list of schema errors; empty means valid."""
+    errors: list[str] = []
+    if not isinstance(data, dict) or data.get("schema") != 1:
+        return ["manifest must be an object with schema 1"]
+    lanes = data.get("lanes")
+    if not isinstance(lanes, list):
+        return ["manifest needs a lanes list"]
+    seen: set[str] = set()
+    for index, lane in enumerate(lanes):
+        where = f"lanes[{index}]"
+        if not isinstance(lane, dict):
+            errors.append(f"{where} is not an object")
+            continue
+        extra = set(lane) - {"lane", "workflow", "job", "severity", "platform", "max_hours"}
+        missing = {"lane", "workflow", "job", "severity", "max_hours"} - set(lane)
+        if extra:
+            errors.append(f"{where} has unknown keys {sorted(extra)}")
+        if missing:
+            errors.append(f"{where} is missing {sorted(missing)}")
+            continue
+        name = lane["lane"]
+        if not isinstance(name, str) or not name or name != name.strip():
+            errors.append(f"{where}.lane must be a non-empty trimmed string")
+        elif name in seen:
+            errors.append(f"{where}.lane {name!r} is duplicated")
+        else:
+            seen.add(name)
+        for key in ("workflow", "job"):
+            if not isinstance(lane[key], str) or not lane[key]:
+                errors.append(f"{where}.{key} must be a non-empty string")
+        if isinstance(lane["workflow"], str) and (not lane["workflow"].endswith((".yml", ".yaml")) or "/" in lane["workflow"]):
+            errors.append(f"{where}.workflow must be a bare workflow file name")
+        if lane["severity"] not in SEVERITIES:
+            errors.append(f"{where}.severity must be one of {SEVERITIES}")
+        mh = lane["max_hours"]
+        if mh is not None and (isinstance(mh, bool) or not isinstance(mh, (int, float)) or mh <= 0):
+            errors.append(f"{where}.max_hours must be a positive number, or null for a lane run only by hand")
+        if "platform" in lane and (not isinstance(lane["platform"], str) or not lane["platform"]):
+            errors.append(f"{where}.platform must be a non-empty string")
+    return errors
+
+
+def stale_lanes(lanes: list[dict], latest_run: dict, now: dt.datetime) -> list[dict]:
+    """Lanes whose newest main run is older than max_hours, or absent.
+
+    ``latest_run`` maps workflow file to an ISO ``created_at`` or ``None``.
+    """
+    stale = []
+    for lane in lanes:
+        if lane["max_hours"] is None:  # run only by hand: no cadence to hold it to
+            continue
+        created = latest_run.get(lane["workflow"])
+        if created is None:
+            detail = f"no run of {lane['workflow']} on main"
+        else:
+            age = (now - dt.datetime.fromisoformat(created.replace("Z", "+00:00"))).total_seconds() / 3600
+            if age <= lane["max_hours"]:
+                continue
+            detail = f"last run of {lane['workflow']} on main was {age:.0f}h ago (expected every {lane['max_hours']}h)"
+        stale.append({"lane": lane, "detail": detail})
+    return stale
+
+
+# ------------------------------------------------------------------- live API
+
+class Api:
+    def __init__(self, repo: str, token: str, root: str = "https://api.github.com"):
+        self.repo, self.token, self.root = repo, token, root
+
+    def call(self, method: str, path: str, body: dict | None = None, query: dict | None = None):
+        url = f"{self.root}/repos/{self.repo}{path}"
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("Accept", "application/vnd.github+json")
+        req.add_header("X-GitHub-Api-Version", "2022-11-28")
+        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (fixed https host)
+            raw = resp.read()
+        return json.loads(raw) if raw else None
+
+    def open_offgate_issues(self) -> list[dict]:
+        found: list[dict] = []
+        for page in range(1, 6):
+            batch = self.call("GET", "/issues", query={"state": "open", "labels": BASE_LABEL, "per_page": 100, "page": page})
+            found.extend(batch)
+            if len(batch) < 100:
+                break
+        return found
+
+    def first_failure(self, run_id: str) -> str:
+        """Best effort: needs actions: read, which the report job does not hold."""
+        try:
+            jobs = self.call("GET", f"/actions/runs/{run_id}/jobs", query={"per_page": 100})["jobs"]
+        except Exception:  # noqa: BLE001 - detail is optional
+            return ""
+        for job in jobs:
+            if job.get("conclusion") == "failure":
+                for step in job.get("steps", []):
+                    if step.get("conclusion") == "failure":
+                        return f"job `{job['name']}`, step `{step['name']}`"
+                return f"job `{job['name']}`"
+        return ""
+
+
+def apply(actions: list[dict], api: Api) -> list[str]:
+    """Run each write; a failed write is returned as a warning, never raised."""
+    warnings = []
+    for act in actions:
+        try:
+            if act["op"] == "ensure_labels":
+                for label in act["labels"]:
+                    try:
+                        api.call("POST", "/labels", {"name": label, "color": LABEL_COLORS.get(label, "ededed")})
+                    except urllib.error.HTTPError as err:
+                        if err.code != 422:  # 422: label already exists
+                            raise
+            elif act["op"] == "create":
+                api.call("POST", "/issues", {"title": act["title"], "body": act["body"], "labels": act["labels"]})
+            elif act["op"] == "comment":
+                api.call("POST", f"/issues/{act['number']}/comments", {"body": act["body"]})
+            elif act["op"] == "close":
+                api.call("PATCH", f"/issues/{act['number']}", {"state": "closed", "state_reason": "completed"})
+        except Exception as err:  # noqa: BLE001 - best effort by contract
+            warnings.append(f"{act['op']} failed: {err}")
+    return warnings
+
+
+def _truthy(value: str | None, default: bool = True) -> bool:
+    return default if value in (None, "") else value.strip().lower() in {"1", "true", "yes"}
+
+
+def input_from_env(env: dict) -> dict:
+    run_url = env.get("OFFGATE_RUN_URL") or (
+        f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env.get('GITHUB_REPOSITORY', '')}"
+        f"/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
+    )
+    return {
+        "lane": env.get("OFFGATE_LANE", ""),
+        "severity": env.get("OFFGATE_SEVERITY", "advisory"),
+        "platform": env.get("OFFGATE_PLATFORM", "macos"),
+        "conclusion": env.get("OFFGATE_CONCLUSION", ""),
+        "run_url": run_url,
+        "detail": env.get("OFFGATE_DETAIL", ""),
+        "report_issue": _truthy(env.get("OFFGATE_REPORT_ISSUE")),
+        "sha": env.get("GITHUB_SHA", ""),
+        "ref": env.get("GITHUB_REF", ""),
+    }
+
+
+def write_output(env: dict, result: dict) -> None:
+    path = env.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"result={result['kind']}\nwrites={'true' if result['writes'] else 'false'}\n")
+
+
+def cmd_run(env: dict) -> int:
+    inp = input_from_env(env)
+    problems = []
+    if not inp["lane"]:
+        problems.append("lane is empty")
+    if inp["severity"] not in SEVERITIES:
+        problems.append(f"severity {inp['severity']!r} is not one of {SEVERITIES}")
+    if problems:
+        print(f"::warning::off-gate report skipped: {'; '.join(problems)}")
+        return 0
+    api = Api(env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_TOKEN", ""), env.get("GITHUB_API_URL", "https://api.github.com"))
+    try:
+        open_issues = api.open_offgate_issues() if inp["ref"] == MAIN_REF and inp["report_issue"] else []
+    except Exception as err:  # noqa: BLE001
+        print(f"::warning::off-gate report could not list issues: {err}")
+        return 0
+    if classify(inp["conclusion"]) == "red" and not inp["detail"] and env.get("GITHUB_RUN_ID"):
+        inp["detail"] = api.first_failure(env["GITHUB_RUN_ID"])
+    result = plan(inp, open_issues)
+    write_output(env, result)
+    print(json.dumps({"kind": result["kind"], "reason": result["reason"], "ops": [a["op"] for a in result["actions"]]}))
+    for warning in apply(result["actions"], api):
+        print(f"::warning::off-gate report {warning}")
+    return 0
+
+
+def cmd_plan(path: str) -> int:
+    fixture = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    print(json.dumps(plan(fixture["input"], fixture.get("open_issues", [])), indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -> int:
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    errors = validate_manifest(data)
+    if errors:
+        print("::warning::offgate-lanes.json is invalid: " + "; ".join(errors))
+        return 0
+    now = dt.datetime.now(dt.timezone.utc)
+    api = Api(env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_TOKEN", ""), env.get("GITHUB_API_URL", "https://api.github.com"))
+    latest: dict = {}
+    if fixture:
+        recorded = json.loads(pathlib.Path(fixture).read_text(encoding="utf-8"))
+        latest, open_issues = recorded["latest_run"], recorded.get("open_issues", [])
+        now = dt.datetime.fromisoformat(recorded["now"].replace("Z", "+00:00"))
+    else:
+        for wf in {lane["workflow"] for lane in data["lanes"]}:
+            try:
+                runs = api.call("GET", f"/actions/workflows/{wf}/runs", query={"branch": "main", "per_page": 1})["workflow_runs"]
+                latest[wf] = runs[0]["created_at"] if runs else None
+            except Exception as err:  # noqa: BLE001
+                print(f"::warning::heartbeat could not read runs of {wf}: {err}")
+                latest[wf] = "unreadable"
+        open_issues = api.open_offgate_issues()
+    for wf, created in list(latest.items()):
+        if created == "unreadable":  # an unreadable API is not a missing run
+            latest.pop(wf)
+    lanes = [lane for lane in data["lanes"] if lane["workflow"] in latest]
+    results = []
+    for item in stale_lanes(lanes, latest, now):
+        lane = item["lane"]
+        inp = {
+            "lane": lane["lane"], "severity": lane["severity"], "platform": lane.get("platform", "macos"),
+            "conclusion": "missing", "detail": item["detail"], "report_issue": True,
+            "run_url": f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env.get('GITHUB_REPOSITORY', '')}/actions/workflows/{lane['workflow']}",
+            "sha": env.get("GITHUB_SHA", ""), "ref": env.get("GITHUB_REF", MAIN_REF if fixture else ""),
+        }
+        result = plan(inp, open_issues)
+        results.append({"lane": lane["lane"], "detail": item["detail"], "ops": [a["op"] for a in result["actions"]]})
+        if not fixture:
+            for warning in apply(result["actions"], api):
+                print(f"::warning::heartbeat {warning}")
+    print(json.dumps({"stale": results}, indent=2, sort_keys=True))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("run")
+    p = sub.add_parser("plan")
+    p.add_argument("fixture")
+    h = sub.add_parser("heartbeat")
+    h.add_argument("--manifest", default=str(MANIFEST))
+    h.add_argument("--fixture")
+    sub.add_parser("validate")
+    args = parser.parse_args(argv)
+    if args.cmd == "run":
+        return cmd_run(dict(os.environ))
+    if args.cmd == "plan":
+        return cmd_plan(args.fixture)
+    if args.cmd == "heartbeat":
+        return cmd_heartbeat(dict(os.environ), pathlib.Path(args.manifest), args.fixture)
+    errors = validate_manifest(json.loads(MANIFEST.read_text(encoding="utf-8")))
+    for error in errors:
+        print(f"error: {error}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

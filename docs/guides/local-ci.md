@@ -9456,6 +9456,10 @@ NOT CHECKED, advisory, rather than a pass. A completed failing check still block
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
 
+## Off-gate lane failure reporting
+
+Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write` and `contents: read`, every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's expected cadence, and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
+
 ## Commit IDs are 40 or 64 hex
 
 The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queue checks in `build.yml`, `macos-ci-arm-refusal.yml` and `macos-tier-record.yml` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63. The Apple `cdhash` stays 40 hex.
