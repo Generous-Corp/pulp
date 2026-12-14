@@ -135,8 +135,20 @@ def test_a_build_tree_pulp_cannot_target_is_unbuilt() -> None:
         other = root / "build-release"
         other.mkdir()
         (other / "CMakeCache.txt").write_text("# configured\n", encoding="utf-8")
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert module.build_affected_targets(root, other.resolve(), "origin/main") == module.UNBUILT
+        calls: list[list[str]] = []
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, json.dumps({"mode": "full"}), "")
+
+        original = module.subprocess.run
+        module.subprocess.run = run
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert module.build_affected_targets(root, other.resolve(), "origin/main") == module.UNBUILT
+        finally:
+            module.subprocess.run = original
+        assert calls == [], "pulp must not run for a tree it cannot build"
 
 
 if __name__ == "__main__":
