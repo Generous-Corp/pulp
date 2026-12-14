@@ -1862,13 +1862,12 @@ participates in `all`.
 
 ## Advisory lanes that judge main nightly: no PR check to wait for
 
-`Sanitizer Tests`, `IWYU advisory`, `Tracing build`, `Install consumer smoke`
-and `sandbox-e2e` start from the nightly `schedule` and `workflow_dispatch`,
+`IWYU advisory`, `Tracing build`, `Install consumer smoke` and `sandbox-e2e`
+start from the nightly `schedule` and `workflow_dispatch`,
 not on every pull request or push to main. IWYU still starts on a pull request
 that changes its own workflow, mappings or annotator. So their absence from a
 PR's checks is expected, not a trigger fault. When a change needs one of them
-before it lands (a sanitizer-sensitive `core/**` change, say), dispatch it
-against the head with `tools/scripts/dispatch_advisory_lanes.sh <sha>` or
+before it lands, dispatch it against the head with
 `ghapp workflow run <file> --ref <branch>`. A red nightly is the signal to
 read; `tools/scripts/test_ci_throughput_workflows.py` pins the triggers.
 
@@ -1899,6 +1898,15 @@ Two things worth keeping straight when reading that lane:
   pass, so ASan excludes those labels and UBSan keeps them. A consumer script
   must pass the producer's build type, `PULP_PARENT_INSTRUMENTATION_*` flags and
   sanitizer to its configure, or the link fails on missing runtime symbols.
+- **A Python-only selftest that overruns its budget leaves the lane, it does not
+  get a longer TIMEOUT.** The UBSan lane runs the suite at `-j<ncpu>` on a
+  3-core hosted runner, so `deps-audit-vellum-drift-selftest`,
+  `clean-lane-builds-selftest` and `format-core-public-headers-ui-free-closure`
+  (50 to 90 s on an idle fast host) overran 120 s every run. A per-test
+  `TIMEOUT` above 120 also applies on the required `macos` gate, which
+  `ctest_label_exclusion_guard` rejects; and UBSan instruments none of what they
+  run. Exclude them by name in the lane, as the two timer cases skip themselves
+  when a raw run-loop timer wakes more than 15 ms late.
 - **A wall-clock deadline test needs a name exclusion.**
   `graph-paced-timing-matrix-selftest` is unlabelled; its zero-miss control
   fails under instrumentation, so both lanes exclude it by name.
@@ -14455,3 +14463,8 @@ The web-plugins lane runs `render_stall_budget.test.mjs` (the load-relative
 render-stall verdict used by `superconvolver_runner.mjs`) before the
 SuperConvolver runner, so a change to that verdict is proven on synthetic
 timings rather than on a runner's scheduler.
+
+
+## Python test entrypoint last
+
+`tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.

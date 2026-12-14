@@ -426,11 +426,16 @@ class SanitizerCadenceTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.workflow = load_workflow(SANITIZERS)
 
-    def test_automatic_matrix_is_nightly_not_per_pr_or_post_merge(self) -> None:
+    def test_automatic_matrix_is_pr_plus_nightly_not_post_merge(self) -> None:
         triggers = trigger_map(self.workflow)
-        self.assertEqual(sorted(triggers), ["schedule", "workflow_dispatch"])
+        self.assertIn("pull_request", triggers)
+        self.assertIn("schedule", triggers)
+        self.assertNotIn("push", triggers)
 
-    def test_draft_guards_stay_for_dispatched_pull_request_heads(self) -> None:
+    def test_pr_trigger_is_core_only_and_tsan_is_nightly_dispatch(self) -> None:
+        pr = trigger_map(self.workflow)["pull_request"]
+        self.assertEqual(pr["types"], ["opened", "synchronize", "ready_for_review"])
+        self.assertEqual(pr["paths"], ["core/**"])
         self.assertIn("github.event_name != 'pull_request'", self.workflow["jobs"]["tsan"]["if"])
         for name in ("asan", "ubsan"):
             self.assertIn("github.event.pull_request.draft == false", self.workflow["jobs"][name]["if"])

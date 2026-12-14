@@ -296,8 +296,11 @@ class WorkflowBuildDirTests(unittest.TestCase):
     def test_installed_control_consumer_requests_cxx20(self) -> None:
         text = CONTROL_SDK_CONSUMER.read_text(encoding="utf-8")
 
-        self.assertIn("std::jthread", text)
-        self.assertIn("std::stop_token", text)
+        # Apple libc++ withholds std::jthread and std::stop_token, so the
+        # consumer proves its language mode with the standard-version check.
+        self.assertNotIn("std::jthread", text)
+        self.assertNotIn("std::stop_token", text)
+        self.assertIn("static_assert(__cplusplus >= 202002L", text)
         self.assertIn("set(CMAKE_CXX_STANDARD 20)", text)
         self.assertIn("CXX_STANDARD 20", text)
         self.assertIn("CXX_STANDARD_REQUIRED ON", text)
@@ -662,11 +665,11 @@ class WorkflowBuildDirTests(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertIn(suite, regex_line)
 
-        # The control suites are selected without widening when the lane
-        # runs: a pull request never starts it, only schedule and dispatch.
-        triggers = text.split("\njobs:", 1)[0]
-        self.assertNotIn("\n  pull_request:", triggers)
-        self.assertIn("\n  schedule:", triggers)
+        pull_request_paths = text.split("  pull_request:", 1)[1].split(
+            "  schedule:", 1
+        )[0]
+        self.assertIn("- 'core/**'", pull_request_paths)
+        self.assertNotIn("- 'inspect/**'", pull_request_paths)
 
     def test_fuzz_workflow_builds_and_runs_control_protocol_targets(self) -> None:
         text = TIMELINE_FUZZ_WORKFLOW.read_text(encoding="utf-8")
