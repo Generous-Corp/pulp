@@ -1860,6 +1860,18 @@ If you add a target that links option-gated sources, gate the `add_subdirectory`
 on the same option. A target whose implementation is compiled out still
 participates in `all`.
 
+## Advisory lanes that judge main nightly: no PR check to wait for
+
+`Sanitizer Tests`, `IWYU advisory`, `Tracing build`, `Install consumer smoke`
+and `sandbox-e2e` start from the nightly `schedule` and `workflow_dispatch`,
+not on every pull request or push to main. IWYU still starts on a pull request
+that changes its own workflow, mappings or annotator. So their absence from a
+PR's checks is expected, not a trigger fault. When a change needs one of them
+before it lands (a sanitizer-sensitive `core/**` change, say), dispatch it
+against the head with `tools/scripts/dispatch_advisory_lanes.sh <sha>` or
+`ghapp workflow run <file> --ref <branch>`. A red nightly is the signal to
+read; `tools/scripts/test_ci_throughput_workflows.py` pins the triggers.
+
 ## A timing test under a sanitizer measures the sanitizer
 
 ASan and UBSan add interception and shadow-memory work to every memory access.
