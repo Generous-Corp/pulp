@@ -1184,9 +1184,6 @@ class ExportEventRealCheckerTests(unittest.TestCase):
                     self.assertIn(self.EXPORTED_PATH, output)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class YamlMissingGateTest(unittest.TestCase):
     """A gate whose checker needs PyYAML is NOT CHECKED, never red, never silent."""
@@ -1235,3 +1232,27 @@ class YamlMissingGateTest(unittest.TestCase):
         hook = (ROOT / ".githooks/pre-push").read_text(encoding="utf-8")
         self.assertNotRegex(hook, r": # PyYAML missing",
                             msg="the pre-push hook passes a PyYAML-less gate silently")
+
+
+class EntrypointPlacementTest(unittest.TestCase):
+    """Running this file directly must define every test class before unittest.main()."""
+
+    def test_the_direct_entrypoint_is_the_last_statement(self) -> None:
+        import ast
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        entry = [i for i, node in enumerate(tree.body)
+                 if isinstance(node, ast.If) and "__main__" in ast.dump(node.test)]
+        self.assertEqual(entry, [len(tree.body) - 1],
+                         msg="tests defined after unittest.main() never run when this file "
+                             "is executed directly")
+
+    def test_a_direct_run_executes_the_yaml_gate_tests(self) -> None:
+        done = subprocess.run([sys.executable, str(Path(__file__)), "-v",
+                               "YamlMissingGateTest"], capture_output=True, text=True,
+                              encoding="utf-8")
+        self.assertIn("test_an_interpreter_without_yaml_is_listed_not_checked", done.stderr)
+        self.assertEqual(done.returncode, 0, msg=done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
