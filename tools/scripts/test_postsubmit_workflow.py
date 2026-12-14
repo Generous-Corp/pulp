@@ -70,11 +70,12 @@ class PostsubmitWorkflowTests(unittest.TestCase):
         self.jobs = self.workflow["jobs"]
         self.tier = postsubmit.load_tier()
 
-    def test_runs_only_on_pushes_to_main(self):
-        # No schedule: a called workflow would inherit `schedule` and run its
-        # own schedule-only jobs from inside the tier. No pull request or merge
-        # group: the tier never blocks merging.
-        self.assertEqual(triggers(self.workflow), {"push": {"branches": ["main"]}})
+    def test_triggers_are_main_pushes_a_backstop_cron_and_dispatch(self):
+        on = triggers(self.workflow)
+        self.assertEqual(set(on), {"push", "schedule", "workflow_dispatch"})
+        self.assertEqual(on["push"], {"branches": ["main"]})
+        # The tier never reports on a pull request or merge group, where it
+        # could be mistaken for a gate.
 
     def test_pushes_coalesce_to_the_newest_tip(self):
         concurrency = self.workflow["concurrency"]
@@ -84,10 +85,15 @@ class PostsubmitWorkflowTests(unittest.TestCase):
         # done every time something merges.
         self.assertIs(concurrency["cancel-in-progress"], False)
 
-    def test_every_job_is_fork_guarded(self):
+    def test_select_is_fork_guarded_and_every_other_job_follows_it(self):
+        self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", self.jobs["select"]["if"])
         for name, job in self.jobs.items():
+            if name == "select":
+                continue
             with self.subTest(job=name):
-                self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", job["if"])
+                needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
+                self.assertIn("select", needs)
+                self.assertIn("needs.select.outputs.run == 'true'", job["if"])
 
     def test_every_lane_is_a_call_of_a_callable_workflow(self):
         for lane, config in self.tier["lanes"].items():
@@ -128,9 +134,24 @@ class PostsubmitWorkflowTests(unittest.TestCase):
                 group = concurrency["group"] if isinstance(concurrency, dict) else concurrency
                 self.assertIn("github.workflow", group)
 
+    def test_called_issue_reporting_is_off(self):
+        # The called nightly files and closes its own tracking issue. A
+        # postsubmit run is a different measurement and must leave it alone.
+        nightly_call = triggers(load("nightly-full-build.yml")).get("workflow_call") or {}
+        self.assertIn("report_issue", nightly_call.get("inputs") or {})
+        self.assertIs(self.jobs["full-suite"]["with"]["report_issue"], False)
+
+    def test_full_suite_is_judged_by_its_own_computed_result(self):
+        # A called workflow whose every job was skipped still reports success,
+        # so the verdict reads the result the full suite itself computed.
+        nightly_call = triggers(load("nightly-full-build.yml")).get("workflow_call") or {}
+        self.assertIn("result", nightly_call.get("outputs") or {})
+        env = self.jobs["verdict"]["steps"][1]["env"]["FULL_SUITE"]
+        self.assertIn("needs.full-suite.outputs.result || 'no-result'", env)
+
     def test_verdict_reads_every_lane_and_runs_after_failures(self):
         verdict = self.jobs["verdict"]
-        self.assertEqual(set(verdict["needs"]), set(self.tier["lanes"]))
+        self.assertEqual(set(verdict["needs"]), {"select", *self.tier["lanes"]})
         self.assertTrue(verdict["if"].startswith("always()"))
         run = verdict["steps"][1]["run"]
         env = verdict["steps"][1]["env"]
@@ -156,7 +177,8 @@ class PostsubmitWorkflowTests(unittest.TestCase):
 
             for name in jobs:
                 with self.subTest(lane=lane, job=name):
-                    total = QUEUE_ALLOWANCE + chain(name) + self.jobs["verdict"]["timeout-minutes"]
+                    total = (self.jobs["select"]["timeout-minutes"] + QUEUE_ALLOWANCE + chain(name)
+                             + self.jobs["verdict"]["timeout-minutes"])
                     self.assertLess(total, cutoff)
 
     def test_every_gating_lane_runs_something_on_push(self):
@@ -182,8 +204,76 @@ class PostsubmitWorkflowTests(unittest.TestCase):
         self.assertFalse(names & required, names & required)
 
 
+def compare_payload(chain: list[str], extra: dict[str, str] | None = None, status: str = "ahead",
+                    total: int | None = None, merged: dict[str, str] | None = None) -> dict:
+    """A compare payload: ``chain`` is first-parent order from base's child to
+    head; ``extra`` maps a side commit to its parent (a merged PR's commits);
+    ``merged`` maps a merge in ``chain`` to the side commit it merged, its
+    second parent."""
+    merged = merged or {}
+    commits = []
+    for index, sha in enumerate(chain):
+        parents = [chain[index - 1] if index else "base"]
+        if sha in merged:
+            parents.append(merged[sha])
+        commits.append({"sha": sha, "parents": [{"sha": p} for p in parents]})
+    for sha, parent in (extra or {}).items():
+        commits.append({"sha": sha, "parents": [{"sha": parent}]})
+    return {"status": status, "commits": commits,
+            "total_commits": len(commits) if total is None else total}
+
+
+class SelectTests(unittest.TestCase):
+    CADENCE = {"min_merges": 3, "max_hours": 6}
+    LAST = {"sha": "base", "started_at": "2026-12-14T10:00:00Z"}
+
+    def select(self, sha, now="2026-12-14T12:00:00Z", last=LAST, compare=None, event="push"):
+        return postsubmit.select(event, sha, now, last, compare, self.CADENCE)[0]
+
+    def test_first_run_and_dispatch_always_run(self):
+        self.assertTrue(self.select("x", last=None))
+        self.assertTrue(self.select("base", event="workflow_dispatch"))
+
+    def test_the_last_tested_commit_is_never_retested(self):
+        self.assertFalse(self.select("base", now="2026-12-15T12:00:00Z"))
+
+    def test_counts_first_parent_merges_not_pr_commits(self):
+        # Two merges, each bringing side commits: 2 merges, under 3.
+        compare = compare_payload(["m1", "m2"], {"pr1": "base", "pr2": "pr1", "pr3": "m1"},
+                                  merged={"m1": "pr2", "m2": "pr3"})
+        self.assertEqual(postsubmit.first_parent_merges(compare, "m2", "base"), 2)
+        self.assertFalse(self.select("m2", compare=compare))
+        compare = compare_payload(["m1", "m2", "m3"], {"pr1": "base"})
+        self.assertTrue(self.select("m3", compare=compare))
+
+    def test_hours_since_the_last_run_started_trigger_a_run(self):
+        compare = compare_payload(["m1"])
+        self.assertFalse(self.select("m1", now="2026-12-14T15:59:00Z", compare=compare))
+        self.assertTrue(self.select("m1", now="2026-12-14T16:00:00Z", compare=compare))
+
+    def test_an_uncountable_window_runs(self):
+        for compare in (compare_payload(["m1"], status="diverged"),
+                        compare_payload(["m1"], total=300),  # truncated
+                        {}):
+            with self.subTest(compare=compare):
+                self.assertTrue(self.select("m1", compare=compare))
+
+    def test_cli_prints_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            last = pathlib.Path(tmp) / "last.json"
+            cmp_path = pathlib.Path(tmp) / "compare.json"
+            last.write_text(json.dumps(self.LAST), encoding="utf-8")
+            cmp_path.write_text(json.dumps(compare_payload(["m1"])), encoding="utf-8")
+            self.assertEqual(postsubmit.main(["select", "--event", "push", "--sha", "m1",
+                                              "--now", "2026-12-14T11:00:00Z", "--last-run", str(last),
+                                              "--compare", str(cmp_path)]), 0)
+
+    def test_checked_in_cadence_is_20_merges_or_6_hours(self):
+        self.assertEqual(postsubmit.load_tier()["cadence"], {"min_merges": 20, "max_hours": 6})
+
+
 class VerdictTests(unittest.TestCase):
-    TIER = {"schema_version": 1, "lanes": {
+    TIER = {"schema_version": 1, "cadence": {"min_merges": 20, "max_hours": 6}, "lanes": {
         "full-suite": {"gates": True, "workflow": "x.yml"},
         "sanitizers": {"gates": True, "workflow": "y.yml"},
         "advisory": {"gates": False, "workflow": "z.yml"},
@@ -232,10 +322,14 @@ class VerdictTests(unittest.TestCase):
     def test_tier_schema_is_enforced(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad = pathlib.Path(tmp) / "tier.json"
-            for doc in ({"schema_version": 2, "lanes": {"a": {"gates": True}}},
-                        {"schema_version": 1, "lanes": {}},
-                        {"schema_version": 1, "lanes": {"a": {"gates": "yes"}}},
-                        {"schema_version": 1, "lanes": {"a": {"gates": False}}}):
+            cadence = {"min_merges": 20, "max_hours": 6}
+            for doc in ({"schema_version": 2, "cadence": cadence, "lanes": {"a": {"gates": True}}},
+                        {"schema_version": 1, "cadence": cadence, "lanes": {}},
+                        {"schema_version": 1, "cadence": cadence, "lanes": {"a": {"gates": "yes"}}},
+                        {"schema_version": 1, "cadence": cadence, "lanes": {"a": {"gates": False}}},
+                        {"schema_version": 1, "lanes": {"a": {"gates": True}}},
+                        {"schema_version": 1, "cadence": {"min_merges": 0, "max_hours": 6},
+                         "lanes": {"a": {"gates": True}}}):
                 bad.write_text(json.dumps(doc), encoding="utf-8")
                 with self.subTest(doc=doc), self.assertRaises(ValueError):
                     postsubmit.load_tier(bad)

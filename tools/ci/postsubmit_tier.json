@@ -1,10 +1,14 @@
 {
   "schema_version": 1,
+  "cadence": {
+    "min_merges": 20,
+    "max_hours": 6
+  },
   "lanes": {
-    "sanitizers": {
+    "full-suite": {
       "gates": true,
-      "workflow": "sanitizers.yml",
-      "what": "ASan, UBSan and TSan; RTSan stays dispatch-only"
+      "workflow": "nightly-full-build.yml",
+      "what": "Full build with examples on, and every ctest label group, including the five the required gate excludes"
     }
   }
 }
