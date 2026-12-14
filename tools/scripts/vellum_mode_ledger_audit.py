@@ -69,7 +69,7 @@ WINDOWS_UI = {
 }
 
 HARNESS = r"""
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.24)
 project(VellumLedgerAudit LANGUAGES NONE)
 enable_testing()
 macro(_audit_noop)

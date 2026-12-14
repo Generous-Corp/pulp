@@ -2,6 +2,7 @@
 """Static controls for the Windows Vellum test retirement audit."""
 from collections import Counter
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -270,6 +271,15 @@ include("${{_pulp_test_fragment}}")
                 with self.assertRaisesRegex(RuntimeError, "not closed"):
                     audit(root)
             self.assertFalse(spawned.exists() or written.exists())
+
+    def test_harness_minimum_cmake_is_not_above_the_repository_minimum(self):
+        def minimum(text):
+            found = re.search(r"cmake_minimum_required\(VERSION\s+([0-9]+(?:\.[0-9]+)*)", text)
+            self.assertIsNotNone(found)
+            return tuple(int(part) for part in found.group(1).split("."))
+
+        repository = minimum((ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))
+        self.assertLessEqual(minimum(vellum_mode_ledger_audit.HARNESS), repository)
 
 
 if __name__ == "__main__":
