@@ -262,10 +262,13 @@ endif()
 if(APPLE AND NOT PULP_IOS)
     # Popup windows the client draws into: placement, lifetime, dismissal
     # reasons and the consumed outside click. Own process: the cases dispatch
-    # synthetic events through the application.
+    # synthetic events through the application. Shares the menu suite's lock:
+    # windows ordered in and events dispatched by a concurrent process can end
+    # a tracked menu.
     pulp_add_test_suite(pulp-test-platform-popup-window
         SOURCES test_platform_popup_window.mm
-        LIBRARIES pulp::platform)
+        LIBRARIES pulp::platform
+        PROPERTIES RESOURCE_LOCK pulp_native_menu_tracking)
     target_link_libraries(pulp-test-platform-popup-window PRIVATE "-framework Cocoa")
 endif()
 if(APPLE)

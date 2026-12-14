@@ -61,6 +61,20 @@ INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]([^>"]+)[>"]')
 TRAILER_RE = re.compile(r"\s*Fanout-Grow:\s*(\S+)")
 
 
+TEST_PREFIXES = ("test/",)
+
+
+def is_test_tu(path: str) -> bool:
+    """A source that only builds test binaries: under the top-level test/ tree.
+
+    Deliberately narrow: shipped production files can be named test_*.cpp
+    (core/format/src/test_signal.cpp), so a name or a nested tests/ directory is
+    not evidence. Anything outside TEST_PREFIXES is treated as production.
+    Generated sources are not tracked in git and never enter this graph.
+    """
+    return path.startswith(TEST_PREFIXES)
+
+
 @dataclass(frozen=True)
 class TrackedHeader:
     path: str
@@ -274,6 +288,28 @@ def check(
                 f"did not grow it (merge-base {base_reach}); not a violation"
             )
             continue
+        if base_graph is not None:
+            base_prod = (
+                {tu for tu in base_graph.translation_units(tracked.path) if not is_test_tu(tu)}
+                if tracked.path in base_graph.files
+                else set()
+            )
+            prod_added = {
+                tu for tu in head_graph.translation_units(tracked.path) if not is_test_tu(tu)
+            } - base_prod
+            added_edges = [
+                src
+                for src, targets in head_graph.edges.items()
+                for target in targets - base_graph.edges.get(src, set())
+                if target == tracked.path or tracked.path in _closure(head_graph, target)
+            ]
+            if not prod_added and added_edges and all(is_test_tu(src) for src in added_edges):
+                notes.append(
+                    f"{tracked.path}: fan-out {base_reach} -> {reach} TUs is over its ceiling "
+                    f"{tracked.max_tus}, but every new include edge starts in a test and no "
+                    f"production translation unit was added; reported, not a violation"
+                )
+                continue
         edges = (new_include_edges(base_graph, head_graph, tracked.path)[:5]
                  if base_graph is not None else [])
         accepted = tracked.path in overrides or "all" in overrides

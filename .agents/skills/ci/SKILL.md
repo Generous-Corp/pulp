@@ -1667,6 +1667,19 @@ in place), so the first lane run on an old worktree is a cold build. A record
 that failed to write never changes the lane's verdict; read the run log's last
 `=== reuse-record: ... ===` line to know whether one exists.
 
+### Report-only work belongs outside the required `macos` job
+
+The `macos` check concludes when its job ends, so `continue-on-error` or
+moving a report-only step later saves no time: only taking it out of the job
+does. A shadow that needs only API reads and a small uploaded input goes to
+an advisory hosted job that `needs: build` (`flake-exoneration-shadow`,
+`test-receipts-shadow`); what reads the build tree stays. Never add a file to
+the `test-receipts-macos` artifact: its readers refuse any archive that holds
+more than `test-receipts.json`, so the measurement travels as
+`test-receipts-eval-macos`. Editing `tools/ci/test_receipts_shadow.py`
+changes its policy digest, so every receipt key rotates once and
+`would_skip` reads near zero until new receipts accrue.
+
 ### Keyed shadow runs: three things that silently break every derivation
 
 `[targets.mac.changed_surface_selection.executable_reuse]` makes Shipyard copy
@@ -4802,7 +4815,9 @@ out to be non-hardware (a misdiagnosis worth not repeating). Check in this order
    include edge. The usual cause is an umbrella include: a widely included header
    that now includes a heavy one. Fix it by including the heavy header in the
    `.cpp` or narrower header that uses it, or by forward-declaring. A deliberate
-   widening takes `Fanout-Grow: <path> reason="..."`. The count is TUs, not
+   widening takes `Fanout-Grow: <path> reason="..."`. Growth is reported, not blocking,
+   only when every new include edge starts under top-level `test/` and no production
+   TU is added; anything else counts. The count is TUs, not
    executables. Most of a core header's *executable* reach is static-library
    membership: a `.cpp` in `libpulp-audio.a` including it relinks everything that
    links the library. Include hygiene cannot move that, so read link reach with

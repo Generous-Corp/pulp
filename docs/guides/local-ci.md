@@ -1702,10 +1702,17 @@ compiled test the runtime surface (every tracked non-compiled, non-doc file)
 and the build's non-test executables (compiled tests read both through
 `PULP_SOURCE_DIR`/`PULP_BUILD_DIR`). The job writes the keys of the tests
 that passed, and the names that failed, as the `test-receipts-macos`
-artifact, only from merge-group runs. It then reads the last 20 trusted
-receipts and reports how many selected tests a receipt-keyed skip WOULD have
-skipped and their test-seconds (job summary: "Per-test receipts (shadow):
-would skip N of M tests"). A failed receipt request is counted apart from a
+artifact, only from merge-group runs. Reading the receipt history is not
+done in the gate job: it uploads its measurement (keys, results, always-run
+reasons) as `test-receipts-eval-macos`, and the advisory
+`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups only)
+runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
+trusted receipts uploaded before the measurement and reports how many
+selected tests a receipt-keyed skip WOULD have skipped and their
+test-seconds (its job summary: "Per-test receipts (shadow): would skip N of
+M tests"). The lookup was about 35 s of API reads on every merge-group gate
+job; deferring it keeps it off the required `macos` check's critical path,
+as the flake-exoneration shadow already was. A failed receipt request is counted apart from a
 refused receipt (`lookup_errors` and `lookup_error` in the notice, a
 `test-receipts-shadow-lookup` warning, and `receipt lookup failed: <status>`
 in the summary), so `receipt_runs: 0` from a broken lookup cannot pass for an
