@@ -1304,7 +1304,17 @@ class IosBuildTargetTests(unittest.TestCase):
             pbxproj = build / "Demo.xcodeproj/project.pbxproj"
             pbxproj.parent.mkdir()
             pbxproj.touch()
+            # SDKROOT=iphonesimulator is resolved through xcrun; a fixture SDK keeps the
+            # result independent of whether the host has Xcode.
+            sdk_directory = make_sdk(build / "iPhoneSimulator26.0.sdk")
+
+            def xcrun(command, **kwargs):
+                found = command[:2] == ["xcrun", "--sdk"] and command[2] == "iphonesimulator"
+                return subprocess.CompletedProcess(command, 0 if found else 1,
+                                                   str(sdk_directory) if found else "", "")
+
             with unittest.mock.patch.dict(os.environ, {"XCODE_XCCONFIG_FILE": ""}), \
+                 unittest.mock.patch("vellum_closure.subprocess.run", side_effect=xcrun), \
                  unittest.mock.patch("vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
                 self.assertEqual(ios_build_violations("ios-simulator-arm64", build, {"demo"}), [])
                 project["objects"]["source"]["settings"]["COMPILER_FLAGS"] = PULP_APPLE_FLAGS
