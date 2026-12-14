@@ -457,10 +457,10 @@ class CliTests(unittest.TestCase):
             w = World(Path(tmp))
             w.script_inputs = {}
             sel = Path(tmp) / "selected.json"
-            sel.write_text(json.dumps({"tests": w.inventory()}))
+            sel.write_text(json.dumps({"tests": w.inventory()}), encoding="utf-8")
             junit = Path(tmp) / "j.xml"
             junit.write_text('<testsuite><testcase name="A case one" time="1"/>'
-                             '<testcase name="B case" time="1"><failure/></testcase></testsuite>')
+                             '<testcase name="B case" time="1"><failure/></testcase></testsuite>', encoding="utf-8")
             common = ["--build-dir", str(w.build), "--source-root", str(w.src), "--repository", "O/R",
                       "--merge-sha", "HEAD", "--junit", str(junit), "--selected-json", str(sel),
                       "--run-id", "55", "--toolchain-id", "tc", "--token", "t"]
@@ -485,10 +485,10 @@ class CliTests(unittest.TestCase):
                                            "--receipts-out", f"{tmp}/b/test-receipts.json",
                                            "--keys-out", f"{tmp}/b-keys.json"]), 0)
             self.assertNotIn("::notice", deferred_out.getvalue())
-            self.assertEqual(Path(f"{tmp}/a/test-receipts.json").read_text(),
-                             Path(f"{tmp}/b/test-receipts.json").read_text())
-            self.assertEqual(Path(f"{tmp}/a-keys.json").read_text(), Path(f"{tmp}/b-keys.json").read_text())
-            measured = json.loads(eval_inputs.read_text())
+            self.assertEqual(Path(f"{tmp}/a/test-receipts.json").read_text(encoding="utf-8"),
+                             Path(f"{tmp}/b/test-receipts.json").read_text(encoding="utf-8"))
+            self.assertEqual(Path(f"{tmp}/a-keys.json").read_text(encoding="utf-8"), Path(f"{tmp}/b-keys.json").read_text(encoding="utf-8"))
+            measured = json.loads(eval_inputs.read_text(encoding="utf-8"))
             self.assertEqual(measured["schema"], trs.EVAL_INPUTS_SCHEMA)
             evaluated = io.StringIO()
             with mock.patch.object(trs, "load_receipts", return_value=([prior], [], [])) as lookup, \
@@ -503,12 +503,12 @@ class CliTests(unittest.TestCase):
             self.assertEqual({k: v for k, v in a.items() if k not in drop},
                              {k: v for k, v in b.items() if k not in drop})
             self.assertEqual(a["receipt_runs"], 1)
-            self.assertIn("Per-test receipts (shadow)", Path(f"{tmp}/b.md").read_text())
+            self.assertIn("Per-test receipts (shadow)", Path(f"{tmp}/b.md").read_text(encoding="utf-8"))
 
     def test_evaluate_refuses_an_unreadable_measurement(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "eval.json"
-            bad.write_text(json.dumps({"schema": "other"}))
+            bad.write_text(json.dumps({"schema": "other"}), encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
                 rc = trs.main(["trs", "evaluate", "--inputs", str(bad), "--repository", "O/R"])
             self.assertEqual(rc, 2)

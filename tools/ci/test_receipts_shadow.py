@@ -559,7 +559,7 @@ def cmd_run(a: argparse.Namespace) -> int:
                 "keys": {n: list(k) for n, k in keys.items()},
                 "results": {n: list(r) for n, r in results.items()},
                 "receipts_written": len(receipt["passed"]), "key_seconds": round(keyed_at - t0, 1),
-                "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}  # clock-ok: records when the measurement was taken
     if a.lookup == "deferred":
         # The receipt lookup reads ~20 artifacts through the API and decides
         # nothing, so the required job only records what it measured; the
