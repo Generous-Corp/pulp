@@ -479,7 +479,8 @@ class WorkflowShape(unittest.TestCase):
                 (tmp_path / "review-verdict.txt").write_text(out_text, encoding="utf-8")
             env = {"PATH": f"{tmp}:/usr/bin:/bin", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(tmp_path / "out"),
                    "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": head, "RUN_URL": "u", "GH_TOKEN": "t"}
-            result = subprocess.run(["/bin/bash", "-c", script], env=env, capture_output=True, text=True)
+            result = subprocess.run(["/bin/bash", "-c", script], env=env, capture_output=True, text=True,
+                                    encoding="utf-8")
             output = (tmp_path / "out").read_text(encoding="utf-8") if (tmp_path / "out").exists() else ""
             calls = (tmp_path / "gh-calls").read_text(encoding="utf-8") if (tmp_path / "gh-calls").exists() else ""
             return result.returncode, output, calls

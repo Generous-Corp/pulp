@@ -119,7 +119,7 @@ jobs:
             echo "::error::review-verdict allowed $head but named no pull request"
             exit 1
           fi
-          if [ -z "$head" ] && [ -f "$out" ] && grep -Eq '^review-verdict: success' "$out"; then
+          if [ -z "$head" ] && [ -f "$out" ] && grep -Eq "^review-verdict: success" "$out"; then
             echo "::error::review-verdict reported success but no head could be read from its output"
             exit 1
           fi
@@ -226,7 +226,7 @@ jobs:
           fi
           heads=$(printf '%s\n' "$heads" | tr ' ' '\n' | grep . | sort -u || true)
           if [ -z "$heads" ]; then
-            if [ -f "$out" ] && grep -Eq '^review-verdict: success' "$out"; then
+            if [ -f "$out" ] && grep -Eq "^review-verdict: success" "$out"; then
               echo "::error::review-verdict reported success but no head could be read; nothing could be refused"
               exit 1
             fi
