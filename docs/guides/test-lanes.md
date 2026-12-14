@@ -1073,6 +1073,7 @@ path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
 so nightly main runs are the interim signal until the Shipyard arm hook lands.
 The sanitizer workflow (ASan, TSan, UBSan, RTSan) runs only from the nightly
 `schedule` and `workflow_dispatch`; no sanitizer job starts on a `pull_request`.
+A failed scheduled run opens (and a green one closes) one tracking issue, "Nightly sanitizers are failing", from the workflow's `watchdog` job.
 Coverage is the only
 matrix with a `max-parallel: 2` cap; sanitizer legs are independent named jobs,
 not one matrix, so no aggregate cap is claimed. These lanes remain advisory and

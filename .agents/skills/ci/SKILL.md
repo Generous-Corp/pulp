@@ -14382,4 +14382,4 @@ The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the defaul
 
 ## Sanitizers run on schedule and dispatch only
 
-`sanitizers.yml` has no `pull_request` trigger: ASan, TSan, UBSan and RTSan run from the nightly schedule and `workflow_dispatch`. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The base-health detector only admits `merge_group` events, so adding the workflow to its `workflow_run` list does not feed it.
+`sanitizers.yml` has no `pull_request` trigger: ASan, TSan, UBSan and RTSan run from the nightly schedule and `workflow_dispatch`. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The `watchdog` job in the workflow opens one tracking issue ("Nightly sanitizers are failing") on a failed scheduled run and closes it on the next green one. The base-health detector only admits `merge_group` events and reads required contexts, so it is not the alert path.

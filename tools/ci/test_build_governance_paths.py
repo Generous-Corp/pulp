@@ -221,6 +221,17 @@ class BuildGovernancePathTests(unittest.TestCase):
         self.assertNotIn("  pull_request:", sanitizer)
         self.assertIn("  schedule:", sanitizer)
 
+    def test_scheduled_sanitizer_failures_open_a_tracking_issue(self) -> None:
+        sanitizer = read_source(".github/workflows/sanitizers.yml")
+        watchdog = sanitizer.split("\n  watchdog:\n", 1)[1]
+        self.assertIn("needs: [asan, tsan, ubsan, rtsan]", watchdog)
+        self.assertIn("always() && github.event_name == 'schedule'", watchdog)
+        self.assertIn("issues: write", watchdog)
+        self.assertIn("gh issue create", watchdog)
+        self.assertIn("gh issue close", watchdog)
+        for result in ("asan", "tsan", "ubsan", "rtsan"):
+            self.assertIn(f"needs.{result}.result", watchdog)
+
     def test_sanitizer_workflow_builds_use_governor(self) -> None:
         source = read_source(".github/workflows/sanitizers.yml")
         build_lines = [line for line in source.splitlines() if "cmake --build" in line]
