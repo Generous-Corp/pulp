@@ -1185,6 +1185,32 @@ class ExportEventRealCheckerTests(unittest.TestCase):
 
 
 
+class SuggestedTestSelectorTest(unittest.TestCase):
+    def test_browser_import_source_maps_to_a_discovered_case_selector(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("vellum_watch_preflight", PREFLIGHT)
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        suggestions = preflight._suggested_tests(
+            {"test/test_browser_import_cli.cpp"}, "checker.py")
+        command = next(s for s in suggestions if s.startswith("ctest "))
+        self.assertEqual(command, 'ctest --test-dir build -R "browser CLI"')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp)
+            (build / "CTestTestfile.cmake").write_text(
+                'add_test("browser CLI adapter tags non-browser input as not applicable" true)\n',
+                encoding="utf-8",
+            )
+            listed = subprocess.run(
+                ["ctest", "--test-dir", str(build), "-N", "-R", "browser CLI"],
+                check=False, capture_output=True, text=True, encoding="utf-8",
+            )
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertIn("Total Tests: 1", listed.stdout)
+
+
 class YamlMissingGateTest(unittest.TestCase):
     """A gate whose checker needs PyYAML is NOT CHECKED, never red, never silent."""
 
