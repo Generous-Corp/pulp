@@ -749,7 +749,7 @@ tools:
     lists the ones a build-skipping policy would have skipped. `collect` exits 1 when it finds no merge
     groups or no head pairs (a broken instrument, not an empty history). binary-identity-manifest keys no
     toolchain, OS or Xcode version (history records no runner image), and its identities need each job's
-    reuse record, which expires with the run's artifacts after 90 days: `identities` keeps every record
+    reuse record, which expires with the run's artifacts after 90 days, so `identities` keeps every record
     it reads under `cache/record-zips/` and writes the facts into the corpus rows.
   availability: always
   skill: ci
