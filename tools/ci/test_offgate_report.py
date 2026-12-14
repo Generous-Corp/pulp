@@ -50,10 +50,21 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(ops(result), ["ensure_labels", "create"])
         create = result["actions"][1]
         self.assertEqual(create["title"], "off-gate red: dsp-throughput-bench")
-        self.assertEqual(create["labels"], ["ci-offgate", "severity:advisory"])
+        self.assertEqual(create["labels"], ["ci-offgate", "severity:advisory", "area:dsp"])
         self.assertIn("actions/runs/101", create["body"])
-        self.assertIn("abc1234", create["body"])
+        self.assertIn("2222222222222222222222222222222222222222", create["body"])
         self.assertIn("step `Run benchmark`", create["body"])
+        for section in ("## Lane", "## First red", "## History", "## Reproduce locally", "## Pick up"):
+            self.assertIn(section, create["body"])
+        self.assertIn("`dsp-throughput-bench.yml`, job `offgate-report`", create["body"])
+        self.assertIn("compare/1111111111111111111111111111111111111111...2222222222222222222222222222222222222222", create["body"])
+        self.assertIn("git log --oneline 111111111111..222222222222", create["body"])
+        self.assertIn("##[error]Process completed", create["body"])
+        self.assertIn("repair-claim", create["body"])
+        self.assertIn("closes this issue", create["body"])
+        self.assertIn("cmake --build build --target pulp-dsp-throughput-benchmark", create["body"])
+        ensure = result["actions"][0]
+        self.assertEqual(ensure["labels"], create["labels"])
 
     def test_second_red_comments_on_the_open_issue_and_opens_nothing(self):
         result = self.plan_fixture("second_red_comments.json")
@@ -90,6 +101,30 @@ class PlanTests(unittest.TestCase):
         fixture["input"]["event_name"] = "workflow_dispatch"
         self.assertEqual(ops(og.plan(fixture["input"], fixture["open_issues"])), ["ensure_labels", "create"])
 
+    def test_a_run_already_recorded_on_the_issue_is_not_commented_twice(self):
+        fixture = load("second_red_comments.json")
+        marker = og.MARKER.format(url=fixture["input"]["run_url"], conclusion=fixture["input"]["conclusion"])
+        fixture["input"]["known_text"] = "earlier comment\n" + marker
+        result = og.plan(fixture["input"], fixture["open_issues"])
+        self.assertEqual(result["actions"], [])
+        self.assertIn("already recorded", result["reason"])
+
+    def test_without_an_area_no_area_label_is_added(self):
+        self.assertEqual(og.issue_labels("release", "linux"), ["ci-offgate", "severity:release", "PARKED/linux"])
+
+    def test_log_excerpt_stops_at_the_first_error_keeps_30_lines_and_masks_tokens(self):
+        rows = [f"2026-12-14T07:00:{i % 60:02d}.0000000Z line {i}" for i in range(100)]
+        rows[60] = "2026-12-14T07:01:00.0000000Z ##[error]fail ghp_" + "a" * 36 + " Authorization: Bearer abcdefghijklmnopqrstuv"
+        rows[70] = "after the error"
+        text = og.excerpt_from_log("\n".join(rows))
+        lines = text.splitlines()
+        self.assertEqual(len(lines), 30)
+        self.assertTrue(lines[-1].startswith("##[error]fail"))
+        self.assertNotIn("ghp_", text)
+        self.assertNotIn("abcdefghijklmnopqrstuv", text)
+        self.assertNotIn("after the error", text)
+        self.assertNotIn("2026-12-14T", text)
+
     def test_cancelled_and_startup_failure_are_red(self):
         for conclusion in ("cancelled", "startup_failure", "timed_out", "missing", "failure"):
             self.assertEqual(og.classify(conclusion), "red", conclusion)
@@ -108,7 +143,7 @@ class PlanTests(unittest.TestCase):
         fixture = load("first_red_opens_issue.json")
         fixture["input"].update(platform="Windows", severity="main-broken")
         create = og.plan(fixture["input"], [])["actions"][1]
-        self.assertEqual(create["labels"], ["ci-offgate", "severity:main-broken", "PARKED/windows"])
+        self.assertEqual(create["labels"], ["ci-offgate", "severity:main-broken", "area:dsp", "PARKED/windows"])
 
     def test_a_pull_request_titled_like_the_lane_is_not_the_tracker(self):
         fixture = load("second_red_comments.json")
@@ -139,6 +174,20 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual([a["op"] for a in json.loads(out.getvalue())["actions"]], ["comment", "close"])
 
 
+class ConclusionForTests(unittest.TestCase):
+    JOBS = [{"name": "Linux ARM64 build + test", "conclusion": "failure"}, {"name": "Windows build + test", "conclusion": "success"}]
+
+    def test_whole_run_conclusion_without_watch_job(self):
+        self.assertEqual(og.conclusion_for("failure", self.JOBS), "failure")
+
+    def test_watch_job_isolates_one_leg_of_a_mixed_run(self):
+        self.assertEqual(og.conclusion_for("failure", self.JOBS, "Windows"), "success")
+        self.assertEqual(og.conclusion_for("failure", self.JOBS, "Linux ARM64"), "failure")
+
+    def test_a_watch_job_that_matched_nothing_is_no_verdict(self):
+        self.assertEqual(og.conclusion_for("failure", self.JOBS, "Android"), "")
+
+
 class ManifestTests(unittest.TestCase):
     def setUp(self):
         self.good = load("heartbeat_stale.json")["manifest"]
@@ -156,6 +205,8 @@ class ManifestTests(unittest.TestCase):
             "max_hours": lambda d: d["lanes"][0].update(max_hours=0),
             "bool hours": lambda d: d["lanes"][0].update(max_hours=True),
             "workflow path": lambda d: d["lanes"][0].update(workflow=".github/workflows/x.yml"),
+            "area missing": lambda d: d["lanes"][0].pop("area"),
+            "area shape": lambda d: d["lanes"][0].update(area="Needs Owner"),
             "unknown key": lambda d: d["lanes"][0].update(cron="x"),
             "missing key": lambda d: d["lanes"][0].pop("job"),
             "duplicate lane": lambda d: d["lanes"].append(copy.deepcopy(d["lanes"][0])),
@@ -174,6 +225,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_every_lane_names_a_real_workflow_job_that_calls_the_report(self):
         for lane in json.loads(og.MANIFEST.read_text(encoding="utf-8"))["lanes"]:
+            if lane["job"] is None:
+                continue
             job = job_block(lane["workflow"], lane["job"])
             self.assertIn("uses: ./.github/workflows/offgate-report.yml", job, lane["lane"])
             self.assertIn(f"lane: {lane['lane']}\n", job)
@@ -206,6 +259,9 @@ class HeartbeatTests(unittest.TestCase):
         stale = json.loads(out.getvalue())["stale"]
         self.assertEqual({s["lane"] for s in stale}, {"weekly-bench", "weekly-audit"})
         self.assertTrue(all(s["ops"] == ["ensure_labels", "create"] for s in stale))
+        observed = {o["lane"]: o["ops"] for o in json.loads(out.getvalue())["observed"]}
+        self.assertEqual(observed["observed-red"], ["ensure_labels", "create"])
+        self.assertEqual(observed["observed-green"], ["comment", "close"])
 
 
 class WorkflowWiringTests(unittest.TestCase):
@@ -213,7 +269,7 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (WORKFLOWS / "offgate-report.yml").read_text(encoding="utf-8")
         self.assertIn("on:\n  workflow_call:\n", text)
         self.assertNotIn("pull_request", text.split("jobs:")[0].split("\non:")[1])
-        self.assertIn("\npermissions:\n  contents: read\n  issues: write\n\njobs:", text)
+        self.assertIn("\npermissions:\n  contents: read\n  issues: write\n  actions: read\n\njobs:", text)
         steps = text.split("    steps:\n", 1)[1]
         starts = steps.count("      - ")
         self.assertGreaterEqual(starts, 2)
@@ -230,10 +286,10 @@ class WorkflowWiringTests(unittest.TestCase):
             callers += 1
             job = job_block(path.name, "offgate-report")
             self.assertIn("    if: always()\n", job, path.name)
-            self.assertIn("    permissions:\n      contents: read\n      issues: write\n", job, path.name)
+            self.assertIn("    permissions:\n      contents: read\n      issues: write\n      actions: read\n", job, path.name)
             self.assertRegex(job, r"    needs: \[[^\]]+\]\n", path.name)
         manifest = json.loads(og.MANIFEST.read_text(encoding="utf-8"))
-        self.assertEqual(callers, len({lane["workflow"] for lane in manifest["lanes"]}))
+        self.assertEqual(callers, len({lane["workflow"] for lane in manifest["lanes"] if lane["job"] is not None}))
 
     def test_heartbeat_is_not_a_pull_request_check(self):
         text = (WORKFLOWS / "offgate-heartbeat.yml").read_text(encoding="utf-8")

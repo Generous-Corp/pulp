@@ -30,6 +30,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -50,8 +51,11 @@ def issue_title(lane: str) -> str:
     return f"{TITLE_PREFIX}{lane}"
 
 
-def issue_labels(severity: str, platform: str) -> list[str]:
+def issue_labels(severity: str, platform: str, area: str = "") -> list[str]:
+    """Exactly four kinds: ci-offgate, severity:*, area:* and PARKED/<platform>."""
     labels = [BASE_LABEL, f"severity:{severity}"]
+    if area:
+        labels.append(f"area:{area}")
     if platform.lower() in PARKED_PLATFORMS:
         labels.append(f"PARKED/{platform.lower()}")
     return labels
@@ -67,6 +71,16 @@ def classify(conclusion: str) -> str:
     return "noop"
 
 
+MARKER = "<!-- offgate:{url}:{conclusion} -->"
+
+
+def _excerpt_block(inp: dict) -> list[str]:
+    excerpt = (inp.get("excerpt") or "").strip()
+    if not excerpt:
+        return []
+    return ["", "<details><summary>Log excerpt</summary>", "", "```", excerpt, "```", "", "</details>"]
+
+
 def comment_body(inp: dict, kind: str) -> str:
     lines = [
         f"**{'Red' if kind == 'red' else 'Green'}:** `{inp['lane']}` finished `{inp['conclusion']}`.",
@@ -76,23 +90,59 @@ def comment_body(inp: dict, kind: str) -> str:
     ]
     if kind == "red":
         lines.append(f"- First failure: {inp.get('detail') or 'not recorded; open the run'}")
+        lines.extend(_excerpt_block(inp))
     else:
         lines.append("- This issue closes; the lane is passing again.")
+    lines.append(MARKER.format(url=inp.get("run_url", ""), conclusion=inp.get("conclusion", "")))
     return "\n".join(lines)
 
 
+def last_green_lines(inp: dict) -> list[str]:
+    last = inp.get("last_green_sha") or ""
+    if not last:
+        return ["- Last green: none found on main"]
+    out = [f"- Last green: `{last}` ({inp.get('last_green_url') or 'run link unavailable'})"]
+    sha, repo = inp.get("sha") or "", inp.get("repo") or ""
+    if sha and repo:
+        out.append(f"- Commits since: https://github.com/{repo}/compare/{last}...{sha}")
+        out.append(f"  (`git log --oneline {last[:12]}..{sha[:12]}`)")
+    return out
+
+
 def create_body(inp: dict) -> str:
-    return "\n".join(
-        [
-            f"Off-gate lane `{inp['lane']}` ({inp['severity']}, {inp['platform']}) is red.",
-            "",
-            "This lane runs off the required gate, so nothing blocks on it. This one",
-            "issue tracks it: each further red run adds a comment, and the next green",
-            "run closes it. The lane's expected cadence is in `tools/ci/offgate-lanes.json`.",
-            "",
-            comment_body(inp, "red"),
-        ]
-    )
+    workflow = inp.get("workflow") or "(see tools/ci/offgate-lanes.json)"
+    job = inp.get("job") or inp.get("watch_job") or "(workflow run)"
+    lines = [
+        f"Off-gate lane `{inp['lane']}` ({inp['severity']}, {inp['platform']}) is red.",
+        "",
+        "This lane runs off the required gate, so nothing blocks on it. This one issue",
+        "tracks it: each further red run adds a comment, and the next green run closes it.",
+        "",
+        "## Lane",
+        "",
+        f"- Workflow: `{workflow}`, job `{job}`",
+        f"- Area: {inp.get('area') or 'unassigned'}",
+        f"- Expected cadence: `tools/ci/offgate-lanes.json`",
+        "",
+        "## First red",
+        "",
+        comment_body(inp, "red"),
+        "",
+        "## History",
+        "",
+        *last_green_lines(inp),
+    ]
+    if inp.get("repro"):
+        lines += ["", "## Reproduce locally", "", "```", inp["repro"], "```"]
+    lines += [
+        "",
+        "## Pick up",
+        "",
+        "Post a repair-claim comment on this issue before you start, so nobody else does the same work.",
+        "Fix the first failing step above and push. The next green run of this lane closes this issue;",
+        "do not close it by hand.",
+    ]
+    return "\n".join(lines)
 
 
 def plan(inp: dict, open_issues: list[dict]) -> dict:
@@ -109,6 +159,10 @@ def plan(inp: dict, open_issues: list[dict]) -> dict:
         out["reason"] = f"conclusion {inp.get('conclusion')!r} is neither red nor green"
         return out
     title = issue_title(inp["lane"])
+    marker = MARKER.format(url=inp.get("run_url", ""), conclusion=inp.get("conclusion", ""))
+    if marker in (inp.get("known_text") or ""):
+        out["reason"] = "this run is already recorded on the issue"
+        return out
     matches = sorted(
         (i for i in open_issues if i.get("title") == title and "pull_request" not in i),
         key=lambda i: i["number"],
@@ -118,7 +172,7 @@ def plan(inp: dict, open_issues: list[dict]) -> dict:
         if matches:
             out["actions"].append({"op": "comment", "number": matches[0]["number"], "body": comment_body(inp, "red")})
         else:
-            labels = issue_labels(inp["severity"], inp["platform"])
+            labels = issue_labels(inp["severity"], inp["platform"], inp.get("area", ""))
             out["actions"].append({"op": "ensure_labels", "labels": labels})
             out["actions"].append({"op": "create", "title": title, "labels": labels, "body": create_body(inp)})
     elif matches:
@@ -146,8 +200,8 @@ def validate_manifest(data: object) -> list[str]:
         if not isinstance(lane, dict):
             errors.append(f"{where} is not an object")
             continue
-        extra = set(lane) - {"lane", "workflow", "job", "severity", "platform", "max_hours"}
-        missing = {"lane", "workflow", "job", "severity", "max_hours"} - set(lane)
+        extra = set(lane) - {"lane", "workflow", "job", "severity", "platform", "area", "max_hours", "watch_job", "repro"}
+        missing = {"lane", "workflow", "job", "severity", "area", "max_hours"} - set(lane)
         if extra:
             errors.append(f"{where} has unknown keys {sorted(extra)}")
         if missing:
@@ -160,8 +214,14 @@ def validate_manifest(data: object) -> list[str]:
             errors.append(f"{where}.lane {name!r} is duplicated")
         else:
             seen.add(name)
-        for key in ("workflow", "job"):
-            if not isinstance(lane[key], str) or not lane[key]:
+        if not isinstance(lane["workflow"], str) or not lane["workflow"]:
+            errors.append(f"{where}.workflow must be a non-empty string")
+        if lane["job"] is not None and (not isinstance(lane["job"], str) or not lane["job"]):
+            errors.append(f"{where}.job must be the reporting job's name, or null while the lane is read by the heartbeat")
+        if not isinstance(lane["area"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", lane["area"]):
+            errors.append(f"{where}.area must be a lowercase word such as ci, dsp, render, format, release")
+        for key in ("watch_job", "repro"):
+            if key in lane and (not isinstance(lane[key], str) or not lane[key]):
                 errors.append(f"{where}.{key} must be a non-empty string")
         if isinstance(lane["workflow"], str) and (not lane["workflow"].endswith((".yml", ".yaml")) or "/" in lane["workflow"]):
             errors.append(f"{where}.workflow must be a bare workflow file name")
@@ -224,19 +284,96 @@ class Api:
                 break
         return found
 
-    def first_failure(self, run_id: str) -> str:
-        """Best effort: needs actions: read, which the report job does not hold."""
+    def failure_context(self, run_id: str, watch_job: str = "") -> dict:
+        """Best effort (needs actions: read): first failing step and a log excerpt."""
         try:
             jobs = self.call("GET", f"/actions/runs/{run_id}/jobs", query={"per_page": 100})["jobs"]
         except Exception:  # noqa: BLE001 - detail is optional
+            return {}
+        return self._context_from_jobs(jobs, watch_job)
+
+    def _context_from_jobs(self, jobs: list[dict], watch_job: str = "") -> dict:
+        for job in pick_jobs(jobs, watch_job):
+            if job.get("conclusion") in ("failure", "cancelled", "timed_out"):
+                step = next((st for st in job.get("steps", []) if st.get("conclusion") == "failure"), None)
+                detail = f"job `{job['name']}`" + (f", step `{step['name']}`" if step else "")
+                return {"detail": detail, "excerpt": self.job_excerpt(job.get("id"))}
+        return {}
+
+    def job_excerpt(self, job_id) -> str:
+        if not job_id:
             return ""
-        for job in jobs:
-            if job.get("conclusion") == "failure":
-                for step in job.get("steps", []):
-                    if step.get("conclusion") == "failure":
-                        return f"job `{job['name']}`, step `{step['name']}`"
-                return f"job `{job['name']}`"
+        try:
+            return excerpt_from_log(self.raw_log(f"{self.root}/repos/{self.repo}/actions/jobs/{job_id}/logs"))
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def raw_log(self, url: str) -> str:
+        """The log endpoint redirects to blob storage, which must not see our token."""
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):  # noqa: ANN002, ANN003
+                return None
+
+        req = urllib.request.Request(url)
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("Accept", "application/vnd.github+json")
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            with opener.open(req, timeout=30) as resp:
+                return resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as err:
+            if err.code not in (301, 302, 303, 307, 308) or not err.headers.get("Location"):
+                raise
+            with urllib.request.urlopen(err.headers["Location"], timeout=60) as resp:  # noqa: S310
+                return resp.read().decode("utf-8", "replace")
+
+    def last_green(self, workflow: str) -> dict:
+        try:
+            runs = self.call("GET", f"/actions/workflows/{workflow}/runs",
+                             query={"branch": "main", "status": "success", "per_page": 1})["workflow_runs"]
+        except Exception:  # noqa: BLE001
+            return {}
+        return {"last_green_sha": runs[0]["head_sha"], "last_green_url": runs[0]["html_url"]} if runs else {}
+
+
+def pick_jobs(jobs: list[dict], watch_job: str = "") -> list[dict]:
+    return [j for j in jobs if watch_job.lower() in j.get("name", "").lower()] if watch_job else jobs
+
+
+def conclusion_for(run_conclusion: str, jobs: list[dict], watch_job: str = "") -> str:
+    """A lane's result from its newest completed run; with watch_job, from that job alone."""
+    if not watch_job:
+        return run_conclusion or ""
+    picked = [j.get("conclusion") or "" for j in pick_jobs(jobs, watch_job)]
+    if not picked:
         return ""
+    for bad in ("failure", "timed_out", "cancelled"):
+        if bad in picked:
+            return bad
+    return "success" if all(c == "success" for c in picked) else "skipped"
+
+
+SECRET = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{16,}|(?i:authorization:).*)")
+STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+
+
+def excerpt_from_log(text: str, lines: int = 30) -> str:
+    """The last ``lines`` log lines up to and including the first error, secrets masked."""
+    rows = [STAMP.sub("", row) for row in text.splitlines()]
+    end = next((i for i, row in enumerate(rows) if "##[error]" in row), len(rows) - 1)
+    chunk = rows[max(0, end - lines + 1): end + 1]
+    return "\n".join(SECRET.sub("***", row) for row in chunk)[:6000]
+
+
+def lane_meta(lane: str, manifest_path: pathlib.Path = MANIFEST) -> dict:
+    try:
+        for entry in json.loads(manifest_path.read_text(encoding="utf-8"))["lanes"]:
+            if entry["lane"] == lane:
+                return entry
+    except (OSError, ValueError, KeyError):
+        pass
+    return {}
 
 
 def apply(actions: list[dict], api: Api) -> list[str]:
@@ -260,6 +397,10 @@ def apply(actions: list[dict], api: Api) -> list[str]:
         except Exception as err:  # noqa: BLE001 - best effort by contract
             warnings.append(f"{act['op']} failed: {err}")
     return warnings
+
+
+def open_issues_has(open_issues: list[dict], lane: str) -> bool:
+    return any(i.get("title") == issue_title(lane) for i in open_issues)
 
 
 def _truthy(value: str | None, default: bool = True) -> bool:
@@ -307,8 +448,15 @@ def cmd_run(env: dict) -> int:
     except Exception as err:  # noqa: BLE001
         print(f"::warning::off-gate report could not list issues: {err}")
         return 0
-    if classify(inp["conclusion"]) == "red" and not inp["detail"] and env.get("GITHUB_RUN_ID"):
-        inp["detail"] = api.first_failure(env["GITHUB_RUN_ID"])
+    meta = lane_meta(inp["lane"])
+    inp.update(repo=env.get("GITHUB_REPOSITORY", ""), area=meta.get("area", ""), workflow=meta.get("workflow", ""),
+               job=meta.get("job") or "", repro=meta.get("repro", ""))
+    if classify(inp["conclusion"]) == "red" and inp["ref"] == MAIN_REF and inp["report_issue"]:
+        ctx = api.failure_context(env["GITHUB_RUN_ID"], meta.get("watch_job", "")) if env.get("GITHUB_RUN_ID") else {}
+        inp["detail"] = inp["detail"] or ctx.get("detail", "")
+        inp["excerpt"] = ctx.get("excerpt", "")
+        if meta.get("workflow") and not open_issues_has(open_issues, inp["lane"]):
+            inp.update(api.last_green(meta["workflow"]))
     result = plan(inp, open_issues)
     write_output(env, result)
     print(json.dumps({"kind": result["kind"], "reason": result["reason"], "ops": [a["op"] for a in result["actions"]]}))
@@ -323,6 +471,20 @@ def cmd_plan(path: str) -> int:
     return 0
 
 
+def heartbeat_input(lane: dict, env: dict, fixture: bool, **fields) -> dict:
+    repo = env.get("GITHUB_REPOSITORY", "")
+    inp = {
+        "lane": lane["lane"], "severity": lane["severity"], "platform": lane.get("platform", "macos"),
+        "area": lane["area"], "workflow": lane["workflow"], "job": lane["job"] or "",
+        "watch_job": lane.get("watch_job", ""), "repro": lane.get("repro", ""), "repo": repo,
+        "report_issue": True, "sha": env.get("GITHUB_SHA", ""),
+        "ref": env.get("GITHUB_REF", MAIN_REF if fixture else ""),
+        "run_url": f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/workflows/{lane['workflow']}",
+    }
+    inp.update(fields)
+    return inp
+
+
 def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -> int:
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     errors = validate_manifest(data)
@@ -332,9 +494,12 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
     now = dt.datetime.now(dt.timezone.utc)
     api = Api(env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_TOKEN", ""), env.get("GITHUB_API_URL", "https://api.github.com"))
     latest: dict = {}
+    completed: dict = {}
+    known: dict = {}
     if fixture:
         recorded = json.loads(pathlib.Path(fixture).read_text(encoding="utf-8"))
         latest, open_issues = recorded["latest_run"], recorded.get("open_issues", [])
+        completed, known = recorded.get("completed", {}), recorded.get("known_text", {})
         now = dt.datetime.fromisoformat(recorded["now"].replace("Z", "+00:00"))
     else:
         for wf in {lane["workflow"] for lane in data["lanes"]}:
@@ -350,20 +515,64 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
             latest.pop(wf)
     lanes = [lane for lane in data["lanes"] if lane["workflow"] in latest]
     results = []
-    for item in stale_lanes(lanes, latest, now):
-        lane = item["lane"]
-        inp = {
-            "lane": lane["lane"], "severity": lane["severity"], "platform": lane.get("platform", "macos"),
-            "conclusion": "missing", "detail": item["detail"], "report_issue": True,
-            "run_url": f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env.get('GITHUB_REPOSITORY', '')}/actions/workflows/{lane['workflow']}",
-            "sha": env.get("GITHUB_SHA", ""), "ref": env.get("GITHUB_REF", MAIN_REF if fixture else ""),
-        }
+
+    def run_plan(inp: dict, why: str) -> None:
+        nonlocal open_issues
+        existing = next((i for i in open_issues if i.get("title") == issue_title(inp["lane"])), None)
+        if existing and not fixture:
+            try:
+                comments = api.call("GET", f"/issues/{existing['number']}/comments", query={"per_page": 100})
+                known[inp["lane"]] = (existing.get("body") or "") + "\n".join(c.get("body", "") for c in comments)
+            except Exception:  # noqa: BLE001
+                pass
+        inp["known_text"] = known.get(inp["lane"], "")
         result = plan(inp, open_issues)
-        results.append({"lane": lane["lane"], "detail": item["detail"], "ops": [a["op"] for a in result["actions"]]})
+        results.append({"lane": inp["lane"], "why": why, "ops": [a["op"] for a in result["actions"]]})
         if not fixture:
             for warning in apply(result["actions"], api):
                 print(f"::warning::heartbeat {warning}")
-    print(json.dumps({"stale": results}, indent=2, sort_keys=True))
+        if any(a["op"] == "create" for a in result["actions"]):
+            open_issues = open_issues + [{"number": -1, "title": issue_title(inp["lane"])}]
+
+    for item in stale_lanes(lanes, latest, now):
+        lane = item["lane"]
+        run_plan(heartbeat_input(lane, env, bool(fixture), conclusion="missing", detail=item["detail"]), item["detail"])
+
+    # A lane whose workflow has no report job is read from its newest completed run.
+    for lane in lanes:
+        if lane["job"] is not None:
+            continue
+        watch = lane.get("watch_job", "")
+        if fixture:
+            run = completed.get(lane["workflow"])
+            if not run:
+                continue
+            jobs = run.get("jobs", [])
+        else:
+            try:
+                runs = api.call("GET", f"/actions/workflows/{lane['workflow']}/runs",
+                                query={"branch": "main", "status": "completed", "per_page": 1})["workflow_runs"]
+                if not runs:
+                    continue
+                run = {"conclusion": runs[0]["conclusion"], "run_url": runs[0]["html_url"],
+                       "sha": runs[0]["head_sha"], "id": runs[0]["id"]}
+                jobs = api.call("GET", f"/actions/runs/{run['id']}/jobs", query={"per_page": 100})["jobs"] if watch or run["conclusion"] != "success" else []
+            except Exception as err:  # noqa: BLE001
+                print(f"::warning::heartbeat could not read the newest run of {lane['workflow']}: {err}")
+                continue
+        conclusion = conclusion_for(run.get("conclusion", ""), jobs, watch)
+        fields = {"conclusion": conclusion, "run_url": run.get("run_url", ""), "sha": run.get("sha", "")}
+        if classify(conclusion) == "red":
+            ctx = {"detail": run.get("detail", ""), "excerpt": run.get("excerpt", "")} if fixture else api._context_from_jobs(jobs, watch)
+            fields["detail"] = ctx.get("detail", "")
+            fields["excerpt"] = ctx.get("excerpt", "")
+            if not fixture and lane["workflow"]:
+                fields.update(api.last_green(lane["workflow"]))
+            if fixture:
+                fields.update({k: run[k] for k in ("last_green_sha", "last_green_url") if k in run})
+        run_plan(heartbeat_input(lane, env, bool(fixture), **fields), f"newest run {conclusion}")
+    print(json.dumps({"stale": [r for r in results if r["why"] != "" and not r["why"].startswith("newest")],
+                      "observed": [r for r in results if r["why"].startswith("newest")]}, indent=2, sort_keys=True))
     return 0
 
 

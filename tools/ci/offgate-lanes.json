@@ -1,8 +1,107 @@
 {
   "schema": 1,
   "lanes": [
-    {"lane": "dsp-throughput-bench", "workflow": "dsp-throughput-bench.yml", "job": "offgate-report", "severity": "advisory", "platform": "macos", "max_hours": 192},
-    {"lane": "release-dry-run", "workflow": "release-dry-run.yml", "job": "offgate-report", "severity": "release", "platform": "macos", "max_hours": 192},
-    {"lane": "dependency-audit", "workflow": "dependency-audit.yml", "job": "offgate-report", "severity": "advisory", "platform": "any", "max_hours": 192}
+    {
+      "lane": "dsp-throughput-bench",
+      "workflow": "dsp-throughput-bench.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "macos",
+      "area": "dsp",
+      "max_hours": 192
+    },
+    {
+      "lane": "release-dry-run",
+      "workflow": "release-dry-run.yml",
+      "job": "offgate-report",
+      "severity": "release",
+      "platform": "macos",
+      "area": "release",
+      "max_hours": 192
+    },
+    {
+      "lane": "dependency-audit",
+      "workflow": "dependency-audit.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "any",
+      "area": "ci",
+      "max_hours": 192
+    },
+    {
+      "lane": "coverage",
+      "workflow": "coverage.yml",
+      "job": null,
+      "severity": "release",
+      "platform": "macos",
+      "area": "ci",
+      "max_hours": 24
+    },
+    {
+      "lane": "debug-o0",
+      "workflow": "debug-o0.yml",
+      "job": null,
+      "severity": "release",
+      "platform": "macos",
+      "area": "ci",
+      "max_hours": 48
+    },
+    {
+      "lane": "nightly-intel",
+      "workflow": "nightly-intel.yml",
+      "job": null,
+      "severity": "advisory",
+      "platform": "macos",
+      "area": "ci",
+      "max_hours": 48
+    },
+    {
+      "lane": "read-audit-nightly",
+      "workflow": "read-audit-nightly.yml",
+      "job": null,
+      "severity": "advisory",
+      "platform": "linux",
+      "area": "ci",
+      "max_hours": 48
+    },
+    {
+      "lane": "timeline-fuzz",
+      "workflow": "timeline-fuzz.yml",
+      "job": null,
+      "severity": "advisory",
+      "platform": "linux",
+      "area": "format",
+      "max_hours": 48
+    },
+    {
+      "lane": "cross-platform-linux-arm64",
+      "workflow": "cross-platform-check.yml",
+      "job": null,
+      "watch_job": "Linux ARM64",
+      "severity": "advisory",
+      "platform": "linux",
+      "area": "ci",
+      "max_hours": 48
+    },
+    {
+      "lane": "cross-platform-windows",
+      "workflow": "cross-platform-check.yml",
+      "job": null,
+      "watch_job": "Windows",
+      "severity": "advisory",
+      "platform": "windows",
+      "area": "ci",
+      "max_hours": 48
+    },
+    {
+      "lane": "build-linux-x64",
+      "workflow": "build.yml",
+      "job": null,
+      "watch_job": "Linux (x64)",
+      "severity": "advisory",
+      "platform": "linux",
+      "area": "ci",
+      "max_hours": 72
+    }
   ]
 }

@@ -1,1 +1,32 @@
-{"input":{"lane":"dsp-throughput-bench","severity":"advisory","platform":"macos","run_url":"https://github.com/Generous-Corp/pulp/actions/runs/101","sha":"abc1234","detail":"job `DSP throughput (macos-arm64)`, step `Run benchmark`","report_issue":true,"ref":"refs/heads/main","conclusion":"failure"},"open_issues":[{"number":7,"title":"off-gate red: other-lane","labels":[{"name":"ci-offgate"}]}]}
+{
+ "input": {
+  "lane": "dsp-throughput-bench",
+  "severity": "advisory",
+  "platform": "macos",
+  "run_url": "https://github.com/Generous-Corp/pulp/actions/runs/101",
+  "sha": "2222222222222222222222222222222222222222",
+  "detail": "job `DSP throughput (macos-arm64)`, step `Run benchmark`",
+  "report_issue": true,
+  "ref": "refs/heads/main",
+  "conclusion": "failure",
+  "area": "dsp",
+  "workflow": "dsp-throughput-bench.yml",
+  "job": "offgate-report",
+  "repo": "Generous-Corp/pulp",
+  "repro": "cmake --build build --target pulp-dsp-throughput-benchmark",
+  "excerpt": "2026-12-14T07:00:00Z step output\n##[error]Process completed with exit code 1.",
+  "last_green_sha": "1111111111111111111111111111111111111111",
+  "last_green_url": "https://github.com/Generous-Corp/pulp/actions/runs/100"
+ },
+ "open_issues": [
+  {
+   "number": 7,
+   "title": "off-gate red: other-lane",
+   "labels": [
+    {
+     "name": "ci-offgate"
+    }
+   ]
+  }
+ ]
+}
