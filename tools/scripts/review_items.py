@@ -84,7 +84,11 @@ SESSION_STAMP = re.compile(r"<!-- session: ([!-.0-~]+)/([!-~]+?)(?: agent: ([!-~
 STAMP_VARIANT = re.compile(r"<!--\s*session\s*:", re.IGNORECASE)
 SIGNER_LINE = re.compile(r"^ {0,3}reviewer:[ \t]*([A-Za-z0-9._-]+)[ \t]*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-HIDDEN_BLOCK = re.compile(r"<!--.*?-->|<pre\b.*?</pre\s*>|<code\b.*?</code\s*>", re.DOTALL | re.IGNORECASE)
+HIDDEN_BLOCK = re.compile(
+    r"<!--.*?-->|<(pre|code|script|style)\b.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
+# Separators `str.splitlines` honours that Markdown does not; a body carrying
+# one is read as having no acceptances, since a reader sees different lines.
+ODD_SEPARATORS = re.compile("[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 
 
 class ReviewItemError(RuntimeError):
@@ -265,12 +269,18 @@ def disqualification(comment: dict[str, Any], head: str, policy: dict[str, list[
 def visible_lines(body: str) -> list[str]:
     """The lines a reader sees as the verdict's own prose: not inside a fenced
     block (closed only by a fence of the same character and at least the
-    opening length), an HTML comment, `<pre>` or `<code>`, and not an
-    indented code block."""
+    opening length), an HTML comment, `<pre>`, `<code>`, `<script>` or
+    `<style>`, not an indented code block, and not a lazy continuation of a
+    `>` quote. A fence marker counts at any indentation, so a fence inside a
+    list item hides what it holds rather than revealing it. A body with a line
+    separator Markdown does not recognise has no visible lines."""
+    if ODD_SEPARATORS.search(body):
+        return []
     lines: list[str] = []
     fence: tuple[str, int] | None = None
-    for line in HIDDEN_BLOCK.sub("", body).splitlines():
-        match = FENCE.match(line)
+    in_quote = False
+    for line in re.split(r"\r\n|\r|\n", HIDDEN_BLOCK.sub("", body)):
+        match = FENCE.match(line.lstrip(" \t"))
         if fence is not None:
             if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1] \
                     and not match.group(2).strip():
@@ -278,8 +288,12 @@ def visible_lines(body: str) -> list[str]:
             continue
         if match:
             fence = (match.group(1)[0], len(match.group(1)))
+            in_quote = False
             continue
-        if line.startswith("    ") or line.startswith("\t"):
+        # A quote runs until a blank line: a following unmarked line is a
+        # lazy continuation of it and renders inside the quote.
+        in_quote = bool(line.strip()) and (in_quote or line.lstrip().startswith(">"))
+        if in_quote or line.startswith("    ") or line.startswith("\t"):
             continue
         lines.append(line)
     return lines
@@ -514,7 +528,11 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv[1:])
     global POSTED_MARKER
     POSTED_MARKER = Path(a.posted_marker) if getattr(a, "posted_marker", None) else None
-    return cmd_items(a) if a.command == "items" else cmd_check(a)
+    try:
+        return cmd_items(a) if a.command == "items" else cmd_check(a)
+    except Exception as exc:  # noqa: BLE001 - a crash must not read as "refused and posted" (exit 1)
+        print(f"review-items: ERROR: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

@@ -395,6 +395,37 @@ class ItemsRoundTrip(RepoCase):
 class Parsing(unittest.TestCase):
     POLICY = {"signers": ["pulp-review"], "sessions": ["fleet-pass-reviewer-*"]}
 
+    def test_acks_a_reader_sees_inside_a_quote_or_list_code_do_not_count(self) -> None:
+        line = "accept-review-item: x"
+        for name, body in {
+            "lazy quote continuation": "> quoted\n" + line + "\n",
+            "quote runs on to a second line": "> quoted\nplain\n" + line + "\n",
+            "fence in a list item": "- item\n\n    ```\n  " + line + "\n    ```\n",
+            "script block": "<script>\n" + line + "\n</script>\n",
+            "style block": "<style>\n" + line + "\n</style>\n",
+            "next-line separator": "code\x85" + line + "\n",
+            "line separator": "text\u2028" + line + "\n",
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(ri.accepted_ids(body), set())
+        self.assertEqual(ri.accepted_ids("> quoted\n\n" + line + "\n"), {"x"})
+        self.assertEqual(ri.accepted_ids("a\r\n" + line + "\r\n"), {"x"})
+
+    def test_a_stamp_variant_next_to_the_canonical_stamp_is_refused(self) -> None:
+        head = "d" * 40
+        variant = REVIEWER_STAMP + "\n<!--  Session: host/x -->"
+        why = ri.disqualification(verdict(head, stamp=variant), head, self.POLICY)
+        self.assertIn("non-canonical", why)
+
+    def test_an_unexpected_exception_exits_two_not_one(self) -> None:
+        original = ri.cmd_items
+        ri.cmd_items = lambda a: (_ for _ in ()).throw(TypeError("boom"))
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ri.main(["review_items.py", "items"]), 2)
+        finally:
+            ri.cmd_items = original
+
     def test_a_hold_newer_than_the_approve_decides(self) -> None:
         head = "a" * 40
         approve = verdict(head, comment_id=1, created="2026-11-27T10:00:00Z")
@@ -466,24 +497,31 @@ class WorkflowShape(unittest.TestCase):
         run = self.step("Find the head Shipyard's rule allowed")
         self.assertLess(run.index('echo "head=$head"'), run.index("exit 1"))
 
-    def run_step(self, name: str, out_text: str | None, head: str = "") -> tuple[int, str, str]:
-        """Run a step's script with a fake `gh`; (exit code, $GITHUB_OUTPUT, gh calls)."""
+    def run_step(self, name: str, out_text: str | None, head: str = "", *, gh: str = "", files: dict | None = None,
+                 env: dict | None = None) -> tuple[int, str, str]:
+        """Run a step's script as GitHub runs `shell: bash` (`-eo pipefail`) with a fake `gh`;
+        (exit code, $GITHUB_OUTPUT, gh calls). `gh` is extra shell run for each call, before it
+        is logged; `files` are written under the step's working directory."""
         body = self.step(name)
         script = body.split("        run: |\n", 1)[1]
         script = "\n".join(line[10:] if line.startswith("          ") else line for line in script.splitlines())
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            (tmp_path / "gh").write_text('#!/bin/sh\necho "$@" >> "$RUNNER_TEMP/gh-calls"\n', encoding="utf-8")
+            (tmp_path / "gh").write_text(
+                '#!/bin/sh\necho "$@" >> "$RUNNER_TEMP/gh-calls"\n' + gh + "\n", encoding="utf-8")
             (tmp_path / "gh").chmod(0o755)
             if out_text is not None:
                 (tmp_path / "review-verdict.txt").write_text(out_text, encoding="utf-8")
-            env = {"PATH": f"{tmp}:/usr/bin:/bin", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(tmp_path / "out"),
-                   "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": head, "RUN_URL": "u", "GH_TOKEN": "t"}
-            result = subprocess.run(["/bin/bash", "-c", script], env=env, capture_output=True, text=True,
-                                    encoding="utf-8")
+            for rel, content in (files or {}).items():
+                (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+                (tmp_path / rel).write_text(content, encoding="utf-8")
+            run_env = {"PATH": f"{tmp}:/usr/bin:/bin", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(tmp_path / "out"),
+                       "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": head, "RUN_URL": "u", "GH_TOKEN": "t"} | (env or {})
+            result = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                    env=run_env, cwd=tmp, capture_output=True, text=True, encoding="utf-8")
             output = (tmp_path / "out").read_text(encoding="utf-8") if (tmp_path / "out").exists() else ""
             calls = (tmp_path / "gh-calls").read_text(encoding="utf-8") if (tmp_path / "gh-calls").exists() else ""
-            return result.returncode, output, calls
+            return result.returncode, output, calls + result.stdout + result.stderr
 
     FIND = "Find the head Shipyard's rule allowed"
     REFUSE = "Refuse the head when the review-item rule could not run"
@@ -534,12 +572,50 @@ class WorkflowShape(unittest.TestCase):
     def test_refuse_posts_nothing_when_shipyard_allowed_no_head(self) -> None:
         rc, _, calls = self.run_step(self.REFUSE, "review-verdict: HOLD on x\n")
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, "")
+        self.assertNotIn("state=failure", calls)
 
     def test_refuse_cannot_name_an_unreadable_success_and_fails(self) -> None:
         rc, _, calls = self.run_step(self.REFUSE, "review-verdict: success on nonsense\n")
         self.assertEqual(rc, 1)
-        self.assertEqual(calls, "")
+        self.assertNotIn("state=failure", calls)
+
+    ITEMS = "Require the verdict to accept every review item"
+    HASH = "a" * 40
+
+    def items_step(self, exit_code: int, status: str, *, marker: bool = False) -> tuple[int, str]:
+        fake = ("import sys\nargs = sys.argv\n"
+                + ("open(args[args.index('--posted-marker') + 1], 'w').write('x')\n" if marker else "")
+                + f"sys.exit({exit_code})\n")
+        gh = f'case "$*" in *commits/*) echo "{status}";; esac'
+        rc, _, calls = self.run_step(
+            self.ITEMS, None, self.HASH, gh=gh, files={"tools/scripts/review_items.py": fake},
+            env={"PYTHON": "python3", "PRS": "7", "EVENT_NAME": "issue_comment", "BASE_BRANCH": "main"})
+        return rc, calls
+
+    def test_success_is_restored_only_while_the_status_is_still_our_pending(self) -> None:
+        rc, calls = self.items_step(0, "pending|judging review items for head aaaaaaaaaaaa")
+        self.assertEqual(rc, 0, calls)
+        self.assertIn("state=success", calls)
+
+    def test_success_is_not_restored_over_a_hold_posted_meanwhile(self) -> None:
+        rc, calls = self.items_step(0, "failure|not approved")
+        self.assertEqual(rc, 0, calls)
+        self.assertNotIn("state=success", calls)
+
+    def test_a_crash_exit_one_without_a_posted_failure_fails_the_step(self) -> None:
+        rc, calls = self.items_step(1, "pending|judging review items for head aaaaaaaaaaaa")
+        self.assertNotEqual(rc, 0, calls)
+        self.assertNotIn("state=success", calls)
+
+    def test_a_refusal_with_its_failure_posted_does_not_fail_a_comment_run(self) -> None:
+        rc, calls = self.items_step(1, "failure|x", marker=True)
+        self.assertEqual(rc, 0, calls)
+
+    def test_refuse_still_refuses_the_other_heads_when_one_post_fails(self) -> None:
+        text = f"review-verdict: success on {'a' * 40}\nreview-verdict: success on {'b' * 40}\n"
+        rc, _, calls = self.run_step(self.REFUSE, text, gh='case "$*" in *' + "a" * 40 + '*) exit 1;; esac')
+        self.assertEqual(rc, 1)
+        self.assertIn("statuses/" + "b" * 40, calls)
 
     def test_the_refuse_step_runs_after_any_failure_or_cancel(self) -> None:
         self.assertIn("\n        if: failure() || cancelled()\n", self.step(self.REFUSE))

@@ -189,14 +189,36 @@ jobs:
               --posted-marker "$RUNNER_TEMP/review-items-posted" --target-url "$RUN_URL" || r=$?
             if [ "$r" -gt "$rc" ]; then rc=$r; fi
           done
+          if [ "$rc" -eq 1 ] && [ ! -f "$RUNNER_TEMP/review-items-posted" ]; then
+            # Exit 1 means "refused, failure status posted"; without the marker
+            # it is a crash, which must not read as a refusal.
+            echo "::error::review_items.py exited 1 without confirming a failure status"
+            rc=2
+          fi
           if [ "$rc" -eq 0 ]; then
             # The hold step replaced Shipyard's success with pending; the head
             # is allowed and every item accepted, so restore it here rather
             # than rely on the head's re-run (which may find no run to re-run).
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" -f state=success \
-              -f context=review-verdict \
-              -f "description=approved; every review item is accepted" \
-              -f "target_url=${RUN_URL}" > /dev/null
+            # Only while the head's latest status is still this run's own
+            # pending: a HOLD posted since then has made it a failure, and
+            # restoring success over it would undo the HOLD.
+            current=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/status" \
+              --jq '[.statuses[] | select(.context == "review-verdict")] | first | "\(.state)|\(.description)"') || current=""
+            case "$current" in
+              "pending|judging review items for head "*)
+                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" -f state=success \
+                  -f context=review-verdict \
+                  -f "description=approved; every review item is accepted" \
+                  -f "target_url=${RUN_URL}" > /dev/null
+                ;;
+              "")
+                echo "::error::could not read the head's review-verdict status; leaving it pending"
+                rc=2
+                ;;
+              *)
+                echo "the head's review-verdict status changed while its items were judged ($current); not restoring success"
+                ;;
+            esac
           fi
           if [ "$EVENT_NAME" = pull_request_target ]; then
             # This run's check run sits on the head: it is red unless accepted.
@@ -241,7 +263,7 @@ jobs:
             gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${h}" -f state=failure \
               -f context=review-verdict \
               -f "description=review items could not be judged; see the run" \
-              -f "target_url=${RUN_URL}"
+              -f "target_url=${RUN_URL}" > /dev/null || echo "::error::could not post a failure status on $h"
           done
           exit 1
 
@@ -334,6 +356,7 @@ jobs:
               rc=1
             fi
             if [ -n "$head" ]; then
+              printf '%s %s\n' "$number" "$head" > "$RUNNER_TEMP/backfill-inflight"
               # Hold the head at pending while its items are judged, so
               # Shipyard's fresh success cannot admit it in the meantime.
               gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=pending \
@@ -350,25 +373,56 @@ jobs:
                 --repo "$GITHUB_REPOSITORY" --pr "$number" --head "$head" \
                 --base "origin/$BASE_BRANCH" --post-status --posted-marker "$dir/posted" \
                 --target-url "$RUN_URL") || item_rc=$?
+              if [ "$item_rc" -eq 1 ] && [ ! -f "$dir/posted" ]; then item_rc=2; fi
               if [ "$item_rc" -eq 0 ]; then
-                # Allowed and every item accepted: restore the success the hold replaced.
-                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=success \
-                  -f context=review-verdict \
-                  -f "description=approved; every review item is accepted" \
-                  -f "target_url=${RUN_URL}" > /dev/null || item_rc=2
+                # Allowed and every item accepted: restore the success the hold
+                # replaced, but only while the head's latest status is still this
+                # run's own pending (a HOLD since then made it a failure).
+                current=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${head}/status" \
+                  --jq '[.statuses[] | select(.context == "review-verdict")] | first | "\(.state)|\(.description)"') || current=""
+                case "$current" in
+                  "pending|judging review items for head "*)
+                    gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=success \
+                      -f context=review-verdict \
+                      -f "description=approved; every review item is accepted" \
+                      -f "target_url=${RUN_URL}" > /dev/null || item_rc=2
+                    ;;
+                  "") item_rc=2 ;;
+                  *) echo "::warning::PR #${number}: the head's review-verdict status changed while judging ($current); not restoring success" ;;
+                esac
               fi
               if [ "$item_rc" -ne 0 ] && [ ! -f "$dir/posted" ]; then
                 # Refused, killed or timed out without a confirmed failure
-                # status: refuse the head here.
-                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=failure \
-                  -f context=review-verdict \
-                  -f "description=review items could not be judged; see the run" \
-                  -f "target_url=${RUN_URL}" > /dev/null || true
+                # status: refuse the head here, retrying a failed post.
+                refused=0
+                for attempt in 1 2 3; do
+                  if gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=failure \
+                    -f context=review-verdict \
+                    -f "description=review items could not be judged; see the run" \
+                    -f "target_url=${RUN_URL}" > /dev/null; then refused=1; break; fi
+                  sleep $((attempt * 5))
+                done
+                if [ "$refused" -ne 1 ]; then
+                  echo "::error::could not refuse $head after three attempts; its success may stand"
+                  posted=-1
+                fi
               fi
               if [ "$item_rc" -ne 0 ]; then
                 echo "::warning::PR #${number} has review items its verdict does not accept, or they could not be judged"
                 rc=1
               fi
+            fi
+            if [ -z "$head" ] && grep -Eq "^review-verdict: success" "$dir/out.txt"; then
+              # Success with no readable head: refuse the pull request's live head.
+              live=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .head.sha || true)
+              echo "::error::PR #${number}: success with no readable head; refusing ${live:-its live head}"
+              if [ -n "$live" ]; then
+                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${live}" -f state=failure -f context=review-verdict \
+                  -f "description=review items could not be judged; see the run" -f "target_url=${RUN_URL}" > /dev/null || posted=-1
+              else
+                posted=-1
+              fi
+              rc=1
             fi
             if [ "$rc" -ne 0 ]; then
               echo "::warning::review-verdict for PR #${number} is refused or could not be posted"
@@ -392,9 +446,15 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [ -f "$RUNNER_TEMP/backfill-inflight" ] || exit 0
-          number=$(tr -dc '0-9' < "$RUNNER_TEMP/backfill-inflight")
+          read -r number head < "$RUNNER_TEMP/backfill-inflight" || true
+          number=$(printf '%s' "$number" | tr -dc '0-9')
           [ -n "$number" ] || exit 0
-          head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .head.sha)
+          # The head recorded when Shipyard allowed it; the pull request's live
+          # head only when the cancel came before one was known.
+          case "${head:-}" in
+            [0-9a-f]*) ;;
+            *) head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .head.sha) ;;
+          esac
           gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=pending \
             -f context=review-verdict \
             -f "description=backfill cancelled while judging this head; see the run" \
