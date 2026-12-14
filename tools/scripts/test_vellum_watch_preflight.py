@@ -1319,6 +1319,7 @@ PARALLEL_TESTS = (
     "ExportEventRealCheckerTests.test_the_cli_writes_the_claim_as_a_basis_and_refuses_none_after_the_transfer",
     "ExportEventRealCheckerTests.test_enforce_reports_a_committed_malformed_claim",
     "ExportEventRealCheckerTests.test_inheritance_after_transfer_is_refused_and_pulp_only_restores_success",
+    "SuggestedTestSelectorTest",
     "YamlMissingGateTest",
     "EntrypointPlacementTest",
 )
