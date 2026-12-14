@@ -25,8 +25,10 @@ export function median(values) {
  * @param {object}   [opts]
  * @param {number}   [opts.stallFactor=8]    a call is a stall above this many medians
  * @param {number}   [opts.minStallMs=0]     floor under the threshold (e.g. one quantum)
- * @param {number}   [opts.hardCeilingFactor=8] a call over this many minStallMs is a stall
- *                                           whatever the median, and a median over
+ * @param {number}   [opts.hardCeilingFactor=8] a call over this many minStallMs counts as a
+ *                                           stall whatever the median (it still has to
+ *                                           follow a change, and enough changes, to fail
+ *                                           the run, so one preempted call cannot), and a median over
  *                                           minStallMs fails the run outright (a loop
  *                                           that is uniformly blocked has no outlier)
  * @param {number}   [opts.window=4]         calls after a change that the change owns
