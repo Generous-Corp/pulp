@@ -643,3 +643,8 @@ parameter registration or editor presence alone cannot establish identity.
 ## Commit IDs are 40 or 64 hex
 
 The GPU first-visible A3 evidence scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+
+## Test entrypoint order
+
+`test_reaper_smoke.py` keeps its `unittest.main()` block last, as `tools/scripts/python_test_entrypoint_lint.py` requires of every Python test file.

@@ -14426,3 +14426,8 @@ The web-plugins lane runs `render_stall_budget.test.mjs` (the load-relative
 render-stall verdict used by `superconvolver_runner.mjs`) before the
 SuperConvolver runner, so a change to that verdict is proven on synthetic
 timings rather than on a runner's scheduler.
+
+
+## Python test entrypoint last
+
+`tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.

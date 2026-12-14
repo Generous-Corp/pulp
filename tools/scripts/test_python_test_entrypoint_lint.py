@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import importlib.util
-import subprocess
 import unittest
 from pathlib import Path
 
@@ -40,12 +39,17 @@ if __name__ == \"__main__\":
 """
         self.assertEqual(lint.violations(source), [])
 
-    def test_old_linux_runner_file_is_a_planted_negative(self) -> None:
-        source = subprocess.check_output(
-            ["git", "show", "origin/main:tools/ci/test_verify_linux_runner_group.py"],
-            text=True,
+    def test_a_test_class_defined_after_the_entrypoint_is_flagged(self) -> None:
+        # The shape tools/ci/test_verify_linux_runner_group.py had: a second
+        # TestCase class below the entrypoint never runs when the file is
+        # executed directly.
+        source = (
+            "import unittest\n\n"
+            "class First(unittest.TestCase):\n    def test_a(self): pass\n\n"
+            "if __name__ == '__main__':\n    unittest.main()\n\n\n"
+            "class Second(unittest.TestCase):\n    def test_b(self): pass\n"
         )
-        self.assertTrue(lint.violations(source, "tools/ci/test_verify_linux_runner_group.py"))
+        self.assertEqual(len(lint.violations(source, "old_shape.py")), 1)
 
 
 if __name__ == "__main__":
