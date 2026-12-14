@@ -3988,7 +3988,10 @@ excluding every pull request in the group; never merge-group runs.
 
 `tools/ci/flake_exoneration.py gate` runs inside the merge-group `macos` ctest
 step after a failure. It returns 0 only when every failing test failed on >= 2
-other pull requests in 24 h, passed by name in main's tip JUnit, is not
+other pull requests in 24 h, passed by name in the JUnit of the group
+base's own gate (`merge_group.base_sha`, walking first-parent past a base
+whose macOS suite did not run; a red drift context makes a base "evidence"
+without a JUnit), is not
 pr-fast/drift-fast, is not touched by `compare/main...<sha>`, and is not a
 build failure, with ctest exit 8 and `LastTestsFailed.log` matching the
 report. It then runs the tests `--stop-on-failure` skipped and judges the
@@ -4010,6 +4013,9 @@ union. Gotchas:
   notrun that is not a deliberate skip is a build failure.
 - The advisory quarantine step restores `Testing/Temporary` after its own
   ctest run for the same reason.
+- Judge main from the group's base, never main's current tip: the tip is often
+  a version bump or skip-safe group whose `macos` job executed nothing, which
+  left main evidence unread on half the red groups of 2026-12-07..13.
 - Only `PULP_FLAKE_EXONERATION_MODE=enforce` acts; unset is shadow, and so is
   the kill switch. Graduation to `enforce` is on evidence, not a date: at least 5 days in shadow AND at least 8 would-excuse decisions, each confirmed by a same-head retry pass, with zero false excusals. Any false excusal resets the count and keeps shadow mode. Quarantine state is
   the open bot-authored `flake-quarantine` issues; a failed read quarantines
