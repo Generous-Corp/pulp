@@ -184,6 +184,40 @@ class CheckCli(RepoCase):
         rc, out = self.check(head, [verdict(head, extra="```\nlog\n```\n" + lines)])
         self.assertEqual(rc, 0, out)
 
+    def test_acks_hidden_from_a_reader_do_not_count(self) -> None:
+        head = grow(self.root)
+        lines = f"accept-review-item: {HOTSPOT_ID}\naccept-review-item: {FANOUT_ID}\n"
+        indented = "".join("    " + line + "\n" for line in lines.splitlines())
+        cases = {
+            "fence closed by a shorter fence": "````\n```\n" + lines + "````\n",
+            "fence closed by another character": "```\n~~~\n" + lines + "```\n",
+            "html comment": "<!--\n" + lines + "-->\n",
+            "pre block": "<pre>\n" + lines + "</pre>\n",
+            "indented code": indented,
+        }
+        for name, pasted in cases.items():
+            with self.subTest(name):
+                rc, out = self.check(head, [verdict(head, extra=pasted)])
+                self.assertEqual(rc, 1, out)
+        # A fence closed by an equal fence ends the hidden region.
+        rc, out = self.check(head, [verdict(head, extra="```\nlog\n```\n" + lines)])
+        self.assertEqual(rc, 0, out)
+
+    def test_a_reviewer_line_inside_a_fence_is_not_a_signature(self) -> None:
+        head = grow(self.root)
+        body = verdict(head, HOTSPOT_ID, FANOUT_ID, signer="not-a-signer")
+        body["body"] = body["body"].replace(
+            "reviewer: not-a-signer", "```\nreviewer: pulp-review\n```\nreviewer: not-a-signer")
+        rc, out = self.check(head, [body])
+        self.assertEqual(rc, 1, out)
+
+    def test_a_second_session_stamp_disqualifies_the_verdict(self) -> None:
+        head = grow(self.root)
+        second = "<!-- session: host/author-session-1 -->\n"
+        rc, out = self.check(head, [verdict(head, HOTSPOT_ID, FANOUT_ID, stamp=REVIEWER_STAMP + "\n" + second)])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("more than one session stamp", out)
+
     def test_the_newest_qualifying_verdict_decides(self) -> None:
         head = grow(self.root)
         older = verdict(head, HOTSPOT_ID, FANOUT_ID, comment_id=1, created="2026-11-27T10:00:00Z")

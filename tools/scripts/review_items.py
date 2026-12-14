@@ -74,14 +74,15 @@ DESCRIPTION_LIMIT = 140
 FLEET_APP_LOGIN = "shipyard-local[bot]"
 UNATTRIBUTED = "unattributed"
 
-ACCEPT_LINE = re.compile(r"^[ \t]*accept-review-item:[ \t]*(\S+)[ \t]*$")
+ACCEPT_LINE = re.compile(r"^ {0,3}accept-review-item:[ \t]*(\S+)[ \t]*$")
 APPROVE_MARKER = re.compile(r"^[ \t]*verdict:[ \t]*APPROVE[ \t]+head:[ \t]*([0-9a-f]{40})[ \t]*$")
 # The stamp `ghapp` writes, and anything that only looks like one; same
 # patterns as Shipyard's queue-arm guard.
 SESSION_STAMP = re.compile(r"<!-- session: ([!-.0-~]+)/([!-~]+?)(?: agent: ([!-~]+?))? -->")
 STAMP_VARIANT = re.compile(r"<!--\s*session\s*:", re.IGNORECASE)
-SIGNER_LINE = re.compile(r"^[ \t]*reviewer:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.MULTILINE)
-FENCE = re.compile(r"^[ \t]*(```|~~~)")
+SIGNER_LINE = re.compile(r"^ {0,3}reviewer:[ \t]*([A-Za-z0-9._-]+)[ \t]*$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+HIDDEN_BLOCK = re.compile(r"<!--.*?-->|<pre\b.*?</pre\s*>|<code\b.*?</code\s*>", re.DOTALL | re.IGNORECASE)
 
 
 class ReviewItemError(RuntimeError):
@@ -243,12 +244,15 @@ def disqualification(comment: dict[str, Any], head: str, policy: dict[str, list[
     stamps = SESSION_STAMP.findall(body)
     if not stamps:
         return "it has no ghapp session stamp"
-    session = stamps[-1][1]
+    if len(stamps) > 1:
+        return "it carries more than one session stamp"
+    session = stamps[0][1]
     if session == UNATTRIBUTED:
         return "its session stamp is unattributed"
     if not any(glob_match(pattern, session.lower()) for pattern in policy["sessions"]):
         return f"its stamp session {session} is not a reviewer session"
-    signed = [name.lower() for name in SIGNER_LINE.findall(body)]
+    signed = [name.lower() for line in visible_lines(body)
+              for name in SIGNER_LINE.findall(line)]
     if not any(name in policy["signers"] for name in signed):
         return "it has no `reviewer:` line naming a listed signer"
     if comment.get("updated_at") not in (None, comment.get("created_at")):
@@ -256,17 +260,34 @@ def disqualification(comment: dict[str, Any], head: str, policy: dict[str, list[
     return None
 
 
+def visible_lines(body: str) -> list[str]:
+    """The lines a reader sees as the verdict's own prose: not inside a fenced
+    block (closed only by a fence of the same character and at least the
+    opening length), an HTML comment, `<pre>` or `<code>`, and not an
+    indented code block."""
+    lines: list[str] = []
+    fence: tuple[str, int] | None = None
+    for line in HIDDEN_BLOCK.sub("", body).splitlines():
+        match = FENCE.match(line)
+        if fence is not None:
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1] \
+                    and not match.group(2).strip():
+                fence = None
+            continue
+        if match:
+            fence = (match.group(1)[0], len(match.group(1)))
+            continue
+        if line.startswith("    ") or line.startswith("\t"):
+            continue
+        lines.append(line)
+    return lines
+
+
 def accepted_ids(body: str) -> set[str]:
-    """Ids the body accepts, outside fenced code blocks. A `>` quote never
+    """Ids the body accepts from its visible prose. A `>` quote never
     matches, since the line must start with the key."""
     found: set[str] = set()
-    fenced = False
-    for line in body.splitlines():
-        if FENCE.match(line):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
+    for line in visible_lines(body):
         match = ACCEPT_LINE.match(line)
         if match:
             found.add(match.group(1))
