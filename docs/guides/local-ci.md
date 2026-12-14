@@ -1915,7 +1915,7 @@ excludes active quarantines from ctest, keeping a test the change touches, and
 runs the base's `flake_quarantine.py` from a `git archive` of the base's
 `tools/ci` and `tools/scripts`, as the merge-group gate does, so the modules it
 imports come along. When the tool cannot run (no base, an extraction or import
-failure, any non-zero exit), the step sets `applied=false`, prints a warning
+failure, or the tool reporting it could not read the quarantine issues), the step sets `applied=false`, prints a warning
 and a job-summary line saying the quarantine did not run, and leaves `count`
 unset; it stays advisory, so every test then runs in the gate. At expiry the
 sweep removes the label and the test is back in the required lane; closing the

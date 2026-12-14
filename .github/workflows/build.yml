@@ -3537,7 +3537,8 @@ jobs:
       # the gate, and a failed read quarantines nothing. The tool runs from the
       # base's whole tools/ci and tools/scripts trees, as the merge-group gate
       # does: a hand-picked file list misses whatever the modules import. When
-      # it cannot run, the step says so (applied=false, a warning and a summary
+      # it cannot run, or exits non-zero because it could not read the
+      # quarantine issues (NOT_APPLIED), the step says so (applied=false, a warning and a summary
       # line) and leaves `count` unset, so it never reads as "nothing
       # quarantined"; the step stays advisory either way.
       - name: Resolve flake quarantine

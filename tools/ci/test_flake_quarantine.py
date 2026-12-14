@@ -152,7 +152,7 @@ class ActiveCommandTests(unittest.TestCase):
         a = argparse.Namespace(repo="o/r", sha="abc", pr=None, source_root=str(self.root),
                                out_dir=str(self.root / "out"), mode=mode, bot_login=fq.BOT_LOGIN)
         scope = scope or fx.Scope(frozenset(), frozenset({"core/x.cpp"}))
-        fq.cmd_active(a, issues_fn=lambda: issues, scope_fn=lambda: scope, now=NOW)
+        self.rc = fq.cmd_active(a, issues_fn=lambda: issues, scope_fn=lambda: scope, now=NOW)
         return ((self.root / "out/names.txt").read_text(encoding="utf-8"), (self.root / "out/exclude.regex").read_text(encoding="utf-8"))
 
     def test_active_writes_names_and_an_escaped_anchored_fragment(self) -> None:
@@ -175,6 +175,27 @@ class ActiveCommandTests(unittest.TestCase):
 
     def test_unreadable_issues_quarantine_nothing(self) -> None:
         self.assertEqual(self.run_active(None), ("", ""))
+        self.assertEqual(self.rc, fq.NOT_APPLIED, "an unread list is not 'nothing quarantined'")
+
+    def test_a_read_that_raises_is_not_applied(self) -> None:
+        argv = ["flake_quarantine.py", "active", "--repo", "o/r", "--sha", "abc", "--mode", "enforce",
+                "--source-root", str(self.root), "--out-dir", str(self.root / "out")]
+        def boom(*_a, **_k):
+            raise RuntimeError("read failed")
+        orig, fq.list_issues = fq.list_issues, boom
+        try:
+            self.assertEqual(fq.main(argv), fq.NOT_APPLIED)
+        finally:
+            fq.list_issues = orig
+        self.assertEqual((self.root / "out/names.txt").read_text(encoding="utf-8"), "")
+
+    def test_an_active_quarantine_and_no_quarantine_both_apply(self) -> None:
+        self.run_active([issue(7, FLAKY, 1)])
+        self.assertEqual(self.rc, 0)
+        self.run_active([])
+        self.assertEqual(self.rc, 0)
+        self.run_active([issue(7, FLAKY, 1)], mode="shadow")
+        self.assertEqual(self.rc, 0)
 
     def test_kill_switch_quarantines_nothing(self) -> None:
         self.assertEqual(self.run_active([issue(7, FLAKY, 1)], mode="shadow"), ("", ""))
@@ -261,7 +282,7 @@ class QuarantineStepReplayTests(unittest.TestCase):
         return subprocess.run(git[:3] + ["rev-parse", "HEAD"], check=True, capture_output=True,
                               text=True, encoding="utf-8").stdout.strip()
 
-    def run_step(self, script: str, sha: str) -> tuple[int, str, dict, str]:
+    def run_step(self, script: str, sha: str, **extra: str) -> tuple[int, str, dict, str]:
         import os
         import subprocess
         out, summary = self.runner_temp / "github_output", self.runner_temp / "summary.md"
@@ -271,6 +292,7 @@ class QuarantineStepReplayTests(unittest.TestCase):
         env.update(RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary),
                    GITHUB_REPOSITORY="o/r", GITHUB_WORKSPACE=str(self.base), TRUSTED_BASE_SHA=sha,
                    HEAD_SHA=sha, PR_NUMBER="", PULP_GH_CLI="false")
+        env.update(extra)
         r = subprocess.run(["bash", "-c", script], cwd=self.base, env=env, capture_output=True,
                            text=True, encoding="utf-8", timeout=120)
         outputs = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
@@ -292,6 +314,14 @@ class QuarantineStepReplayTests(unittest.TestCase):
         self.assertIn("::warning title=flake-quarantine::quarantine NOT applied", log)
         self.assertIn("did NOT run", summary)
         self.assertIn("exited", summary)
+
+    def test_an_unreadable_issue_list_is_not_reported_as_zero(self) -> None:
+        # Enforce mode reads the issues through PULP_GH_CLI, which is `false` here.
+        rc, log, outputs, summary = self.run_step(self.script, self.commit_base(),
+                                                  PULP_FLAKE_EXONERATION_MODE="enforce")
+        self.assertEqual(rc, 0, "the step stays advisory")
+        self.assertEqual(outputs, {"applied": "false"}, log)
+        self.assertIn("issues unreadable", summary)
 
     def test_an_unavailable_base_says_so(self) -> None:
         self.commit_base()
