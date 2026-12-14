@@ -1798,5 +1798,68 @@ class CheapFirstGateTest(unittest.TestCase):
 
 
 
+class TestStepExitCodeTest(unittest.TestCase):
+    """A failing ctest must fail the Test step on every event that gates."""
+
+    @staticmethod
+    def _run_step(event: str, suite: str, matrix_key: str) -> subprocess.CompletedProcess:
+        script = _build_steps()["Test (non-Windows)"]["run"]
+        script = script.replace("${{ steps.pr_suite.outputs.suite }}", suite)
+        self_root = Path(__file__).parents[2]
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            ctest = bin_dir / "ctest"
+            ctest.write_text(
+                "#!/bin/bash\n"
+                'case "$*" in *--show-only*) echo "{}"; exit 0;; esac\n'
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            ctest.chmod(0o755)
+            env = {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "HOME": tmp,
+                "RUNNER_OS": "macOS",
+                "RUNNER_TEMP": tmp,
+                "GITHUB_EVENT_NAME": event,
+                "GITHUB_WORKSPACE": str(self_root),
+                "GITHUB_REPOSITORY": "example/repo",
+                "GITHUB_SHA": "0" * 40,
+                "PULP_BUILD_DIR": str(Path(tmp) / "build"),
+                "MATRIX_KEY": matrix_key,
+                "TRUSTED_BASE_SHA": "",
+            }
+            (Path(tmp) / "build" / "Testing" / "Temporary").mkdir(parents=True)
+            result = subprocess.run(
+                ["bash", "-c", script], cwd=self_root, env=env,
+                capture_output=True, text=True, encoding="utf-8", timeout=120,
+                check=False,
+            )
+            result.evidence = (Path(tmp) / "ctest-evidence" / "exit-code").read_text(encoding="utf-8").strip()
+            return result
+
+    def test_failing_ctest_fails_the_step_on_every_gating_event(self) -> None:
+        for event, suite in (("pull_request", "full"), ("merge_group", ""), ("push", "")):
+            with self.subTest(event=event):
+                result = self._run_step(event, suite, "macos")
+                self.assertEqual(result.evidence, "1", result.stderr)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_an_unavailable_exoneration_base_excuses_nothing(self) -> None:
+        result = self._run_step("merge_group", "", "macos")
+        self.assertIn("no exoneration applied", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
+    def test_fast_tier_pull_request_never_reaches_the_step(self) -> None:
+        condition = _build_steps()["Test (non-Windows)"]["if"]
+        base = {"runner.os": "macOS", "matrix.lane": "", "steps.clean_merge.outputs.lane": ""}
+        fast = {**base, "github.event_name": "pull_request",
+                "steps.pr_suite.outputs.suite": "fast"}
+        full = {**fast, "steps.pr_suite.outputs.suite": "full"}
+        self.assertFalse(_evaluate_if(condition, fast))
+        self.assertTrue(_evaluate_if(condition, full))
+
+
 if __name__ == "__main__":
     unittest.main()
