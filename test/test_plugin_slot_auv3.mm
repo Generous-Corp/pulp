@@ -581,8 +581,9 @@ TEST_CASE("AUv3 slot lets a restored state win over a host edit not yet rendered
     }
 }
 
-TEST_CASE("AUv3 slot does not queue a host write a second time when the plug-in republishes its tree",
-          "[host][auv3]") {
+TEST_CASE(
+    "AUv3 slot does not queue a host write a second time when the plug-in republishes its tree",
+    "[host][auv3]") {
     REQUIRE(register_tree_unit());
     pulp::host::AuV3LoadOptions in_process;
     in_process.out_of_process = false;
