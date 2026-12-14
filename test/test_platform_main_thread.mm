@@ -68,24 +68,23 @@ std::chrono::milliseconds median_timer_lateness(std::chrono::milliseconds stall 
         std::atomic<std::chrono::steady_clock::rep>* const slot = &fired_ticks;
         const auto due = std::chrono::steady_clock::now() + 10ms;
         CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(
-            kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.010, 0, 0, 0,
-            ^(CFRunLoopTimerRef) {
-                slot->store(std::chrono::steady_clock::now().time_since_epoch().count());
+            kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.010, 0, 0, 0, ^(CFRunLoopTimerRef) {
+              slot->store(std::chrono::steady_clock::now().time_since_epoch().count());
             });
         CFRunLoopTimerSetTolerance(t, 0);
         CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes);
         if (stall > 0ms)
             std::this_thread::sleep_for(stall);
-        const bool arrived =
-            pump_until([&] { return fired_ticks.load() != 0; }, 500ms);
+        const bool arrived = pump_until([&] { return fired_ticks.load() != 0; }, 500ms);
         CFRunLoopTimerInvalidate(t);
         CFRelease(t);
         // A timer that never fired is as late as the wait that gave up on it.
         const std::chrono::steady_clock::time_point fired{
             std::chrono::steady_clock::duration{fired_ticks.load()}};
-        late.push_back(arrived ? std::max(0ms, std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                   fired - due))
-                               : 500ms);
+        late.push_back(
+            arrived
+                ? std::max(0ms, std::chrono::duration_cast<std::chrono::milliseconds>(fired - due))
+                : 500ms);
     }
     std::sort(late.begin(), late.end());
     return late[late.size() / 2];
@@ -96,7 +95,9 @@ std::chrono::milliseconds median_timer_lateness(std::chrono::milliseconds stall 
 // is due (a virtualized hosted runner measures about 100 ms) cannot tell those
 // timers apart, so the case reports it cannot run rather than failing on a
 // property of the machine. A host that is not that coarse still runs them.
-bool host_resolves_timers() { return median_timer_lateness() <= 15ms; }
+bool host_resolves_timers() {
+    return median_timer_lateness() <= 15ms;
+}
 
 const CFStringRef kTrackingMode = (__bridge CFStringRef)NSEventTrackingRunLoopMode;
 const CFStringRef kModalMode = (__bridge CFStringRef)NSModalPanelRunLoopMode;
