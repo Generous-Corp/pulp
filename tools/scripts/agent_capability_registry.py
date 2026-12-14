@@ -1395,7 +1395,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/capture_engine.hpp",
-        "fingerprint": "sha256:2dafc51621cbcdfd5b23bc4f2a75c30cf08d203805bac2a695226676585cf36c",
+        "fingerprint": "sha256:f7cc87970a4c83a4b242c3af329c9be3bd66abb2c43b24f002b8f7e53f981dab",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1687,7 +1687,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/track_mixer_program.hpp",
-        "fingerprint": "sha256:113f0273af8431bf21f53356a385703b48a0bd376c1a66d4409a8af719c73016",
+        "fingerprint": "sha256:a957a81985db7310a857576d04d2da7e3427e22e886911f6825678be3c1ec499",
         "disposition": "capability_support",
         "capability_keys": ["sequence.controller-playback"],
         "rationale": (
