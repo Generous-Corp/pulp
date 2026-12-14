@@ -1480,6 +1480,10 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 `Options::use_gpu`, and they make X round trips on resize and paint, so such a
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
+## A stacked bump group takes the fast path only under a live ALLGREEN ruleset
+
+A merge group that carries one earlier queue entry ahead of the bump may take the bump fast path only when the ALLGREEN ruleset is live, the earlier entry's head has its own independent build merge-group run, and the verifier loaded from protected main reproduces the cumulative tree. Stacked entries never use the allowlist fallback and never supply their own verifier code. Every `classify` exit leaves a `bump-fast-path` notice, and `bump_fastpath_report.py` counts stacked refusals separately.
+
 ### A parked Linux test is an expiring record, not a permanent skip
 
 `LINUX_TEST_QUARANTINES` in `tools/ci/ctest_gate_args.py` lists the Linux-only tests excluded from the ctest gate, each with a record and an expiry date. The exclusion is an anchored name match and applies to the Linux runner only. Once a record expires, the gate step fails with the test name and record, so the test must be fixed or the record renewed on purpose.
