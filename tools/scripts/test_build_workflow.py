@@ -1850,10 +1850,14 @@ class TestStepExitCodeTest(unittest.TestCase):
         self.assertIn("no exoneration applied", result.stdout)
         self.assertEqual(result.returncode, 1)
 
-    def test_receipt_only_pull_request_run_still_reports_the_exit(self) -> None:
-        result = self._run_step("pull_request", "fast", "macos")
-        self.assertEqual(result.evidence, "1")
-        self.assertEqual(result.returncode, 1)
+    def test_fast_tier_pull_request_never_reaches_the_step(self) -> None:
+        condition = _build_steps()["Test (non-Windows)"]["if"]
+        base = {"runner.os": "macOS", "matrix.lane": "", "steps.clean_merge.outputs.lane": ""}
+        fast = {**base, "github.event_name": "pull_request",
+                "steps.pr_suite.outputs.suite": "fast"}
+        full = {**fast, "steps.pr_suite.outputs.suite": "full"}
+        self.assertFalse(_evaluate_if(condition, fast))
+        self.assertTrue(_evaluate_if(condition, full))
 
 
 if __name__ == "__main__":
