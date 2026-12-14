@@ -581,6 +581,35 @@ TEST_CASE("AUv3 slot lets a restored state win over a host edit not yet rendered
     }
 }
 
+TEST_CASE("AUv3 slot does not queue a host write a second time when the plug-in republishes its tree",
+          "[host][auv3]") {
+    REQUIRE(register_tree_unit());
+    pulp::host::AuV3LoadOptions in_process;
+    in_process.out_of_process = false;
+    PluginInfo info;
+    info.format = PluginFormat::AudioUnitV3;
+    info.unique_id = "aufx:PTtr:PlHp";
+    auto slot = pulp::host::load_auv3_plugin(info, in_process);
+    REQUIRE(slot);
+    auto* unit = (PulpTestTreeUnit*)audio_unit(*slot);
+    REQUIRE([unit isKindOfClass:[PulpTestTreeUnit class]]);
+    REQUIRE(slot->prepare(kRate, kFrames));
+    const auto before = slot->dropped_parameter_edit_count();
+    // 1100 host writes with no block in between; the plug-in publishes a new
+    // tree (same parameter) part-way. The queue holds 1024 and a write that is
+    // still queued is delivered by the next block, so the republish must not
+    // queue it again: exactly 1100 - 1024 writes do not fit.
+    for (int i = 0; i < 1100; ++i) {
+        if (i == 500) {
+            @autoreleasepool {
+                [unit rebuildTreeWithGeneration:1];
+            }
+        }
+        slot->set_parameter(100, 0.5f + 0.001f * (float)(i % 100));
+    }
+    CHECK(slot->dropped_parameter_edit_count() - before == 1100 - 1024);
+}
+
 TEST_CASE("AUv3 slot counts host edits that did not fit the next-block queue", "[host][auv3]") {
     auto slot = load("aufx:dely:appl", false);
     REQUIRE(slot->prepare(kRate, kFrames));
