@@ -4012,6 +4012,11 @@ union. Gotchas:
   run leaves a stale `LastTestsFailed.log`; the gate merges the remainder's
   JUnit into `ctest.junit.xml` and rewrites `LastTestsFailed.log` as the union,
   because other runs' evidence reads that file from the artifact.
+- Run a trusted base tool from a `git archive` of the base's `tools/ci` and
+  `tools/scripts`, never a hand-picked file list: the quarantine step copied
+  three modules, `flake_exoneration` imports more, and its `|| true` turned
+  the ImportError into "nothing quarantined" on every run. A step that
+  tolerates a tool failure must say so (warning, summary line, no `count`).
 - A missing test executable is `status="notrun"` with "Unable to find
   executable", not a failure, so the old shadow parser never saw it. Any
   notrun that is not a deliberate skip is a build failure.
