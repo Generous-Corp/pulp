@@ -1885,8 +1885,12 @@ empty, and a commit shared by two pull requests counts as none), never a pull
 request in this group, never a run whose head already carries a group pull
 request's head, never a pull request whose own diff touches the test, and
 never a merge-group run (a broken entry fails every group it joins under a
-different tip); passed in main's tip gate run by name (its `ctest.junit.xml`, so a test
-new in the group never qualifies); is not `pr-fast` or drift-fast; is not
+different tip); passed by name in the gate run of the group's own base commit
+(`merge_group.base_sha`, its `ctest.junit.xml`, so a test new in the group never
+qualifies; when that gate executed nothing, the newest first-parent ancestor
+within 10 commits and 24 hours of commit time whose macOS suite ran (a commit with no macOS suite context
+reads as not run), recorded as `main_sha` and
+`main_distance`); is not `pr-fast` or drift-fast; is not
 touched by the group (its name in a changed file, or a changed declared input
 or command path, from `compare/main...<sha>`, unread when truncated); and is
 not a build failure (a "not run" test other than a deliberate skip, or
@@ -3482,17 +3486,21 @@ comparison, and the allowlisted code/build files (`CMakeLists.txt`,
 `agent_capability_manifest.py`) may change only their version values. The outcome is still reported as `taken`. See
 [version-at-land cutover](version-at-land-cutover.md#cheap-ci-for-the-bump-pr).
 
-Every run on the release bot's bump reports the outcome as a `bump-fast-path`
+Every classify run reports the outcome as a `bump-fast-path`
 notice on the `classify` job, and in its step summary: `taken`, or `refused:`
 followed by the reason. The reason is the verifier's own line (`verifier: ...`),
 `shape: no trusted verifier base` when the group or pull-request base resolves
 no trusted base (for example, main moved more than one queue entry past the
 bump's parent, a case the verifier is never asked about), or `the protected
-base has no verifier`. Only the bump is reported; other runs print nothing.
+base has no verifier`. The report itself includes only runs for the release bot's
+bump branch (including merge-group entries for that pull request); non-bump
+classify notices are not counted.
+A run from before the notice existed counts as `unreported`, never as taken.
 `tools/scripts/bump_fastpath_report.py` counts the notices
 (`--days 7` by default), and `.github/workflows/bump-fastpath-weekly.yml` runs
-it every Monday into its job summary. A run from before the notice existed
-counts as `unreported`, never as taken.
+it every Monday into its job summary.
+
+A merge group with one earlier queue entry ahead of the bump takes the fast path only while the ALLGREEN ruleset is live and the earlier entry's exact head has its own successful build merge-group run. The verifier is read from protected main and must reproduce the cumulative tree byte for byte. A stacked entry never falls back to the allowlist pass, and the report counts such refusals as `stacked-refused`.
 
 The four advisory workflows that `pull_request: auto_merge_enabled` starts
 (`coverage.yml`, `control-shipping-native.yml`, `examples-validation.yml`,
