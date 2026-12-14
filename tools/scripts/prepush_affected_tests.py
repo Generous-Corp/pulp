@@ -50,6 +50,7 @@ def build_affected_targets(root: Path, build: Path, base: str) -> int:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
     except OSError as exc:
