@@ -465,7 +465,8 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
     auto restore_previous = [&] {
         std::error_code restore_ec;
         fs::remove_all(install_dir, restore_ec);
-        if (had_previous) fs::rename(previous_dir, install_dir, restore_ec);
+        if (had_previous)
+            fs::rename(previous_dir, install_dir, restore_ec);
     };
     fs::create_directories(install_dir, ec);
     std::string extract_error;

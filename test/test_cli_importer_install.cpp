@@ -327,8 +327,8 @@ TEST_CASE("forced reinstall of a refused package keeps the previous install",
     // A package whose skill source is missing is refused after extraction.
     fs::remove(tmp.path / "staging" / "SKILL.md");
     auto bad = tmp.path / "bad.tar.gz";
-    REQUIRE(pulp::platform::exec("tar", {"-czf", bad.string(), "-C",
-                                         (tmp.path / "staging").string(), "."}, 60000)
+    REQUIRE(pulp::platform::exec(
+                "tar", {"-czf", bad.string(), "-C", (tmp.path / "staging").string(), "."}, 60000)
                 .exit_code == 0);
     auto bad_tool = make_importer(sha256_file_hex(bad));
     auto res = install_importer(bad_tool, "0.350.0", 0, 0, bad.string(), /*force=*/true);
