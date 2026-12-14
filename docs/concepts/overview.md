@@ -1,37 +1,86 @@
 # Overview
 
-Pulp is an MIT-licensed, cross-platform framework for building audio plugins and applications. C++20 at the core, GPU-rendered UIs via Dawn and Skia, JavaScript scripting with hot-reload, and tooling built for modern development workflows.
+Pulp is a C++20 framework for audio plugins and audio apps. You write your DSP
+once as a `Processor`, and Pulp builds it as VST3, Audio Unit, CLAP and a
+standalone app, plus LV2, AUv3, AAX and browser targets where supported. It is
+MIT licensed, so you can use it in closed-source and commercial products.
 
-See [the Vision doc](vision.md) for the full architecture and design decisions. See [Capabilities Reference](../reference/capabilities.md) for detailed per-feature status.
+## Why Pulp exists
 
-## What It Does
+- To prototype plugins and apps quickly, and keep the same code when a
+  prototype becomes a product.
+- To let agents do real work. Build, test, render and inspect steps are CLI
+  commands or MCP tools with machine-readable output.
+- To reach several formats and platforms from one codebase.
+- To build editors the way we like to work: C++ views or HTML-style
+  JavaScript, reloaded while the plugin runs, designs imported from tools like
+  Figma, all drawn on the GPU. An embedded browser adds a separate process and
+  IPC between a plugin and its UI, which we prefer to keep out of audio tools
+  such as sequencers.
 
-- **Plugin formats** — VST3, AU v2, AUv3, CLAP, LV2, AAX, Standalone, WAM/WebCLAP
-- **Platforms** — macOS (primary), Windows, Linux, iOS, Web/WASM (experimental)
-- **DSP** — 30+ processors, thread-safe parameters, headless processing, Faust/Cmajor/JSFX integration
-- **UI** — GPU-rendered widgets, CSS Flexbox/Grid layout, design tokens, hot-reload, Three.js on native GPU
-- **Design** — import from Figma, Pencil, Stitch, v0, Claude Design, and Google DESIGN.md (Apache-2.0, design-system / tokens-only); AI-driven design tool; design token export
-- **Tooling** — `pulp` CLI for build/test/validate/ship, MCP server, local + cloud CI, Claude Code plugin
-- **Shipping** — code signing, notarization, DMG/PKG packaging, Sparkle auto-updates
+## The pieces
 
-## How It's Organized
+```mermaid
+flowchart LR
+    subgraph dsp [DSP framework]
+        P[Processor] --- S[StateStore<br/>parameters]
+        P --- L[Signal library]
+        G[SignalGraph<br/>runtime routing]
+    end
+    F[Format adapters<br/>VST3 AU CLAP LV2 AAX<br/>standalone WAM WebCLAP]
+    E[Editor<br/>Vellum or in-tree UI]
+    D[Design import] --> E
+    P --> F
+    E <-->|editor-host contract| F
+    F <--> H[Host or DAW]
+    T[pulp CLI, MCP server, skills,<br/>test harnesses, tracing] -.-> P
+    T -.-> F
+```
 
-Pulp is modular — each subsystem is an independent library under `core/`:
+**DSP framework.** A plugin is one `Processor` subclass with four methods:
+`descriptor()`, `define_parameters()`, `prepare()` and `process()`. Parameters
+live in a `StateStore` as atomics that the audio thread reads without locks.
+The signal library covers oscillators, filters, dynamics, delays, reverbs,
+FFT, oversampling and analysis. For routing that changes at run time, such as
+hosting other plugins or a user-editable rack, `SignalGraph` composes nodes
+into a prepared, latency-compensated runtime. [Processing models](../reference/processing-models.md)
+explains when to use which.
 
-| Subsystem | Purpose |
-|-----------|---------|
-| `runtime` | Lock-free primitives, logging, assertions |
-| `audio` | Audio device I/O, buffers, file I/O |
-| `midi` | MIDI I/O, MIDI 2.0 UMP, MPE |
-| `signal` | DSP processors, FFT, filters, effects |
-| `state` | Parameters, presets, serialization, undo/redo |
-| `format` | Plugin format adapters, standalone, headless |
-| `canvas` | 2D drawing (CoreGraphics, Skia), SVG |
-| `render` | GPU surfaces (Dawn/Skia Graphite) |
-| `view` | Widgets, layout, themes, JS scripting, hot-reload |
-| `dsl` | Faust/Cmajor/JSFX integration |
-| `ship` | Packaging, signing, auto-updates |
+**Formats.** Each adapter maps one host API to the `Processor`: parameter
+automation in both directions, MIDI, sidechains, state save and restore. One
+`pulp_add_plugin()` call in CMake builds every format.
 
-## Getting Started
+**Front end.** Formats open an editor through a toolkit-neutral contract, so
+the DSP never links a UI. On Apple Silicon Macs the editor is built with
+[Vellum](https://github.com/Generous-Corp/vellum), a separate UI framework on
+Skia and Dawn. Elsewhere, Pulp's in-tree UI layer is used while it moves into
+Vellum. Layout is CSS Flexbox and Grid. Editors can be C++ views or HTML-style
+JavaScript that maps onto native widgets. [Choosing a UI](../getting-started/choosing-your-ui.md)
 
-See the [Getting Started guide](../guides/getting-started.md).
+**Design import.** `pulp import-design` turns Figma, HTML, Claude Design,
+Stitch, v0, Pencil and React exports into native UI code and compares the
+native render with the source. [Importing designs](../guides/importing-designs.md)
+
+**Agents and tooling.** The `pulp` CLI covers create, build, test, validate,
+render, trace and ship. The MCP server and skills give coding agents the same
+operations. This overview names the capability-control and authority
+interfaces. **Verification status: unverified:** this page does not claim that
+live-plugin requests are enforced or that a registry is correctly selected.
+Consult the linked implementation and tests for follow-up, not as a receipt.
+[Agent integrations](../agent-integrations.md),
+[Capability control over MCP](../guides/capability-control-mcp.md)
+
+## Status
+
+macOS on Apple Silicon is the primary platform. Parameters, state and the
+runtime are stable. The `Processor` API, the DSP library and the macOS formats
+are usable. Windows, Linux, iOS and the browser are experimental, as are the
+Vellum integration, graphs, plugin hosting and the timeline engine. The
+[capabilities reference](../reference/capabilities.md) lists the status of each
+feature.
+
+## Next
+
+- [How it works](architecture.md): threads, layers and the hard problems
+- [Design decisions](decisions.md)
+- [Getting started](../guides/getting-started.md)

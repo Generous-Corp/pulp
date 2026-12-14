@@ -92,9 +92,11 @@ std::size_t for_each_reference_match(const std::string& text, const ReferencePat
     return attempts;
 }
 
-/// The three patterns stage_html_project follows dependencies with.
+/// The five patterns stage_html_project follows dependencies with.
 const ReferencePattern& html_reference_pattern();
 const ReferencePattern& html_scannable_reference_pattern();
 const ReferencePattern& html_srcset_pattern();
+const ReferencePattern& html_design_component_pattern();
+const ReferencePattern& html_external_component_pattern();
 
 } // namespace pulp::import_design
