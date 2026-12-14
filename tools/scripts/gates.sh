@@ -231,6 +231,7 @@ SEQ_EXPOSURE="$ROOT/tools/scripts/sequencer_exposure_check.py"
 NEG_CAPABILITY="$ROOT/tools/scripts/negative_capability_check.py"
 LABEL_EXCLUSION="$ROOT/tools/scripts/ctest_label_exclusion_guard.py"
 CLOCK_IN_TESTS="$ROOT/tools/scripts/clock_in_tests_lint.py"
+PYTHON_TEST_ENTRYPOINT_LINT="$ROOT/tools/scripts/python_test_entrypoint_lint.py"
 VELLUM_HINT="$ROOT/tools/scripts/vellum_watch_preflight.py"
 VELLUM_BOUNDARY="$ROOT/tools/scripts/vellum_boundary_lint.py"
 CLEAN_OUTPUT_LINT="$ROOT/tools/ui-build/lint/clean_output_lint.py"
@@ -1268,6 +1269,14 @@ if [ -f "$CLOCK_IN_TESTS" ]; then
     echo "▸ clock-in-tests lint (a test must not read the real clock unmarked)" >&2
     if ! "$PYTHON" "$CLOCK_IN_TESTS" --base "$BASE"; then
         gate_fail "clock-in-tests lint"
+    fi
+fi
+
+if [ -f "$PYTHON_TEST_ENTRYPOINT_LINT" ]; then
+    echo "" >&2
+    echo "▸ Python test entrypoint lint (the __main__ block must be last)" >&2
+    if ! "$PYTHON" "$PYTHON_TEST_ENTRYPOINT_LINT" --root "$ROOT"; then
+        gate_fail "Python test entrypoint lint"
     fi
 fi
 

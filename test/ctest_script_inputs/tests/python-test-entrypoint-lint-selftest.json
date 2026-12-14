@@ -1,0 +1,10 @@
+{
+ "name": "python-test-entrypoint-lint-selftest",
+ "record": {
+  "entry": "tools/scripts/test_python_test_entrypoint_lint.py",
+  "inputs": [
+   "tools/ci/test_verify_linux_runner_group.py"
+  ],
+  "kind": "python"
+ }
+}
