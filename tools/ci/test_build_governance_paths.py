@@ -224,7 +224,9 @@ class BuildGovernancePathTests(unittest.TestCase):
     def test_scheduled_sanitizer_failures_open_a_tracking_issue(self) -> None:
         sanitizer = read_source(".github/workflows/sanitizers.yml")
         watchdog = sanitizer.split("\n  watchdog:\n", 1)[1]
-        self.assertIn("needs: [asan, tsan, ubsan, rtsan]", watchdog)
+        self.assertIn("needs: [resolve-runners, asan, tsan, ubsan, rtsan]", watchdog)
+        self.assertIn("RESOLVE_RESULT: ${{ needs.resolve-runners.result }}", watchdog)
+        self.assertIn("leaving the tracker untouched", watchdog)
         self.assertIn("always() && github.event_name == 'schedule'", watchdog)
         self.assertIn("issues: write", watchdog)
         self.assertIn("gh issue create", watchdog)

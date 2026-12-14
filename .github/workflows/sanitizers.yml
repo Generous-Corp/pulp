@@ -618,7 +618,7 @@ jobs:
   # closed on the next green scheduled run (same pattern as nightly-intel.yml).
   watchdog:
     name: Sanitizer nightly watchdog
-    needs: [asan, tsan, ubsan, rtsan]
+    needs: [resolve-runners, asan, tsan, ubsan, rtsan]
     if: always() && github.event_name == 'schedule' && github.repository == 'Generous-Corp/pulp'
     runs-on: ubuntu-latest
     permissions:
@@ -627,7 +627,8 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TRACKING_TITLE: 'Nightly sanitizers are failing'
-      RESULTS: ${{ needs.asan.result }} ${{ needs.tsan.result }} ${{ needs.ubsan.result }} ${{ needs.rtsan.result }}
+      RESOLVE_RESULT: ${{ needs.resolve-runners.result }}
+      RESULTS: ${{ needs.resolve-runners.result }} ${{ needs.asan.result }} ${{ needs.tsan.result }} ${{ needs.ubsan.result }} ${{ needs.rtsan.result }}
       ASAN_RESULT: ${{ needs.asan.result }}
       TSAN_RESULT: ${{ needs.tsan.result }}
       UBSAN_RESULT: ${{ needs.ubsan.result }}
@@ -649,6 +650,12 @@ jobs:
               -f q="repo:${repo} is:issue is:open in:title ${title}" \
               --jq ".items[] | select(.title == \"${title}\") | .number" | head -n 1)
           echo "results=${RESULTS} red=${red} existing=${existing:-none}"
+          # Green means the three scheduled sanitizers actually ran and passed.
+          # A skipped or cancelled run proves nothing, so it leaves the issue as is.
+          if [ "$red" != "true" ] && { [ "$ASAN_RESULT" != "success" ] || [ "$TSAN_RESULT" != "success" ] || [ "$UBSAN_RESULT" != "success" ]; }; then
+            echo "no sanitizer failed but not all of asan/tsan/ubsan ran to success; leaving the tracker untouched"
+            exit 0
+          fi
           if [ "$red" != "true" ]; then
             if [ -n "${existing:-}" ]; then
               gh issue comment "$existing" --repo "$repo" \
