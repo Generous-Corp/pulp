@@ -3546,6 +3546,16 @@ ledger. The job refuses to run otherwise. Shipyard re-reads the exact-head
 approval immediately before each enqueue and refuses on a HOLD, a missing
 approval, or unreadable state. The native queue then validates and merges.
 
+Dependabot pull requests are admitted by the same steward. They carry no
+`steward-handoff` receipt, so the steward would otherwise leave them
+`shipyard:unmanaged`; `[auto_merge] adopt_bot_authors = ["dependabot"]` in
+`.shipyard/config.toml` opts that one author in. Adoption is not approval by
+bot identity: the steward enqueues a Dependabot head only when the exact-head
+`review-verdict` (a required check bound to the fleet App) is `Approved` and
+every required check is green at that head. Holds, `shipyard:no-auto-merge` and
+provenance labels still win. The list is read from the base ref, and must never
+name a shared identity such as `github-actions`.
+
 `.github/workflows/shipyard-merge-steward.yml` is a read-only diagnostic. It
 has no schedule, no `apply` input and only read-scoped tokens, and it is not in
 `.github/schedule-backstop.json`. A second writer, scheduled or dispatched,
