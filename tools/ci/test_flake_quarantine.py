@@ -237,6 +237,34 @@ class WorkflowTrustTests(unittest.TestCase):
         self.assertNotIn("python3 tools/ci/flake_quarantine.py", block)
 
 
+def import_closure(entry: Path) -> list[Path]:
+    """The repository modules `entry` imports, directly or through each other.
+
+    The tools add their own directory and the sibling scripts directory to
+    sys.path, so a module resolves to a file in either. The replay base holds
+    exactly these, which keeps this test's declared inputs to what it reads."""
+    import ast
+    dirs = (HERE, HERE.parent / "scripts")
+    seen: dict[str, Path] = {}
+    todo = [entry]
+    while todo:
+        path = todo.pop()
+        if path.stem in seen:
+            continue
+        seen[path.stem] = path
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                     else [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level
+                     else [])
+            for name in names:
+                for d in dirs:
+                    cand = d / (name.split(".")[0] + ".py")
+                    if cand.is_file():
+                        todo.append(cand)
+                        break
+    return sorted(seen.values())
+
+
 class QuarantineStepReplayTests(unittest.TestCase):
     """Runs the workflow's own "Resolve flake quarantine" script against a base
     commit holding this checkout's tools, with a fake runner environment."""
@@ -264,9 +292,10 @@ class QuarantineStepReplayTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.base = root / "base"
-        for sub in ("tools/ci", "tools/scripts"):
-            shutil.copytree(self.REPO / sub, self.base / sub,
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for module in import_closure(HERE / "flake_quarantine.py"):
+            dest = self.base / module.relative_to(self.REPO)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(module, dest)
         self.runner_temp = root / "runner"
         self.runner_temp.mkdir()
 
