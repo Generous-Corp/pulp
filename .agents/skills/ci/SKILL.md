@@ -1504,7 +1504,11 @@ A merge group that carries one earlier queue entry ahead of the bump may take th
 
 `build.yml` uploads `CTestCostData.txt` as `ctest-cost-data-<key>` after a
 successful merge_group or main-push test run, and restores it before the test
-step on those same events through `tools/ci/ctest_cost_data.py`. Pull request
+step on those same events through `tools/ci/ctest_cost_data.py`. The restore
+step holds a token, so it runs the copy of that script from the protected base
+(`git show` of the merge group's base, or main itself on a main push) and never
+the checked-out tree; CodeQL's `actions/cache-poisoning/poisonable-step` flags
+any token-bearing step that runs a repo script from the checkout. Pull request
 runs never supply or consume it, so a fork cannot seed the ordering CTest uses
 for `--parallel`. Both steps are `continue-on-error`: a missing or invalid
 artifact costs only scheduling quality, never a result.

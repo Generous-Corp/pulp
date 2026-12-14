@@ -1161,7 +1161,9 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   `TIMEOUT`; the slow configure and packaging tests set their own.
 - **CTest timing history follows trusted gates.** The build workflow restores
   the newest successful `merge_group` or `main` artifact into
-  `Testing/Temporary/CTestCostData.txt` before ctest. Pull-request runs do not
+  `Testing/Temporary/CTestCostData.txt` before ctest, running the restore
+  script from the protected base commit rather than the checked-out tree, so
+  the token-bearing step never executes the code under test. Pull-request runs do not
   read or publish this file. Invalid data is ignored, so ctest keeps its
   default ordering. Successful trusted runs publish the updated file for the
   next ephemeral VM.
