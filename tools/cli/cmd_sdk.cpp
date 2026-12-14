@@ -6,11 +6,12 @@
 #include "shell_redirect.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <string>
 #include <regex>
+#include <string>
 #include <vector>
 
 namespace {
@@ -204,62 +205,114 @@ int cmd_sdk(const std::vector<std::string>& args) {
         std::cout << "Pulp SDK — available releases\n";
         std::cout << "==============================\n\n";
 
-        std::string url = "https://api.github.com/repos/"
-                          + std::string(PULP_GITHUB_REPO)
-                          + "/releases?per_page=30";
-        std::string cmd = "curl -fsSL -H 'Accept: application/vnd.github+json' "
-                          + shell_quote(url) + " 2>/dev/null";
-        // Mirror the _WIN32 popen/pclose mapping used elsewhere in
-        // tools/cli/ so this builds on the Windows
-        // CLI lane. Other call sites (cmd_overflow.cpp, cmd_macos.cpp,
-        // update_check.cpp) carry the same pattern.
-#if defined(_WIN32)
-        FILE* pipe = _popen(cmd.c_str(), "r");
-#else
-        FILE* pipe = popen(cmd.c_str(), "r");
-#endif
-        if (!pipe) {
-            std::cerr << "Error: could not invoke curl.\n";
-            return 1;
-        }
-        std::string body;
-        char buf[4096];
-        while (size_t n = fread(buf, 1, sizeof(buf), pipe)) {
-            body.append(buf, n);
-        }
-#if defined(_WIN32)
-        int rc = _pclose(pipe);
-#else
-        int rc = pclose(pipe);
-#endif
-        if (rc != 0 || body.empty()) {
-            std::cerr << "Error: GitHub releases query failed";
-            if (rc != 0) std::cerr << " (curl exit " << rc << ")";
-            std::cerr << ".\n";
-            std::cerr << "  Check: curl -fsSL " << url << "\n";
-            return 1;
+        // One request per page, following pagination until a page has no
+        // releases or the page cap is reached. PULP_SDK_RELEASES_URL replaces
+        // the endpoint ("{page}" is substituted with the page number) so a
+        // fixture can serve the pages without the network.
+        constexpr int kMaxPages = 10;
+        std::string url_template = "https://api.github.com/repos/" + std::string(PULP_GITHUB_REPO) +
+                                   "/releases?per_page=100&page={page}";
+        if (const char* override_url = std::getenv("PULP_SDK_RELEASES_URL");
+            override_url && *override_url) {
+            url_template = override_url;
         }
 
-        // Parse `"tag_name": "vX.Y.Z"` occurrences. Releases come
-        // newest-first from the API, so the order is preserved.
+        // Match each `tag_name`, then read the `prerelease` flag that follows
+        // it within the same release object (before the next `tag_name`).
         // Custom raw-string delimiter `RE` — the default `R"(...)"` form
         // closes prematurely at the first `)"` inside the regex.
-        std::regex tag_re(R"RE("tag_name"\s*:\s*"v?([0-9]+\.[0-9]+\.[0-9]+)")RE");
-        auto begin = std::sregex_iterator(body.begin(), body.end(), tag_re);
-        auto end   = std::sregex_iterator{};
+        std::regex tag_re(R"RE("tag_name"\s*:\s*"([^"]*)")RE");
+        std::regex prerelease_re(R"RE("prerelease"\s*:\s*(true|false))RE");
+        std::regex sdk_tag_re(R"RE(v([0-9]+\.[0-9]+\.[0-9]+))RE");
+
         std::vector<std::string> tags;
-        for (auto it = begin; it != end; ++it) {
-            tags.push_back((*it)[1].str());
+        int pages_fetched = 0;
+        bool hit_cap = false;
+        for (int page = 1; page <= kMaxPages; ++page) {
+            std::string url = url_template;
+            const auto at = url.find("{page}");
+            if (at != std::string::npos)
+                url.replace(at, 6, std::to_string(page));
+            std::string cmd = "curl -fsSL -H 'Accept: application/vnd.github+json' " +
+                              shell_quote(url) + " 2>/dev/null";
+            // Mirror the _WIN32 popen/pclose mapping used elsewhere in
+            // tools/cli/ so this builds on the Windows
+            // CLI lane. Other call sites (cmd_overflow.cpp, cmd_macos.cpp,
+            // update_check.cpp) carry the same pattern.
+#if defined(_WIN32)
+            FILE* pipe = _popen(cmd.c_str(), "r");
+#else
+            FILE* pipe = popen(cmd.c_str(), "r");
+#endif
+            if (!pipe) {
+                std::cerr << "Error: could not invoke curl.\n";
+                return 1;
+            }
+            std::string body;
+            char buf[4096];
+            while (size_t n = fread(buf, 1, sizeof(buf), pipe)) {
+                body.append(buf, n);
+            }
+#if defined(_WIN32)
+            int rc = _pclose(pipe);
+#else
+            int rc = pclose(pipe);
+#endif
+            if (rc != 0 || body.empty()) {
+                std::cerr << "Error: GitHub releases query failed";
+                if (rc != 0)
+                    std::cerr << " (curl exit " << rc << ")";
+                std::cerr << ".\n";
+                std::cerr << "  Check: curl -fsSL " << url << "\n";
+                return 1;
+            }
+            ++pages_fetched;
+
+            std::vector<std::smatch> releases;
+            for (auto it = std::sregex_iterator(body.begin(), body.end(), tag_re);
+                 it != std::sregex_iterator{}; ++it) {
+                releases.push_back(*it);
+            }
+            if (releases.empty())
+                break; // past the last page
+
+            for (std::size_t r = 0; r < releases.size(); ++r) {
+                const auto from = releases[r].position(0) + releases[r].length(0);
+                const auto to = r + 1 < releases.size()
+                                    ? static_cast<std::size_t>(releases[r + 1].position(0))
+                                    : body.size();
+                const std::string object = body.substr(from, to - from);
+                std::smatch pre;
+                if (std::regex_search(object, pre, prerelease_re) && pre[1].str() == "true")
+                    continue;
+                const std::string tag = releases[r][1].str();
+                std::smatch sdk;
+                if (!std::regex_match(tag, sdk, sdk_tag_re))
+                    continue;
+                const std::string version = sdk[1].str();
+                if (std::find(tags.begin(), tags.end(), version) == tags.end())
+                    tags.push_back(version);
+            }
+            if (page == kMaxPages)
+                hit_cap = true;
         }
+
         if (tags.empty()) {
             std::cout << "  (no releases found)\n";
+        } else {
+            for (const auto& v : tags) {
+                std::cout << "  v" << v;
+                if (v == installed_pinned)
+                    std::cout << "  (CLI's pinned SDK version)";
+                std::cout << "\n";
+            }
+        }
+        if (hit_cap) {
+            std::cout << "\n  (list truncated after " << kMaxPages
+                      << " pages; older releases are not shown)\n";
+        }
+        if (tags.empty())
             return 0;
-        }
-        for (const auto& v : tags) {
-            std::cout << "  v" << v;
-            if (v == installed_pinned) std::cout << "  (CLI's pinned SDK version)";
-            std::cout << "\n";
-        }
         std::cout << "\nInstall with: pulp sdk install --version <X.Y.Z>\n";
         return 0;
     }

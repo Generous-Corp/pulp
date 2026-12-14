@@ -1528,3 +1528,63 @@ TEST_CASE("doctor WidgetBridge generated API reports missing inputs and outputs"
     REQUIRE(missing_output.detail.find("packages/pulp-react/src/bridge-globals.generated.d.ts")
             != std::string::npos);
 }
+
+#if !defined(_WIN32)
+namespace {
+
+std::string release_json(const std::string& tag, bool prerelease) {
+    return "{\"url\":\"x\",\"tag_name\":\"" + tag + "\",\"name\":\"" + tag +
+           "\",\"draft\":false,\"prerelease\":" + (prerelease ? "true" : "false") +
+           ",\"assets\":[{\"name\":\"a.tar.gz\"}]}";
+}
+
+std::string run_sdk_available(int& rc) {
+    std::ostringstream out;
+    std::streambuf* old_out = std::cout.rdbuf(out.rdbuf());
+    rc = cmd_sdk({"available"});
+    std::cout.rdbuf(old_out);
+    return out.str();
+}
+
+} // namespace
+
+TEST_CASE("pulp sdk available follows release pages and skips non-SDK tags",
+          "[cli][sdk][releases]") {
+    TempDir tmp;
+    write_file(tmp.path / "page1.json", "[" + release_json("v0.9.0", false) + "," +
+                                            release_json("artifact/pulp-view-audio/abc123", true) +
+                                            "," + release_json("v0.9.1-rc1", true) + "]");
+    write_file(tmp.path / "page2.json",
+               "[" + release_json("v0.7.0", false) + "," + release_json("v0.6.0", false) + "]");
+    write_file(tmp.path / "page3.json", "[]");
+    ScopedEnv url("PULP_SDK_RELEASES_URL", "file://" + (tmp.path / "page{page}.json").string());
+
+    int rc = -1;
+    const auto out = run_sdk_available(rc);
+    REQUIRE(rc == 0);
+    for (const char* version : {"v0.9.0", "v0.7.0", "v0.6.0"}) {
+        INFO(version);
+        const auto first = out.find(std::string("  ") + version);
+        REQUIRE(first != std::string::npos);
+        REQUIRE(out.find(std::string("  ") + version, first + 1) == std::string::npos);
+    }
+    REQUIRE(out.find("artifact") == std::string::npos);
+    REQUIRE(out.find("v0.9.1") == std::string::npos);
+    REQUIRE(out.find("truncated") == std::string::npos);
+}
+
+TEST_CASE("pulp sdk available says when the page cap truncates the list", "[cli][sdk][releases]") {
+    TempDir tmp;
+    write_file(tmp.path / "always.json", "[" + release_json("v1.0.0", false) + "]");
+    // Every page is non-empty, so the listing can only stop at the cap.
+    ScopedEnv url("PULP_SDK_RELEASES_URL", "file://" + (tmp.path / "always.json").string());
+
+    int rc = -1;
+    const auto out = run_sdk_available(rc);
+    REQUIRE(rc == 0);
+    REQUIRE(out.find("truncated after 10 pages") != std::string::npos);
+    const auto first = out.find("  v1.0.0");
+    REQUIRE(first != std::string::npos);
+    REQUIRE(out.find("  v1.0.0", first + 1) == std::string::npos);
+}
+#endif
