@@ -1480,6 +1480,10 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 `Options::use_gpu`, and they make X round trips on resize and paint, so such a
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
+## A stacked bump group takes the fast path only under a live ALLGREEN ruleset
+
+A merge group that carries one earlier queue entry ahead of the bump may take the bump fast path only when the ALLGREEN ruleset is live, the earlier entry's head has its own independent build merge-group run, and the verifier loaded from protected main reproduces the cumulative tree. Stacked entries never use the allowlist fallback and never supply their own verifier code. Every `classify` exit leaves a `bump-fast-path` notice, and `bump_fastpath_report.py` counts stacked refusals separately.
+
 ### A parked Linux test is an expiring record, not a permanent skip
 
 `LINUX_TEST_QUARANTINES` in `tools/ci/ctest_gate_args.py` lists the Linux-only tests excluded from the ctest gate, each with a record and an expiry date. The exclusion is an anchored name match and applies to the Linux runner only. Once a record expires, the gate step fails with the test name and record, so the test must be fixed or the record renewed on purpose.
@@ -3988,7 +3992,10 @@ excluding every pull request in the group; never merge-group runs.
 
 `tools/ci/flake_exoneration.py gate` runs inside the merge-group `macos` ctest
 step after a failure. It returns 0 only when every failing test failed on >= 2
-other pull requests in 24 h, passed by name in main's tip JUnit, is not
+other pull requests in 24 h, passed by name in the JUnit of the group
+base's own gate (`merge_group.base_sha`, walking first-parent past a base
+whose macOS suite did not run; a red drift context makes a base "evidence"
+without a JUnit), is not
 pr-fast/drift-fast, is not touched by `compare/main...<sha>`, and is not a
 build failure, with ctest exit 8 and `LastTestsFailed.log` matching the
 report. It then runs the tests `--stop-on-failure` skipped and judges the
@@ -4015,6 +4022,9 @@ union. Gotchas:
   notrun that is not a deliberate skip is a build failure.
 - The advisory quarantine step restores `Testing/Temporary` after its own
   ctest run for the same reason.
+- Judge main from the group's base, never main's current tip: the tip is often
+  a version bump or skip-safe group whose `macos` job executed nothing, which
+  left main evidence unread on half the red groups of 2026-12-07..13.
 - Only `PULP_FLAKE_EXONERATION_MODE=enforce` acts; unset is shadow, and so is
   the kill switch. Graduation to `enforce` is on evidence, not a date: at least 5 days in shadow AND at least 8 would-excuse decisions, each confirmed by a same-head retry pass, with zero false excusals. Any false excusal resets the count and keeps shadow mode. Quarantine state is
   the open bot-authored `flake-quarantine` issues; a failed read quarantines
