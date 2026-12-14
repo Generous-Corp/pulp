@@ -1071,8 +1071,11 @@ do not start on every `pull_request` push. The `pulp pr` wrapper calls
 `tools/scripts/dispatch_advisory_lanes.sh` after its delegated Shipyard arm/ship
 path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
 so nightly main runs are the interim signal until the Shipyard arm hook lands.
-The sanitizer workflow keeps ASan and UBSan on non-draft PRs that touch
-`core/**`, while TSan is nightly or explicitly dispatched. Coverage is the only
+The sanitizer workflow runs ASan, UBSan and TSan from the nightly `schedule`
+and from `workflow_dispatch`; a pull request does not start it. Its legs run on
+hosted macOS and are advisory, so a per-PR run cost the most of any advisory
+lane while its reds were judged on `main` anyway: dispatch it against a head
+when a change needs the proof before landing. Coverage is the only
 matrix with a `max-parallel: 2` cap; sanitizer legs are independent named jobs,
 not one matrix, so no aggregate cap is claimed. These lanes remain advisory and
 do not replace the required Vellum checks. The hosted Linux and macOS coverage
@@ -1086,6 +1089,15 @@ barrier fails, rather than skips, when a required native leg fails or is
 cancelled. A dispatch that sets `windows_runner_selector_json` also requires the
 Windows Cobertura report, so a Windows proof run cannot read green with its
 Windows leg broken.
+
+Four more advisory lanes judge `main` once a night instead of after every
+merge, and each keeps `workflow_dispatch` for a run on demand: IWYU
+(`iwyu.yml`), the Perfetto tracing build (`tracing-build.yml`), the installed
+SDK consumer smoke (`install-consumer-smoke.yml`) and `sandbox-e2e.yml`. IWYU
+never fails a run, so its findings are in the uploaded report; a pull request
+starts it only when it changes IWYU's own workflow, mappings or annotator. The
+other three never ran on pull requests. `tools/scripts/test_ci_throughput_workflows.py`
+pins these triggers.
 
 The files under `docs/evidence/hosted-macos-advisory/` are labeled pre-change
 baselines. A post-merge follow-up must capture hosted-macOS running plus queued
