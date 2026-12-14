@@ -20,6 +20,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -188,6 +189,24 @@ class GateHostPythonLanes(unittest.TestCase):
 
 
 class RunCappedTests(unittest.TestCase):
+    def test_nice_is_absolute_when_the_caller_already_runs_below_zero(self) -> None:
+        # A hosted runner starts below zero; a relative increment of 19 from -10
+        # lands at 9. Simulate that base without needing privilege.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("run_capped_under_test", HERE / "run_capped.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.target_niceness(-10, 19), 19)
+        self.assertEqual(module.target_niceness(0, 19), 19)
+        # Control: it never raises priority for a caller already lower than asked.
+        self.assertEqual(module.target_niceness(19, 5), 19)
+        calls: list[tuple] = []
+        with unittest.mock.patch.object(module.os, "getpriority", return_value=-10), \
+                unittest.mock.patch.object(module.os, "setpriority",
+                                           side_effect=lambda *a: calls.append(a)):
+            module.apply_niceness(19)
+        self.assertEqual(calls, [(module.os.PRIO_PROCESS, 0, 19)])
+
     def run_capped(self, seconds: float, *cmd: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", str(seconds), "--", *cmd],
                               capture_output=True, text=True, encoding="utf-8", check=False)
