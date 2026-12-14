@@ -393,6 +393,13 @@ class ItemsRoundTrip(RepoCase):
 
 
 class Parsing(unittest.TestCase):
+    def test_a_fence_closes_only_on_an_equal_or_longer_fence_of_its_own_character(self) -> None:
+        line = "accept-review-item: x\n"
+        self.assertEqual(ri.accepted_ids("````\n```\n" + line + "````\n"), set())
+        self.assertEqual(ri.accepted_ids("```\n~~~\n" + line + "```\n"), set())
+        self.assertEqual(ri.accepted_ids("```\n```` \n" + line), set())
+        self.assertEqual(ri.accepted_ids("```\nlog\n````\n" + line), {"x"})
+
     def test_gh_json_flattens_paginated_arrays(self) -> None:
         original = subprocess.run
         subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, '[{"id":1}]\n[{"id":2}]', "")
