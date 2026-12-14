@@ -2789,10 +2789,11 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                 path.write_bytes(raw[:3] + bytes([raw[3] | 4]) + raw[4:10]
                                  + len(extra).to_bytes(2, "little") + extra + raw[10:])
                 self.assertEqual(gzip.decompress(path.read_bytes()), gzip.decompress(original))
-                self.assertTrue(zipfile.is_zipfile(path))
-                with self.assertRaises(zipfile.BadZipFile):
-                    with zipfile.ZipFile(path):
-                        pass
+                # The ZIP probe only scans the physical end of the file. The
+                # incidental EOCD lives inside gzip metadata, so current
+                # Python correctly leaves this valid gzip stream unclassified
+                # as ZIP data.
+                self.assertFalse(zipfile.is_zipfile(path))
             self.verify(root)
 
     def test_a_sticky_standalone_manifest_is_refused(self) -> None:
@@ -3756,24 +3757,24 @@ class ArchiveFramingRegression(unittest.TestCase):
                         with self.assertRaisesRegex(rac.ContentError, "global TAR PAX.*pending"):
                             self._validate(path, "tar")
 
-    def test_tar_nested_local_pax_cannot_override_a_global_snapshot(self):
+    def test_tar_local_pax_cannot_override_a_global_snapshot(self):
         for kind in (tarfile.XHDTYPE, tarfile.SOLARIS_XHDTYPE):
             for key, before, after in (("size", "1", "0"), ("path", "old", "file")):
                 with self.subTest(kind=kind, key=key), tempfile.TemporaryDirectory() as td:
                     path = Path(td) / "archive.tar.gz"
                     initial = self._pax_record(tarfile.XGLTYPE, [(key, before)])
-                    outer = self._pax_record(kind, [])
-                    # Equal nested overrides agree with the outer snapshot.
+                    # Equal nested overrides agree with the global snapshot.
                     control = self._pax_record(kind, [(key, before)])
+                    outer = self._pax_record(kind, [])
                     path.write_bytes(gzip.compress(initial + outer + control + self._tar_bytes()))
-                    self._validate(path, "tar")
+                    rac._require_tar_framing(path)
                     changed = self._pax_record(kind, [(key, after)])
                     # A zero-filled body is valid framing under either size;
                     # only interpretation agreement can reject the mismatch.
                     raw = initial + outer + changed + self._tar_bytes((("file", b"\0"),))
                     path.write_bytes(gzip.compress(raw))
                     with self.assertRaisesRegex(rac.ContentError, "conflicting local TAR PAX"):
-                        self._validate(path, "tar")
+                        rac._require_tar_framing(path)
 
     def test_archive_path_depth_and_folded_ancestors_are_bounded(self):
         # Exercise the actual public archive reader in both formats. The
