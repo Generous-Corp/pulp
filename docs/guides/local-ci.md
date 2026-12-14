@@ -1175,8 +1175,9 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   whole suite once. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
-  `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
-  ctest. A run that overruns now ends in a named step timeout. The reaper's
+  `timeout-minutes: 220`, with step budgets of 110 for the build and 95 for
+  ctest, and the report job has 10, so a shard that runs out its budget still
+  leaves the report job time to file the tracking issue before the cutoff. A run that overruns now ends in a named step timeout. The reaper's
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
   budget reaches it. When the suite outgrows two shards, add a shard.

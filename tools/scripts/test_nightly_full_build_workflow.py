@@ -40,9 +40,15 @@ class NightlyBudgetTests(unittest.TestCase):
         reaper = (WORKFLOWS / "stale-run-reaper.yml").read_text(encoding="utf-8")
         cutoff = int(re.search(r"github\.event\.inputs\.in_progress_max_minutes \|\| '(\d+)'", reaper).group(1))
         self.assertLess(self.job["timeout-minutes"], cutoff)
-        # Setup (checkout, deps, configure) took under 10 minutes; allow 20.
-        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 20
+        # Setup (checkout, deps, configure) took about 7 minutes; allow 15.
+        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 15
         self.assertLessEqual(budget, self.job["timeout-minutes"])
+        # The reaper counts from the run's start, and the report job starts
+        # after the slowest shard: a shard that runs out its budget must still
+        # leave the report job, plus 10 minutes of queueing, under the cutoff,
+        # or the run is reaped before the tracking issue is written.
+        report = self.nightly["jobs"]["report"]["timeout-minutes"]
+        self.assertLessEqual(self.job["timeout-minutes"] + report + 10, cutoff)
 
     def test_ctest_is_parallel_governed_and_bounded_per_test(self):
         run = self.steps["test"]["run"]

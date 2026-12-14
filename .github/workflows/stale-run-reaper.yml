@@ -35,8 +35,9 @@ name: Stale run reaper
 #     "likely already completed" every 30 minutes for weeks.
 #   - The slowest legit run is the nightly full build: ctest shards on
 #     separate runners, each a ~1.5h build plus about an hour of its share of
-#     ctest. Each shard carries its own timeout-minutes below this 4h cutoff,
-#     so an overrun ends in a named step timeout rather than a reap;
+#     ctest, then a short report job. A shard's timeout-minutes plus the
+#     report job's stays below this 4h cutoff, so an overrun ends in a named
+#     step timeout and a filed tracking issue rather than a reap;
 #     tools/scripts/test_nightly_full_build_workflow.py fails if the two
 #     drift apart. Raise the cutoff only with that budget, never alone.
 #   - Never cancels its own run (skips `${{ github.run_id }}`).

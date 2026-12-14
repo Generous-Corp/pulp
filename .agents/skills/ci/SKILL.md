@@ -10077,8 +10077,10 @@ outgrew the reaper's 240-minute cutoff):
   its own full build; a final `report` job combines the shards' recorded
   statuses and owns the tracking issue. Add a shard rather than raising a
   budget when the suite grows; the repo is public, so hosted minutes are free.
-- Each shard's `timeout-minutes` stays below `stale-run-reaper.yml`'s cutoff, so a
-  slow run ends in a named step timeout, not an anonymous reap.
+- Each shard's `timeout-minutes` plus the report job's, plus 10 minutes of
+  queueing, stays below `stale-run-reaper.yml`'s cutoff (the reaper counts from
+  the run's start), so a slow run ends in a named step timeout and a filed
+  tracking issue, not an anonymous reap.
   `test_nightly_full_build_workflow.py` fails if they drift. Do not raise the
   reaper's global cutoff to fit the nightly.
 - A shard whose ctest produced no status (timeout or cancel), or that recorded

@@ -54,9 +54,11 @@ jobs:
     name: Full build + ctest shard ${{ matrix.shard }}
     if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
     runs-on: macos-15
-    # Below stale-run-reaper.yml's 240-minute cutoff, with room for the
-    # reporting steps. Step budgets: setup <= 20, build 115, ctest 95.
-    timeout-minutes: 232
+    # The reaper counts from the run's start, and the report job runs after
+    # the slowest shard, so shard + report + queue slack stays under its
+    # 240-minute cutoff. Step budgets: setup <= 15 (about 7 measured),
+    # build 110 (about 90 measured), ctest 95.
+    timeout-minutes: 220
     strategy:
       # One shard's failure must not cancel the other's half of the suite.
       fail-fast: false
@@ -116,7 +118,7 @@ jobs:
 
       - name: Build everything (keep-going)
         id: build
-        timeout-minutes: 115
+        timeout-minutes: 110
         shell: bash
         run: |
           set -o pipefail
