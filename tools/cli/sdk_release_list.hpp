@@ -68,7 +68,8 @@ inline std::vector<std::string> parse_release_versions(const std::string& body) 
             return release.hasObjectMember(key) && release[key].isBool() && release[key].getBool();
         };
         if (flag("draft") || flag("prerelease")) continue;
-        std::string tag = release["tag_name"].isString() ? release["tag_name"].getString() : "";
+        std::string tag;
+        if (release["tag_name"].isString()) tag = std::string(release["tag_name"].getString());
         if (is_sdk_tag(tag)) out.push_back(tag.substr(1));
     }
     return out;
