@@ -95,6 +95,12 @@ UNIT_HEADERS_WRONG = 15
 # dependency such as PyYAML): not evidence that the committed file is stale.
 VERIFIER_MISSING_DEPENDENCY = 3
 
+# Catch2 discovery registers case names as CTest tests. Keep selectors for
+# suites whose source filename does not identify a useful discovered name.
+TEST_SOURCE_SELECTORS = {
+    "test/test_browser_import_cli.cpp": "browser CLI",
+}
+
 FREEZE_CHECKER_REL = "tools/scripts/vellum_freeze_check.py"
 CHANGE_EVENT_DIR_REL = ".github/vellum-change-events"
 OWNERSHIP_MAP_REL = ".github/vellum-ownership.json"
@@ -221,8 +227,11 @@ def _suggested_tests(changed: set[str], checker_rel: str) -> list[str]:
         elif path.endswith((".test.mjs", ".test.js", ".test.ts")):
             tests.append(f"node --test {path}")
         elif path.startswith("test/") and name.startswith("test_") and path.endswith(".cpp"):
-            target = "pulp-test-" + name[len("test_"):-len(".cpp")].replace("_", "-")
-            tests.append(f"ctest --test-dir build -R {target}")
+            selector = TEST_SOURCE_SELECTORS.get(path)
+            if selector is None:
+                selector = "pulp-test-" + name[len("test_"):-len(".cpp")].replace("_", "-")
+            pattern = f'"{selector}"' if any(char.isspace() for char in selector) else selector
+            tests.append(f"ctest --test-dir build -R {pattern}")
     tests.append(
         f"python3 {checker_rel} --base <merge-base origin/main HEAD> --head <HEAD>")
     tests.append("vellum-expansion-watch")

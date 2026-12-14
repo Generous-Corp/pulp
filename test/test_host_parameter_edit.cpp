@@ -301,6 +301,54 @@ TEST_CASE("an origin scope on one thread does not silence another",
     REQUIRE(log.count(EditLog::Entry::Kind::value) == 1);
 }
 
+TEST_CASE("a bare editor write is reported as a whole begin, value, end bracket",
+          "[host-parameter-edit][bracket]") {
+    // A script-style setParam is a store write with no gesture open. VST3
+    // allows performEdit only between beginEdit and endEdit, so the bridge
+    // must supply the bracket itself.
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+
+    store.set_normalized(kGain, 0.4f);
+
+    REQUIRE(log.stream() == "B V E");
+    REQUIRE(log.entries[1].normalized == 0.4f);
+    REQUIRE(log.entries[0].id == kGain);
+    REQUIRE(log.entries[2].id == kGain);
+}
+
+TEST_CASE("repeated bare writes each carry their own bracket", "[host-parameter-edit][bracket]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+
+    store.set_normalized(kGain, 0.2f);
+    store.set_normalized(kGain, 0.6f);
+
+    REQUIRE(log.stream() == "B V E B V E");
+}
+
+TEST_CASE("a write inside an open gesture is not bracketed a second time",
+          "[host-parameter-edit][bracket]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+
+    store.begin_gesture(kGain);
+    store.set_normalized(kGain, 0.3f);
+    store.set_normalized(kGain, 0.5f);
+    store.end_gesture(kGain);
+
+    REQUIRE(log.count(EditLog::Entry::Kind::begin) == 1);
+    REQUIRE(log.count(EditLog::Entry::Kind::end) == 1);
+    REQUIRE(log.entries.front().kind == EditLog::Entry::Kind::begin);
+    REQUIRE(log.entries.back().kind == EditLog::Entry::Kind::end);
+}
+
 TEST_CASE("destroying the bridge stops all reporting",
           "[host-parameter-edit][wah-5]") {
     StateStore store;
@@ -318,7 +366,8 @@ TEST_CASE("destroying the bridge stops all reporting",
 
     // The editor is gone; a late store write must not reach a dead adapter.
     REQUIRE(log.count(EditLog::Entry::Kind::value) == 1);
-    REQUIRE(log.count(EditLog::Entry::Kind::begin) == 0);
+    // Only the bare write made while the bridge was alive was bracketed.
+    REQUIRE(log.count(EditLog::Entry::Kind::begin) == 1);
 }
 
 TEST_CASE("gestures on different parameters keep their own streams",
@@ -414,6 +463,21 @@ TEST_CASE("genuine plug-in edits still report beside host automation",
     }).join();
     store.set_value(kOther, 0.25f);
     REQUIRE(log.count(EditLog::Entry::Kind::value) == 1);
+}
+
+TEST_CASE("a bare write mirroring host automation reports no bracket",
+          "[host-parameter-edit][echo][bracket]") {
+    // The bracket must not resurrect an echo: the guard drops the write before
+    // either half of the bracket is emitted.
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+
+    host_writes_on_audio_thread(store, kGain, 0.4f);
+    store.set_value(kGain, 0.4f);
+
+    REQUIRE(log.entries.empty());
 }
 
 TEST_CASE("the echo window closes", "[host-parameter-edit][echo]") {

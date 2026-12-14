@@ -122,10 +122,6 @@ class VerifyLinuxRunnerGroupTests(unittest.TestCase):
             )
         )
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TransientApiRetryTests(unittest.TestCase):
     """A degraded API must not read as a policy verdict, and must still fail closed."""
 
@@ -193,3 +189,7 @@ class TransientApiRetryTests(unittest.TestCase):
         self.assertTrue(MODULE.is_transient_api_error("No server is currently available"))
         self.assertFalse(MODULE.is_transient_api_error("gh: Not Found (HTTP 404)"))
         self.assertFalse(MODULE.is_transient_api_error("workflow is not allowed"))
+
+
+if __name__ == "__main__":
+    unittest.main()

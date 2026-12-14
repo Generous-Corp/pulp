@@ -58,7 +58,7 @@ EXTERNAL_NS_RE = re.compile(r"^[a-z0-9_+-]+::[a-z0-9_+:-]+$")
 TARGET_SHAPED_RE = re.compile(r"^pulp-[a-z0-9_+-]+$")
 ORDINARY_TARGET_RE = re.compile(r"^[a-z_][a-z0-9_+.-]*$")
 SOURCE_SUFFIX_RE = re.compile(r"\.(?:c|cc|cpp|cxx|m|mm|h|hh|hpp|hxx|swift|rs)$")
-SYSTEM_LINK_NAMES = {"atomic", "c", "dl", "dwmapi", "gcc", "gcc_s", "m", "pthread",
+SYSTEM_LINK_NAMES = {"atomic", "bsm", "c", "dl", "dwmapi", "gcc", "gcc_s", "m", "pthread",
                      "rt", "stdc++"}
 GENERATOR_TOKENS = {"build_interface", "config", "install_interface", "link_only",
                    "target_objects", "target_file", "target_file_base_name",

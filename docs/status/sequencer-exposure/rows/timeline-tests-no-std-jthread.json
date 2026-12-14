@@ -1,0 +1,56 @@
+{
+  "id": "timeline-tests-no-std-jthread",
+  "title": "Timeline tests join plain std::thread workers instead of std::jthread, which Apple libc++ withholds",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "d98dce1b-5a91-4ed8-9172-235a8907706c",
+  "owned_paths": [
+    "test/test_timeline_agent.cpp",
+    "test/test_timeline_scale.cpp",
+    ".agents/skills/timeline/SKILL.md",
+    "docs/status/sequencer-exposure/rows/timeline-tests-no-std-jthread.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_timeline_agent.cpp",
+      "needles": [
+        "std::vector<std::thread> workers;"
+      ]
+    },
+    {
+      "path": "test/test_timeline_scale.cpp",
+      "needles": [
+        "class StoppableThread",
+        "StoppableThread reader("
+      ]
+    },
+    {
+      "path": ".agents/skills/timeline/SKILL.md",
+      "needles": [
+        "Timeline tests use `std::thread`, never `std::jthread`"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "Test thread type only; no installed SDK surface changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI behaviour changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation or timeline authority changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live product control or capability is added."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Test infrastructure only; no agent capability is advertised."
+    }
+  }
+}

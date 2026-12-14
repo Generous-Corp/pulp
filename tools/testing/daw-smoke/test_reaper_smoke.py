@@ -1241,10 +1241,6 @@ class StallClassification(unittest.TestCase):
             self.assertLess(sleep.call_count, 5, "waited out the cap")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def test_seeded_config_never_reopens_the_users_project(tmp_path, monkeypatch):
     """The smoke must not open somebody's session, or list their filenames.
 
@@ -1316,3 +1312,7 @@ class WhyNoEditorWindow(unittest.TestCase):
         why = self._why(0, "REAPER, Track 1", "")
         self.assertIn("Track 1", why)
         self.assertIn("none matched", why)
+
+
+if __name__ == "__main__":
+    unittest.main()
