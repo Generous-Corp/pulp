@@ -13,6 +13,15 @@ if(TARGET pulp-render)
 endif()
 pulp_add_test_group(pulp-test-group-view-widgets LIBRARIES ${_pulp_view_group_libs})
 
+# The WOFF2 decoder is part of the Skia-backed font registry only; a build
+# without Skia (the GPU-off sanitizer lanes) links the stub registry, which
+# reports it unavailable. Where Skia is present the decoder must be there, so the
+# sealed-WOFF2 case requires it instead of skipping.
+if(PULP_HAS_SKIA)
+    target_compile_definitions(pulp-test-group-view-widgets PRIVATE
+        PULP_TEST_EXPECTS_WOFF2_DECODER=1)
+endif()
+
 # The WidgetBridge cases that recurse until QuickJS's own stack limit trips need
 # more native stack than MSVC's 1 MB default, or the process overflows first.
 # The web-compat executables get the same headroom on Apple and Linux.
