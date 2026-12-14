@@ -9,6 +9,24 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12931"></a>
+## [1.293.1] - 2026-12-13
+
+- release/version bump ([#13633](https://github.com/Generous-Corp/pulp/pull/13633))
+
+<a id="v12930"></a>
+## [1.293.0] - 2026-12-13
+
+- release/version bump ([#13630](https://github.com/Generous-Corp/pulp/pull/13630))
+- fix/isolated clap graph sleeps ([#13628](https://github.com/Generous-Corp/pulp/pull/13628))
+- fix/script reader shard headroom ([#13612](https://github.com/Generous-Corp/pulp/pull/13612))
+- feature/nightly full suite net ([#13627](https://github.com/Generous-Corp/pulp/pull/13627))
+- fix/san flakes pu16 ([#13626](https://github.com/Generous-Corp/pulp/pull/13626))
+- feature/lint fixed sleep then assert ([#13623](https://github.com/Generous-Corp/pulp/pull/13623))
+- fix/gpu audio wake test cadence ([#13625](https://github.com/Generous-Corp/pulp/pull/13625))
+- fix/isolated clap recover flake ([#13621](https://github.com/Generous-Corp/pulp/pull/13621))
+- build/stable script family names ([#13618](https://github.com/Generous-Corp/pulp/pull/13618))
+
 <a id="v12920"></a>
 ## [1.292.0] - 2026-12-13
 
@@ -14655,6 +14673,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.293.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.1
+[1.293.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.0
 [1.292.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.292.0
 [1.291.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.291.0
 [1.290.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.290.2
