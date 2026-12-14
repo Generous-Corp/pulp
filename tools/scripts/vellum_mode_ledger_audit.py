@@ -76,6 +76,8 @@ EXTERNAL_INCLUDES = re.compile(
     r'^(?:\$\{(?:CMAKE_SOURCE_DIR|PROJECT_SOURCE_DIR|PULP_SOURCE_DIR)\}/'
     r'(?:tools|examples|core)/|\$\{PULP_ROOT_DIR\}/test/support/|'
     r'\$\{_legacy_view_dir\}/)[\w./+-]+\.cmake$')
+# CMake modules shipped with CMake itself, found without CMAKE_MODULE_PATH.
+SYSTEM_MODULES = {"CTest", "GNUInstallDirs"}
 # Deferred callees defined outside the replayed manifests, which never run in the replay.
 EXTERNAL_DEFERRED = {"pulp_legacy_view_check_definitions"}
 
@@ -213,17 +215,24 @@ def literal_include(path):
 
 
 def registering_functions(calls):
-    """Functions whose body registers a test, declares a target or defers another call."""
-    names, current = set(), None
+    """Functions that register a test, declare a target or defer a call, directly or by
+    calling another such function."""
+    direct, called, current = set(), {}, None
     for _, command, body in calls:
         command = command.lower()
         if command in {"function", "macro"}:
             current = first_cmake_argument(body).lower()
+            called[current] = set()
         elif command in {"endfunction", "endmacro"}:
             current = None
-        elif current and (command in REGISTRATIONS | TARGET_DECLARATIONS | RETIRE
-                          or command in {"cmake_language", "include"}):
-            names.add(current)
+        elif current:
+            called[current].add(command)
+            if command in REGISTRATIONS | TARGET_DECLARATIONS | RETIRE | {"cmake_language", "include"}:
+                direct.add(current)
+    names = set(direct)
+    while grown := {name for name, commands in called.items()
+                    if name not in names and commands & names}:
+        names |= grown
     return names
 
 
@@ -232,15 +241,19 @@ def drop_or_refuse(command, body, local_functions, registering=None):
     arg = first_cmake_argument(body)
     flat = " ".join(body.split())
     if command == "include":
-        if EXTERNAL_INCLUDES.match(arg) or re.fullmatch(r"[A-Za-z]+", arg):
+        if EXTERNAL_INCLUDES.match(arg) or arg in SYSTEM_MODULES:
             return ""
         if arg in {"${_pulp_test_fragment}", "${_scanner}"}:
             return ""
     elif command == "cmake_language":
-        deferred = re.match(
-            r'(?:EVAL\s+CODE\s+"\s*cmake_language\(\s*)?DEFER\s+DIRECTORY\s+'
-            r'(?:\[\[[^\]]*\]\]|"?\$\{\w+\}"?)\s+CALL\s+"?([A-Za-z_]\w*)"?', flat)
-        callee = deferred and deferred[1]
+        # One deferred call and nothing else: an EVAL string carrying a second statement
+        # must not ride in behind a harmless first one.
+        deferred = re.fullmatch(
+            r'(?:EVAL\s+CODE\s+"\s*cmake_language\(\s*DEFER\s+DIRECTORY\s+'
+            r'(?:\[\[[^\]]*\]\]|\$\{\w+\})\s+CALL\s+([A-Za-z_]\w*)(?:\s[^")]*)?\)"'
+            r'|DEFER\s+DIRECTORY\s+(?:\[\[[^\]]*\]\]|"?\$\{\w+\}"?)\s+CALL\s+'
+            r'"?([A-Za-z_]\w*)"?(?:\s.*)?)', flat)
+        callee = deferred and (deferred[1] or deferred[2])
         # A local callee is dropped only when its body is known to register nothing, so
         # the deferral cannot hide a test; without that knowledge it is refused.
         if callee and (callee in EXTERNAL_DEFERRED

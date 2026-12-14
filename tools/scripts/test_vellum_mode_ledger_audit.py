@@ -302,6 +302,22 @@ cmake_language(EVAL CODE "
             rows = {name: status for name, status, _, _ in audit(Path(directory))}
             self.assertEqual(rows, {"plain": "runs-fine"})
 
+    def test_deferral_cannot_smuggle_a_registration_past_the_audit(self):
+        quiet = 'function(_quiet)\nmessage(STATUS x)\nendfunction()\n'
+        indirect = ('function(_a)\nadd_test(NAME hidden COMMAND python)\nendfunction()\n'
+                    'function(_b)\n_a()\nendfunction()\n'
+                    'cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY '
+                    '[[${CMAKE_SOURCE_DIR}]] CALL _b)")\n')
+        second = (quiet + 'cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY '
+                  '[[${CMAKE_SOURCE_DIR}]] CALL _quiet) add_test(NAME hidden COMMAND x)")\n')
+        module = 'include(Registrar)\n'
+        for label, fixture in {"indirect": indirect, "second statement": second,
+                               "module path include": module}.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                checkout_with(directory, fixture)
+                with self.assertRaisesRegex(RuntimeError, "audit cannot replay"):
+                    audit(Path(directory))
+
     def test_classified_no_op_commands_do_not_stop_the_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout_with(directory, 'message(STATUS "x")\n'
