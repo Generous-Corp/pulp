@@ -662,11 +662,11 @@ class WorkflowBuildDirTests(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertIn(suite, regex_line)
 
-        pull_request_paths = text.split("  pull_request:", 1)[1].split(
-            "  schedule:", 1
-        )[0]
-        self.assertIn("- 'core/**'", pull_request_paths)
-        self.assertNotIn("- 'inspect/**'", pull_request_paths)
+        # The control suites are selected without widening when the lane
+        # runs: a pull request never starts it, only schedule and dispatch.
+        triggers = text.split("\njobs:", 1)[0]
+        self.assertNotIn("\n  pull_request:", triggers)
+        self.assertIn("\n  schedule:", triggers)
 
     def test_fuzz_workflow_builds_and_runs_control_protocol_targets(self) -> None:
         text = TIMELINE_FUZZ_WORKFLOW.read_text(encoding="utf-8")
