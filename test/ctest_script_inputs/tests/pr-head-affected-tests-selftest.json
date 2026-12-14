@@ -25,6 +25,7 @@
    "experimental/pulp-rs/src/main.rs",
    "experimental/pulp-rs/tests/fixtures/docs/mini_docs_tree/docs/reference/cli.md",
    "inspect/src",
+   "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
    "test/CMakeLists.txt",
    "test/cmake",
    "test/cmake/cmake_smoke_tests.cmake",
