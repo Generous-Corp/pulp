@@ -129,10 +129,20 @@ void HostParameterEditBridge::on_value(state::ParamID id, float plain) {
     if (echo_guard_.is_echo(store_, id))
         return;
     if (!callbacks_.value) return;
+    // A bare write, with no gesture open on the parameter, still reaches the
+    // host as a whole bracket: VST3 defines performEdit only between beginEdit
+    // and endEdit, and hosts differ in how they treat one outside it
+    // (automation write modes, undo grouping). A write inside a gesture is
+    // that gesture's value and is bracketed by the gesture itself.
+    const bool bare = !store_.gesture_open(id);
+    if (bare && callbacks_.begin)
+        callbacks_.begin(id);
     // The value this write stored, not a re-read: another listener on this
     // write may already have run a host automation write, and the store would
     // then hold the host's value rather than the user's.
     report(id, plain);
+    if (bare && callbacks_.end)
+        callbacks_.end(id);
 }
 
 void HostParameterEditBridge::report(state::ParamID id, float plain) {
