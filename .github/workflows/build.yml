@@ -3551,16 +3551,30 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # The restore runs with a token, so it never executes the checked-out
+      # tree: the script comes from the protected base (the merge group's base,
+      # or main itself on a main push). Until the script exists there, ctest
+      # keeps its default order.
       - name: Restore CTest cost data
         if: github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         continue-on-error: true
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TRUSTED_BASE_SHA: ${{ github.event.merge_group.base_sha || github.sha }}
+          COST_TARGET: ${{ matrix.key }}
         run: |
-          python3 tools/ci/ctest_cost_data.py \
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/ctest-cost-data-trusted"
+          mkdir -p "$trusted"
+          if ! git cat-file -e "$TRUSTED_BASE_SHA:tools/ci/ctest_cost_data.py" 2>/dev/null; then
+            echo "::notice title=ctest-cost-data::restore script is not on the protected base; default order"
+            exit 0
+          fi
+          git show "$TRUSTED_BASE_SHA:tools/ci/ctest_cost_data.py" > "$trusted/ctest_cost_data.py"
+          python3 "$trusted/ctest_cost_data.py" \
             --build-dir "$PULP_BUILD_DIR" --repository "$GITHUB_REPOSITORY" \
-            --event "$GITHUB_EVENT_NAME" --target "${{ matrix.key }}"
+            --event "$GITHUB_EVENT_NAME" --target "$COST_TARGET"
 
       # A test the merge-group gate excused as a flake 3 times in 7 days is
       # quarantined for 14 days by an owner issue (flake-quarantine.yml). This
