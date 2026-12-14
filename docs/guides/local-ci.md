@@ -1145,6 +1145,36 @@ therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
 
+## The nightly full build has a time budget and a freshness alarm
+
+`nightly-full-build.yml` is the only run of every test label the per-PR gate
+excludes (`validation`, `slow`, `performance`, `bench`, `quality-lab`). Its
+suite is about 28,000 tests and roughly three hours of serial ctest time, on
+top of an hour and a half of build. Run serially it overran the stale-run
+reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
+
+- **ctest runs in parallel at the governed share.** `-j` comes from
+  `tools/ci/governed-build.sh --probe-jobs` (the same bound `pulp build` uses:
+  the lower of the cores and RAM divided by 1.5 GiB), capped at 4 because
+  several tests configure and build whole trees. It is never the whole
+  machine. `--timeout 120` is the per-PR gate's default for a test that sets no
+  `TIMEOUT`; the slow configure and packaging tests set their own.
+- **The budget sits under the reaper's cutoff.** The job has
+  `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
+  ctest. A run that overruns now ends in a named step timeout. The reaper's
+  240-minute cutoff is unchanged, and
+  `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
+  budget reaches it.
+- **An unfinished ctest is a failure, a failing test is not.** A ctest killed
+  by its timeout or a cancel writes no status, and `Compute result` reads that
+  as an incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking
+  issue then names the tests still running when it stopped.
+- **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
+  reads the nightly's runs on `main` and opens one tracking issue ("Nightly
+  full build has had no success in 36 hours") when none has succeeded in that
+  time, whatever the cause: cancelled runs, a dropped schedule, a disabled
+  workflow. It closes the issue when the nightly succeeds.
+
 ## Windows runs nightly, not per merge
 
 Windows is billed at **2x** on GitHub-hosted runners and **gates nothing** — no
@@ -2953,11 +2983,18 @@ Python tool scripts and skill docs select through generated families.
 `test/ctest_script_inputs/` (each script-driven ctest's entry and the
 inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
-`.shipyard/changed-surface-families.toml`, which the selection names as its
+`.shipyard/changed-surface-families.toml`. Each such family is named after
+its first script (`script-readers-<stem>`), so a change to a script's readers
+edits that family's `tests` list instead of renaming it, and concurrent pull
+requests that add different scripts merge without a conflict in the file.
+The selection names that file as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
 policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
 the generator writes TOML shards under that directory. Each shard holds
-fewer than 1,000 lines and 60,000 bytes. The output requires one source
+fewer than 1,000 lines and 60,000 bytes. Reader families land in one of
+`SHARD_BUCKETS` hash buckets chosen from their first path, and a test fails when
+any shard passes 85% of either limit, so raise `SHARD_BUCKETS` before a shard
+overflows. The output requires one source
 setting and rejects a legacy file beside the directory. Use a Shipyard
 planner that supports `families_dir` before switching the selector.
 

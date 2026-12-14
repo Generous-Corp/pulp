@@ -3882,10 +3882,16 @@ and each one fails a different check on the PR head if it is hand-edited:
 compares each entry's TIMEOUT, RESOURCE_LOCK and argv to the registration), and
 the changed-surface script families file `.shipyard/changed-surface-families.toml`
 (`changed-surface-script-families-drift`, which must map every new script and
-list every new reader of `.agents/skills/*/SKILL.md`). When the selector sets
+list every new reader of `.agents/skills/*/SKILL.md`). Reader families are named after
+their first script (`script-readers-<stem>`), not a hash of their readers, so a
+new reader edits one `tests` list and two PRs adding different scripts merge
+cleanly; if the file still conflicts, regenerate it rather than resolving by hand. When the selector sets
 `families_dir = .shipyard/changed-surface-families`, the generator writes sharded
-TOML files under that directory (each under 1,000 lines and 60,000 bytes) and
-refuses a legacy file beside it; the planner must support `families_dir` before
+TOML files under that directory (each under 1,000 lines and 60,000 bytes; reader
+families spread over `SHARD_BUCKETS` stable hash buckets, and
+`test_shards_keep_headroom_on_the_live_inventory` fails once any shard passes
+85% of a cap, so raise `SHARD_BUCKETS` then, never rename a script to dodge a
+bucket) and refuses a legacy file beside it; the planner must support `families_dir` before
 the selector switches. Regenerate all three from
 a configured build: `script_test_inputs.py --build-dir B --write`,
 `source_selftests.py write --build-dir B` (`--add <name>` for a new entry), and
@@ -9985,8 +9991,24 @@ What it does:
   `release-cadence-check.yml` (`permissions: issues: write`).
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
-a test target PR CI never compiles. Download the `nightly-full-build-logs`
-artifact for the full failure list.
+a test target PR CI never compiles, or the ctest step did not finish. Download
+the `nightly-full-build-logs` artifact for the full failure list; the tracker
+body names the tests still running when an unfinished run stopped.
+
+Budget rules (the nightly was cancelled in 20 of 30 runs when its serial ctest
+outgrew the reaper's 240-minute cutoff):
+
+- ctest runs `-j` at the governed share (`governed-build.sh --probe-jobs`,
+  capped at 4) with `--timeout 120`; never a whole-machine count.
+- The job's `timeout-minutes` stays below `stale-run-reaper.yml`'s cutoff, so a
+  slow run ends in a named step timeout, not an anonymous reap.
+  `test_nightly_full_build_workflow.py` fails if they drift. Do not raise the
+  reaper's global cutoff to fit the nightly.
+- A ctest that produced no status (timeout or cancel) fails the run;
+  individually failing tests stay informational
+  (`tools/ci/nightly_ctest_report.py`).
+- `nightly-freshness-check.yml` files "Nightly full build has had no success in
+  36 hours" when no run on `main` has succeeded in that time.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 

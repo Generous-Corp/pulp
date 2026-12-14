@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail on a newly introduced UNBOUNDED wait in a test.
+"""Fail on a newly introduced UNBOUNDED wait, or fixed-sleep sync, in a test.
 
 A concurrency test routinely has to wait for a worker to reach some state before
 it can assert anything. Three shapes are used for that in this repo, and only
@@ -69,6 +69,20 @@ CV_WAIT = re.compile(r"\b\w*(cv|condition|changed|state_changed)\w*\.wait\s*\(\s
 # process waits (a different animal with its own timeout plumbing).
 FUTURE_WAIT = re.compile(r"\b([A-Za-z_]\w*)\s*\.\s*wait\s*\(\s*\)\s*;")
 PROCESS_WAIT_RECEIVERS = {"cp", "child", "proc", "process", "moved", "assigned"}
+
+
+# A fixed sleep that is the only thing between a producer and the assertion
+# that reads its result. It passes on an idle host and fails when the producer
+# is scheduled late, which reads as a product regression. Wait on the real
+# condition (wait_for_condition) instead. A sleep inside a polling loop, or
+# with a deadline in the preceding lines, is a poll and is not flagged.
+FIXED_SLEEP = re.compile(r"\b(sleep_for|usleep)\s*\(")
+ASSERTION = re.compile(r"\b(REQUIRE|CHECK|ASSERT|EXPECT)\w*\s*\(")
+POLL_CONTEXT = re.compile(r"\b(while|for|do)\b|wait_for_condition|pump_until|wait_for_progress")
+FIXED_SLEEP_WAIVER = "fixed-sleep: allow"
+FIXED_SLEEP_WAIVER_WITH_REASON = re.compile(r"fixed-sleep: allow\s+\S")
+SLEEP_ASSERT_WINDOW = 3
+SLEEP_CONTEXT_WINDOW = 6
 
 
 class Finding:
@@ -186,6 +200,29 @@ def _classify(line: str, statement: str, preceding: str = "") -> Optional[str]:
     return None
 
 
+def _classify_fixed_sleep(lines: list[str], idx: int) -> Optional[str]:
+    """Violation kind for a fixed sleep at 0-based `idx`, or None."""
+    line = lines[idx]
+    code = line.split("//", 1)[0]
+    if not FIXED_SLEEP.search(code):
+        return None
+    nearby = lines[max(0, idx - 1) : idx + 1]
+    if any(FIXED_SLEEP_WAIVER in n for n in nearby):
+        if any(FIXED_SLEEP_WAIVER_WITH_REASON.search(n) for n in nearby):
+            return None
+        return "`fixed-sleep: allow` needs a reason"
+    following = "\n".join(lines[idx + 1 : idx + 1 + SLEEP_ASSERT_WINDOW])
+    if not ASSERTION.search(following):
+        return None
+    context = "\n".join(lines[max(0, idx - SLEEP_CONTEXT_WINDOW) : idx])
+    if POLL_CONTEXT.search(context) or BOUNDED_HINT.search(context):
+        return None
+    return (
+        "fixed sleep is the only guard before an assertion — wait on the "
+        "condition with pulp::test::wait_for_condition"
+    )
+
+
 def scan_file(root: Path, rel: str, only_lines: Optional[set[int]]) -> list[Finding]:
     # Scope is enforced here rather than only in the callers: a check that holds
     # on one path into a function and not another is the shape this whole guard
@@ -205,7 +242,7 @@ def scan_file(root: Path, rel: str, only_lines: Optional[set[int]]) -> list[Find
         # the statement (not the raw line) is what gets checked.
         statement = _logical_statement(lines, idx - 1)
         preceding = lines[idx - 2] if idx >= 2 else ""
-        kind = _classify(line, statement, preceding)
+        kind = _classify(line, statement, preceding) or _classify_fixed_sleep(lines, idx - 1)
         if kind:
             findings.append(Finding(rel, idx, kind, line))
     return findings
@@ -280,6 +317,7 @@ def main(argv: list[str]) -> int:
         "  CHECK(cv.wait_for(lock, std::chrono::seconds(10), [&] { return ready; }));\n\n"
         f"If the wait is genuinely bounded elsewhere, add `// {SUPPRESSION} <reason>`\n"
         "with a reason that covers the code-under-test never publishing the value.\n"
+        f"A sleep that is intentionally fixed takes `// {FIXED_SLEEP_WAIVER} <reason>`.\n"
     )
     return 1
 
