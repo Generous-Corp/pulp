@@ -1898,6 +1898,7 @@ class BrowserCaptureHostedJobTest(unittest.TestCase):
         self.assertEqual(self.job["runs-on"], "macos-15")
         native = {
             "github.event_name": "merge_group",
+            "needs.resolve-provider.result": "success",
             "needs.classify.result": "success",
             "needs.classify.outputs.native_build_required": "true",
             "needs.cheap-first.outputs.verdict": "pass",
@@ -1918,8 +1919,9 @@ class BrowserCaptureHostedJobTest(unittest.TestCase):
             ({"needs.protected-receipt-reuse.outputs.macos_reused": "true"}, False),
             ({"needs.protected-receipt-reuse.outputs.build_required": "false"}, False),
             ({"needs.protected-receipt-reuse.result": "failure"}, True),
-            # Fails closed: the first step refuses this verdict.
+            # Fails closed: the first step refuses these verdicts.
             ({"needs.classify.result": "failure"}, True),
+            ({"needs.resolve-provider.result": "failure"}, True),
         )
         for change, expected in cases:
             with self.subTest(change=change):
@@ -1929,13 +1931,16 @@ class BrowserCaptureHostedJobTest(unittest.TestCase):
                        "needs.protected-receipt-reuse.outputs.build_required == 'true'"):
             self.assertIn(clause, build_if)
 
-    def test_first_step_fails_closed_without_a_classify_verdict(self) -> None:
+    def test_first_step_fails_closed_without_provider_and_classify_verdicts(self) -> None:
         first = self.job["steps"][0]
         script = first["run"]
-        for result, code in (("failure", 1), ("skipped", 1), ("success", 0)):
-            with self.subTest(classify=result):
-                proc = subprocess.run(["bash", "-c", script], env={"CLASSIFY_RESULT": result, "PATH": os.environ["PATH"]},
-                                      capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+        for provider, classify, code in (("success", "failure", 1), ("success", "skipped", 1),
+                                         ("failure", "success", 1), ("skipped", "success", 1),
+                                         ("success", "success", 0)):
+            with self.subTest(provider=provider, classify=classify):
+                env = {"PROVIDER_RESULT": provider, "CLASSIFY_RESULT": classify, "PATH": os.environ["PATH"]}
+                proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                                      encoding="utf-8", timeout=30, check=False)
                 self.assertEqual(proc.returncode, code, proc.stdout)
 
     def test_node_matches_the_toolchain_manifest(self) -> None:

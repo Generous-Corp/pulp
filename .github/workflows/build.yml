@@ -5397,16 +5397,18 @@ jobs:
   # runs).
   browser-capture:
     name: browser-capture
-    needs: [classify, protected-receipt-reuse, cheap-first]
+    needs: [resolve-provider, classify, protected-receipt-reuse, cheap-first]
     # Merge groups only: a pull request head's gate runs the pr-fast tier,
     # which holds neither suite. Otherwise the macOS leg's own start condition
     # (the `build` job's, plus a macOS receipt reuse), so the two run on the
-    # same groups; a failed classify starts it to fail closed.
+    # same groups; a failed provider resolution or classify starts it to
+    # fail closed, as the `macos` bootstrap jobs do.
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
       && github.event_name == 'merge_group'
-      && (needs.classify.result != 'success'
+      && (needs.resolve-provider.result != 'success'
+          || needs.classify.result != 'success'
           || (needs.classify.outputs.native_build_required == 'true'
               && needs.cheap-first.outputs.verdict != 'block'
               && (needs.protected-receipt-reuse.result != 'success'
@@ -5416,11 +5418,16 @@ jobs:
     continue-on-error: true
     timeout-minutes: 30
     steps:
-      - name: Refuse to run without a classify verdict
+      - name: Refuse to run without a provider and classify verdict
         shell: bash
         env:
+          PROVIDER_RESULT: ${{ needs.resolve-provider.result }}
           CLASSIFY_RESULT: ${{ needs.classify.result }}
         run: |
+          if [ "$PROVIDER_RESULT" != "success" ]; then
+            echo "::error title=browser-capture::provider resolution did not succeed ($PROVIDER_RESULT); failing closed"
+            exit 1
+          fi
           if [ "$CLASSIFY_RESULT" != "success" ]; then
             echo "::error title=browser-capture::classify did not succeed ($CLASSIFY_RESULT); failing closed"
             exit 1
