@@ -13,6 +13,8 @@ that score says it would never have skipped a test that failed.
     reuse_policy_replay.py score   --corpus <corpus-dir> --policy <name> [--json]
     reuse_policy_replay.py score   --scenarios <dir>        # named-scenario fixtures
     reuse_policy_replay.py source-keys --corpus <dir> --test-map <json> (--graph-pickle P | --build-dir B)
+    reuse_policy_replay.py identities  --corpus <dir>       # binary-identity facts onto group test rows
+    reuse_policy_replay.py identity-waterfall --corpus <dir> [--json]
 
 `collect` is Pulp's adapter and lives in reuse_replay_collect.py; everything
 in this module is project-neutral and reads only the corpus.
@@ -130,6 +132,22 @@ POLICIES
                  docs_caused == 0, unexplained == 0, and exonerated groups /
                  skipped native groups at or below the window's merge-group
                  `macos` red rate; the raw false-skip count is still printed.
+  binary-identity-manifest
+                 output key, read off history: a merge-group test is skipped
+                 when an earlier trusted green merge group (completed within
+                 24 hours before this group was created, the 20 newest) passed
+                 it on the first attempt with an identical `identity` on its
+                 test row: the bytes of its executable, the bytes of every
+                 product it spawns or loads, the blobs of its declared data,
+                 and its ctest registration. `identities` writes those facts
+                 from each job's reuse record (reuse_identity.py); a component
+                 it cannot establish is null, and a null runs the test. A test
+                 is never skipped when its identity marks it environment-bound
+                 (null counts as bound), or when it failed or needed a retry
+                 in any merge group that completed in the 7 days before this
+                 group was created. It needs the group's build, so it saves
+                 test time, not build time. `identity-waterfall` scores it
+                 with the rules added one at a time.
   suite-source-key, per-executable
                  tier-1b and tier-2 seams: registered, not implemented.
   none, key-match-reference, selection-reference
@@ -137,6 +155,11 @@ POLICIES
                  `key-match-reference` skips a test whose head and group
                  records carry the same output_key; `selection-reference`
                  skips what a recorded selection left out. None is a candidate.
+
+  hazard_reds  group tests that finally failed although the policy's
+               evidence matched (a trusted base passed the same identity)
+               before its exclusions ran: the failures the key alone would
+               have hidden. A policy that reports no evidence reports 0.
 
 METRICS (entry-delta policies, besides the above)
 
@@ -251,14 +274,21 @@ def image_compatible(a: dict, b: dict) -> bool:
 # --------------------------------------------------------------------------
 
 class Corpus:
-    """Runs, pairs and per-run test records, from a directory or from memory."""
+    """Runs, pairs and per-run test records, from a directory or from memory.
+
+    Records read from a directory are kept for the `TESTS_CACHE_RUNS` most
+    recently read runs: a run holds ~27k rows, and a corpus months long does
+    not fit in memory at once. Rows are read-only to every caller."""
+
+    TESTS_CACHE_RUNS = 64
 
     def __init__(self, runs: Iterable[dict], pairs: Iterable[dict],
                  tests: dict[str, list[dict]] | None = None,
                  tests_dir: Path | None = None) -> None:
         self.runs = {str(r["run_id"]): r for r in runs}
         self.pairs = list(pairs)
-        self._tests = {str(k): v for k, v in (tests or {}).items()}
+        self._tests: collections.OrderedDict[str, list[dict] | None] = collections.OrderedDict(
+            (str(k), v) for k, v in (tests or {}).items())
         self._tests_dir = tests_dir
 
     @classmethod
@@ -269,10 +299,16 @@ class Corpus:
 
     def tests(self, run_id: str) -> list[dict] | None:
         run_id = str(run_id)
-        if run_id not in self._tests and self._tests_dir is not None:
-            path = self._tests_dir / f"{run_id}.jsonl.gz"
-            self._tests[run_id] = list(read_jsonl(path)) if path.exists() else None
-        return self._tests.get(run_id)
+        if self._tests_dir is None:
+            return self._tests.get(run_id)
+        if run_id in self._tests:
+            self._tests.move_to_end(run_id)
+            return self._tests[run_id]
+        path = self._tests_dir / f"{run_id}.jsonl.gz"
+        self._tests[run_id] = list(read_jsonl(path)) if path.exists() else None
+        if len(self._tests) > self.TESTS_CACHE_RUNS:
+            self._tests.popitem(last=False)
+        return self._tests[run_id]
 
     def run(self, run_id: Any) -> dict | None:
         return self.runs.get(str(run_id)) if run_id is not None else None
@@ -326,6 +362,9 @@ class Decision:
     # rebuild, executables compared, executables rebuilt with identical
     # bytes) where both jobs recorded binary hashes
     binaries: tuple[int, int, int] | None = None
+    # tests whose reuse evidence matched before the policy's exclusions
+    # (environment, recent failures) removed them from `skip`
+    exposed: frozenset = frozenset()
 
     def skips(self, test_id: str) -> bool:
         return self.skip_all or test_id in self.skip
@@ -531,6 +570,154 @@ def decide_entry_delta_docs(pair: dict, corpus: Corpus, opts: dict) -> Decision:
     return Decision(True, f"entry delta {change_class}")
 
 
+# The binary-identity policy reads one `identity` object per group test row:
+# the four components below, each a digest or null (unknown), and
+# `env_bound` (True, False or null). reuse_identity.py writes it.
+IDENTITY_COMPONENTS = ("exe", "products", "data", "registration")
+# The rules the waterfall adds one at a time, after the executable's bytes.
+IDENTITY_RULES = ("products", "data", "registration", "env", "ledger")
+IDENTITY_BASE_WINDOW = dt.timedelta(hours=24)
+IDENTITY_MAX_BASES = 20
+IDENTITY_LEDGER_WINDOW = dt.timedelta(days=7)
+
+
+def _ts(value: Any) -> dt.datetime | None:
+    if not value:
+        return None
+    try:
+        return _parse_time(str(value))
+    except ValueError:
+        return None
+
+
+def identity_key(row: dict, rules: frozenset) -> tuple | None:
+    """The components `rules` selects from a test row's identity, or None
+    when any of them is unknown."""
+    ident = row.get("identity") or {}
+    values = tuple(ident.get(c) for c in IDENTITY_COMPONENTS if c == "exe" or c in rules)
+    return None if any(v is None for v in values) else values
+
+
+def trusted_green(run: dict) -> bool:
+    """A merge group whose whole suite ran to completion with nothing failed."""
+    ctest = run.get("ctest") or {}
+    return (run.get("run_kind") == "merge_group" and pair_status(run) == "scored"
+            and bool(ctest.get("complete")) and not ctest.get("failed"))
+
+
+class IdentityIndex:
+    """The corpus's merge groups in completion order: trusted green bases,
+    their first-attempt passes, and the recent-failure ledger. Every read
+    is bounded by a group's own `created_at`, so no group sees a run that
+    finished after it started."""
+
+    def __init__(self, corpus: Corpus) -> None:
+        self.corpus = corpus
+        self.groups: list[tuple[dt.datetime, str]] = []
+        self.ledger_events: list[tuple[dt.datetime, str]] = []
+        for run in corpus.runs.values():
+            if run.get("run_kind") != "merge_group" or validate_run(run):
+                continue
+            done = _ts(run.get("completed_at")) or _ts(run.get("created_at"))
+            if done is None:
+                continue
+            if trusted_green(run):
+                self.groups.append((done, str(run["run_id"])))
+            for t in corpus.tests(run["run_id"]) or []:
+                if t.get("outcome") in FAIL_OUTCOMES or int(t.get("attempts") or 1) > 1:
+                    self.ledger_events.append((done, t["test_id"]))
+        self.groups.sort()
+        self.ledger_events.sort()
+        self._passed: collections.OrderedDict[str, dict[str, dict]] = collections.OrderedDict()
+
+    def bases(self, group: dict) -> list[str]:
+        """Trusted green groups that completed in the window before `group`
+        was created, newest first."""
+        created = _ts(group.get("created_at"))
+        if created is None:
+            return []
+        found = [run_id for done, run_id in self.groups
+                 if created - IDENTITY_BASE_WINDOW <= done < created and run_id != str(group["run_id"])]
+        return found[::-1][:IDENTITY_MAX_BASES]
+
+    def ledger(self, group: dict) -> frozenset[str]:
+        """Tests that failed or needed a retry in a merge group that completed
+        in the ledger window before `group` was created."""
+        created = _ts(group.get("created_at"))
+        if created is None:
+            return frozenset()
+        return frozenset(test for done, test in self.ledger_events
+                         if created - IDENTITY_LEDGER_WINDOW <= done < created)
+
+    def passed(self, run_id: str) -> dict[str, dict]:
+        """test id -> row for the tests `run_id` passed on the first attempt."""
+        if run_id in self._passed:
+            self._passed.move_to_end(run_id)
+            return self._passed[run_id]
+        rows = {t["test_id"]: {"identity": t["identity"]} for t in self.corpus.tests(run_id) or []
+                if t.get("outcome") == "pass" and int(t.get("attempts") or 1) == 1 and t.get("identity")}
+        self._passed[run_id] = rows
+        if len(self._passed) > 2 * IDENTITY_MAX_BASES:
+            self._passed.popitem(last=False)
+        return rows
+
+
+def identity_index(corpus: Corpus) -> IdentityIndex:
+    index = getattr(corpus, "_identity_index", None)
+    if index is None:
+        index = corpus._identity_index = IdentityIndex(corpus)
+    return index
+
+
+def decide_binary_identity(pair: dict, corpus: Corpus, opts: dict) -> Decision:
+    """Skip a test a trusted earlier group passed on identical bytes, data and
+    registration, unless it is environment-bound or recently failed.
+    `opts["identity_rules"]` narrows the rules (the waterfall)."""
+    group = corpus.run(pair.get("group_run_id"))
+    if group is None or group.get("run_kind") != "merge_group" or validate_run(group):
+        return _unevaluable("group checkout unknown or rejected")
+    tests = corpus.tests(group["run_id"]) or []
+    if not any(t.get("identity") for t in tests):
+        return _unevaluable("no identity facts")
+    rules = frozenset(opts.get("identity_rules", IDENTITY_RULES))
+    index = identity_index(corpus)
+    bases = [index.passed(b) for b in index.bases(group)]
+    if not bases:
+        return Decision(True, "no trusted base in the window")
+    ledger = index.ledger(group) if "ledger" in rules else frozenset()
+    skip, exposed = set(), set()
+    for t in tests:
+        key = identity_key(t, rules)
+        if key is None:
+            continue
+        test_id = t["test_id"]
+        if not any(test_id in b and identity_key(b[test_id], rules) == key for b in bases):
+            continue
+        exposed.add(test_id)
+        if "env" in rules and (t.get("identity") or {}).get("env_bound") is not False:
+            continue
+        if test_id in ledger:
+            continue
+        skip.add(test_id)
+    return Decision(True, f"identity matched {len(exposed)}, skipped {len(skip)} over {len(bases)} bases",
+                    skip=frozenset(skip), exposed=frozenset(exposed))
+
+
+def identity_waterfall(corpus: Corpus, opts: dict | None = None) -> list[dict]:
+    """binary-identity-manifest scored with the executable's bytes alone, then
+    each rule added in turn: what every rule costs, and that each one fires."""
+    opts = dict(opts or {})
+    rows = []
+    for n in range(len(IDENTITY_RULES) + 1):
+        rules = IDENTITY_RULES[:n]
+        result = score(corpus, "binary-identity-manifest", {**opts, "identity_rules": rules})
+        rows.append({"rules": ["exe", *rules], **{k: result[k] for k in (
+            "benefit_pooled", "benefit_median", "skipped_test_seconds", "group_test_seconds", "false_skips",
+            "false_skip_rows", "flake_skips", "hazard_reds", "hazard_rows", "failing_group_tests",
+            "evaluable_pairs", "scored_pairs")}})
+    return rows
+
+
 EXONERATION_WINDOW = dt.timedelta(days=7)
 CORROBORATING_PRS = 2
 QUARANTINE_CANDIDATE_GROUPS = 3
@@ -720,6 +907,9 @@ POLICIES: dict[str, Policy] = {p.name: p for p in (
     Policy("entry-delta-docs", decide_entry_delta_docs, True,
            "build-skipping: skip the native build when the entry's own delta is docs-only (ALLGREEN attribution)",
            attribution="allgreen"),
+    Policy("binary-identity-manifest", decide_binary_identity, True,
+           "output key: identical executable, spawned-product, data and registration identity to a trusted "
+           "green group within 24 h; environment-bound and recently failed tests always run"),
     Policy("suite-source-key", None, True,
            "tier 1b: one source key over the whole suite (not implemented)"),
     Policy("per-executable", None, True,
@@ -782,6 +972,7 @@ def score(corpus: Corpus, policy_name: str, opts: dict | None = None) -> dict:
     build_skipped = build_total = 0
     false_skips: list[dict] = []
     flake_skips: list[dict] = []
+    hazards: list[dict] = []
     build_failures_skipped: list[dict] = []
     neighbour_failures: list[dict] = []
     unattributed_failures: list[dict] = []
@@ -851,6 +1042,11 @@ def score(corpus: Corpus, policy_name: str, opts: dict | None = None) -> dict:
             build_fracs.append(decision.build[0] / decision.build[1])
         pair_skipped = 0.0
         for t in tests:
+            if (t["test_id"] in decision.exposed and t.get("outcome") in FAIL_OUTCOMES
+                    and t.get("exonerated") is not True):
+                hazards.append({"pr": pair.get("pr"), "group_run_id": group["run_id"], "test_id": t["test_id"],
+                                "outcome": t.get("outcome"), "attempts": int(t.get("attempts") or 1),
+                                "skipped": decision.skips(t["test_id"])})
             if not decision.skips(t["test_id"]):
                 continue
             pair_skipped += float(t.get("duration_s") or 0.0)
@@ -901,6 +1097,8 @@ def score(corpus: Corpus, policy_name: str, opts: dict | None = None) -> dict:
         "false_skip_rows": false_skips,
         "flake_skips": len(flake_skips),
         "flake_skip_rows": flake_skips,
+        "hazard_reds": len(hazards),
+        "hazard_rows": hazards,
         "neighbour_failures": len(neighbour_failures),
         "neighbour_failure_rows": neighbour_failures,
         "unattributed_failures": len(unattributed_failures),
@@ -1062,7 +1260,7 @@ def render(result: dict) -> str:
         f"  spawnable fallback fired in {result['spawnable_fallback_pairs']} pairs; the only reason tests "
         f"ran in {result['fallback_only_rerun_pairs']} (0 = free; above 0 = the source-scan guard is due)",
         f"  FALSE SKIPS {result['false_skips']}  flake-skips {result['flake_skips']}  "
-        f"build_failed {result['build_failed']} (skipped by policy {result['build_failures_skipped']})  "
+        f"hazard reds {result['hazard_reds']}  build_failed {result['build_failed']} (skipped by policy {result['build_failures_skipped']})  "
         f"rejected runs {result['rejected_runs']}",
         f"  replay vs recorded decision {result['replay_vs_observed']}",
         f"  would skip {result['skip_all_groups']} of {result['pairs']} groups (any status); "
@@ -1101,6 +1299,9 @@ def render(result: dict) -> str:
     for row in result["false_skip_rows"][:20]:
         lines.append(f"  false skip: PR {row['pr']} group run {row['group_run_id']}: {row['test_id']} "
                      f"({row['outcome']}, attempts {row['attempts']}; {row['reason']})")
+    for row in result["hazard_rows"][:20]:
+        lines.append(f"  hazard red: PR {row['pr']} group run {row['group_run_id']}: {row['test_id']} "
+                     f"({row['outcome']}, attempts {row['attempts']}; {'skipped' if row['skipped'] else 'ran'})")
     if "same_bytes_rows" in result:
         lines.append(f"  same-bytes nondeterministic {result['same_bytes_nondeterministic']} of "
                      f"{result['false_skips']} false skips (net {result['false_skips_net']})")
@@ -1108,6 +1309,20 @@ def render(result: dict) -> str:
             lines.append(f"  same-bytes: group run {row['group_run_id']} {row['test_id']}: head {row['head_run_id']} "
                          f"{(row['head_digest'] or '-')[:16]} group {(row['group_digest'] or '-')[:16]} "
                          f"witness {row['witness_run_id'] or 'none'}")
+    return "\n".join(lines)
+
+
+def render_waterfall(rows: list[dict]) -> str:
+    lines = ["rules                                   pooled benefit  false skips  hazard reds  flake skips"]
+    for row in rows:
+        lines.append(f"{'+'.join(row['rules']):<40}{_fmt(row['benefit_pooled'], True):>14}{row['false_skips']:>13}"
+                     f"{row['hazard_reds']:>13}{row['flake_skips']:>13}")
+    last = rows[-1] if rows else None
+    if last:
+        lines.append(f"power: {last['failing_group_tests']} failing tests in {last['evaluable_pairs']} evaluable of "
+                     f"{last['scored_pairs']} scored groups")
+        for row in last["false_skip_rows"][:20]:
+            lines.append(f"  false skip: PR {row['pr']} group run {row['group_run_id']}: {row['test_id']}")
     return "\n".join(lines)
 
 
@@ -1192,6 +1407,16 @@ def main(argv: list[str]) -> int:
                    help="keep the root-CMakeLists and learned commit-bound rules even for content-keyed (v2) records")
     k.add_argument("--repository", default="Generous-Corp/pulp")
     k.add_argument("--token", default=None)
+    i = sub.add_parser("identities", help="write binary-identity facts onto a corpus's merge-group test rows")
+    i.add_argument("--corpus", required=True, type=Path)
+    i.add_argument("--repo", default=str(REPO_ROOT), type=Path, help="local clone holding the groups' trees")
+    i.add_argument("--repository", default="Generous-Corp/pulp")
+    i.add_argument("--token", default=None)
+    i.add_argument("--workers", type=int, default=4)
+    w = sub.add_parser("identity-waterfall", help="score binary-identity-manifest one rule at a time")
+    w.add_argument("--corpus", required=True, type=Path)
+    w.add_argument("--since", default=None, help="score only groups created at or after this ISO time")
+    w.add_argument("--json", action="store_true")
     b = sub.add_parser("key-blind", help="grow the key-blind list from a corpus's content-keyed pairs")
     b.add_argument("--corpus", required=True, type=Path)
     b.add_argument("--list", type=Path, default=REPO_ROOT / "tools" / "ci" / "key_blind_executables.json")
@@ -1275,6 +1500,26 @@ def main(argv: list[str]) -> int:
                                           a.legacy_propagation)
         print(json.dumps(result))
         return 0 if result["pairs_annotated"] else 1
+
+    if a.cmd == "identities":
+        import reuse_identity
+        import reuse_replay_collect as rrc
+        gh = rrc.GitHub(a.repository, a.token)
+        result = reuse_identity.annotate(a.corpus, a.repo, gh, a.workers)
+        print(json.dumps(result, indent=2))
+        if not result["groups_annotated"] or not result["tests_keyed"]:
+            print("identities: CONTROL FAILED: no merge-group test row received a complete identity; "
+                  "the instrument is broken, not the history", file=sys.stderr)
+            return 1
+        return 0
+
+    if a.cmd == "identity-waterfall":
+        corpus = Corpus.load(a.corpus)
+        if a.since:
+            corpus.pairs = pairs_since(corpus, a.since)
+        rows = identity_waterfall(corpus)
+        print(json.dumps(rows, indent=2) if a.json else render_waterfall(rows))
+        return 0
 
     if a.cmd == "key-blind":
         existing = json.loads(a.list.read_text(encoding="utf-8")) if a.list.is_file() else None

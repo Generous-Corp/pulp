@@ -49,7 +49,7 @@ TOOL = HERE / "reuse_policy_replay.py"
 DESIGN_SCENARIOS = {
     "env-read selftest", "generated-list drift", "host-shaped gate", "masked verdict",
     "flake on one VM", "base-red poison", "iOS PostBuild crash", "unpinned tool", "stale build dir",
-    "affected-selection misses",
+    "affected-selection misses", "binary identity manifest",
 }
 
 
@@ -2170,6 +2170,150 @@ class GraftTests(unittest.TestCase):
             c = rrc.Collector.__new__(rrc.Collector)
             c.repo, c.cache = repo, Path(tmp) / "cache"
             self.assertEqual(c._read_commits([head_sha])[head_sha]["parents"], [parent_sha])
+
+
+def inputs_doc(entries: dict[str, dict], scanned: list[str]) -> dict:
+    """A script-input list whose spawn and data scans covered `scanned`, with
+    enough declared readers the data scan detected to be trusted."""
+    readers = {f"reader-{i}": {"data": "declared", "inputs": ["x"], "detected_sources": ["s.cpp"]} for i in range(20)}
+    return {"executables_scanned_for": ["spawns", "data"], "executables_scanned": [*scanned, *readers],
+            "executables": {**readers, **entries}}
+
+
+class BinaryIdentityTests(unittest.TestCase):
+    """reuse_identity: what each test's identity covers, and the policy over it."""
+
+    TARGETS = {
+        "pulp-test-cli": {"type": "EXECUTABLE", "artifacts": ["<build>/test/pulp-test-cli"],
+                          "dependencies": ["pulp-cli", "pulp-core"]},
+        "pulp-cli": {"type": "EXECUTABLE", "artifacts": ["<build>/tools/cli/pulp-cpp"], "dependencies": []},
+        "pulp-core": {"type": "STATIC_LIBRARY", "artifacts": ["<build>/core/libpulp-core.a"], "dependencies": []},
+        "pulp-test-host": {"type": "EXECUTABLE", "artifacts": ["<build>/test/pulp-test-host"],
+                           "dependencies": ["fixture-plugin"]},
+        "fixture-plugin": {"type": "MODULE_LIBRARY", "artifacts": ["<build>/test/fixture.clap"], "dependencies": []},
+        "pulp-test-rust": {"type": "EXECUTABLE", "artifacts": ["<build>/test/pulp-test-rust"],
+                           "dependencies": ["pulp-rust-cli"]},
+        "pulp-rust-cli": {"type": "UTILITY", "artifacts": [], "dependencies": []},
+        "pulp-test-unit": {"type": "EXECUTABLE", "artifacts": ["<build>/test/pulp-test-unit"], "dependencies": []},
+        "pulp-test-platform-popup-window": {"type": "EXECUTABLE",
+                                            "artifacts": ["<build>/test/pulp-test-platform-popup-window"],
+                                            "dependencies": []},
+    }
+    EXES = {"cli create": "test/pulp-test-cli", "host loads": "test/pulp-test-host", "rust": "test/pulp-test-rust",
+            "unit": "test/pulp-test-unit", "popup": "test/pulp-test-platform-popup-window",
+            "reads data": "test/pulp-test-unit", "script": "/usr/bin/python3"}
+    BINARIES = {"test/pulp-test-cli": "c1", "tools/cli/pulp-cpp": "cpp1", "test/pulp-test-host": "h1",
+                "test/fixture.clap": "clap1", "test/pulp-test-rust": "r1", "test/pulp-test-unit": "u1",
+                "test/pulp-test-platform-popup-window": "w1"}
+    REGS = {name: {"command": [f"${{CMAKE_BINARY_DIR}}/{exe}", name], "properties": {"SKIP_RETURN_CODE": 4}}
+            for name, exe in EXES.items()}
+    DOC = inputs_doc({"pulp-test-cli": {"data": "declared", "inputs": ["tools/templates"], "spawns": "declared",
+                                        "runtime_targets": ["pulp-cli"], "detected_sources": ["t.cpp"]}},
+                     ["pulp-test-cli", "pulp-test-host", "pulp-test-rust", "pulp-test-unit",
+                      "pulp-test-platform-popup-window"])
+    BLOBS = {"tools/templates/gain/a.txt": "blob1", "README.md": "blob2"}
+
+    def ids(self, binaries=None, regs=None, doc=None, blobs=None, targets=None):
+        import reuse_identity
+        record = {"targets": self.TARGETS if targets is None else targets, "executables": self.EXES,
+                  "binaries": {**self.BINARIES, **(binaries or {})}}
+        return reuse_identity.test_identities(record, self.REGS if regs is None else regs,
+                                              self.DOC if doc is None else doc, self.BLOBS if blobs is None else blobs)
+
+    def test_a_spawned_cli_changing_moves_the_products_but_not_the_executable(self):
+        before, after = self.ids(), self.ids(binaries={"tools/cli/pulp-cpp": "cpp2"})
+        self.assertEqual(before["cli create"]["exe"], after["cli create"]["exe"])
+        self.assertNotEqual(before["cli create"]["products"], after["cli create"]["products"])
+        self.assertIsNotNone(before["cli create"]["products"])
+        self.assertEqual(before["unit"], after["unit"])     # nothing it runs moved
+
+    def test_a_loaded_module_changing_moves_the_products(self):
+        self.assertNotEqual(self.ids()["host loads"]["products"],
+                            self.ids(binaries={"test/fixture.clap": "clap2"})["host loads"]["products"])
+
+    def test_products_without_recorded_bytes_are_unknown(self):
+        self.assertIsNone(self.ids()["rust"]["products"])  # a UTILITY's product has no recorded bytes
+        self.assertIsNone(self.ids(binaries={"tools/cli/pulp-cpp": None})["cli create"]["products"])
+        self.assertIsNone(self.ids(targets={})["unit"]["products"])
+        self.assertIsNone(self.ids()["script"]["exe"])
+
+    def test_an_undeclared_spawn_or_unscanned_list_makes_products_unknown(self):
+        doc = json.loads(json.dumps(self.DOC))
+        doc["executables"]["pulp-test-cli"]["spawns"] = "undeclared"
+        self.assertIsNone(self.ids(doc=doc)["cli create"]["products"])
+        self.assertIsNone(self.ids(doc={})["unit"]["products"])
+
+    def test_a_declared_runtime_target_is_a_product_even_without_a_codemodel_edge(self):
+        targets = json.loads(json.dumps(self.TARGETS))
+        targets["pulp-test-cli"]["dependencies"] = ["pulp-core"]
+        before = self.ids(targets=targets)["cli create"]["products"]
+        after = self.ids(targets=targets, binaries={"tools/cli/pulp-cpp": "cpp2"})["cli create"]["products"]
+        self.assertNotEqual(before, after)
+
+    def test_data_covers_declared_inputs_only(self):
+        base = self.ids()["cli create"]["data"]
+        self.assertNotEqual(base, self.ids(blobs={**self.BLOBS, "tools/templates/gain/a.txt": "blob9"})["cli create"]["data"])
+        self.assertEqual(base, self.ids(blobs={**self.BLOBS, "README.md": "blob9"})["cli create"]["data"])
+        self.assertIsNotNone(self.ids()["unit"]["data"])   # scanned, reads nothing
+        doc = json.loads(json.dumps(self.DOC))
+        doc["executables"]["pulp-test-cli"]["data"] = "whole_checkout"
+        self.assertIsNone(self.ids(doc=doc)["cli create"]["data"])
+
+    def test_the_registration_is_part_of_the_identity(self):
+        regs = json.loads(json.dumps(self.REGS))
+        regs["unit"]["properties"]["TIMEOUT"] = 30
+        self.assertNotEqual(self.ids()["unit"]["registration"], self.ids(regs=regs)["unit"]["registration"])
+        self.assertIsNone(self.ids(regs={})["unit"]["registration"])
+
+    def test_environment_bound_classes(self):
+        regs = json.loads(json.dumps(self.REGS))
+        regs["unit"]["properties"]["RESOURCE_LOCK"] = ["pulp_native_menu_tracking"]
+        regs["host loads"]["properties"]["LABELS"] = ["gpu"]
+        ids = self.ids(regs=regs)
+        self.assertEqual((ids["unit"]["env_bound"], ids["host loads"]["env_bound"], ids["popup"]["env_bound"],
+                          ids["cli create"]["env_bound"]), (True, True, True, False))
+        self.assertIsNone(self.ids(regs={})["unit"]["env_bound"])
+
+    def test_the_policy_reruns_a_cli_test_whose_spawned_cli_changed(self):
+        """End to end over the real cli-create shape: the test executable's
+        bytes are identical across the two groups, the CLI it drives is not."""
+        base, group = self.ids(), self.ids(binaries={"tools/cli/pulp-cpp": "cpp2"})
+        runs = [group_run("g10", "2026-12-06T10:00:00Z", "2026-12-06T11:30:00Z"),
+                group_run("g11", "2026-12-06T12:00:00Z", "2026-12-06T13:00:00Z", failed=1)]
+        tests = {"g10": [t("cli create", identity=base["cli create"]), t("unit", identity=base["unit"])],
+                 "g11": [t("cli create", "fail", 2, identity=group["cli create"]), t("unit", identity=group["unit"])]}
+        c = rpr.Corpus(runs, [{"pr": 11, "head_sha": "hg11", "group_run_id": "g11", "heads": []}], tests=tests)
+        result = rpr.score(c, "binary-identity-manifest", {"min_sample": 1})
+        self.assertEqual((result["false_skips"], result["hazard_reds"], result["skipped_test_seconds"]), (0, 0, 10.0))
+        raw = rpr.score(c, "binary-identity-manifest", {"min_sample": 1, "identity_rules": ()})
+        self.assertEqual(raw["false_skips"], 1)             # the executable's bytes alone would hide it
+
+    def test_the_waterfall_adds_one_rule_per_row(self):
+        doc = json.loads((SCENARIOS / "binary_identity_manifest.json").read_text(encoding="utf-8"))
+        case = next(c for c in doc["cases"] if c["label"].startswith("an environment-bound"))
+        c = rpr.Corpus(case["corpus"]["runs"], case["corpus"]["pairs"], tests=case["corpus"]["tests"])
+        rows = rpr.identity_waterfall(c, {"min_sample": 1})
+        self.assertEqual([r["rules"][-1] for r in rows], ["exe", *rpr.IDENTITY_RULES])
+        self.assertEqual([r["false_skips"] for r in rows], [1, 1, 1, 1, 0, 0])
+        self.assertIn("hazard reds", rpr.render_waterfall(rows))
+
+    def test_a_disk_corpus_keeps_a_bounded_number_of_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i in range(5):
+                rpr.write_jsonl(Path(tmp) / "tests" / f"r{i}.jsonl.gz", [t("x")])
+            c = rpr.Corpus([], [], tests_dir=Path(tmp) / "tests")
+            c.TESTS_CACHE_RUNS = 2
+            for i in range(5):
+                self.assertEqual(c.tests(f"r{i}")[0]["test_id"], "x")
+            self.assertEqual(list(c._tests), ["r3", "r4"])
+            self.assertEqual(c.tests("r0")[0]["test_id"], "x")   # evicted runs read again
+            self.assertIsNone(c.tests("missing"))
+
+
+def group_run(run_id: str, created: str, done: str, failed: int = 0) -> dict:
+    return group(run_id=run_id, group_sha=f"m{run_id}", checkout_sha=f"m{run_id}", head_sha=f"h{run_id}",
+                 checkout_parents=[f"b{run_id}", f"h{run_id}"], base_sha=f"b{run_id}", merge_tree=f"t{run_id}",
+                 created_at=created, completed_at=done, ctest={"ran": True, "complete": True, "failed": failed})
 
 
 if __name__ == "__main__":
