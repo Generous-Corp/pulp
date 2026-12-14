@@ -1306,9 +1306,10 @@
     {
       "name": "vellum-watch-preflight-selftest",
       "argv": [
-        "{repo}/tools/scripts/test_vellum_watch_preflight.py"
+        "{repo}/tools/scripts/test_vellum_watch_preflight.py",
+        "--parallel"
       ],
-      "timeout": 180.0
+      "timeout": 60.0
     },
     {
       "name": "verify-rendered-panel-selftest",
