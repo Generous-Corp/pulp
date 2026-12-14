@@ -1478,6 +1478,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-sh-fail-flag-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_lint_blocks.py")
 
+    add_test(NAME python-test-entrypoint-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_python_test_entrypoint_lint.py")
+
     # The bypass trailers that withhold a release tag, classified through the
     # same parse the pre-merge gates use. A tag that is withheld by a trailer
     # nobody declared reports nothing at all, so this failure mode has no other
