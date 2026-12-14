@@ -8,8 +8,7 @@ For task-focused integration recipes, start with the
 [Timeline cookbook](timeline-cookbook.md). The
 [C++ API reference](../api-reference.md) documents individual public methods,
 the [module reference](../reference/modules.md#timebase) describes subsystem
-boundaries, the [example gallery](../examples/index.md#validation) points to
-runnable Timeline examples, and the
+boundaries, the [Timeline examples](../examples/timeline-phase1.md) are runnable, and the
 [interchange matrix](../reference/interchange-matrix.md) states format
 capabilities and losses.
 

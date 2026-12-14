@@ -998,8 +998,14 @@ echo "== a digest-pinned archive is refused unless its SHA-256 matches"
     export FETCHCONTENT_CACHE_ROOT="$tmp/cache"
     mkdir -p "$tmp/bin" "$tmp/seed/lib"
     printf 'unverifiable\n' > "$tmp/seed/lib/runtime.txt"
-    python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("lib/runtime.txt", "ok\n")' \
-        "$tmp/fixture.zip"
+    python3 - "$tmp/fixture.zip" <<'PY'
+import sys
+from zipfile import ZIP_DEFLATED, ZipFile
+
+with ZipFile(sys.argv[1], "w", ZIP_DEFLATED) as archive:
+    archive.writestr("lib/runtime.txt", "ok\n")
+    archive.writestr("include/header name.h", "fixture header\n")
+PY
     good="$(sha256_of_file "$tmp/fixture.zip")"
     wrong="0000000000000000000000000000000000000000000000000000000000000000"
     cat > "$tmp/bin/curl" <<STUB
@@ -1088,6 +1094,51 @@ STUB
         "setup reads the wgpu-native pins from the manifest"
     wgpu_native_pinned_sha256 wgpu-macos-aarch64-release v0.0.0 >/dev/null 2>&1
     check "$?" "1" "a version the manifest does not pin has no digest"
+
+    # Some Git Bash installations have no unzip. Use only the tools needed
+    # to prime a fresh cache, plus the existing CMake dependency.
+    fallback_bin="$tmp/no-unzip"
+    mkdir -p "$fallback_bin" "$tmp/download scratch"
+    for tool in bash sh mkdir hostname date tr mktemp awk cp rm mv cmake; do
+        tool_path="$(type -P "$tool")" && ln -s "$tool_path" "$fallback_bin/$tool" || exit 1
+    done
+    for tool in sha256sum shasum openssl; do
+        if tool_path="$(type -P "$tool")"; then
+            ln -s "$tool_path" "$fallback_bin/$tool" || exit 1
+        fi
+    done
+    ln -s "$tmp/bin/curl" "$fallback_bin/curl" || exit 1
+    check "$(PATH="$fallback_bin" command -v unzip)" "" "fallback control has no unzip on PATH"
+    (
+        cd "$tmp" || exit 1
+        TMPDIR="download scratch" PATH="$fallback_bin" ensure_shared_archive_source \
+            "Runtime" "https://example.invalid/r.zip" "cmake-fallback" "$tmp/seed" "$good"
+    )
+    check "$?" "0" "a digest-pinned ZIP primes without unzip"
+    diff -r "$FETCHCONTENT_CACHE_ROOT/pinned-v1" "$FETCHCONTENT_CACHE_ROOT/cmake-fallback"
+    check "$?" "0" "the fallback produces the same archive files and bytes"
+    check "$(grep -cx "sha256=$good" "$FETCHCONTENT_CACHE_ROOT/.cmake-fallback.complete" 2>/dev/null)" "1" \
+        "the fallback publishes the same digest marker"
+
+    mv "$tmp/fixture.zip" "$tmp/valid.zip"
+    printf 'not a ZIP archive\n' > "$tmp/fixture.zip"
+    invalid="$(sha256_of_file "$tmp/fixture.zip")"
+    PATH="$fallback_bin" ensure_shared_archive_source "Runtime" "https://example.invalid/r.zip" \
+        "invalid-zip" "$tmp/seed" "$invalid" >/dev/null 2>&1
+    check "$([ "$?" -ne 0 ] && echo refused || echo accepted)" "refused" \
+        "an invalid ZIP is refused even when its digest matches"
+    check "$([ -e "$FETCHCONTENT_CACHE_ROOT/invalid-zip" ] && echo present || echo absent)" "absent" \
+        "failed extraction does not publish a cache directory"
+    check "$([ -e "$FETCHCONTENT_CACHE_ROOT/.invalid-zip.complete" ] && echo present || echo absent)" "absent" \
+        "failed extraction does not publish its completion marker"
+    check "$([ -e "$FETCHCONTENT_CACHE_ROOT/.invalid-zip.lock" ] && echo held || echo released)" "released" \
+        "failed extraction releases the cache lock"
+    mv "$tmp/valid.zip" "$tmp/fixture.zip"
+    PATH="$fallback_bin" ensure_shared_archive_source "Runtime" "https://example.invalid/r.zip" \
+        "invalid-zip" "$tmp/seed" "$good" >/dev/null 2>&1
+    check "$?" "0" "a valid ZIP retries after an extraction failure"
+    check "$([ -e "$FETCHCONTENT_CACHE_ROOT/invalid-zip.partial" ] && echo present || echo absent)" "absent" \
+        "successful retry leaves no partial cache"
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
@@ -1807,6 +1858,29 @@ echo "== an audio-only setup does not prime the gpu-runtime source"
     else
         echo "  - skipped: the gpu-runtime priming is darwin-arm64-only"
     fi
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== vellum_lock_value refuses an ambiguous or unreadable pulp.lock"
+(
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    eval "$(sed -n '/^vellum_lock_value() {/,/^}/p' "$SETUP_SH")"
+    REPO_ROOT="$tmp"
+    printf '{"vellum": {"tag": "v1.0.0", "tag": "v2.0.0"}}' > "$tmp/pulp.lock"
+    rc=0; vellum_lock_value tag >/dev/null 2>&1 || rc=$?
+    check "$rc" "2" "a repeated key in pulp.lock exits 2 (not a missing key)"
+    printf '{"vellum": {"tag": "v1.0.0"}}' > "$tmp/pulp.lock"
+    check "$(vellum_lock_value tag)" "v1.0.0" "a valid lock still reads"
+    rc=0; vellum_lock_value sdk url >/dev/null 2>&1 || rc=$?
+    check "$rc" "1" "a missing key exits 1"
+    printf '{"vellum": {"tag": "v1.0.0", "sdk": {"darwin-arm64": {"digest": "x"}}}}' > "$tmp/pulp.lock"
+    rc=0; vellum_lock_value sdk darwin-arm64 >/dev/null 2>&1 || rc=$?
+    check "$rc" "0" "a listed platform SDK entry is found"
+    rc=0; vellum_lock_value sdk darwin-arm64 url >/dev/null 2>&1 || rc=$?
+    check "$rc" "1" "a listed SDK entry without a url is distinguishable from an absent one"
+    printf '{not json' > "$tmp/pulp.lock"
+    rc=0; vellum_lock_value tag >/dev/null 2>&1 || rc=$?
+    check "$rc" "2" "malformed pulp.lock exits 2"
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 

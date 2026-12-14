@@ -396,18 +396,73 @@ class ChangedSurfacePolicyTest(unittest.TestCase):
         )
 
     def generated_families(self) -> list[dict]:
-        return tomllib.loads((REPO_ROOT / script_families.FAMILIES_FILE).read_text(
-            encoding="utf-8"))["families"]
+        storage = script_families.configured_storage(REPO_ROOT)
+        outputs = script_families.read_outputs(REPO_ROOT, storage)
+        return [family for text in outputs.values() for family in tomllib.loads(text)["families"]]
 
-    def test_generated_families_live_in_the_families_file(self) -> None:
+    def test_generated_families_are_selector_policy(self) -> None:
         selection = load_config()["targets"]["mac"]["changed_surface_selection"]
-        self.assertEqual(selection["families_file"], str(script_families.FAMILIES_FILE))
+        storage = script_families.configured_storage(REPO_ROOT)
+        setting = "families_dir" if storage == script_families.FAMILIES_DIR else "families_file"
+        self.assertEqual(selection[setting], storage.as_posix())
         inline = {f["name"] for f in selection.get("families", [])}
         self.assertFalse(inline & {f["name"] for f in self.generated_families()})
-        self.assertIn(str(script_families.FAMILIES_FILE), self.policy["policy_paths"])
-        self.assertEqual(
-            disposition(self.policy, str(script_families.FAMILIES_FILE)), "selector_policy"
-        )
+        for name in script_families.read_outputs(REPO_ROOT, storage):
+            path = storage / name if setting == "families_dir" else storage
+            self.assertEqual(disposition(self.policy, path.as_posix()), "selector_policy")
+
+    def test_shards_preserve_every_family_in_the_inventory(self) -> None:
+        source = self.generated_families()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / script_families.FAMILIES_FILE
+            legacy.parent.mkdir()
+            live_legacy = REPO_ROOT / script_families.FAMILIES_FILE
+            legacy.write_bytes(live_legacy.read_bytes() if live_legacy.is_file()
+                               else script_families.render(source).encode("utf-8"))
+            previous = runner.merge_families_file({"families_file": script_families.FAMILIES_FILE.as_posix()}, root)
+            shards = script_families.render_shards(source)
+            shard_root = root / script_families.FAMILIES_DIR
+            script_families.write_outputs(shard_root, {}, shards)
+            policy = {"families_dir": script_families.FAMILIES_DIR.as_posix()}
+            with self.assertRaisesRegex(runner.SelectionExecutionError, "conflicts"):
+                runner.merge_families_file(policy, root)
+            legacy.unlink()
+            updated = runner.merge_families_file(policy, root)
+            self.assertIn(script_families.FAMILIES_DIR.as_posix() + "/**", updated["policy_paths"])
+            for text in shards.values():
+                self.assertLess(len(text.splitlines()), 1000)
+                self.assertLess(len(text.encode("utf-8")), 60_000)
+            (shard_root / "unexpected").mkdir()
+            with self.assertRaisesRegex(runner.SelectionExecutionError, "regular TOML files"):
+                runner.merge_families_file(policy, root)
+        self.assertGreater(len(shards), 1)
+        self.assertEqual(sorted(updated["families"], key=lambda f: f["name"]),
+                         sorted(previous["families"], key=lambda f: f["name"]))
+
+    def test_shards_keep_headroom_on_the_live_inventory(self) -> None:
+        shards = script_families.render_shards(self.generated_families())
+        problems = script_families.shard_headroom_problems(shards)
+        self.assertEqual(problems, [], "raise SHARD_BUCKETS in "
+                         "tools/scripts/changed_surface_script_families.py and regenerate: "
+                         + "; ".join(problems))
+        fills = [s.count("\n") for n, s in shards.items() if n.startswith("script-readers-")]
+        self.assertGreater(len(fills), 1)  # control: the reader shards were measured
+
+    def test_headroom_check_flags_a_shard_near_its_cap(self) -> None:
+        roomy = {"a.toml": "x\n" * 100}
+        near = {"a.toml": "x\n" * 100, "b.toml": "x\n" * (int(0.85 * script_families.SHARD_MAX_LINES) + 1)}
+        self.assertEqual(script_families.shard_headroom_problems(roomy), [])
+        problems = script_families.shard_headroom_problems(near)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("b.toml", problems[0])
+
+    def test_reader_bucket_is_stable_and_bounded(self) -> None:
+        path = "anchor-one"
+        self.assertEqual(script_families.shard_bucket(path), script_families.shard_bucket(path))
+        buckets = {script_families.shard_bucket(f"anchor-{i}") for i in range(2000)}
+        self.assertTrue(all(0 <= b < script_families.SHARD_BUCKETS for b in buckets))
+        self.assertGreater(len(buckets), script_families.SHARD_BUCKETS // 2)
 
     def test_families_file_merge_fails_closed(self) -> None:
         base = {"families": [{"name": "inline"}], "policy_paths": []}

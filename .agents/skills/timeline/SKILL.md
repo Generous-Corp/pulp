@@ -100,6 +100,12 @@ JSON as `project`.
 The offline graph uses the built-in device catalog. A non-built-in placement
 is refused with `unsupported_offline_device` and the placement item ID.
 
+Timeline compilation and rendering resolve local asset locators and verify
+the encoded SHA-256 before decoding. Give FLAC, AIFF/AIFF-C, MP3, and Ogg
+Vorbis files their matching extensions. WAV assets can also use extensionless
+package paths. `pulp render` and `pulp_timeline_render` share this loader and
+write WAV.
+
 `command_apply` carries both halves of that sentence as optional arguments,
 and both are session-only — a stateless apply opens its own document and
 keeps no retry record, so it refuses them rather than accepting and ignoring

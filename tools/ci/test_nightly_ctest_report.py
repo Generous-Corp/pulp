@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Tests for the nightly full build's verdict, ctest summary and freshness alarm."""
+from __future__ import annotations
+
+import datetime as dt
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import nightly_ctest_report as report  # noqa: E402
+import nightly_freshness as freshness  # noqa: E402
+
+PARTIAL_LOG = """\
+      Start   1: alpha
+      Start   2: beta
+      Start   3: gamma
+1/10 Test   #1: alpha ........................................................   Passed    0.10 sec
+2/10 Test   #2: beta .........................................................***Failed    0.20 sec
+      Start   4: delta
+3/10 Test   #4: delta with spaces ............................................***Timeout  120.01 sec
+      Start   5: hung-configure
+"""
+
+
+class DecideTests(unittest.TestCase):
+    def test_green_build_and_ctest_is_success(self):
+        self.assertEqual(report.decide("pass", "pass")[0], "success")
+
+    def test_failing_tests_alone_stay_informational(self):
+        result, reason = report.decide("pass", "fail")
+        self.assertEqual(result, "success")
+        self.assertIn("informational", reason)
+
+    def test_ctest_killed_before_writing_status_is_a_failure(self):
+        # A step timeout or a cancel leaves the status output empty.
+        result, reason = report.decide("pass", "")
+        self.assertEqual(result, "failure")
+        self.assertIn("did not finish", reason)
+
+    def test_cancelled_marker_is_a_failure(self):
+        self.assertEqual(report.decide("pass", "cancelled")[0], "failure")
+
+    def test_failed_or_unfinished_build_is_a_failure(self):
+        self.assertEqual(report.decide("fail", "pass")[0], "failure")
+        self.assertEqual(report.decide("", "pass")[0], "failure")
+
+
+class SummaryTests(unittest.TestCase):
+    def test_names_failed_timed_out_and_in_flight_tests(self):
+        summary = report.parse_ctest_log(PARTIAL_LOG)
+        self.assertEqual(summary.failed, ["beta"])
+        self.assertEqual(summary.timed_out, ["delta with spaces"])
+        # gamma and hung-configure started and never reported.
+        self.assertEqual(summary.in_flight, ["gamma", "hung-configure"])
+        self.assertEqual((summary.finished, summary.total), (3, 10))
+
+    def test_incomplete_render_lists_hang_suspects(self):
+        text = report.render_summary(report.parse_ctest_log(PARTIAL_LOG), incomplete=True)
+        self.assertIn("hang suspects", text)
+        self.assertIn("- hung-configure", text)
+        self.assertIn("finished 3 of 10", text)
+
+    def test_complete_render_has_no_hang_section(self):
+        text = report.render_summary(report.parse_ctest_log(PARTIAL_LOG), incomplete=False)
+        self.assertNotIn("hang suspects", text)
+
+    def test_empty_log_reports_no_results_instead_of_zero_failures(self):
+        text = report.render_summary(report.parse_ctest_log(""), incomplete=True)
+        self.assertIn("no test results", text)
+
+
+def _runs(*conclusions_with_age, now):
+    runs = []
+    for conclusion, hours in conclusions_with_age:
+        stamp = (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        runs.append({"conclusion": conclusion, "updated_at": stamp, "html_url": f"https://example.invalid/{hours}"})
+    return runs
+
+
+class FreshnessTests(unittest.TestCase):
+    NOW = dt.datetime(2026, 12, 13, 12, 0, tzinfo=dt.timezone.utc)
+
+    def test_recent_success_is_fresh(self):
+        verdict = freshness.evaluate(_runs(("cancelled", 3), ("success", 20), now=self.NOW), self.NOW)
+        self.assertFalse(verdict["stale"])
+        self.assertEqual(verdict["cancelled_recent"], 1)
+
+    def test_success_older_than_36h_is_stale(self):
+        verdict = freshness.evaluate(_runs(("cancelled", 3), ("success", 37), now=self.NOW), self.NOW)
+        self.assertTrue(verdict["stale"])
+
+    def test_the_observed_incident_reads_stale(self):
+        # Cancelled every night with the last success 8 days old.
+        verdict = freshness.evaluate(
+            _runs(*[("cancelled", 11 + 24 * n) for n in range(7)], ("success", 24 * 8), now=self.NOW), self.NOW
+        )
+        self.assertTrue(verdict["stale"])
+        self.assertEqual(verdict["cancelled_recent"], 7)
+
+    def test_no_success_listed_is_stale_not_fresh(self):
+        self.assertTrue(freshness.evaluate(_runs(("cancelled", 5), now=self.NOW), self.NOW)["stale"])
+        self.assertTrue(freshness.evaluate([], self.NOW)["stale"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,18 +16,36 @@ Run:
 
 from __future__ import annotations
 
+import ast
+import copy
+import contextlib
+import hashlib
+import io
+import json
+import math
+import os
 import re
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
+from vellum_closure_test_support import PULP_APPLE_FLAGS, make_sdk
+import x11_diagnosis
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "workflow-lint.yml"
+
 ACTIONLINT_CONFIG = REPO_ROOT / ".github" / "actionlint.yaml"
 STEWARD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "shipyard-merge-steward.yml"
 
@@ -640,7 +658,158 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
         )
 
 
+class VellumProductSmokeWiringTests(unittest.TestCase):
+    """Static workflow wiring only. Never import or run the smoke driver here."""
+
+    NATIVE_RUNNERS = {
+        "windows-x64": {"runner": "windows-latest", "vs-arch": "x64"},
+        "windows-arm64": {"runner": "windows-11-arm", "vs-arch": "ARM64"},
+        "linux-x64": {"runner": "ubuntu-24.04"},
+        "linux-arm64": {"runner": "ubuntu-24.04-arm"},
+    }
+
+    def test_lint_suite_never_imports_the_smoke_driver(self) -> None:
+        source = Path(__file__).read_text(encoding="utf-8")
+        imported = [
+            node for node in ast.walk(ast.parse(source))
+            if (isinstance(node, ast.Import)
+                and any(alias.name.split(".")[0] == "vellum_product_smoke" for alias in node.names))
+            or (isinstance(node, ast.ImportFrom)
+                and (node.module or "").split(".")[0] == "vellum_product_smoke")
+        ]
+        self.assertEqual(imported, [])
+        self.assertNotIn('REPO_ROOT / "tools/ci"', "\n".join(
+            line for line in source.splitlines() if "sys.path" in line))
+
+    def test_driver_behaviour_tests_run_as_a_separate_lint_step(self) -> None:
+        text = _workflow_text()
+        self.assertIn("python3 tools/scripts/test_vellum_product_smoke.py", text)
+        self.assertIn("tools/scripts/test_vellum_product_smoke.py", _scope_paths())
+        self.assertLess(text.index("python3 tools/scripts/test_workflow_lint.py"),
+                        text.index("python3 tools/scripts/test_vellum_product_smoke.py"))
+
+    def read_smoke_workflow(self) -> dict:
+        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
+        return _load(path.read_text(encoding="utf-8"))
+
+    def assert_smoke_workflow_wiring(self, workflow: dict) -> None:
+        self.assertEqual(workflow["concurrency"], {
+            "group": "vellum-product-smoke-${{ github.ref }}-${{ inputs.platform }}",
+            "cancel-in-progress": "false",
+        })
+        smoke = workflow["jobs"]["smoke"]
+        self.assertEqual(smoke["strategy"]["matrix"],
+                         "${{ fromJSON(needs.select-platform.outputs.matrix) }}")
+        self.assertEqual(smoke["needs"], "select-platform")
+        self.assertEqual(smoke["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual(smoke["env"]["SMOKE_PLATFORM"], "${{ matrix.platform }}")
+        self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke"})
+        self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
+        inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"platform"})
+        choice = inputs["platform"]
+        self.assertEqual(choice["type"], "choice")
+        self.assertEqual(choice["required"], "true")
+        self.assertNotIn("default", choice)
+        self.assertEqual(choice["options"], ["darwin-arm64"])
+
+        selector = workflow["jobs"]["select-platform"]
+        self.assertEqual(selector["runs-on"], "ubuntu-24.04")
+        self.assertNotIn("continue-on-error", selector)
+        self.assertNotIn("if", selector)
+        self.assertNotIn("if", smoke)
+        self.assertNotIn("continue-on-error", smoke)
+        self.assertEqual(selector["outputs"], {"matrix": "${{ steps.matrix.outputs.matrix }}"})
+        checkout = {
+            "uses": "actions/checkout@v7.0.1",
+            "with": {"persist-credentials": "false"},
+        }
+        self.assertEqual(selector["steps"], [checkout, {
+            "name": "Resolve the selected smoke platform",
+            "id": "matrix",
+            "shell": "bash",
+            "env": {"PLATFORM": "${{ inputs.platform }}"},
+            "run": "python3 tools/ci/vellum_product_smoke.py select-platform",
+        }])
+        self.assertEqual(smoke["steps"][0], checkout)
+        self.assertEqual(smoke["steps"][1], {
+            "uses": "actions/setup-python@v7.1.0",
+            "with": {"python-version": "3.13"},
+        })
+        self.assertEqual(smoke["steps"][2], {
+            "name": "Check Vellum configure prerequisites",
+            "shell": "bash",
+            "run": 'python3 tools/ci/vellum_product_smoke.py preflight "$SMOKE_PLATFORM"',
+        })
+        self.assertEqual([step["name"] for step in smoke["steps"][3:]], [
+            "Install Linux build and capture dependencies",
+            "Bootstrap dependencies",
+            "Fetch pinned Skia and Dawn",
+            "Configure Pulp with Vellum UI",
+            "Build PulpTone CLAP and its probes",
+            "Check PulpTone CLAP audio and editor",
+            "Check GPU audio when hardware is available",
+            "Upload smoke evidence",
+        ])
+
+    def test_workflow_selector_and_preflight_wiring(self) -> None:
+        self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+
+    def test_inert_yaml_command_changes_are_rejected_as_data(self) -> None:
+        with mock.patch.object(subprocess, "Popen") as spawn:
+            self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+            for job, step_index in (("select-platform", 1), ("smoke", 2)):
+                with self.subTest(job=job):
+                    workflow = self.read_smoke_workflow()
+                    step = workflow["jobs"][job]["steps"][step_index]
+                    step["run"] += " extra-argument"
+                    with self.assertRaisesRegex(AssertionError, "extra-argument"):
+                        self.assert_smoke_workflow_wiring(workflow)
+            workflow = self.read_smoke_workflow()
+            steps = workflow["jobs"]["smoke"]["steps"]
+            steps[2], steps[3] = steps[3], steps[2]
+            with self.assertRaises(AssertionError):
+                self.assert_smoke_workflow_wiring(workflow)
+            spawn.assert_not_called()
+
+    def test_workflow_keeps_product_and_hardware_checks_separate(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-product-smoke.yml"
+        job = _load(path.read_text(encoding="utf-8"))["jobs"]["smoke"]
+        steps = {step["name"]: step for step in job["steps"] if "name" in step}
+        configure_step = steps["Configure Pulp with Vellum UI"]
+        self.assertEqual(configure_step["env"]["VS_ARCH"], "${{ matrix.vs-arch }}")
+        configure = configure_step["run"]
+        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON", configure)
+        self.assertIn("-DPULP_EDITOR_AUTOMATION_EXTENSION=ON", configure)
+        self.assertIn("-DPULP_ENABLE_GPU=ON", configure)
+        self.assertIn("-DPULP_BUILD_VELLUM_PRODUCT_SMOKE=ON", configure)
+        build = steps["Build PulpTone CLAP and its probes"]
+        self.assertEqual(build["id"], "build")
+        self.assertIn("--target PulpTone_CLAP pulp-tone-editor-probe pulp-tone-clap-render-probe pulp-cli", build["run"])
+        product = steps["Check PulpTone CLAP audio and editor"]
+        self.assertEqual(product["run"],
+                         'python3 tools/ci/vellum_product_smoke.py product "$SMOKE_BUILD" "$SMOKE_EVIDENCE"')
+        self.assertNotIn("if", product)
+        gpu = steps["Check GPU audio when hardware is available"]
+        self.assertEqual(gpu["if"], "${{ !cancelled() && steps.build.outcome == 'success' }}")
+        self.assertEqual(gpu["run"],
+                         'python3 tools/ci/vellum_product_smoke.py gpu "$SMOKE_BUILD" "$SMOKE_EVIDENCE"')
+        upload = steps["Upload smoke evidence"]
+        self.assertEqual(upload["if"], "${{ !cancelled() }}")
+        self.assertEqual(upload["with"]["name"], "vellum-product-smoke-${{ matrix.platform }}")
+        self.assertEqual(upload["with"]["path"], "vellum-product-smoke-evidence/")
+        self.assertEqual(job["env"]["SMOKE_EVIDENCE"], "vellum-product-smoke-evidence")
+        self.assertEqual(job["env"]["SMOKE_BUILD"], "build-vellum-product-smoke")
+        self.assertFalse(any("continue-on-error" in step for step in job["steps"]))
+
+
+
 class WorkflowLintWorkflowTests(unittest.TestCase):
+    def test_vellum_platform_closure_uploads_portable_manifests(self) -> None:
+        workflow = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
+        export = _find_step(workflow.read_text(encoding="utf-8"), "Export one closure manifest per unit")
+        self.assertIn("tools/scripts/vellum_closure.py manifest --portable", export)
+
     def setUp(self) -> None:
         self.assertTrue(WORKFLOW.exists(), f"missing workflow: {WORKFLOW}")
         self.text = _workflow_text()
@@ -678,6 +847,32 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
             "tools/ci/test_pulp_worktree_gc.py",
         ):
             self.assertIn(path, path_patterns, path)
+
+    def test_scope_and_verdict_use_trusted_default_branch_helpers(self) -> None:
+        """A candidate policy edit cannot make the required check skip itself."""
+        workflow = yaml.safe_load(self.text)
+        jobs = workflow["jobs"]
+        for job_name in ("scope", "workflow-lint"):
+            with self.subTest(job=job_name):
+                checkout = next(
+                    step for step in jobs[job_name]["steps"]
+                    if str(step.get("uses", "")).startswith("actions/checkout@")
+                )
+                self.assertEqual(
+                    checkout["with"]["ref"],
+                    "${{ github.event.repository.default_branch }}",
+                )
+                self.assertEqual(checkout["with"]["path"], "trusted-workflow")
+                run = "\n".join(
+                    str(step.get("run", "")) for step in jobs[job_name]["steps"]
+                )
+                self.assertIn(
+                    "trusted-workflow/tools/ci/workflow_lint_scope.py", run
+                )
+                self.assertNotIn(
+                    "python3 tools/ci/workflow_lint_scope.py", run,
+                    "scope/verdict must not execute candidate policy code",
+                )
 
     def test_actionlint_knows_the_self_hosted_runner_labels(self) -> None:
         self.assertTrue(
@@ -845,6 +1040,377 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
         self.assertRegex(step, r"(?m)^\s{10}flags:\s*''\s*$")
 
 
+class VellumPlatformClosureWorkflowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
+        self.steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
+
+    def test_reusable_skia_platform_input_is_optional_like_dispatch(self) -> None:
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml").read_text(encoding="utf-8"))
+        triggers = workflow.get("on", workflow.get(True))
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            with self.subTest(trigger=trigger):
+                self.assertFalse(triggers[trigger]["inputs"]["skia_platform"].get("required", False))
+
+    def test_closure_codemodel_query_exists_before_configure(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        commands = step["run"].splitlines()
+        query_directory = "build-closure/.cmake/api/v1/query"
+        create_directory = f"mkdir -p {query_directory}"
+        create_query = f"touch {query_directory}/codemodel-v2"
+        configure = next(line for line in commands if line.startswith("cmake -S . -B build-closure "))
+        self.assertIn(create_directory, commands)
+        self.assertIn(create_query, commands)
+        self.assertLess(commands.index(create_directory), commands.index(create_query))
+        self.assertLess(commands.index(create_query), commands.index(configure))
+
+    def test_closure_configures_only_release_even_with_multi_config(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        configure = step["run"].split("cmake -S . -B build-closure", 1)[1]
+        release_args = configure.split('"${args[@]}"', 1)[1]
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release", release_args)
+        self.assertIn("-DCMAKE_CONFIGURATION_TYPES=Release", release_args)
+
+    def test_closure_configures_with_the_published_skia_generation(self) -> None:
+        fetch = next(step for step in self.steps if step.get("name") == "Fetch the locked Skia and Dawn")
+        configure = next(step for step in self.steps if step.get("name") == "Configure")
+        self.assertLess(self.steps.index(fetch), self.steps.index(configure))
+        self.assertNotIn("--dest", fetch["run"])
+        self.assertEqual(fetch["run"].count('--cache-root "$cache_root"'), 2)
+        self.assertIn("--print-cache-dest", fetch["run"])
+        self.assertIn('"SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"', fetch["run"])
+        self.assertIn('-DSKIA_DIR:PATH="$SKIA_DIR"', configure["run"].split('"${args[@]}"', 1)[1])
+
+    def test_closure_passes_the_ios_platform_architecture_to_cmake(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        self.assertEqual(step["env"]["PLATFORM"], "${{ inputs.platform }}")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmake = root / "cmake"
+            cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            cmake.chmod(0o755)
+            for platform, architectures in [
+                ("ios-device-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("ios-simulator-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("linux-x64", []),
+                ("wasm32", []),
+            ]:
+                with self.subTest(platform=platform):
+                    result = subprocess.run(
+                        ["bash", "-c", step["run"]], cwd=root, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30,
+                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                             "PLATFORM": platform, "CONFIGURE_ARGS": "-G\nNinja",
+                             "SKIA_DIR": str(root / "Skia generation")},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    args = result.stdout.splitlines()
+                    self.assertEqual([arg for arg in args if arg.startswith("-DCMAKE_OSX_ARCHITECTURES")],
+                                     architectures)
+                    self.assertEqual(args[args.index("-G") + 1], "Ninja")
+
+    def test_export_uses_the_platform_pin_for_fetch_and_metadata(self) -> None:
+        from fetch_skia_for_release import manifest_asset
+
+        check = next(step for step in self.steps if step.get("id") == "inputs")
+        fetch = next(step for step in self.steps if step.get("name") == "Fetch the locked Skia and Dawn")
+        export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
+        describe = next(step for step in self.steps if step.get("name") == "Describe the export")
+        self.assertEqual(fetch["env"]["SKIA_PLATFORM"], "${{ steps.inputs.outputs.skia_platform }}")
+        self.assertEqual(export["env"]["SKIA_ASSET_SHA256"], "${{ steps.inputs.outputs.renderer_sha256 }}")
+        self.assertEqual(describe["env"]["RENDERER_ASSET"], "${{ steps.inputs.outputs.renderer_asset }}")
+        triggers = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml")
+                                  .read_text(encoding="utf-8"))[True]
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            legacy = triggers[trigger]["inputs"]["renderer_asset"]
+            self.assertFalse(legacy.get("required", False))
+            self.assertFalse(legacy.get("default"))
+
+        platforms = {
+            "linux-x64": ("linux-x64", "linux-x64"),
+            "linux-arm64": ("linux-arm64", "linux-arm64"),
+            "windows-x64": ("windows-x64", "win-x64"),
+            "windows-arm64": ("windows-arm64", "win-arm64"),
+            "ios-device-arm64": ("ios-device-arm64", "ios-device-arm64"),
+            "ios-simulator-arm64": ("ios-simulator-arm64-x86_64", "ios-simulator-arm64-x86_64"),
+            "android-arm64-v8a": ("android-arm64-v8a", "android-arm64-v8a"),
+            "android-x86_64": ("android-x86_64", "android-x86_64"),
+            "wasm32": ("wasm", "wasm-wasm32"),
+        }
+
+        def check_inputs(platform: str, selector: str, legacy: str, output: Path) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["bash", "-c", check["run"]], cwd=REPO_ROOT, capture_output=True,
+                text=True, encoding="utf-8", timeout=30,
+                env={**os.environ, "PLATFORM": platform, "SKIA_PLATFORM": selector,
+                     "RENDERER_ASSET": legacy, "UNITS": "foundation",
+                     "GITHUB_OUTPUT": str(output)},
+            )
+
+        for platform, (selector, key) in platforms.items():
+            pin_key, asset = manifest_asset(selector, REPO_ROOT)
+            self.assertEqual(pin_key, key)
+            filename = asset["url"].rsplit("/", 1)[-1]
+            for selector_input, legacy in [("", ""), (selector, ""), (selector, filename)]:
+                with self.subTest(platform=platform, selector=selector_input, renderer_asset=legacy), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    output = Path(tmp) / "outputs"
+                    result = check_inputs(platform, selector_input, legacy, output)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    resolved = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+                    self.assertEqual(resolved, {
+                        "artifact": f"vellum-closure-{platform}",
+                        "skia_platform": selector,
+                        "renderer_asset": filename,
+                        "renderer_sha256": asset["sha256"],
+                    })
+                    closure = Path(tmp) / "closure"
+                    closure.mkdir()
+                    result = subprocess.run(
+                        ["bash", "-c", describe["run"]], cwd=REPO_ROOT, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30,
+                        env={**os.environ, "PLATFORM": platform, "RENDERER_ASSET": resolved["renderer_asset"],
+                             "IMAGE_NAME_INPUT": "fixture", "ImageVersion": "20261208.1",
+                             "GITHUB_SHA": "a" * 40, "RUNNER_TEMP": tmp},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    metadata = json.loads((closure / "export.json").read_text(encoding="utf-8"))
+                    self.assertEqual(metadata["renderer_asset_name"], filename)
+
+        for selector, legacy, error in [
+            ("ios-simulator-arm64-x86_64", "skia-build-linux-x64-gpu-release.zip", "renderer_asset"),
+            ("ios-device-arm64", "", "skia_platform"),
+        ]:
+            with self.subTest(selector=selector, renderer_asset=legacy), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "outputs"
+                result = check_inputs("ios-simulator-arm64", selector, legacy, output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(output.exists())
+
+    def test_official_export_requires_release_targets_and_skia_links(self) -> None:
+        from fetch_skia_for_release import keyed_cache_dest, manifest_asset
+        from vellum_closure import fetchcontent_pins
+
+        export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
+        upload = next(step for step in self.steps if step.get("name") == "Upload the manifests")
+        self.assertLess(self.steps.index(export), self.steps.index(upload))
+        self.assertNotIn("if", export)
+        self.assertNotIn("if", upload)
+        self.assertFalse(export.get("continue-on-error", False))
+
+        required = "pulp-gpu-device"
+        optional = "pulp-skia-chromium-raw-ptr-compat"
+        canvas = ["pulp-canvas", "pulp-bundled-fonts"]
+        simulator_selector = "ios-simulator-arm64-x86_64"
+        _, asset = manifest_asset(simulator_selector, REPO_ROOT)
+        _, other_asset = manifest_asset("ios-device-arm64", REPO_ROOT)
+        asset_sha = asset["sha256"]
+        cases = [
+            ("gpu-device", ["Release"], [required, optional], False, None, ""),
+            ("gpu-device", ["Release"], [required], False, None, ""),
+            ("gpu-device", ["Release"], [], False, None, f"missing required targets: {required}"),
+            ("gpu-device", ["Debug", "Release"], [required], False, None, "expected Release codemodel, got 'Debug'"),
+            ("canvas", ["Release"], canvas, True, asset_sha, ""),
+            ("canvas", ["Release"], canvas, True, None, "pulp-canvas compiles against Skia but records no Skia link input"),
+            ("canvas", ["Release"], canvas, False, None, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
+            ("canvas", ["Release"], canvas, True, other_asset["sha256"], "Skia link input does not match the platform asset"),
+        ]
+        sdk_cases = [
+            ("ios-device-arm64", "STRING=iphoneos", "iphoneos", ""),
+            ("ios-device-arm64", "PATH=/Applications/Xcode.app/Contents/Developer/Platforms/"
+             "iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk", "iphoneos27.2", ""),
+            ("ios-simulator-arm64", "PATH=/Applications/Xcode.app/Contents/Developer/Platforms/"
+             "iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk", "iphonesimulator27.2", ""),
+            # A versioned identifier the Apple toolchain cannot resolve is not an SDK the build used.
+            ("ios-simulator-arm64", "STRING=iphonesimulator99.0", "iphonesimulator99.0", "does not resolve to an installed"),
+            ("ios-device-arm64", "", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-device-arm64", "STRING=iphonesimulator", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "STRING=iphoneos", None, "CMAKE_OSX_SYSROOT"),
+            ("ios-simulator-arm64", "PATH=/private/tmp/Unknown.sdk", None, "CMAKE_OSX_SYSROOT"),
+        ]
+        export_cases = [
+            (*case, "ios-simulator-arm64", "STRING=iphonesimulator", "iphonesimulator", "arm64", "") for case in cases
+        ] + [
+            ("gpu-device", ["Release"], [required], False, None, error, platform, sdk, expected, "arm64", "")
+            for platform, sdk, expected, error in sdk_cases
+        ] + [
+            ("gpu-device", ["Release"], [required], False, None, error, "ios-simulator-arm64",
+             "STRING=iphonesimulator", "iphonesimulator", arch, processor)
+            for arch, processor, error in [
+                ("arm64", "arm64", ""),
+                ("arm64", "x86_64", "CMAKE_SYSTEM_PROCESSOR"),
+                ("x86_64", "", "CMAKE_OSX_ARCHITECTURES"),
+                ("arm64;x86_64", "arm64", "CMAKE_OSX_ARCHITECTURES"),
+                ("", "arm64", "CMAKE_OSX_ARCHITECTURES"),
+                (None, "arm64", "CMAKE_OSX_ARCHITECTURES"),
+            ]
+        ]
+        export_cases = [(*case, {}) for case in export_cases]
+        # Correct headers and asset digest, but the generation names no Skia archive.
+        export_cases.append(
+            ("canvas", ["Release"], canvas, True, asset_sha,
+             "pulp-canvas compiles against Skia but records no Skia link input", "ios-simulator-arm64",
+             "STRING=iphonesimulator", "iphonesimulator", "arm64", "", {"no_archive": True}))
+        foundation = ["pulp-events", "pulp-platform", "pulp-runtime", "pulp-simd"]
+        for options, error in [
+            ({}, ""),
+            ({"gpu": "OFF"}, "iOS closure requires PULP_ENABLE_GPU"),
+            ({"skia": "0"}, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
+            ({"release": "Debug"}, "configure identity build_type disagrees with the codemodel"),
+            ({"flags": "-arch x86_64 -arch arm64 -isysroot /SDKs/iPhoneSimulator27.2.sdk"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": "-arch arm64 --target=x86_64-apple-ios16.0-simulator -isysroot /SDKs/iPhoneSimulator27.2.sdk"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": "-arch arm64 -isysroot /SDKs/iPhoneOS27.2.sdk"}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"flags": ""}, "iOS compile recipe requires -arch arm64 and a matching -isysroot"),
+            ({"xcode_arch": "arm64"}, ""),
+            ({"xcode_arch": "x86_64"}, "Xcode ARCHS='x86_64'"),
+            ({"xcode_arch": "arm64", "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "arm64"}, "Xcode EXCLUDED_ARCHS"),
+            ({"xcode_arch": "arm64", "OTHER_CPLUSPLUSFLAGS": "-target x86_64-apple-ios16.0-simulator"},
+             "Xcode OTHER_CPLUSPLUSFLAGS"),
+        ]:
+            export_cases.append(
+                ("foundation", ["Release"], foundation, True, None, error, "ios-simulator-arm64",
+                 "STRING=iphonesimulator", "iphonesimulator", "arm64", "", options)
+            )
+        for (unit, configurations, names, skia_enabled, link_sha, error,
+             platform, sdk, expected, arch, processor, settings) in export_cases:
+            with self.subTest(unit=unit, configurations=configurations, targets=names, skia=skia_enabled,
+                              link_sha=link_sha, platform=platform, sdk=sdk, arch=arch, settings=settings,
+                              processor=processor), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "tools").symlink_to(REPO_ROOT / "tools", target_is_directory=True)
+                # Patch only the trusted driver subprocess in the fixture interpreter.
+                wrapper = root / "python3"
+                support = REPO_ROOT / "tools/scripts/vellum_closure_test_support.py"
+                wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                                   f'{shlex.quote(str(support))} "$@"\n', encoding="utf-8")
+                wrapper.chmod(0o755)
+                build = root / "build-closure"
+                reply = build / ".cmake/api/v1/reply"
+                reply.mkdir(parents=True)
+                xcode_arch = settings.get("xcode_arch")
+                no_archive = settings.get("no_archive", False)
+                generator = "Xcode" if xcode_arch else "Ninja"
+                # The Apple toolchain resolves an SDK identifier to the SDK directory; this host has none.
+                device_sdk = make_sdk(root / "iPhoneOS27.2.sdk")
+                simulator_sdk = make_sdk(root / "iPhoneSimulator27.2.sdk")
+                xcrun = root / "xcrun"
+                xcrun.write_text(
+                    '#!/bin/bash\ncase "$2" in\n'
+                    f'  iphonesimulator|iphonesimulator27.2) echo {shlex.quote(str(simulator_sdk))};;\n'
+                    f'  iphoneos|iphoneos27.2) echo {shlex.quote(str(device_sdk))};;\n'
+                    '  *) exit 1;;\nesac\n', encoding="utf-8")
+                xcrun.chmod(0o755)
+                if sdk.startswith("PATH=/Applications/"):
+                    # An installed Xcode SDK path, standing in for the fixture's own SDK directory.
+                    sdk = "PATH=" + str(device_sdk if "iPhoneOS" in sdk else simulator_sdk)
+                cache = f"CMAKE_BUILD_TYPE:STRING={settings.get('release', 'Release')}\n"
+                cache += f"CMAKE_GENERATOR:INTERNAL={generator}\n"
+                if arch is not None:
+                    cache += f"CMAKE_OSX_ARCHITECTURES:STRING={arch}\n"
+                if sdk:
+                    cache += f"CMAKE_OSX_SYSROOT:{sdk}\n"
+                cache += "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/clang++\n"
+                gpu = settings.get("gpu", "ON")
+                skia = settings.get("skia", str(int(skia_enabled or unit != "canvas")))
+                cache += f"PULP_ENABLE_GPU:BOOL={gpu}\nPULP_HAS_SKIA:INTERNAL={skia}\n"
+                if xcode_arch:
+                    cache += f"CMAKE_XCODE_ATTRIBUTE_ARCHS:UNINITIALIZED={xcode_arch}\n"
+                    # The plutil transport is stubbed so Linux can exercise the generated project checks.
+                    plutil = root / "plutil"
+                    plutil.write_text('#!/bin/bash\ncat "${@: -1}"\n', encoding="utf-8")
+                    plutil.chmod(0o755)
+                    project = build / "Fixture.xcodeproj/project.pbxproj"
+                    project.parent.mkdir()
+                    objects = {
+                        "project": {"buildConfigurationList": "configs", "targets": names},
+                        "configs": {"buildConfigurations": ["release"]},
+                        "release": {"name": "Release", "buildSettings": {
+                            "ARCHS": xcode_arch, "SDKROOT": "iphonesimulator",
+                            **{key: value for key, value in settings.items() if key != "xcode_arch"},
+                        }},
+                    }
+                    objects.update({name: {"name": name, "buildConfigurationList": "configs"} for name in names})
+                    project.write_text(json.dumps({"rootObject": "project", "objects": objects}), encoding="utf-8")
+                system = build / "CMakeFiles/4.4.3/CMakeSystem.cmake"
+                system.parent.mkdir(parents=True)
+                system.write_text(
+                    'set(CMAKE_HOST_SYSTEM_NAME "Darwin")\nset(CMAKE_HOST_SYSTEM_PROCESSOR "arm64")\n'
+                    f'set(CMAKE_SYSTEM_NAME "iOS")\nset(CMAKE_SYSTEM_PROCESSOR "{processor}")\n'
+                    'set(CMAKE_CROSSCOMPILING "TRUE")\nset(CMAKE_SYSTEM_LOADED 1)\n', encoding="utf-8")
+                (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
+                (build / "vellum-unit-headers.txt").touch()
+                (reply / "index-fixture.json").write_text(json.dumps({"reply": {
+                    "codemodel-v2": {"kind": "codemodel", "jsonFile": "codemodel.json"},
+                }}), encoding="utf-8")
+                refs = []
+                for name in names:
+                    filename = f"{name}.json"
+                    target = {"id": name, "name": name, "type": "STATIC_LIBRARY"}
+                    if name == "pulp-canvas" and skia_enabled:
+                        skia = (keyed_cache_dest(str(root / "skia-cache"), simulator_selector, link_sha)
+                                if link_sha else root / "external/skia-build")
+                        include = skia / "build/include"
+                        include.mkdir(parents=True)
+                        if link_sha:
+                            (skia / ".skia-asset-sha256").write_text(link_sha, encoding="utf-8")
+                            archive = skia / "build/ios-gpu/lib/Release/simulator-arm64/libskia.a"
+                            if not no_archive:
+                                archive.parent.mkdir(parents=True)
+                                archive.write_bytes(b"skia archive")
+                            files = [] if no_archive else [{
+                                "path": archive.relative_to(skia).as_posix(),
+                                "sha256": hashlib.sha256(b"skia archive").hexdigest(), "size": 12}]
+                            (skia / ".skia-generation-manifest.json").write_text(
+                                json.dumps({"asset_sha256": link_sha, "files": files}), encoding="utf-8")
+                        target["compileGroups"] = [{
+                            "includes": [{"path": include.as_posix()}],
+                            "defines": [{"define": "PULP_HAS_SKIA=1"}],
+                        }]
+                    if not xcode_arch:
+                        group = target.setdefault("compileGroups", [{}])[0]
+                        sdk_path = ("/SDKs/iPhoneOS27.2.sdk" if platform == "ios-device-arm64"
+                                    else "/SDKs/iPhoneSimulator27.2.sdk")
+                        local_sdk = make_sdk(root / Path(sdk_path).name)
+                        flags = settings.get("flags", f"-arch arm64 -isysroot {sdk_path} {PULP_APPLE_FLAGS}")
+                        group["compileCommandFragments"] = [{
+                            "fragment": flags.replace(sdk_path, str(local_sdk))
+                        }]
+                    (reply / filename).write_text(json.dumps(target), encoding="utf-8")
+                    refs.append({"jsonFile": filename})
+                (reply / "codemodel.json").write_text(json.dumps({"configurations": [
+                    {"name": configuration, "targets": refs} for configuration in configurations
+                ]}), encoding="utf-8")
+                result = subprocess.run(["bash", "-c", export["run"]], cwd=root,
+                                        capture_output=True, text=True, encoding="utf-8",
+                                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                                             "RUNNER_TEMP": tmp, "UNITS": unit, "PLATFORM": platform,
+                                             "SKIA_ASSET_SHA256": asset_sha}, timeout=30)
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    manifest = json.loads((root / f"closure/{unit}.json").read_text(encoding="utf-8"))
+                    self.assertEqual([target["name"] for target in manifest["targets"]], names)
+                    options = manifest["configure"]["options"]
+                    identity = manifest["configure"]["identity"]
+                    # Vellum checks the target identity before it compares the SDK family.
+                    self.assertEqual((identity["system"], identity["processor"]), ("iOS", "arm64"))
+                    self.assertEqual(options["CMAKE_SYSTEM_PROCESSOR"], "arm64")
+                    self.assertEqual(options["CMAKE_OSX_SYSROOT"], expected)
+                    self.assertEqual(options["CMAKE_OSX_ARCHITECTURES"], "arm64")
+                    if link_sha:
+                        pin = fetchcontent_pins(REPO_ROOT)["skia"]
+                        self.assertEqual(manifest["targets"][0]["external_link_inputs"], [{
+                            "dependency": "skia", "source": pin["source"], "pin": pin["pin"],
+                            "asset_sha256": asset_sha,
+                            "archive": {"path": f"@external/skia/{pin['pin']}/build/ios-gpu/lib/Release/simulator-arm64/libskia.a",
+                                        "sha256": hashlib.sha256(b"skia archive").hexdigest()},
+                        }])
+
+
 class ActionMajorPinTests(unittest.TestCase):
     """Every workflow must agree on one non-retired major per action.
 
@@ -916,6 +1482,98 @@ class ActionMajorPinTests(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", text)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", text)
         self.assertEqual(text.count("run_steward_with_retry()"), 1)
+
+
+class X11DiagnosisTests(unittest.TestCase):
+    def test_ctest_run_with_failure_child_counts_as_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "attempt.xml"
+            report.write_text(
+                '<testsuite><testcase name="mapping and unmapping updates the on-screen state" '
+                'status="run"><failure /></testcase></testsuite>',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                x11_diagnosis.read_attempt(
+                    report, ["mapping and unmapping updates the on-screen state"]
+                ),
+                {"mapping and unmapping updates the on-screen state": "fail"},
+            )
+
+
+CROSS_PLATFORM_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "cross-platform-check.yml"
+
+
+class X11DispatchGuardTests(unittest.TestCase):
+    """Pin the X11 diagnosis isolation in cross-platform-check.yml (r1-f1..f3)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = CROSS_PLATFORM_WORKFLOW.read_text(encoding="utf-8")
+        cls.document = yaml.load(cls.text, Loader=yaml.BaseLoader)
+        cls.jobs = cls.document["jobs"]
+
+    def test_x11_dispatch_only_runs_the_advisory_matrix(self) -> None:
+        for name in ("linux", "linux-arm64", "windows-runner", "windows", "android", "tracking-issues"):
+            condition = self.jobs[name]["if"]
+            self.assertIn("!inputs.x11_ref_a", condition, name)
+            self.assertIn("!inputs.x11_ref_b", condition, name)
+        # Ordinary dispatches and schedules still reach the x11 job's absence:
+        # it needs a dispatch AND a ref, so neither can start it.
+        condition = self.jobs["x11-diagnosis"]["if"]
+        self.assertIn("github.event_name == 'workflow_dispatch'", condition)
+        self.assertIn("inputs.x11_ref_a != ''", condition)
+        self.assertIn("inputs.x11_ref_b != ''", condition)
+        # Primary-repository schedules keep running the nightly jobs.
+        self.assertIn(
+            "(github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)",
+            self.jobs["linux"]["if"],
+        )
+        # X11 dispatches get their own concurrency group per run id.
+        self.assertIn("inputs.x11_ref_a || inputs.x11_ref_b", self.document["concurrency"]["group"])
+        self.assertIn("github.run_id", self.document["concurrency"]["group"])
+
+    def test_tracking_baseline_excludes_x11_diagnostic_runs(self) -> None:
+        self.assertIn("X11 diagnosis (diagnostic, not a nightly)", self.document["run-name"])
+        steps = self.jobs["tracking-issues"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "range")
+        match = re.search(r'--jq "(.+)" \\', script)
+        self.assertIsNotNone(match)
+        jq_filter = match.group(1).replace('\\"', '"').replace("${run_id}", "9")
+        runs = {
+            "workflow_runs": [
+                {"id": 8, "display_title": "X11 diagnosis (diagnostic, not a nightly)", "head_sha": "x11sha"},
+                {"id": 7, "display_title": "Cross-platform check", "head_sha": "nightlysha"},
+            ]
+        }
+        import shutil
+
+        jq = shutil.which("jq")
+        if jq is None:
+            self.skipTest("jq not installed")
+        result = subprocess.run(
+            [jq, "-r", jq_filter], input=json.dumps(runs), text=True, encoding="utf-8", capture_output=True, check=True
+        )
+        self.assertEqual(result.stdout.strip(), "nightlysha")
+
+    def test_x11_dispatch_guard_is_primary_repository_only(self) -> None:
+        condition = self.jobs["x11-diagnosis"]["if"]
+        self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", condition)
+        # A fork (repository != primary) must evaluate the whole guard false.
+        for event, repository, refs, expected in (
+            ("workflow_dispatch", "fork/pulp", True, False),
+            ("workflow_dispatch", "primary/pulp", True, True),
+            ("workflow_dispatch", "primary/pulp", False, False),
+            ("schedule", "primary/pulp", True, False),
+        ):
+            expr = condition
+            expr = expr.replace("github.event_name", repr(event))
+            expr = expr.replace("github.repository", repr(repository))
+            expr = expr.replace("vars.PULP_PRIMARY_REPO", repr("primary/pulp"))
+            expr = re.sub(r"inputs\.x11_ref_[ab] != ''", "True" if refs else "False", expr)
+            expr = expr.replace("&&", " and ").replace("||", " or ")
+            self.assertEqual(eval(expr), expected, (event, repository, refs))  # noqa: S307
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

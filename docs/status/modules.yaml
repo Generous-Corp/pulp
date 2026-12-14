@@ -11,14 +11,37 @@ modules:
 
   - name: pulp_vellum
     path: integrations/pulp-vellum
-    summary: The parameter bridge between the editor-host contract and Vellum value interfaces presenting a ParamPort as a Vellum ParamModel with nested gestures echo suppression restore replay text parsing and modulation readout and a VisualPort as a ValueFeed plus the generated AutoUi parameter editor on Vellum views and a live-swap UI stage for Vellum scripted sessions and a scripted editor that reloads on a view-free reload shell hot swap and an editor factory that hosts a create_view-shaped view tree through the editor-host contract with a ViewProcessor base class for plug-ins and the in-app updates Settings group built only against an installed Vellum SDK
+    summary: The parameter bridge between the editor-host contract and Vellum value interfaces, built only against an installed Vellum SDK
+    components:
+      - AutoUi generated parameter editor on Vellum views
+      - editor factory that hosts a create_view-shaped view tree through the editor-host contract
+      - in-app updates Settings group
+      - live-swap UI stage for Vellum scripted sessions
+      - ParamPort presented as a Vellum ParamModel with nested gestures, echo suppression, restore replay, text parsing and modulation readout
+      - scripted editor that reloads on a view-free reload shell hot swap
+      - ViewProcessor base class for plug-ins
+      - VisualPort presented as a ValueFeed
     status: experimental
     dependencies: [format]
     docs: reference/modules.md#pulp_vellum
 
   - name: pulp_vellum_audio
     path: integrations/pulp-vellum-audio
-    summary: A lock-free TripleBuffer provider that publishes Pulp audio-thread meter and scope frames to Vellum value feeds, plus Vellum MultiMeter, CorrelationMeter, SpectrogramView, WaveformView, WaveformOverviewView, MusicalTypingKeyboard, EqCurveView, StepGridView, WaveformRecorderView and PianoRollView and AudioInspectorPanel displays and the StandaloneTypingPanel tool window over pulp::signal and pulp::audio data, and backend-neutral waveform GPU upload planning with a generation-tagged resource cache, a render controller and a headless backend
+    summary: Vellum displays over Pulp audio data, fed by a lock-free TripleBuffer provider that publishes audio-thread meter and scope frames to Vellum value feeds
+    components:
+      - AudioInspectorPanel display
+      - backend-neutral waveform GPU upload planning with a generation-tagged resource cache, a render controller and a headless backend
+      - CorrelationMeter display
+      - EqCurveView display
+      - MultiMeter display
+      - MusicalTypingKeyboard display
+      - PianoRollView display
+      - SpectrogramView display
+      - StandaloneTypingPanel tool window over pulp::signal and pulp::audio data
+      - StepGridView display
+      - WaveformOverviewView display
+      - WaveformRecorderView display
+      - WaveformView display
     status: experimental
     dependencies: [runtime, audio, signal, format, timeline, timeline_editor, timebase, pulp_vellum]
     docs: reference/modules.md#pulp_vellum_audio
@@ -81,7 +104,12 @@ modules:
     docs: reference/authoring-capsule.md
 
   - name: timeline_editor
-    summary: The editor rung's interfaces starting with SequencerUiHost the whole coupling a timeline view has toward playback carrying value-copied playhead readings audition requests and emitted intents in document vocabulary only plus the pointer-neutral EditIntent verbs their lowering onto ordinary transactions a separate TrackEditIntent channel for arranging tracks and the undo budget a streaming gesture is priced against before it opens
+    summary: The editor rung's interfaces, starting with SequencerUiHost
+    components:
+      - pointer-neutral EditIntent verbs and their lowering onto ordinary transactions
+      - separate TrackEditIntent channel for arranging tracks
+      - SequencerUiHost, the whole coupling a timeline view has toward playback, carrying value-copied playhead readings, audition requests and emitted intents in document vocabulary only
+      - undo budget a streaming gesture is priced against before it opens
     status: experimental
     dependencies: [timeline, timebase]
     docs: reference/modules.md#timeline_editor
@@ -110,7 +138,16 @@ modules:
       - runtime
     docs: reference/modules.md#dawproject
   - name: host
-    summary: Plugin hosting, the SignalGraph binding that compiles an authored graph including retained native Processor nodes into an immutable routed runtime snapshot with configurable levelized routing latency compensation dense audio-rate modulation and anticipation lanes, and a transport-aware one-shot offline renderer for bouncing a timeline region, plus bounded sample-region scalar kernels with explicit UnitDelay causality, frozen promoted-parameter contracts, retained-state snapshot adoption, and signed bake/load lowering, with bounded graph-owned runtime diagnostic reports
+    summary: Plugin hosting, the SignalGraph binding and a transport-aware one-shot offline renderer
+    components:
+      - bounded graph-owned runtime diagnostic reports
+      - bounded sample-region scalar kernels with explicit UnitDelay causality
+      - frozen promoted-parameter contracts
+      - plugin hosting
+      - retained-state snapshot adoption
+      - SignalGraph binding that compiles an authored graph including retained native Processor nodes into an immutable routed runtime snapshot with latency compensation, dense audio-rate modulation and anticipation lanes
+      - signed bake/load lowering
+      - transport-aware one-shot offline renderer for bouncing a timeline region
     status: experimental
     dependencies:
       - playback
@@ -197,13 +234,43 @@ modules:
     docs: reference/modules.md#midi
 
   - name: signal
-    summary: 30+ DSP processors — filters (biquad, fixed-capacity transactional SOS cascade, IIR design, FIR, SVF, ladder, measured analog VCF voicings, Linkwitz-Riley), oscillators (deterministic unison layout and PolyBLEP supersaw, legacy signal::Oscillator plus the pulp::signal::osc VA/VCO/DCO/WT suite and fixed-capacity minBLEP primitive), convolution, compressor, sample and true-peak limiters, reverb (including the multirate FDN reverb), chorus, delay, oversampling, FFT (vDSP), extended analysis windows, contiguous fixed-capacity DSP history, SIMD ops, dry/wet mixer, standard-semantics exp2 and explicitly labeled fast approximations, channel-based BS.1770 loudness metering, orthonormal mid/side, signed fixed-capacity audio matrices, constant-power N-way switching and path latency alignment, plus the modulation and utility toolkit (deterministic RNG, LFO, slew/sample-hold/quantizer control tools, trigger and gate kit, envelope family, VCA, low-pass gate, mod matrix, unit conversions)
+    summary: 30+ DSP processors, SIMD ops and a modulation and utility toolkit
+    components:
+      - channel-based BS.1770 loudness metering
+      - chorus
+      - compressor
+      - constant-power N-way switching and path latency alignment
+      - contiguous fixed-capacity DSP history
+      - convolution
+      - delay
+      - dry/wet mixer
+      - extended analysis windows
+      - FFT (vDSP)
+      - filters (biquad, fixed-capacity transactional SOS cascade, IIR design, FIR, SVF, ladder, measured analog VCF voicings, Linkwitz-Riley)
+      - modulation and utility toolkit (deterministic RNG, LFO, slew/sample-hold/quantizer control tools, trigger and gate kit, envelope family, VCA, low-pass gate, mod matrix, unit conversions)
+      - orthonormal mid/side
+      - oscillators (deterministic unison layout and PolyBLEP supersaw, legacy signal::Oscillator plus the pulp::signal::osc VA/VCO/DCO/WT suite and fixed-capacity minBLEP primitive)
+      - oversampling
+      - reverb (including the multirate FDN reverb)
+      - sample and true-peak limiters
+      - signed fixed-capacity audio matrices
+      - SIMD ops
+      - standard-semantics exp2 and explicitly labeled fast approximations
     status: usable
     dependencies: [music, runtime, simd, timebase]
     docs: reference/modules.md#signal
 
   - name: state
-    summary: Thread-safe parameters, reactive StateTree with JSON sync, transactions (coalesced notifications, abort, nesting) and undo steps, PresetManager, PropertiesFile (JSON settings), XmlPropertiesFile (flat XML settings with canonical bytes, fail-closed loads and atomic save), EditHistory (global undo/redo with coalescing, Binding integration), MIDI Learn (controller mapping, learn flow, feedback, saved mappings, undo)
+    summary: Thread-safe parameters, reactive StateTree and undo/redo
+    components:
+      - EditHistory (global undo/redo with coalescing, Binding integration)
+      - MIDI Learn (controller mapping, learn flow, feedback, saved mappings, undo)
+      - PresetManager
+      - PropertiesFile (JSON settings)
+      - reactive StateTree with JSON sync
+      - Thread-safe parameters
+      - transactions (coalesced notifications, abort, nesting) and undo steps
+      - XmlPropertiesFile (flat XML settings with canonical bytes, fail-closed loads and atomic save)
     status: stable
     dependencies: [runtime]
     docs: reference/modules.md#state

@@ -1,0 +1,1063 @@
+{
+  "type": "object",
+  "required": [
+    "schema",
+    "analysis_version",
+    "plan",
+    "environment",
+    "chunks",
+    "controls",
+    "runs",
+    "complete",
+    "verdicts_withheld",
+    "fairness",
+    "metrics",
+    "events",
+    "memory",
+    "exit_code"
+  ],
+  "properties": {
+    "schema": {
+      "const": "pulp.bench.ab.v1"
+    },
+    "analysis_version": {
+      "const": "pulp.bench.analysis.v1"
+    },
+    "plan": {
+      "$ref": "#/$defs/plan"
+    },
+    "environment": {
+      "type": "object"
+    },
+    "chunks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "reason",
+          "first_pair",
+          "next_pair"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "void",
+              "error",
+              "unavailable",
+              "interrupted"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "first_pair": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_pair": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "chunk",
+          "config",
+          "control",
+          "metric",
+          "status",
+          "expected",
+          "observed"
+        ],
+        "properties": {
+          "chunk": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "config": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "control": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "blind",
+              "unavailable"
+            ]
+          },
+          "expected": {
+            "type": "string"
+          },
+          "observed": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/run"
+      }
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "verdicts_withheld": {
+      "type": "boolean"
+    },
+    "fairness": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "config",
+          "item",
+          "status",
+          "a",
+          "b"
+        ],
+        "properties": {
+          "config": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "item": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "fair",
+              "differs",
+              "unknown"
+            ]
+          },
+          "a": {},
+          "b": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/metric"
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "metric",
+          "config",
+          "n",
+          "a_runs_with_event",
+          "b_runs_with_event",
+          "exact_p",
+          "holm_p"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "config": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "a_runs_with_event": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "b_runs_with_event": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "exact_p": {
+            "type": "number"
+          },
+          "holm_p": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "config",
+          "pair",
+          "side",
+          "series",
+          "summaries"
+        ],
+        "properties": {
+          "config": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pair": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "side": {
+            "enum": [
+              "A",
+              "B"
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "summaries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "metric",
+                "value"
+              ],
+              "properties": {
+                "metric": {
+                  "type": "string"
+                },
+                "value": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pulp.bench.ab.v1",
+  "$defs": {
+    "plan": {
+      "type": "object",
+      "required": [
+        "a",
+        "b",
+        "format",
+        "label_a",
+        "label_b",
+        "stimulus",
+        "state_a",
+        "state_b",
+        "content_manifest",
+        "gate_command",
+        "schema",
+        "analysis_version",
+        "environment",
+        "suites",
+        "configs",
+        "pairs",
+        "max_attempts",
+        "worker_timeout_ms",
+        "chunk_minutes",
+        "seed",
+        "margin",
+        "null_dbfs",
+        "bit_identical",
+        "allow_onscreen",
+        "deep",
+        "controls_only",
+        "fairness_only",
+        "gate"
+      ],
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "label_a": {
+          "type": "string"
+        },
+        "label_b": {
+          "type": "string"
+        },
+        "stimulus": {
+          "type": "string"
+        },
+        "state_a": {
+          "type": "string"
+        },
+        "state_b": {
+          "type": "string"
+        },
+        "content_manifest": {
+          "type": "string"
+        },
+        "gate_command": {
+          "type": "string"
+        },
+        "schema": {
+          "const": "pulp.bench.plan.v1"
+        },
+        "analysis_version": {
+          "const": "pulp.bench.analysis.v1"
+        },
+        "environment": {
+          "type": "object"
+        },
+        "suites": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "cpu",
+              "deadline",
+              "startup",
+              "editor",
+              "memory",
+              "idle",
+              "instances",
+              "state",
+              "scan",
+              "latency"
+            ]
+          }
+        },
+        "configs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "rate",
+              "block"
+            ],
+            "properties": {
+              "rate": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "block": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "pairs": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 10000
+        },
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "worker_timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunk_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "seed": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "margin": {
+          "type": "number"
+        },
+        "null_dbfs": {
+          "type": "number"
+        },
+        "bit_identical": {
+          "type": "boolean"
+        },
+        "allow_onscreen": {
+          "type": "boolean"
+        },
+        "deep": {
+          "type": "boolean"
+        },
+        "controls_only": {
+          "type": "boolean"
+        },
+        "fairness_only": {
+          "type": "boolean"
+        },
+        "gate": {
+          "$ref": "#/$defs/gate_profile"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gate": {
+      "type": "object",
+      "required": [
+        "load",
+        "idle_seconds",
+        "free_bytes",
+        "ac",
+        "low_power",
+        "thermal_nominal"
+      ],
+      "properties": {
+        "load": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idle_seconds": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "free_bytes": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ac": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low_power": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thermal_nominal": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "gate_profile": {
+      "type": "object",
+      "required": [
+        "max_load",
+        "min_idle_seconds",
+        "min_free_bytes",
+        "require_ac",
+        "require_low_power_off",
+        "require_nominal_thermal"
+      ],
+      "properties": {
+        "max_load": {
+          "type": "number"
+        },
+        "min_idle_seconds": {
+          "type": "number"
+        },
+        "min_free_bytes": {
+          "type": "number"
+        },
+        "require_ac": {
+          "type": "boolean"
+        },
+        "require_low_power_off": {
+          "type": "boolean"
+        },
+        "require_nominal_thermal": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "required": [
+        "config",
+        "pair",
+        "side",
+        "control",
+        "timeout_ms"
+      ],
+      "properties": {
+        "config": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pair": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "side": {
+          "enum": [
+            "A",
+            "B"
+          ]
+        },
+        "control": {
+          "enum": [
+            "comparison",
+            "aa",
+            "cpu",
+            "memory",
+            "stall",
+            "startup-delay",
+            "editor-delay",
+            "occluded"
+          ]
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "worker": {
+      "type": "object",
+      "required": [
+        "schema",
+        "analysis_version",
+        "exit_code",
+        "reason",
+        "samples",
+        "environment",
+        "fairness",
+        "memory_series",
+        "output_hash",
+        "state_hash",
+        "content_hashes",
+        "rms",
+        "null_residual_dbfs",
+        "reported_latency",
+        "equivalent",
+        "visible_throughout",
+        "input_idle_throughout"
+      ],
+      "properties": {
+        "schema": {
+          "const": "pulp.bench.worker.v1"
+        },
+        "analysis_version": {
+          "const": "pulp.bench.analysis.v1"
+        },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sample"
+          }
+        },
+        "environment": {
+          "type": "object"
+        },
+        "fairness": {
+          "type": "object"
+        },
+        "memory_series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "time_ms",
+              "footprint_bytes",
+              "editor_open"
+            ],
+            "properties": {
+              "time_ms": {
+                "type": "number"
+              },
+              "footprint_bytes": {
+                "type": "number"
+              },
+              "editor_open": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "output_hash": {
+          "type": "string"
+        },
+        "state_hash": {
+          "type": "string"
+        },
+        "content_hashes": {
+          "type": "object"
+        },
+        "rms": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "null_residual_dbfs": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reported_latency": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "equivalent": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "visible_throughout": {
+          "type": "boolean"
+        },
+        "input_idle_throughout": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sample": {
+      "type": "object",
+      "required": [
+        "metric",
+        "value",
+        "calls",
+        "unavailable_reason",
+        "misses",
+        "planted_stalls"
+      ],
+      "properties": {
+        "metric": {
+          "type": "string"
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unavailable_reason": {
+          "type": "string"
+        },
+        "misses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "planted_stalls": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "schema",
+        "analysis_version",
+        "chunk",
+        "kind",
+        "request",
+        "attempt",
+        "before",
+        "after",
+        "worker",
+        "accepted"
+      ],
+      "properties": {
+        "schema": {
+          "const": "pulp.bench.row.v1"
+        },
+        "analysis_version": {
+          "const": "pulp.bench.analysis.v1"
+        },
+        "chunk": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "const": "run"
+        },
+        "request": {
+          "$ref": "#/$defs/request"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "before": {
+          "$ref": "#/$defs/gate"
+        },
+        "after": {
+          "$ref": "#/$defs/gate"
+        },
+        "worker": {
+          "$ref": "#/$defs/worker"
+        },
+        "accepted": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "row": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "schema",
+            "analysis_version",
+            "chunk",
+            "kind",
+            "first_pair"
+          ],
+          "properties": {
+            "schema": {
+              "const": "pulp.bench.row.v1"
+            },
+            "analysis_version": {
+              "const": "pulp.bench.analysis.v1"
+            },
+            "chunk": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "kind": {
+              "const": "begin"
+            },
+            "first_pair": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "schema",
+            "analysis_version",
+            "chunk",
+            "kind",
+            "request",
+            "attempt",
+            "before",
+            "after",
+            "worker",
+            "accepted"
+          ],
+          "properties": {
+            "schema": {
+              "const": "pulp.bench.row.v1"
+            },
+            "analysis_version": {
+              "const": "pulp.bench.analysis.v1"
+            },
+            "chunk": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "kind": {
+              "const": "run"
+            },
+            "request": {
+              "$ref": "#/$defs/request"
+            },
+            "attempt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "before": {
+              "$ref": "#/$defs/gate"
+            },
+            "after": {
+              "$ref": "#/$defs/gate"
+            },
+            "worker": {
+              "$ref": "#/$defs/worker"
+            },
+            "accepted": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "schema",
+            "analysis_version",
+            "chunk",
+            "kind",
+            "next_pair",
+            "status",
+            "reason"
+          ],
+          "properties": {
+            "schema": {
+              "const": "pulp.bench.row.v1"
+            },
+            "analysis_version": {
+              "const": "pulp.bench.analysis.v1"
+            },
+            "chunk": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "kind": {
+              "const": "end"
+            },
+            "next_pair": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "status": {
+              "enum": [
+                "complete",
+                "void",
+                "error",
+                "unavailable"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "metric": {
+      "type": "object",
+      "required": [
+        "metric",
+        "suite",
+        "unit",
+        "config",
+        "n",
+        "a_median",
+        "b_median",
+        "ratio",
+        "ci",
+        "holm_p",
+        "verdict",
+        "min_calls_per_run",
+        "flags"
+      ],
+      "properties": {
+        "metric": {
+          "type": "string"
+        },
+        "suite": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "config": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "a_median": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "b_median": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ratio": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ci": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holm_p": {
+          "type": "number"
+        },
+        "verdict": {
+          "enum": [
+            "better",
+            "same",
+            "worse",
+            "inconclusive",
+            "unavailable",
+            "withheld"
+          ]
+        },
+        "min_calls_per_run": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "unequal work",
+              "descriptive-only"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

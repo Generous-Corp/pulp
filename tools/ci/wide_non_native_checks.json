@@ -53,6 +53,10 @@
     {
       "name": "shipping-macro-guard",
       "argv": ["{repo}/tools/scripts/shipping_macro_guard.py", "--root", "{repo}"]
+    },
+    {
+      "name": "probe-guard-lint",
+      "argv": ["{repo}/tools/scripts/probe_guard_lint.py"]
     }
   ]
 }

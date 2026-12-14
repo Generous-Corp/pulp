@@ -97,9 +97,24 @@ struct BlockRec {
     double dur_ms;
     double cpu_ms; // audio thread CPU time inside process(); wall far above it means waiting
     bool ok;       // false: the plug-in reported the block failed
+    bool midi_param_delivered; // a scheduled parameter was queued for this block
+};
+// A copied output payload; SysEx buffers belong to the plug-in only during try_push().
+struct MidiOutEvent {
+    uint32_t offset;
+    int port;
+    std::string kind;
+    std::vector<double> data;
+};
+// The same event, kept with the index of the block it came from (g_blocks' index).
+struct MidiRec {
+    uint64_t block;
+    MidiOutEvent ev;
 };
 std::mutex g_block_mu;
 std::vector<BlockRec> g_blocks;
+std::vector<MidiRec> g_midi; // guarded by g_block_mu
+bool g_midi_complete = true; // guarded by g_block_mu
 std::atomic<bool> g_audio_run{false};
 double g_budget_ms = 0;
 
@@ -431,6 +446,26 @@ struct Plugin {
     // Render one block: in/out are 2 channels of `n` floats. False when the plug-in reports the
     // block failed; that block's output is not used.
     virtual bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) = 0;
+    // MIDI emitted by the last process() call; formats that do not collect it report none.
+    virtual bool take_midi_out(std::vector<MidiOutEvent>* out) {
+        out->clear();
+        return true;
+    }
+    virtual std::vector<std::string> midi_input_dialects() const {
+        return {};
+    }
+    // The buses prepare() negotiated: main audio channels, all audio buses and note port counts;
+    // -1 where the format does not report them.
+    struct BusLayout {
+        int audio_in = -1, audio_out = -1, note_in = -1, note_out = -1;
+        std::vector<uint32_t> audio_inputs, audio_outputs;
+        bool midi_only() const {
+            return audio_out == 0 && note_out > 0;
+        }
+    };
+    virtual BusLayout bus_layout() {
+        return {};
+    }
     virtual std::map<uint32_t, double> params() = 0;
     virtual bool set_param(uint32_t id, double v) = 0;
     virtual NSView* open_editor(NSSize* size) = 0; // returns the view, parented by caller

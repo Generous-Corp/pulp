@@ -26,7 +26,9 @@ A quarantine is active only while its issue is OPEN, carries the
 expiry has not passed. Closing the issue (fixed) or removing the label ends it
 at once. A test the current change touches is never quarantined for that run:
 a pull request that fixes the flake runs it in the required lane. Any read
-failure yields an empty list, so the test stays in the required lane.
+failure yields an empty list, so the test stays in the required lane, and
+`active` exits NOT_APPLIED (3) so the caller can say the quarantine did not
+run instead of reporting "nothing quarantined".
 
 Mode: unless `PULP_FLAKE_EXONERATION_MODE=enforce`, `active` writes an empty
 list and `sweep` only reports what it would do (shadow is the default).
@@ -65,6 +67,9 @@ RECORD_FILE = "flake-excusal.json"
 WORKFLOW_PATH = ".github/workflows/build.yml"
 TRUSTED_EVENT = "merge_group"
 THRESHOLD = 3
+# `active` exit status when it could not decide: the lists are empty, so every
+# test stays required, but the caller must not report that as zero quarantined.
+NOT_APPLIED = 3
 WINDOW_DAYS = 7
 QUARANTINE_DAYS = 14
 MAX_RECORD_BYTES = 1 << 20
@@ -342,8 +347,9 @@ def cmd_active(a: argparse.Namespace, *, issues_fn=None, scope_fn=None, now: dt.
     now = now or dt.datetime.now(dt.timezone.utc)
     issues = (issues_fn or (lambda: list_issues(a.repo, a.bot_login, state="open")))()
     if issues is None:
-        print("::warning title=flake-quarantine::quarantine issues unreadable; every test stays in the required lane")
-        return 0
+        print("flake-quarantine: quarantine issues unreadable; every test stays in the required lane",
+              file=sys.stderr)
+        return NOT_APPLIED
     tests = active_tests(issues, now, a.bot_login)
     if not tests:
         print("flake-quarantine: no active quarantine")
@@ -405,8 +411,8 @@ def main(argv: list[str]) -> int:
         try:
             return cmd_active(a)
         except Exception as exc:  # noqa: BLE001 - a failed read keeps every test required
-            print(f"::warning title=flake-quarantine::no quarantine applied ({exc!r})")
-            return 0
+            print(f"flake-quarantine: no quarantine applied ({exc!r})", file=sys.stderr)
+            return NOT_APPLIED
     return cmd_sweep(a)
 
 

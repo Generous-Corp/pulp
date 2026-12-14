@@ -9,7 +9,7 @@ See also:
 
 - [C++ API reference](../api-reference.md) for public types and methods
 - [Timebase, Timeline, Playback, and Sequence modules](../reference/modules.md#timebase)
-- [Timeline engine examples](../examples/index.md#validation)
+- [Timeline engine examples](../examples/timeline-phase1.md)
 - [Interchange capability matrix](../reference/interchange-matrix.md)
 
 The substantial C++ paths in this page are compiled by the installed-consumer

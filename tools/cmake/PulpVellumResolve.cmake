@@ -45,9 +45,6 @@
 include_guard(GLOBAL)
 
 set(_PULP_VELLUM_RESOLVE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE INTERNAL "")
-# The one platform Vellum publishes a prebuilt SDK for.
-set(_PULP_VELLUM_PREBUILT_PLATFORM "darwin-arm64" CACHE INTERNAL "")
-
 # The options that build a Vellum integration, and so ask for a Vellum SDK.
 # Sub-options of an integration (PULP_ENABLE_PULP_VELLUM_SCRIPTED) are not
 # requests: they default ON and only matter once their integration is built.
@@ -76,29 +73,6 @@ function(_pulp_vellum_requested out_any out_list)
         set(${out_any} FALSE PARENT_SCOPE)
     endif()
     set(${out_list} "${_on}" PARENT_SCOPE)
-endfunction()
-
-# _pulp_vellum_target_platform(<out>)
-# _PULP_VELLUM_PREBUILT_PLATFORM when the build targets it, otherwise a short
-# description.
-function(_pulp_vellum_target_platform out)
-    if(APPLE AND NOT IOS)
-        if(CMAKE_OSX_ARCHITECTURES)
-            set(_arch "${CMAKE_OSX_ARCHITECTURES}")
-        else()
-            set(_arch "${CMAKE_SYSTEM_PROCESSOR}")
-        endif()
-        if(_arch STREQUAL "arm64" OR _arch STREQUAL "aarch64")
-            set(${out} "${_PULP_VELLUM_PREBUILT_PLATFORM}" PARENT_SCOPE)
-        else()
-            string(REPLACE ";" "+" _arch "${_arch}")
-            set(${out} "macOS ${_arch}" PARENT_SCOPE)
-        endif()
-    elseif(IOS)
-        set(${out} "iOS" PARENT_SCOPE)
-    else()
-        set(${out} "${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}" PARENT_SCOPE)
-    endif()
 endfunction()
 
 # _pulp_vellum_config_version(<config-dir> <out>)
@@ -268,7 +242,7 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
         COMMAND ${_command}
             --vellum "${selection}"
             --lock "${PULP_VELLUM_LOCK_FILE}"
-            --platform "${_PULP_VELLUM_PREBUILT_PLATFORM}"
+            --platform "${PULP_VELLUM_LOCK_PLATFORM}"
             --cache-dir "${_cache}"
             --prefix-root "${_PULP_VELLUM_SDK_ROOT}"
             --integrations "${_PULP_VELLUM_RESOLVE_ROOT}/integrations"
@@ -348,7 +322,6 @@ macro(pulp_resolve_vellum)
         set(_PULP_VELLUM_TURNED_OFF "${_pulp_vellum_off}" CACHE INTERNAL "")
     elseif(PULP_UI STREQUAL "vellum" OR _pulp_vellum_any)
         _pulp_vellum_user_sdk(_pulp_vellum_user)
-        _pulp_vellum_target_platform(_pulp_vellum_platform)
         include("${_PULP_VELLUM_RESOLVE_ROOT}/tools/cmake/PulpVellumLock.cmake")
         if(_pulp_vellum_user)
             _pulp_vellum_config_version("${_pulp_vellum_user}" _pulp_vellum_user_version)
@@ -375,15 +348,15 @@ macro(pulp_resolve_vellum)
             set(_PULP_VELLUM_RESOLVED_SDK "" CACHE INTERNAL "")
             set(_PULP_VELLUM_RESOLVED_DIR "" CACHE INTERNAL "")
             _pulp_vellum_enable()
-        elseif(NOT _pulp_vellum_platform STREQUAL _PULP_VELLUM_PREBUILT_PLATFORM)
+        elseif(PULP_VELLUM_sdk_digest STREQUAL "")
             if(_pulp_vellum_any)
                 string(REPLACE ";" ", " _pulp_vellum_on_text "${_pulp_vellum_on}")
                 message(FATAL_ERROR
                     "Pulp: ${_pulp_vellum_on_text} needs a Vellum SDK and none is prebuilt for "
-                    "${_pulp_vellum_platform}; set Vellum_DIR to one, or add -DPULP_UI=none.")
+                    "${PULP_VELLUM_LOCK_PLATFORM}; set Vellum_DIR to one, or add -DPULP_UI=none.")
             endif()
             message(STATUS
-                "Pulp: no prebuilt Vellum SDK for ${_pulp_vellum_platform}; building without "
+                "Pulp: no prebuilt Vellum SDK for ${PULP_VELLUM_LOCK_PLATFORM}; building without "
                 "Vellum (PULP_UI=none)")
         else()
             _pulp_vellum_selection(_pulp_vellum_selection)
@@ -426,7 +399,11 @@ macro(pulp_resolve_vellum)
             # helper re-hashes the staged tree against it (no network when it is
             # already staged) before configure loads anything from it.
             if(NOT _pulp_vellum_tag STREQUAL "" AND NOT _pulp_vellum_anchored)
-                _pulp_vellum_staged("${_PULP_VELLUM_SDK_ROOT}/${_pulp_vellum_tag}"
+                set(_pulp_vellum_stage_dir "${_PULP_VELLUM_SDK_ROOT}")
+                if(NOT PULP_VELLUM_LOCK_PLATFORM STREQUAL "darwin-arm64")
+                    string(APPEND _pulp_vellum_stage_dir "/${PULP_VELLUM_LOCK_PLATFORM}")
+                endif()
+                _pulp_vellum_staged("${_pulp_vellum_stage_dir}/${_pulp_vellum_tag}"
                     "${_pulp_vellum_tag}" "${_pulp_vellum_digest}" _pulp_vellum_sdk)
             endif()
             if(_pulp_vellum_sdk STREQUAL "")

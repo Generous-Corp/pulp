@@ -162,7 +162,7 @@ if(APPLE AND NOT PULP_IOS)
     # NSWindow, hit-test, and display link, so the parse is the only part a
     # portable test can pin — and it is where a typo turns an unattended
     # measurement into a silently idle window. Links pulp::view because the
-    # parser is defined beside its consumer in window_host_mac.mm.
+    # parser is defined in window_host_mac_geometry.mm.
     pulp_add_test_suite(pulp-test-mac-test-pointer-drag GROUP pulp-test-group-mac-view
         SOURCES test_mac_test_pointer_drag.cpp
         LIBRARIES pulp::view)

@@ -82,10 +82,7 @@ class PlanTests(unittest.TestCase):
                 bump.branch_for(bad)
 
     def test_body_names_the_pin_and_that_it_does_not_release(self) -> None:
-        lock = {"vellum": {"sha": "a" * 40, "sdk_url": "https://x/sdk", "sdk_digest": "b" * 64,
-                           "sdk_manifest_digest": "e" * 64, "gpu_runtime_digest": "c" * 64},
-                "render_toolchain": {"lock_digest": "d" * 64}}
-        text = bump.body(TAG, lock)
+        text = bump.body(TAG, MainTests.LOCK)
         for needle in (TAG, "a" * 40, "b" * 64, "e" * 64, "c" * 64, "d" * 64, "does not release", "Close this PR"):
             self.assertIn(needle, text)
 
@@ -101,8 +98,9 @@ class PlanTests(unittest.TestCase):
 class MainTests(unittest.TestCase):
     """main() with gh and git replaced: the order of effects is the contract."""
 
-    LOCK = {"vellum": {"tag": TAG, "sha": "a" * 40, "sdk_url": "u", "sdk_digest": "b" * 64,
-                       "sdk_manifest_digest": "e" * 64, "gpu_runtime_digest": "c" * 64},
+    LOCK = {"vellum": {"tag": TAG, "sha": "a" * 40, "sdk": {"darwin-arm64": {"url": "u", "digest": "b" * 64,
+                                                              "manifest_digest": "e" * 64}},
+                       "gpu_runtime": {"darwin-arm64": {"digest": "c" * 64}}},
             "render_toolchain": {"lock_digest": "d" * 64}}
 
     def run_main(self, open_prs: list[dict], for_branch: list[dict], *, dry: bool = False,

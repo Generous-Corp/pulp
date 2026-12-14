@@ -224,6 +224,67 @@ class GeneratedFamiliesTest(FamilyFixture):
         self.assertIn("tools/scripts/test_helper.py", whole_tree["paths"])
         self.assertEqual(whole_tree["tests"], ["docs-noise-lint"])
 
+    def _render_tree(self, readers: dict[str, list[str]]) -> str:
+        """Render the families file for a fresh tree whose script tests are
+        `readers` (test name -> scripts it reads, entry first)."""
+        with tempfile.TemporaryDirectory() as directory:
+            saved = (self.root, self.declared, self.tests)
+            self.root, self.declared, self.tests = Path(directory), {}, []
+            try:
+                subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+                self.write(".agents/skills/ci/SKILL.md", "# ci\n")
+                self.add_whole_tree()
+                for name, paths in readers.items():
+                    for path in paths:
+                        self.write(path, "")
+                    self.script_test(name, paths[0], paths[1:])
+                self.generate()
+                generated = families.generate(self.root, self.tests, model())
+                return families.render(generated)
+            finally:
+                self.root, self.declared, self.tests = saved
+
+    def test_a_reader_change_keeps_the_family_name(self) -> None:
+        self.add_whole_tree()
+        self.write("tools/scripts/helper.py", "")
+        self.write("tools/scripts/test_helper.py", "import helper\n")
+        self.script_test("helper-selftest", "tools/scripts/test_helper.py", ["tools/scripts/helper.py"])
+        before = self.family_for(self.generate(), "tools/scripts/helper.py")
+        self.write("tools/scripts/test_helper_more.py", "import helper\n")
+        self.script_test("helper-more-selftest", "tools/scripts/test_helper_more.py",
+                         ["tools/scripts/helper.py"])
+        generated = self.generate()
+        after = self.family_for(generated, "tools/scripts/helper.py")
+        self.assertEqual(before, after)
+        self.assertEqual(before, ["script-readers-helper", "script-surface-whole-tree"])
+        self.assertEqual(generated["script-readers-helper"]["tests"],
+                         ["helper-more-selftest", "helper-selftest"])
+
+    def test_concurrent_script_changes_merge_without_conflict(self) -> None:
+        # One branch adds a script whose family sorts directly before an
+        # existing one; the other adds a reader to that family. Both are
+        # common, independent changes and must merge as plain text.
+        alpha = ["tools/scripts/test_alpha.py", "tools/scripts/alpha.py"]
+        gamma = ["tools/scripts/test_gamma.py", "tools/scripts/gamma.py"]
+        base = {"alpha-selftest": alpha, "gamma-selftest": gamma}
+        # eps.py sorts after docs_noise_lint.py and before gamma.py.
+        ours = {**base, "eps-selftest": ["tools/scripts/test_eps.py", "tools/scripts/eps.py"]}
+        theirs = {**base, "gamma-extra-selftest": ["tools/scripts/test_gamma_extra.py",
+                                                   "tools/scripts/gamma.py"]}
+        texts = {label: self._render_tree(tree)
+                 for label, tree in (("base", base), ("ours", ours), ("theirs", theirs))}
+        with tempfile.TemporaryDirectory() as directory:
+            files = []
+            for label in ("ours", "base", "theirs"):
+                path = Path(directory) / f"{label}.toml"
+                path.write_text(texts[label], encoding="utf-8")
+                files.append(str(path))
+            merged = subprocess.run(["git", "merge-file", "-p", *files],
+                                    capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(merged.returncode, 0, merged.stdout)
+        expected = self._render_tree({**ours, **theirs})
+        self.assertEqual(merged.stdout, expected)
+
     def test_script_native_code_can_run_stays_unmapped_with_what_it_imports(self) -> None:
         self.add_whole_tree()
         self.write("tools/scripts/runner.py", "import shared\n")
@@ -487,7 +548,8 @@ class DriftCheckTest(FamilyFixture):
     def check(self, touched: list[str] | None, merge_group: bool = False,
               build: str = "/b", mode: str = "--check", extra_script: str | None = None,
               extra_labels: list[str] | None = None, extra_args: list[str] | None = None,
-              script_body: str = "") -> int:
+              script_body: str = "", sharded: bool = False) -> int:
+        self.tests.clear()
         self.add_whole_tree()
         self.write("tools/scripts/test_a.py", script_body)
         self.script_test("a-selftest", "tools/scripts/test_a.py")
@@ -499,10 +561,11 @@ class DriftCheckTest(FamilyFixture):
             self.script_test(extra_script, f"tools/scripts/{extra_script}.py",
                              labels=extra_labels or [])
         self.generate()
-        committed = self.root / families.FAMILIES_FILE
-        committed.parent.mkdir(parents=True, exist_ok=True)
-        # A committed file that no longer matches what the generator emits.
-        committed.write_text("# stale\n", encoding="utf-8")
+        if sharded:
+            config = "[targets.mac.changed_surface_selection]\n"
+            self.write(str(families.CONFIG), config + f'families_dir = "{families.FAMILIES_DIR}"\n')
+        else:
+            self.write(str(families.FAMILIES_FILE), "# stale\n")
         saved_reply = inventory.codemodel_reply_available
         inventory.codemodel_reply_available = lambda _build: True
         saved = (inventory.load_ctest_json, inventory.load_codemodel_targets,
@@ -521,6 +584,44 @@ class DriftCheckTest(FamilyFixture):
             (inventory.load_ctest_json, inventory.load_codemodel_targets,
              families.script_test_inputs.resolve_base, families.script_test_inputs.changed_files,
              families.script_test_inputs.advisory_here) = saved
+
+    def test_shard_write_and_drift_check(self) -> None:
+        shard_root = self.root / families.FAMILIES_DIR
+        self.assertEqual(self.check(None, mode="--write", sharded=True), 0)
+        self.assertTrue(shard_root.is_dir(), "the generator must create the shard directory")
+        before = {p.name: p.stat().st_mtime_ns for p in shard_root.iterdir()}
+        self.assertGreater(len(before), 1)
+        self.assertEqual(self.check(None, mode="--write", sharded=True), 0)
+        self.assertEqual(before, {p.name: p.stat().st_mtime_ns for p in shard_root.iterdir()})
+        shard = next(p for p in shard_root.iterdir() if p.name.startswith("script-readers-"))
+        good = shard.read_bytes()
+        shard.write_bytes(good + b"# stale\n")
+        path = shard.relative_to(self.root).as_posix()
+        out = self.root / "expected"
+        self.assertEqual(self.check([path], sharded=True, extra_args=["--emit-expected", str(out)]), 1)
+        self.assertEqual(list((out / shard_root.name).iterdir()), [out / shard_root.name / shard.name])
+        self.assertEqual((out / shard_root.name / shard.name).read_bytes(), good)
+        obsolete = shard_root / "obsolete.toml"
+        obsolete.write_bytes(good)
+        second = self.root / "second"
+        self.assertEqual(self.check([path], sharded=True, extra_args=["--emit-expected", str(second)]), 1)
+        self.assertFalse(second.exists())
+        self.assertEqual(self.check(None, mode="--write", sharded=True), 0)
+        self.assertFalse(obsolete.exists())
+        self.assertEqual(self.check([path], sharded=True), 0)
+        self.assertEqual(self.check([path]), 2)
+
+    def test_one_changed_family_changes_one_shard(self) -> None:
+        generated = [
+            families._family("script-readers-old", ["tools/scripts/a.py"], ["a-test"], {}),
+            families._family("script-surface-whole-tree", ["tools/scripts/a.py"], ["tree-test"], {}),
+        ]
+        before = families.render_shards(generated)
+        self.assertGreater(len(before), 1)
+        generated[0].update(name="script-readers-new", tests=["a-test", "b-test"])
+        after = families.render_shards(list(reversed(generated)))
+        self.assertEqual(before.keys(), after.keys())
+        self.assertEqual(sum(before[name] != after[name] for name in before), 1)
 
     def test_drift_blocks_a_change_to_a_mapped_surface(self) -> None:
         for path in ["tools/scripts/test_a.py", ".agents/skills/ci/SKILL.md",
@@ -816,6 +917,24 @@ class StaticCheckTest(FamilyFixture):
         self.write("tools/scripts/test_new_check.py", "import new_check\n")
         self.script_test("new-check-selftest", "tools/scripts/test_new_check.py",
                          ["tools/scripts/new_check.py"])
+
+    def test_static_prediction_reads_shards_against_a_legacy_base(self) -> None:
+        self.add_script_test()
+        generated = list(self.generate().values())
+        legacy = self.root / families.FAMILIES_FILE
+        legacy.unlink()
+        directory = self.root / families.FAMILIES_DIR
+        config = "[targets.mac.changed_surface_selection]\n"
+        self.write(str(families.CONFIG), config + f'families_dir = "{families.FAMILIES_DIR}"\n')
+        families.write_outputs(directory, {}, families.render_shards(generated))
+        self.commit("move generated families to shards")
+        self.assertEqual(self.static()[0], [])
+        stale = [family for family in generated if "new-check-selftest" not in family["tests"]]
+        families.write_outputs(directory, families.read_outputs(self.root, families.FAMILIES_DIR),
+                               families.render_shards(stale))
+        self.commit("drop the new reader from the shards")
+        self.assertEqual(self.static()[0], ["tools/scripts/new_check.py: newly mapped",
+                                           "tools/scripts/test_new_check.py: newly mapped"])
 
     def test_a_new_script_test_without_a_regeneration_blocks(self) -> None:
         self.add_script_test()

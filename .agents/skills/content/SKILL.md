@@ -63,6 +63,10 @@ plugin content root.
 
 Use `--root <dir>` only for tests, CI, or explicit sandboxing. Normal installs use the platform user-data root.
 
+The `pulp content` command reference lives in the `content` section of
+`docs/reference/cli.md` and the `content` entry of `docs/status/cli-commands.yaml`.
+When you change a content subcommand or flag, update both and run `tools/check-docs.sh`.
+
 ## Agent Workflow
 
 1. Validate the pack.
@@ -192,3 +196,5 @@ The design-import `pulp ui build/check` surface emits and verifies an owned UI
 source snapshot with a deterministic manifest. Keep its source/build contract
 and clean-output validation in the UI/importer lane; do not route generated UI
 source through content-pack extraction.
+
+`pulp create` documentation shares `docs/reference/cli.md` with the content commands. Editing the create section there does not change the content-pack contract.

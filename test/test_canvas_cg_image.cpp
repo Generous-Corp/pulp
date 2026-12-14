@@ -30,11 +30,12 @@ namespace {
 struct CgPixelGrid {
     std::vector<uint8_t> pixels;
     int w = 0, h = 0;
-    // Sample straight-RGBA in [0,255]. Canvas y=0 is the TOP of the bitmap; the
-    // bitmap memory is bottom-up, so flip y (matches CoreGraphicsCanvas ctor).
+    // Sample straight-RGBA in [0,255]. Canvas y=0 is the TOP of the bitmap, and
+    // a CGBitmapContext stores its top scanline first, so memory row y is canvas
+    // row y: the CoreGraphicsCanvas constructor's flip puts canvas y=0 at the
+    // context's top edge, which is memory row 0.
     std::array<int, 4> at(int x, int y) const {
-        const int by = (h - 1) - y;
-        const size_t off = (static_cast<size_t>(by) * w + x) * 4u;
+        const size_t off = (static_cast<size_t>(y) * w + x) * 4u;
         return {pixels[off + 0], pixels[off + 1], pixels[off + 2], pixels[off + 3]};
     }
 };
@@ -143,6 +144,11 @@ TEST_CASE("CoreGraphicsCanvas draw_image_from_file paints the image right-side-u
     }
     CGContextRelease(ctx);
     CgPixelGrid grid{px, W, H};
+
+    // Independent of the helper: the first scanline in memory is the image's top
+    // row, so its left half is red and its right half white.
+    REQUIRE(reddish({px[8 * 4 + 0], px[8 * 4 + 1], px[8 * 4 + 2], px[8 * 4 + 3]}));
+    REQUIRE(whitish({px[24 * 4 + 0], px[24 * 4 + 1], px[24 * 4 + 2], px[24 * 4 + 3]}));
 
     // Red top-left quadrant, white elsewhere — NOT filename text, NOT flipped.
     REQUIRE(reddish(grid.at(8, 8)));      // top-left

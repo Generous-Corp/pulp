@@ -11,6 +11,12 @@ only when it is narrow: at most eight test executables, and no regeneration of
 stale warm directory rebuilds far more than the diff reaches, and the step then
 adds no rebuilt-binary tests and logs why.
 
+The affected-test step runs whenever the build succeeded, even if the fast
+deterministic tier or the merge-queue ejection guards failed before it, so a
+single run reports both sets of failures and the check fails if either does.
+It is skipped when the build did not succeed or the run was cancelled. The
+merge-group lane keeps `--stop-on-failure` and is unchanged.
+
 The macOS retarget lane keeps the untrusted-runner boundary for contributor
 code and invokes `tools/ci/governed-build.sh` inside that namespace for its
 build. This preserves the lane's runner isolation while applying the same
@@ -861,6 +867,7 @@ Each routed workflow resolves its runner with `windows_runner_selector.py
 | Workflow | Job | Lane by default on | Hosted when |
 |---|---|---|---|
 | `cross-platform-check.yml` | Windows build + test | the nightly, a dispatch | opted in |
+| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names a ref, hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
 | `software-gpu-proof.yml` | Windows WARP proof | the nightly, a dispatch | opted in |
 | `control-shipping-native.yml` | `windows-x64` leg | the nightly, a dispatch | opted in (the only way a pull request runs it; otherwise deferred) |
 | `coverage.yml` | Coverage report (Windows, Clang) | a schedule while the lane is idle, a dispatch | opted in (the only way a pull request runs it) |
@@ -1137,6 +1144,44 @@ merge group already runs the suite on the exact commit that lands. A push
 therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
+
+## The nightly full build has a time budget and a freshness alarm
+
+`nightly-full-build.yml` is the only run of every test label the per-PR gate
+excludes (`validation`, `slow`, `performance`, `bench`, `quality-lab`). Its
+suite is about 28,000 tests and roughly three hours of serial ctest time, on
+top of an hour and a half of build. Run serially it overran the stale-run
+reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
+
+- **ctest runs in parallel at the governed share.** `-j` comes from
+  `tools/ci/governed-build.sh --probe-jobs` (the same bound `pulp build` uses:
+  the lower of the cores and RAM divided by 1.5 GiB), capped at 4 because
+  several tests configure and build whole trees. It is never the whole
+  machine. `--timeout 120` is the per-PR gate's default for a test that sets no
+  `TIMEOUT`; the slow configure and packaging tests set their own.
+- **CTest timing history follows trusted gates.** The build workflow restores
+  the newest successful `merge_group` or `main` artifact into
+  `Testing/Temporary/CTestCostData.txt` before ctest, running the restore
+  script from the protected base commit rather than the checked-out tree, so
+  the token-bearing step never executes the code under test. Pull-request runs do not
+  read or publish this file. Invalid data is ignored, so ctest keeps its
+  default ordering. Successful trusted runs publish the updated file for the
+  next ephemeral VM.
+- **The budget sits under the reaper's cutoff.** The job has
+  `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
+  ctest. A run that overruns now ends in a named step timeout. The reaper's
+  240-minute cutoff is unchanged, and
+  `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
+  budget reaches it.
+- **An unfinished ctest is a failure, a failing test is not.** A ctest killed
+  by its timeout or a cancel writes no status, and `Compute result` reads that
+  as an incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking
+  issue then names the tests still running when it stopped.
+- **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
+  reads the nightly's runs on `main` and opens one tracking issue ("Nightly
+  full build has had no success in 36 hours") when none has succeeded in that
+  time, whatever the cause: cancelled runs, a dropped schedule, a disabled
+  workflow. It closes the issue when the nightly succeeds.
 
 ## Windows runs nightly, not per merge
 
@@ -1848,8 +1893,12 @@ empty, and a commit shared by two pull requests counts as none), never a pull
 request in this group, never a run whose head already carries a group pull
 request's head, never a pull request whose own diff touches the test, and
 never a merge-group run (a broken entry fails every group it joins under a
-different tip); passed in main's tip gate run by name (its `ctest.junit.xml`, so a test
-new in the group never qualifies); is not `pr-fast` or drift-fast; is not
+different tip); passed by name in the gate run of the group's own base commit
+(`merge_group.base_sha`, its `ctest.junit.xml`, so a test new in the group never
+qualifies; when that gate executed nothing, the newest first-parent ancestor
+within 10 commits and 24 hours of commit time whose macOS suite ran (a commit with no macOS suite context
+reads as not run), recorded as `main_sha` and
+`main_distance`); is not `pr-fast` or drift-fast; is not
 touched by the group (its name in a changed file, or a changed declared input
 or command path, from `compare/main...<sha>`, unread when truncated); and is
 not a build failure (a "not run" test other than a deliberate skip, or
@@ -1874,7 +1923,13 @@ labelled `ci:flake` and `flake-quarantine`, carrying a
 `pulp-flake-quarantine/v1` marker with a 14-day expiry. The `macos` gate
 (`Resolve flake quarantine`, merge groups and full-suite pull-request runs)
 excludes active quarantines from ctest, keeping a test the change touches, and
-`Quarantined flaky tests (advisory)` runs them without gating. At expiry the
+`Quarantined flaky tests (advisory)` runs them without gating. The resolve step
+runs the base's `flake_quarantine.py` from a `git archive` of the base's
+`tools/ci` and `tools/scripts`, as the merge-group gate does, so the modules it
+imports come along. When the tool cannot run (no base, an extraction or import
+failure, or the tool reporting it could not read the quarantine issues), the step sets `applied=false`, prints a warning
+and a job-summary line saying the quarantine did not run, and leaves `count`
+unset; it stays advisory, so every test then runs in the gate. At expiry the
 sweep removes the label and the test is back in the required lane; closing the
 issue or removing the label ends a quarantine early. Only excusals after a
 test's latest quarantine began count toward the next one.
@@ -2946,9 +3001,22 @@ Python tool scripts and skill docs select through generated families.
 `test/ctest_script_inputs/` (each script-driven ctest's entry and the
 inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
-`.shipyard/changed-surface-families.toml`, which the selection names as its
+`.shipyard/changed-surface-families.toml`. Each such family is named after
+its first script (`script-readers-<stem>`), so a change to a script's readers
+edits that family's `tests` list instead of renaming it, and concurrent pull
+requests that add different scripts merge without a conflict in the file.
+The selection names that file as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
-policy path), plus `agent-skill-docs` for
+policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
+the generator writes TOML shards under that directory. Each shard holds
+fewer than 1,000 lines and 60,000 bytes. Reader families land in one of
+`SHARD_BUCKETS` hash buckets chosen from their first path, and a test fails when
+any shard passes 85% of either limit, so raise `SHARD_BUCKETS` before a shard
+overflows. The output requires one source
+setting and rejects a legacy file beside the directory. Use a Shipyard
+planner that supports `families_dir` before switching the selector.
+
+The generator also emits `agent-skill-docs` for
 `.agents/skills/*/SKILL.md` and a `script-surface-whole-tree` family that adds
 the drift, lint, registry, sync, guard, census, inventory and probe tests to
 any of those changes. A `script-surface-environment-bound` family likewise
@@ -3232,6 +3300,14 @@ evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
 
+**Contexts are read from their own check suite.** A required context produced
+by a workflow other than `build.yml` is read from that merge-group run's check
+suite (`check-suites/<id>/check-runs`, paginated), never from the commit-wide
+`commits/<sha>/check-runs` list. Main's tip collects several hundred check runs
+from `workflow_run`, `issue_comment` and scheduled workflows, so a commit-wide
+first page misses the merge-group contexts and reports them as missing. The
+read costs one call per producing workflow.
+
 **Shipyard reads the signal.** `.shipyard/config.toml` sets
 `[base_health] auto_jump = "dry-run"`: `shipyard base-health --act` records
 "would jump PR #n" once per poisoned episode that names a `candidate_fix_pr`,
@@ -3424,17 +3500,21 @@ comparison, and the allowlisted code/build files (`CMakeLists.txt`,
 `agent_capability_manifest.py`) may change only their version values. The outcome is still reported as `taken`. See
 [version-at-land cutover](version-at-land-cutover.md#cheap-ci-for-the-bump-pr).
 
-Every run on the release bot's bump reports the outcome as a `bump-fast-path`
+Every classify run reports the outcome as a `bump-fast-path`
 notice on the `classify` job, and in its step summary: `taken`, or `refused:`
 followed by the reason. The reason is the verifier's own line (`verifier: ...`),
 `shape: no trusted verifier base` when the group or pull-request base resolves
 no trusted base (for example, main moved more than one queue entry past the
 bump's parent, a case the verifier is never asked about), or `the protected
-base has no verifier`. Only the bump is reported; other runs print nothing.
+base has no verifier`. The report itself includes only runs for the release bot's
+bump branch (including merge-group entries for that pull request); non-bump
+classify notices are not counted.
+A run from before the notice existed counts as `unreported`, never as taken.
 `tools/scripts/bump_fastpath_report.py` counts the notices
 (`--days 7` by default), and `.github/workflows/bump-fastpath-weekly.yml` runs
-it every Monday into its job summary. A run from before the notice existed
-counts as `unreported`, never as taken.
+it every Monday into its job summary.
+
+A merge group with one earlier queue entry ahead of the bump takes the fast path only while the ALLGREEN ruleset is live and the earlier entry's exact head has its own successful build merge-group run. The verifier is read from protected main and must reproduce the cumulative tree byte for byte. A stacked entry never falls back to the allowlist pass, and the report counts such refusals as `stacked-refused`.
 
 The four advisory workflows that `pull_request: auto_merge_enabled` starts
 (`coverage.yml`, `control-shipping-native.yml`, `examples-validation.yml`,
@@ -3467,6 +3547,16 @@ in the kernel on a privacy prompt nobody can see. `gh` must resolve to the
 ledger. The job refuses to run otherwise. Shipyard re-reads the exact-head
 approval immediately before each enqueue and refuses on a HOLD, a missing
 approval, or unreadable state. The native queue then validates and merges.
+
+Dependabot pull requests are admitted by the same steward. They carry no
+`steward-handoff` receipt, so the steward would otherwise leave them
+`shipyard:unmanaged`; `[auto_merge] adopt_bot_authors = ["dependabot"]` in
+`.shipyard/config.toml` opts that one author in. Adoption is not approval by
+bot identity: the steward enqueues a Dependabot head only when the exact-head
+`review-verdict` (a required check bound to the fleet App) is `Approved` and
+every required check is green at that head. Holds, `shipyard:no-auto-merge` and
+provenance labels still win. The list is read from the base ref, and must never
+name a shared identity such as `github-actions`.
 
 `.github/workflows/shipyard-merge-steward.yml` is a read-only diagnostic. It
 has no schedule, no `apply` input and only read-scoped tokens, and it is not in

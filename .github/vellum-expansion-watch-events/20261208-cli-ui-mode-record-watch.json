@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261208-cli-ui-mode-record-watch",
+  "created_at": "2026-12-08T22:09:20Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "The CLI packager records the UI mode from the cache that built the CLI so the release verifier can validate the Standalone host against its own build. Archive tests cover tarballs and ZIPs.",
+  "tests": [
+    "python3 -m unittest tools/scripts/test_package_cli.py tools/scripts/test_release_artifact_contents.py",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

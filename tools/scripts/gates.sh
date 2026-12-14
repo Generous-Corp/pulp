@@ -118,6 +118,11 @@ for gates_arg in "$@"; do
     esac
 done
 set -- ${gates_positional[@]+"${gates_positional[@]}"}
+if [ -z "${PYTHON:-}" ] && [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+    # shellcheck source=pick_yaml_python.sh
+    source "$ROOT/tools/scripts/pick_yaml_python.sh"
+    PYTHON="$(pulp_pick_yaml_python)"
+fi
 gates_preflight_skipped=0
 if [ "${PULP_GATES_SKIP_PREFLIGHT:-}" = "1" ]; then
     gates_preflight_skipped=1
@@ -275,6 +280,21 @@ if [ "$gate_host_builds_skipped" -eq 1 ]; then
 fi
 trap 'rm -f "$not_checked_log"' EXIT
 
+# yaml-guard begin
+# A gate whose checker imports PyYAML runs only when "$PYTHON" has it. Without
+# it the checker dies on ModuleNotFoundError, which reads as a red gate that is
+# not about the change. Say so by name and list the gate NOT CHECKED (CI runs
+# it); never pass it silently and never fail it. Returns 0 when it skipped.
+yaml_unavailable() {
+    if "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
+        return 1
+    fi
+    echo "  $1: NOT CHECKED (PyYAML is not installed for $PYTHON; CI enforces it)." >&2
+    echo "[$1] NOT CHECKED: PyYAML is not installed for $PYTHON (CI runs it); install it or set PYTHON to an interpreter that has it" >>"$not_checked_log"
+    return 0
+}
+# yaml-guard end
+
 echo "gates: base = $BASE" >&2
 
 echo "" >&2
@@ -344,8 +364,10 @@ if [ -f "$VELLUM_HINT" ]; then
     "$PYTHON" "$VELLUM_HINT" --repo "$ROOT" --base "$BASE" --enforce --inventories
     vellum_rc=$?
     if [ "$vellum_rc" -eq 10 ] || [ "$vellum_rc" -eq 11 ] || [ "$vellum_rc" -eq 12 ] ||
-       [ "$vellum_rc" -eq 13 ] || [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
+       [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
         gate_fail "vellum watch-event coverage"
+    elif [ "$vellum_rc" -eq 13 ]; then
+        echo "[vellum-inventories] NOT CHECKED: a freeze-inventory verifier could not run under $PYTHON (exit 13, named above); CI runs it" >>"$not_checked_log"
     fi
 fi
 
@@ -907,8 +929,8 @@ fi
 if [ -f "$CODECOV_CFG_TEST" ] && [ -f "$CODECOV_COMP_TEST" ] && [ -f "$CODECOV_SURFACE_TEST" ]; then
     echo "" >&2
     echo "▸ codecov-config drift (flags/components mirror core/*; ignore mirrors diff_cover_excludes)" >&2
-    if ! "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
-        echo "  codecov-config: skipped (PyYAML not installed locally; CI enforces it)." >&2
+    if yaml_unavailable "codecov-config"; then
+        :
     elif ! "$PYTHON" "$CODECOV_SURFACE_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_CFG_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_COMP_TEST" >/dev/null 2>&1; then
@@ -1048,7 +1070,9 @@ fi
 if [ -f "$FORK_GUARD" ]; then
     echo "" >&2
     echo "▸ scheduled-workflow fork-guard check" >&2
-    if ! "$PYTHON" "$FORK_GUARD"; then
+    if yaml_unavailable "scheduled-workflow fork-guard check"; then
+        :
+    elif ! "$PYTHON" "$FORK_GUARD"; then
         gate_fail "scheduled-workflow fork-guard check"
     fi
 fi
@@ -1057,7 +1081,9 @@ fi
 if [ -f "$FORK_RUNNER_GUARD" ]; then
     echo "" >&2
     echo "▸ fork-runner guard check" >&2
-    if ! "$PYTHON" "$FORK_RUNNER_GUARD"; then
+    if yaml_unavailable "fork-runner guard check"; then
+        :
+    elif ! "$PYTHON" "$FORK_RUNNER_GUARD"; then
         gate_fail "fork-runner guard check"
     fi
 fi
@@ -1067,7 +1093,9 @@ fi
 if [ -f "$SCHEDULE_BACKSTOP" ]; then
     echo "" >&2
     echo "▸ schedule-backstop manifest check" >&2
-    if ! "$PYTHON" "$SCHEDULE_BACKSTOP" --root "$ROOT"; then
+    if yaml_unavailable "schedule-backstop manifest check"; then
+        :
+    elif ! "$PYTHON" "$SCHEDULE_BACKSTOP" --root "$ROOT"; then
         gate_fail "schedule-backstop manifest check"
     fi
 fi

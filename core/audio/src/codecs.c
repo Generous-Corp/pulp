@@ -32,8 +32,11 @@ drmp3_bool32 pulp_mp3_has_complete_frames(drmp3* mp3)
             complete = header[0] != 0xff || (count > 1 && (header[1] & 0xe0) != 0xe0);
             break;
         }
-        if (!drmp3_hdr_valid(header) || (previous[0] && !drmp3_hdr_compare(previous, header))) {
-            // Trailing metadata or padding is permitted after the audio.
+        if (!drmp3_hdr_valid(header)) {
+            // Bytes that are not a frame header (ID3v1, APE, Lyrics3, padding)
+            // end the audio once at least one frame has been seen. A valid
+            // header always continues the scan, since VBR streams change
+            // bitrate and padding from frame to frame.
             complete = previous[0] != 0;
             break;
         }

@@ -183,6 +183,11 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 120)
 
+    add_test(NAME pulp-ui-deletion-inventory-selftest
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
     # elsewhere a line naming one may only guard on it or comment on it.
@@ -582,6 +587,14 @@ if(Python3_Interpreter_FOUND)
         --file "${CMAKE_SOURCE_DIR}/core/view/js/web-compat-canvas.js")
     add_test(NAME canvas-path-flush-lint-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_canvas_path_flush.py")
+
+    # Host probes under tools/ call the shared launch guard (tools/probe-guard)
+    # first in main(), so a probe started outside a cmux shell cannot raise a
+    # macOS privacy prompt.
+    add_test(NAME probe-guard-lint COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/probe_guard_lint.py")
+    add_test(NAME probe-guard-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_probe_guard_lint.py")
 
     # Skip-not-pass lint: a case that cannot meet its precondition must report
     # Catch2's SKIP(), which ctest surfaces as ***Skipped. SUCCEED(), WARN(),
@@ -1046,6 +1059,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME flake-quarantine-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_quarantine.py")
         set_tests_properties(flake-quarantine-selftest PROPERTIES TIMEOUT 120)
+        # Same-SHA rerun evidence: the base's build identity read from its own
+        # reuse record, ours hashed from disk, and bounded, isolated reruns.
+        add_test(NAME flake-same-sha-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_same_sha.py")
+        set_tests_properties(flake-same-sha-selftest PROPERTIES TIMEOUT 120)
         # Advance notice on the gate before the A2T history-window guard fails.
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")
@@ -1226,6 +1244,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ctest-gate-args-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_gate_args.py")
     set_tests_properties(ctest-gate-args-selftest PROPERTIES TIMEOUT 120)
+
+    # ctest-cost-data-selftest pins the trusted cost-data restore: which
+    # events may download it and what a partial or hostile archive may do.
+    add_test(NAME ctest-cost-data-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_cost_data.py")
+    set_tests_properties(ctest-cost-data-selftest PROPERTIES TIMEOUT 60)
 
     # build-matrix-contract keeps the macOS leg unconditional (a push to main is
     # the only lane that runs the full macOS suite against main) and compiles
@@ -1789,7 +1813,7 @@ if(Python3_Interpreter_FOUND)
                 # gate-inventory: see script-test-inputs-drift.
                 set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                     LABELS gate-inventory)
-                # Emit the expected families file for the CI failure artifact from
+                # Emit the expected families for the CI failure artifact from
                 # this real check only (never from the selftests, which run the
                 # same main() on fixtures). See .github/workflows/build.yml.
                 if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")

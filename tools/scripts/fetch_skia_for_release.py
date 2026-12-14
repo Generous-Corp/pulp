@@ -236,10 +236,10 @@ def cache_lock(dest_root: str, timeout_secs: float):
             print(f"WARNING: could not release Skia cache lock {lock_dir}: {error}", file=sys.stderr)
 
 
-def manifest_asset(matrix_platform: str) -> tuple[str, dict[str, str] | None]:
+def manifest_asset(matrix_platform: str, source_root: Path = Path(".")) -> tuple[str, dict[str, str] | None]:
     """Return the manifest key and exact release asset for one matrix platform."""
     manifest_key = MATRIX_TO_MANIFEST[matrix_platform]
-    manifest_path = Path("tools/deps/manifest.json")
+    manifest_path = source_root / "tools/deps/manifest.json"
     if not manifest_path.is_file():
         raise ValueError(f"{manifest_path} not found (run from repo root)")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

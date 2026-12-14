@@ -1,4 +1,6 @@
 #include "cmd_audio_plugin_common.hpp"
+#include "cmd_bench_worker_process.hpp"
+#include "design_file_io.hpp"
 
 #include "au_info_plist.hpp"
 #include "cli_common.hpp"
@@ -11,7 +13,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <random>
+#include <sstream>
 #include <thread>
 
 namespace pulp::cli::plugin_lab {
@@ -162,3 +166,42 @@ void PrivateTempDirectory::cleanup() noexcept {
 }
 
 }  // namespace pulp::cli::plugin_lab
+
+namespace pulp::cli {
+
+DisposableWorkerRun run_disposable_worker_exchange(const std::string& temp_prefix,
+                                                   const std::vector<std::string>& args,
+                                                   const std::string& request_text,
+                                                   int timeout_ms) {
+    DisposableWorkerRun run;
+    auto temp = plugin_lab::PrivateTempDirectory::create(temp_prefix);
+    if (!temp) {
+        run.reason = "cannot create private worker directory";
+        return run;
+    }
+    const auto input = temp->path() / "request.json", output = temp->path() / "result.json";
+    if (!design::write_text_file_atomic(input, request_text)) {
+        run.reason = "cannot write request";
+        return run;
+    }
+    auto command = args;
+    command.insert(command.end(), {"--request", input.string(), "--result", output.string()});
+    const auto process = plugin_lab::run_disposable_worker(command, timeout_ms);
+    run.timed_out = process.timed_out;
+    run.exit_code = process.exit_code;
+    if (process.timed_out || process.exit_code < 0) {
+        run.reason = "worker crashed or timed out; no measurement admitted";
+        return run;
+    }
+    std::ifstream in(output, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    if (!in || text.str().empty()) {
+        run.reason = "worker produced no result";
+        return run;
+    }
+    run.output = text.str();
+    return run;
+}
+
+} // namespace pulp::cli

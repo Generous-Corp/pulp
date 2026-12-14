@@ -279,6 +279,22 @@ checkout configured without the SDKs and without
 `PULP_REQUIRE_CHECKOUT_DEPENDENCIES=ON` now emits a CMake WARNING; `pulp build`
 sets the flag, so it fails instead. Covered by the `post-checkout-sdk-links` ctest.
 
+## Platform closure export uses the first configure reply
+
+Seed the `codemodel-v2` query before configuring a fresh build tree. CMake
+discovers queries before it evaluates `CMakeLists.txt`, so the query Pulp
+writes during configure only serves subsequent runs. An embedded Pulp with
+tests off writes neither closure input.
+
+`CMAKE_BUILD_TYPE=Release` only selects a single-config generator's build
+type. Set `CMAKE_CONFIGURATION_TYPES=Release` as well for Xcode and other
+multi-config generators, and check the exported codemodel's configuration.
+The manifest CLI reports missing required targets in JSON and can still exit
+successfully. Check `missing_targets` before uploading. Optional targets may
+be absent without appearing in that field. Configure against the immutable
+Skia cache generation so the manifest can identify the pinned Skia link input.
+Apply `external_link_violations` before uploading the manifests.
+
 ## A `run:` step stops at the first failing command
 
 GitHub's default shell for `run:` is `bash -e {0}` (no pipefail), so a step
@@ -893,6 +909,18 @@ three review-verdict workflows, or a manual `workflow_dispatch`, runs
 non-draft PR targeting main, so existing PRs get a current status without a
 push. A refusal is a warning there, not a failed run.
 
+## Dependabot PRs are adopted by the steward, never by bot identity
+
+`[auto_merge] adopt_bot_authors = ["dependabot"]` in `.shipyard/config.toml`
+keeps a Dependabot PR from sitting `shipyard:unmanaged` forever (a bot has no
+`steward-handoff` receipt). Adoption is keyed on who opened the PR and admits a
+head only when the exact-head `review-verdict` (required, bound to the App) is
+`Approved` and every required check is green; on this repo's merge queue the
+steward then enqueues it like any other PR. The list is read from the base ref,
+so a PR cannot add itself, and it must never name a shared identity such as
+`github-actions`. A human push onto a Dependabot branch stays adoptable, so the
+reviewer's verdict for that exact head is the only guard.
+
 ## A failed batch's branch name is not the culprit
 
 A merge_group batch is NAMED for one pull request but CONTAINS every entry
@@ -1417,6 +1445,23 @@ The matrix test carries a NUL-before-marker and a CRLF-before-marker leak, and
 whitespace or contain `;` (`-DPULP_CONTROL_MARKER_SELFTEST=<marker>` exercises
 the refusal).
 
+## A gate that needs PyYAML is NOT CHECKED without it, never red
+
+`gates.sh` and `.githooks/pre-push` run some checkers that import PyYAML
+(the fork-guard, fork-runner and schedule-backstop checks, the codecov config
+drift tests, and the Vellum freeze inventories) under whichever `python3` is
+first on PATH. When that interpreter lacks PyYAML, `yaml_unavailable` in
+`gates.sh` names the interpreter and lists the gate under "NOT CHECKED here";
+it is neither a failure nor a silent pass, and CI still enforces it. A source
+selftest must not `import yaml` either, since the source-selftest lane
+installs nothing. With `PYTHON` unset, both scripts source
+`tools/scripts/pick_yaml_python.sh`, which takes the first of PATH's python3 and a
+short fixed list (`/usr/local/bin`, `/opt/homebrew/bin`) that is 3.11+ and imports yaml, and
+falls back to the first usable python3 (so the NOT CHECKED path applies). A
+workflow-lint contract failing on `No module named 'yaml'` is that missing
+interpreter, not a red base. To force one, set `PYTHON` or put a python3 with
+PyYAML first on PATH (a venv with `pip install pyyaml`).
+
 ## Every test file must run somewhere
 
 `unregistered-tests-check` fails when a tracked `tools/**/test_*.py` is invoked by
@@ -1464,9 +1509,26 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 `Options::use_gpu`, and they make X round trips on resize and paint, so such a
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
+## A stacked bump group takes the fast path only under a live ALLGREEN ruleset
+
+A merge group that carries one earlier queue entry ahead of the bump may take the bump fast path only when the ALLGREEN ruleset is live, the earlier entry's head has its own independent build merge-group run, and the verifier loaded from protected main reproduces the cumulative tree. Stacked entries never use the allowlist fallback and never supply their own verifier code. Every `classify` exit leaves a `bump-fast-path` notice, and `bump_fastpath_report.py` counts stacked refusals separately.
+
 ### A parked Linux test is an expiring record, not a permanent skip
 
 `LINUX_TEST_QUARANTINES` in `tools/ci/ctest_gate_args.py` lists the Linux-only tests excluded from the ctest gate, each with a record and an expiry date. The exclusion is an anchored name match and applies to the Linux runner only. Once a record expires, the gate step fails with the test name and record, so the test must be fixed or the record renewed on purpose.
+
+## CTest cost data is restored from trusted runs only
+
+`build.yml` uploads `CTestCostData.txt` as `ctest-cost-data-<key>` after a
+successful merge_group or main-push test run, and restores it before the test
+step on those same events through `tools/ci/ctest_cost_data.py`. The restore
+step holds a token, so it runs the copy of that script from the protected base
+(`git show` of the merge group's base, or main itself on a main push) and never
+the checked-out tree; CodeQL's `actions/cache-poisoning/poisonable-step` flags
+any token-bearing step that runs a repo script from the checkout. Pull request
+runs never supply or consume it, so a fork cannot seed the ordering CTest uses
+for `--parallel`. Both steps are `continue-on-error`: a missing or invalid
+artifact costs only scheduling quality, never a result.
 
 ## Runner timing metrics
 
@@ -2178,6 +2240,18 @@ consequences worth knowing before you debug:
   `python3 tools/scripts/consumption_census.py --build-dir <build> --write`. A
   host that cannot configure reports it NOT CHECKED. The pre-push hook's own
   merge-tree script-state check does not run it.
+  The census holds one profile per feature set and a build tree measures one, so
+  the same lane then runs `tools/scripts/census_profiles.py --check --cached`: it
+  configures a throwaway tree (configure only, one governed core) for each other
+  profile this host can reach and fails on a stale one, which is what a CMake
+  change that refreshed only the author's own profile used to leave behind. A
+  profile with no VST3 or AU SDK is configured from a symlink view of the
+  checkout without them; the checkout is never touched. Results are cached per
+  digest of the tracked CMake files, header inventory and census (under the git
+  common dir, never committed), so an unchanged input costs no configure.
+  Regenerate all of them in one command: `python3 tools/scripts/census_profiles.py
+  --write`. `PULP_GATES_CENSUS_LOCAL_ONLY=1` checks only the local build's profile
+  and lists the rest NOT CHECKED.
 - `gates.sh` now runs this lane scoped to your diff
   (`source_selftests.py run --changed-from "$BASE"`): an entry runs when its own
   script changed or its source names a changed file (full path, a distinctive
@@ -3854,7 +3928,17 @@ and each one fails a different check on the PR head if it is hand-edited:
 compares each entry's TIMEOUT, RESOURCE_LOCK and argv to the registration), and
 the changed-surface script families file `.shipyard/changed-surface-families.toml`
 (`changed-surface-script-families-drift`, which must map every new script and
-list every new reader of `.agents/skills/*/SKILL.md`). Regenerate all three from
+list every new reader of `.agents/skills/*/SKILL.md`). Reader families are named after
+their first script (`script-readers-<stem>`), not a hash of their readers, so a
+new reader edits one `tests` list and two PRs adding different scripts merge
+cleanly; if the file still conflicts, regenerate it rather than resolving by hand. When the selector sets
+`families_dir = .shipyard/changed-surface-families`, the generator writes sharded
+TOML files under that directory (each under 1,000 lines and 60,000 bytes; reader
+families spread over `SHARD_BUCKETS` stable hash buckets, and
+`test_shards_keep_headroom_on_the_live_inventory` fails once any shard passes
+85% of a cap, so raise `SHARD_BUCKETS` then, never rename a script to dodge a
+bucket) and refuses a legacy file beside it; the planner must support `families_dir` before
+the selector switches. Regenerate all three from
 a configured build: `script_test_inputs.py --build-dir B --write`,
 `source_selftests.py write --build-dir B` (`--add <name>` for a new entry), and
 `changed_surface_script_families.py --build-dir B --write` (the build needs a
@@ -3950,7 +4034,10 @@ excluding every pull request in the group; never merge-group runs.
 
 `tools/ci/flake_exoneration.py gate` runs inside the merge-group `macos` ctest
 step after a failure. It returns 0 only when every failing test failed on >= 2
-other pull requests in 24 h, passed by name in main's tip JUnit, is not
+other pull requests in 24 h, passed by name in the JUnit of the group
+base's own gate (`merge_group.base_sha`, walking first-parent past a base
+whose macOS suite did not run; a red drift context makes a base "evidence"
+without a JUnit), is not
 pr-fast/drift-fast, is not touched by `compare/main...<sha>`, and is not a
 build failure, with ctest exit 8 and `LastTestsFailed.log` matching the
 report. It then runs the tests `--stop-on-failure` skipped and judges the
@@ -3961,17 +4048,37 @@ union. Gotchas:
   failure there is the PR breaking the test, not a flake signal. A
   corroborating run whose head carries a group PR's head, or whose PR diff
   touches the test, does not count either.
+- `tools/ci/flake_same_sha.py` gathers same-SHA rerun evidence. Hash our
+  build tree with `reuse_record.executable_identity`, the code that wrote the
+  base's `reuse-record-macos` record, so keys and digests line up; a
+  hand-rolled hash compares different paths. Compare the WHOLE tree's test
+  executables and linked modules, not only the failing test's binary:
+  `reuse_record.runtime_closure` cannot see a dlopen'd plugin or a spawned
+  helper. Running ctest on a copy of the build tree does not isolate a rerun:
+  CTestTestfile.cmake holds absolute executable paths and working
+  directories, so `ctest --test-dir <copy>` still runs the original. Kill a
+  rerun's `setsid` children by tracked pid and start time: `ps -E` hides the
+  environment of platform binaries such as `sleep`, so an env-token sweep
+  finds nothing.
 - `pull_requests` is empty on App-opened PR runs; the PR comes from
   `commits/<head_sha>/pulls`, and a commit on two PRs counts as none.
 - ctest's JUnit omits tests a stopped run never started, and an all-pass ctest
   run leaves a stale `LastTestsFailed.log`; the gate merges the remainder's
   JUnit into `ctest.junit.xml` and rewrites `LastTestsFailed.log` as the union,
   because other runs' evidence reads that file from the artifact.
+- Run a trusted base tool from a `git archive` of the base's `tools/ci` and
+  `tools/scripts`, never a hand-picked file list: the quarantine step copied
+  three modules, `flake_exoneration` imports more, and its `|| true` turned
+  the ImportError into "nothing quarantined" on every run. A step that
+  tolerates a tool failure must say so (warning, summary line, no `count`).
 - A missing test executable is `status="notrun"` with "Unable to find
   executable", not a failure, so the old shadow parser never saw it. Any
   notrun that is not a deliberate skip is a build failure.
 - The advisory quarantine step restores `Testing/Temporary` after its own
   ctest run for the same reason.
+- Judge main from the group's base, never main's current tip: the tip is often
+  a version bump or skip-safe group whose `macos` job executed nothing, which
+  left main evidence unread on half the red groups of 2026-12-07..13.
 - Only `PULP_FLAKE_EXONERATION_MODE=enforce` acts; unset is shadow, and so is
   the kill switch. Graduation to `enforce` is on evidence, not a date: at least 5 days in shadow AND at least 8 would-excuse decisions, each confirmed by a same-head retry pass, with zero false excusals. Any false excusal resets the count and keeps shadow mode. Quarantine state is
   the open bot-authored `flake-quarantine` issues; a failed read quarantines
@@ -5233,6 +5340,13 @@ tools/scripts/host_vitals.sh --json     # machine-readable
   validated (e.g. via `shipyard pr`), push with `PULP_SKIP_DIFF_COVER=1 git push`
   and it completes in seconds. (Learned 2026-07-07 after ~an hour lost mis-blaming
   MTU/SSH for a diff-cover build during a deps-bump push.)
+  A push that only merges `origin/main` into the head the remote already holds
+  skips that build on its own: `tools/scripts/prepush_merge_only_push.py` needs
+  every new commit to be a merge of main whose `git merge-tree` of its parents
+  is clean and equals the commit's own tree, reached from the previously pushed
+  head by first parents. The hook prints `DIFF COVERAGE BUILD SKIPPED:
+  merge-only push`. A hand-edited merge, a conflict resolution, any other
+  commit, or any detection error runs the full build; CI still runs coverage.
   On a tartci gate host (m3, `TARTCI_ROLE` not `light`) the hook refuses the
   build and reports `diff coverage: NOT CHECKED`; that refusal is never what
   blocks the push (with `PULP_SKIP_DIFF_COVER=1` or
@@ -9946,8 +10060,24 @@ What it does:
   `release-cadence-check.yml` (`permissions: issues: write`).
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
-a test target PR CI never compiles. Download the `nightly-full-build-logs`
-artifact for the full failure list.
+a test target PR CI never compiles, or the ctest step did not finish. Download
+the `nightly-full-build-logs` artifact for the full failure list; the tracker
+body names the tests still running when an unfinished run stopped.
+
+Budget rules (the nightly was cancelled in 20 of 30 runs when its serial ctest
+outgrew the reaper's 240-minute cutoff):
+
+- ctest runs `-j` at the governed share (`governed-build.sh --probe-jobs`,
+  capped at 4) with `--timeout 120`; never a whole-machine count.
+- The job's `timeout-minutes` stays below `stale-run-reaper.yml`'s cutoff, so a
+  slow run ends in a named step timeout, not an anonymous reap.
+  `test_nightly_full_build_workflow.py` fails if they drift. Do not raise the
+  reaper's global cutoff to fit the nightly.
+- A ctest that produced no status (timeout or cancel) fails the run;
+  individually failing tests stay informational
+  (`tools/ci/nightly_ctest_report.py`).
+- `nightly-freshness-check.yml` files "Nightly full build has had no success in
+  36 hours" when no run on `main` has succeeded in that time.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
@@ -14283,3 +14413,33 @@ posted on every merge.
 ## Commit IDs are 40 or 64 hex
 
 The workflows that check a merge, base, head or review-verdict commit (`build.yml`, `macos-ci-arm-refusal.yml`, `macos-tier-record.yml`, `review-verdict.yml`, `wclap-cloudflare.yml`) accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Platform closure manifests use relative source paths
+
+`vellum_closure.py manifest --portable` (run by `vellum-platform-closure.yml`) must write Pulp-relative source paths, `@external` rows for pinned FetchContent sources, and `@build/_deps/` for dependency-generated includes. A runner's absolute checkout or build root in a manifest is a defect: Vellum's planner cannot resolve it on another host, so the exporter refuses to write one. When a new target source resolves outside the checkout, add its pinned `@external` row rather than loosening the refusal, and check a changed export against a second host's record before trusting it.
+
+### Manual diagnosis jobs in `cross-platform-check.yml`
+
+The `x11-diagnosis` job runs only on a `workflow_dispatch` that names a ref, on hosted
+`ubuntu-24.04`. A job in a scheduled workflow still needs the schedule fork guard even
+when its own condition cannot match a schedule, because the guard check reads the job
+entry, not its logic. Its governed build line is counted by
+`tools/ci/test_build_governance_paths.py`, so adding another `governed-build.sh cmake
+--build` line to this workflow means updating that count.
+
+## workflow-lint scope and verdict run the default branch's helper
+
+The `scope` and `workflow-lint` jobs in `workflow-lint.yml` check out the default branch into `trusted-workflow/` and run `workflow_lint_scope.py` from there, so a PR that edits the scope helper cannot make the required check skip itself. `test_workflow_lint.py` asserts both jobs keep that checkout and never call the helper by its candidate path.
+
+- **The affected-test step runs after a fast-tier failure.** In `build.yml`,
+  `Test what this pull request reaches (pull request head)` has
+  `!cancelled() && steps.build.outcome == 'success'`, so a red fast tier or
+  ejection guard no longer hides the failures of the tests the diff reaches;
+  one run shows both and the check fails if either does. It stays skipped when
+  the build itself failed. The merge-group `--stop-on-failure` is deliberate and
+  unchanged.
+
+The web-plugins lane runs `render_stall_budget.test.mjs` (the load-relative
+render-stall verdict used by `superconvolver_runner.mjs`) before the
+SuperConvolver runner, so a change to that verdict is proven on synthetic
+timings rather than on a runner's scheduler.
