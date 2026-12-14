@@ -1,0 +1,12 @@
+{
+ "name": "prepush-merge-only-push",
+ "record": {
+  "entry": "tools/scripts/test_prepush_merge_only_push.py",
+  "inputs": [
+   ".githooks/pre-push",
+   "tools/scripts/prepush_merge_only_push.py",
+   "tools/scripts/test_prepush_merge_only_push.py"
+  ],
+  "kind": "python"
+ }
+}

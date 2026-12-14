@@ -6,17 +6,22 @@ docs:
   - slug: vision
     path: concepts/vision.md
     kind: concept
-    summary: Why Pulp exists, what it is, the full architecture and design decisions
+    summary: Why Pulp exists, what we are building, and the principles behind it
 
   - slug: overview
     path: concepts/overview.md
     kind: concept
-    summary: What Pulp does today — formats, platforms, features, test coverage
+    summary: What Pulp is, why it exists, and how the pieces fit together
 
   - slug: architecture
     path: concepts/architecture.md
     kind: concept
-    summary: Subsystem dependencies, thread model, build system, GPU stack
+    summary: Runtime and thread model, layers, the editor seam, and the hard problems
+
+  - slug: decisions
+    path: concepts/decisions.md
+    kind: concept
+    summary: Design decisions with the reason for each and what it costs
 
   # Guides
   - slug: graph-file-reload

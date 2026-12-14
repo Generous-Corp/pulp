@@ -63,6 +63,10 @@ plugin content root.
 
 Use `--root <dir>` only for tests, CI, or explicit sandboxing. Normal installs use the platform user-data root.
 
+The `pulp content` command reference lives in the `content` section of
+`docs/reference/cli.md` and the `content` entry of `docs/status/cli-commands.yaml`.
+When you change a content subcommand or flag, update both and run `tools/check-docs.sh`.
+
 ## Agent Workflow
 
 1. Validate the pack.

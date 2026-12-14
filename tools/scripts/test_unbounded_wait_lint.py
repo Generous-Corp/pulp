@@ -166,6 +166,56 @@ class TestAdjacencyDoesNotVouch(unittest.TestCase):
         self.assertEqual(scan_source(body), [])
 
 
+SLEEP_THEN_ASSERT = """
+    producer.start();
+    std::this_thread::sleep_for(10ms);
+    REQUIRE(producer.done());
+"""
+
+SLEEP_THEN_WAIT = """
+    producer.start();
+    CHECK(pulp::test::wait_for_condition([&] { return producer.done(); }));
+    REQUIRE(producer.done());
+"""
+
+
+class TestFixedSleepSync(unittest.TestCase):
+    def test_sleep_then_assert_is_flagged(self):
+        kinds = scan_source(SLEEP_THEN_ASSERT)
+        self.assertEqual(len(kinds), 1, kinds)
+        self.assertIn("fixed sleep", kinds[0])
+
+    def test_condition_wait_twin_is_clean(self):
+        # Negative control: same producer and assertion, no fixed sleep.
+        self.assertEqual(scan_source(SLEEP_THEN_WAIT), [])
+
+    def test_polling_loop_sleep_is_clean(self):
+        body = (
+            "    while (!done.load() && std::chrono::steady_clock::now() < deadline)\n"
+            "        std::this_thread::sleep_for(1ms);\n"
+            "    REQUIRE(done.load());\n"
+        )
+        self.assertEqual(scan_source(body), [])
+
+    def test_waiver_with_reason_is_clean(self):
+        body = SLEEP_THEN_ASSERT.replace(
+            "sleep_for(10ms);", "sleep_for(10ms); // fixed-sleep: allow measuring elapsed time")
+        self.assertEqual(scan_source(body), [])
+
+    def test_waiver_without_reason_is_flagged(self):
+        body = SLEEP_THEN_ASSERT.replace("sleep_for(10ms);", "sleep_for(10ms); // fixed-sleep: allow")
+        kinds = scan_source(body)
+        self.assertEqual(len(kinds), 1, kinds)
+        self.assertIn("needs a reason", kinds[0])
+
+    def test_sleep_without_following_assertion_is_clean(self):
+        self.assertEqual(scan_source("    std::this_thread::sleep_for(10ms);\n    step();\n"), [])
+
+    def test_commented_sleep_is_clean(self):
+        self.assertEqual(
+            scan_source("    // std::this_thread::sleep_for(10ms);\n    REQUIRE(x);\n"), [])
+
+
 class TestDiffScoping(unittest.TestCase):
     def test_only_changed_lines_are_reported(self):
         body = "    while (!a.load()) {}\n    while (!b.load()) {}\n"

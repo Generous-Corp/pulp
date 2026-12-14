@@ -86,6 +86,10 @@ tools/scripts/merge_stall_watchdog.py
 tools/scripts/test_merge_stall_watchdog.py
 tools/scripts/stale_run_reaper.py
 tools/scripts/test_stale_run_reaper.py
+tools/scripts/test_nightly_full_build_workflow.py
+tools/ci/nightly_ctest_report.py
+tools/ci/nightly_freshness.py
+tools/ci/test_nightly_ctest_report.py
 tools/scripts/test_release_breakage_watchdog_wiring.py
 tools/scripts/archive_sdk.py
 tools/scripts/check_archive_mtimes.py
