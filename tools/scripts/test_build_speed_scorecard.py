@@ -527,6 +527,25 @@ class FleetTests(unittest.TestCase):
                                  "pipeline": {"status": "NOT MEASURED", "reason": "y"}, "fleet": [st]})
         self.assertIn("**UNREACHABLE**", md)
 
+    def test_report_shows_gate_ccache_rate_per_host_and_blind_control(self) -> None:
+        fleet = [
+            {"host": "m3", "status": "ok", "source": "fixture",
+             "build": {"ccache_gate": {"hit_pct": 72.5}, "ccache_host": {},
+                        "gate_vms": {}, "load": [0, 0, 0]}},
+            {"host": "m5", "status": "ok", "source": "fixture",
+             "build": {"ccache_gate": None, "ccache_host": {},
+                        "gate_vms": {}, "load": [0, 0, 0]}},
+        ]
+        rep = {"generated_at": "t", "local": {"status": "NOT MEASURED"},
+               "pipeline": {"status": "NOT MEASURED"}, "fleet": fleet}
+        md = sc.render_markdown(rep)
+        self.assertIn("| m3 | fixture |", md)
+        self.assertIn("| 72.5% |", md)
+        self.assertIn("| INSTRUMENT BLIND |", md)
+        sections = {s["title"]: s for s in sc.to_sections(None, fleet, None)}
+        self.assertEqual(sections["Gate ccache hit rate (%)"]["values"],
+                         {"host m3": 72.5, "host m5": None})
+
     def test_local_section_without_build_dir(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(sc.local_build(Path(d), "all", False, [])["status"], "NOT MEASURED")
