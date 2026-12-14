@@ -9,6 +9,17 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12941"></a>
+## [1.294.1] - 2026-12-14
+
+- release/version bump ([#13673](https://github.com/Generous-Corp/pulp/pull/13673))
+- ci/persist ctest cost data ([#13661](https://github.com/Generous-Corp/pulp/pull/13661))
+- fix/mac gpu host stop frames after close ([#13671](https://github.com/Generous-Corp/pulp/pull/13671))
+- feature/sdk available pagination ([#13668](https://github.com/Generous-Corp/pulp/pull/13668))
+- backlog/pu samesha placement scan ([#13667](https://github.com/Generous-Corp/pulp/pull/13667))
+- backlog/pu 24 ([#13665](https://github.com/Generous-Corp/pulp/pull/13665))
+- fix/wake signal test bounded ([#13664](https://github.com/Generous-Corp/pulp/pull/13664))
+
 <a id="v12940"></a>
 ## [1.294.0] - 2026-12-14
 
@@ -14702,6 +14713,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.1
 [1.294.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.0
 [1.293.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.2
 [1.293.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.1
