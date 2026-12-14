@@ -3551,6 +3551,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # The restore runs with a token, so it never executes the checked-out
+      # tree: the script comes from the protected base (the merge group's base,
+      # or main itself on a main push). Until the script exists there, ctest
+      # keeps its default order.
+      - name: Restore CTest cost data
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRUSTED_BASE_SHA: ${{ github.event.merge_group.base_sha || github.sha }}
+          COST_TARGET: ${{ matrix.key }}
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/ctest-cost-data-trusted"
+          mkdir -p "$trusted"
+          if ! git cat-file -e "$TRUSTED_BASE_SHA:tools/ci/ctest_cost_data.py" 2>/dev/null; then
+            echo "::notice title=ctest-cost-data::restore script is not on the protected base; default order"
+            exit 0
+          fi
+          git show "$TRUSTED_BASE_SHA:tools/ci/ctest_cost_data.py" > "$trusted/ctest_cost_data.py"
+          python3 "$trusted/ctest_cost_data.py" \
+            --build-dir "$PULP_BUILD_DIR" --repository "$GITHUB_REPOSITORY" \
+            --event "$GITHUB_EVENT_NAME" --target "$COST_TARGET"
+
       # A test the merge-group gate excused as a flake 3 times in 7 days is
       # quarantined for 14 days by an owner issue (flake-quarantine.yml). This
       # reads the open quarantines; the ctest step excludes them and the
@@ -4447,6 +4472,20 @@ jobs:
           if "%GITHUB_EVENT_NAME%"=="workflow_dispatch" set "PULP_CTEST_LABEL_EXCLUDE=validation|slow|windows-pr-quarantine|performance|bench|quality-lab|gpu-proof"
           if "%GITHUB_EVENT_NAME%"=="merge_group" set "PULP_CTEST_LABEL_EXCLUDE=validation|slow|windows-pr-quarantine|performance|bench|quality-lab|gpu-proof"
           ctest --test-dir "%PULP_BUILD_DIR%" --output-on-failure --repeat until-pass:2 -C Release -LE "%PULP_CTEST_LABEL_EXCLUDE%" -j8 --timeout 120 --exclude-regex "STFT|VisualizationBridge|Clipboard|Toolbar add items|baked C.* exporter emits ownable C.* source artifacts|pulp-import-design handles literal file paths and rejects unsafe URLs"
+
+      - name: Upload CTest cost data
+        if: >-
+          success()
+          && (github.event_name == 'merge_group'
+              || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ctest-cost-data-${{ matrix.key }}
+          path: ${{ env.PULP_BUILD_DIR }}/Testing/Temporary/CTestCostData.txt
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
 
       - name: Issue exact protected-validation receipt
         id: protected_receipt

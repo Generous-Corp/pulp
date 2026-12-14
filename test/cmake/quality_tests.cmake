@@ -1245,6 +1245,12 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_gate_args.py")
     set_tests_properties(ctest-gate-args-selftest PROPERTIES TIMEOUT 120)
 
+    # ctest-cost-data-selftest pins the trusted cost-data restore: which
+    # events may download it and what a partial or hostile archive may do.
+    add_test(NAME ctest-cost-data-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_cost_data.py")
+    set_tests_properties(ctest-cost-data-selftest PROPERTIES TIMEOUT 60)
+
     # build-matrix-contract keeps the macOS leg unconditional (a push to main is
     # the only lane that runs the full macOS suite against main) and compiles
     # every Python heredoc embedded in the workflow's YAML block scalars, where

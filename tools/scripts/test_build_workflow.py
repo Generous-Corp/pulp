@@ -35,6 +35,58 @@ def _wgpu_native_diagnostic_workflow() -> dict[str, object]:
     )
 
 
+# A proof job names the proof or runs its script; prose that mentions a same-sha
+# dispatch (a cadence check, a comment) is not one.
+_SAME_SHA_MARKER = re.compile(r"same[-_ ]sha[-_ ]proof|flake[_-]same[_-]sha", re.IGNORECASE)
+_WRITE_USES = (
+    "actions/cache/save@",
+    "actions/cache@",  # a plain cache step also saves in its post-job step
+    "actions/upload-artifact@",
+    "actions/github-script@",
+    "softprops/action-gh-release@",
+)
+# A command position: start of a line, or after a shell separator or `$(`.
+_CMD = r"(?m)(?:^|[;&|(`]|\$\()[ \t]*(?:if[ \t]+|![ \t]+)?"
+_WRITE_RUN_PATTERNS = (
+    re.compile(_CMD + r"gh\s+release\s+upload\b"),
+    re.compile(_CMD + r"gh\s+(?:pr|issue)\s+comment\b"),
+    re.compile(_CMD + r"gh\s+workflow\s+run\b"),
+    re.compile(
+        _CMD + r"gh\s+api\b[^\n]*"
+        r"(?:\s-X(?:\s+|)POST\b|\s--method(?:=|\s+)POST\b|"
+        r"\s(?:-f|-F|--field|--raw-field|--input)\b)"
+    ),
+    re.compile(
+        _CMD + r"curl\b[^\n]*?"
+        r"(?:\s-T(?:\s|=|[^ \t-])|\s--upload-file(?:\s|=))"
+    ),
+)
+
+
+def _same_sha_proof_writes(workflow: dict[str, object]) -> list[tuple[str, str, str]]:
+    """Return every write sink reachable from a same-SHA proof job."""
+    writes = []
+    for job_name, job in workflow.get("jobs", {}).items():
+        steps = job.get("steps", [])
+        if not any(
+            _SAME_SHA_MARKER.search(str(step.get("name", "")))
+            or _SAME_SHA_MARKER.search(str(step.get("run", "")))
+            for step in steps
+        ):
+            continue
+        for step in steps:
+            name = str(step.get("name", "<unnamed step>"))
+            uses = str(step.get("uses", ""))
+            for prefix in _WRITE_USES:
+                if uses.startswith(prefix):
+                    writes.append((job_name, name, uses))
+            run = str(step.get("run", ""))
+            for pattern in _WRITE_RUN_PATTERNS:
+                if pattern.search(run):
+                    writes.append((job_name, name, pattern.pattern))
+    return writes
+
+
 class ToolchainReportWorkflowTest(unittest.TestCase):
     def test_report_runs_after_node_install_in_each_job(self) -> None:
         install = "Install build-time Node dependencies"
@@ -394,6 +446,92 @@ class SanitizerRuntimeNodeProvisioningTest(unittest.TestCase):
                 self.assertLess(names.index(setup_name), first_ctest)
                 self.assertLess(names.index(install_name), first_ctest)
 
+
+class SameShaProofPlacementTest(unittest.TestCase):
+    """A same-SHA proof must not publish through any workflow write sink."""
+
+    @staticmethod
+    def _repo_workflows() -> list[tuple[str, dict[str, object]]]:
+        folder = Path(__file__).parents[2] / ".github/workflows"
+        return [(path.name, yaml.safe_load(path.read_text(encoding="utf-8")))
+                for path in sorted(folder.glob("*.yml"))]
+
+    def test_no_real_workflow_publishes_from_a_same_sha_proof_job(self) -> None:
+        workflows = self._repo_workflows()
+        self.assertGreater(len(workflows), 20, "the workflow folder was not read")
+        for name, workflow in workflows:
+            with self.subTest(workflow=name):
+                self.assertEqual(_same_sha_proof_writes(workflow), [])
+
+    def test_prose_about_a_same_sha_dispatch_is_not_a_proof_job(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "Note", "run": "echo 'a same-sha dispatch replaced it'"},
+            {"name": "Upload ledger", "uses": "actions/upload-artifact@v7"},
+        ])
+        self.assertEqual(_same_sha_proof_writes(workflow), [])
+
+    def test_chained_and_implicit_sinks_are_caught(self) -> None:
+        for step in (
+            {"uses": "actions/cache@v4"},
+            {"uses": "softprops/action-gh-release@v2"},
+            {"run": "set -e; gh release upload tag proof.json"},
+            {"run": "x=$(gh api -X POST repos/example/issues)"},
+            {"run": "gh pr comment 1 --body proof"},
+            {"run": "foo && gh workflow run build.yml"},
+        ):
+            with self.subTest(step=step):
+                writes = _same_sha_proof_writes(self._workflow_with_steps([
+                    {"name": "same-sha proof", "run": "true"}, step]))
+                self.assertTrue(writes)
+
+    @staticmethod
+    def _workflow_with_steps(steps: list[dict[str, object]]) -> dict[str, object]:
+        return {"jobs": {"proof": {"steps": steps}}}
+
+    def test_neutral_named_upload_is_rejected(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "Run same-SHA proof", "run": "python3 tools/ci/flake_same_sha.py"},
+            {"name": "Collect diagnostics", "uses": "actions/upload-artifact@v7"},
+        ])
+        self.assertEqual(
+            _same_sha_proof_writes(workflow),
+            [("proof", "Collect diagnostics", "actions/upload-artifact@v7")],
+        )
+
+    def test_shell_uploads_are_rejected_under_neutral_names(self) -> None:
+        commands = (
+            "gh release upload tag proof.json",
+            "gh api --method POST repos/example/releases",
+            "gh api --method=POST repos/example/releases",
+            "gh api -XPOST repos/example/releases",
+            "gh api -f body=proof repos/example/releases",
+            "curl --upload-file proof.json https://example.test/upload",
+            "curl -T proof.json https://example.test/upload",
+            "curl -Tproof.json https://example.test/upload",
+            "uses: actions/cache/save@v7",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                step = {"name": "Record details", "run": command}
+                if command.startswith("uses:"):
+                    step = {"name": "Record details", "uses": command.removeprefix("uses: ").strip()}
+                writes = _same_sha_proof_writes(self._workflow_with_steps([
+                    {"name": "same-sha proof", "run": "true"}, step
+                ]))
+                self.assertEqual(len(writes), 1, command)
+
+    def test_upload_like_text_in_comments_is_not_a_write(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "same-sha proof", "run": "true"},
+            {"name": "Record details", "run": "# gh api --method POST repos/example/releases\necho 'curl -Tproof.json'"},
+        ])
+        self.assertEqual(_same_sha_proof_writes(workflow), [])
+
+    def test_unrelated_workflows_are_not_scanned(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "Ordinary test", "run": "gh release upload tag proof.json"},
+        ])
+        self.assertEqual(_same_sha_proof_writes(workflow), [])
 
 def _build_steps() -> dict[str, dict[str, object]]:
     steps = _workflow()["jobs"]["build"]["steps"]

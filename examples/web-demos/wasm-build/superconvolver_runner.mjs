@@ -342,9 +342,11 @@ eng.reprepare(FR);
   const stalls = judgeRenderStalls(callMs, triggerCalls, { minStallMs: QUANTUM_MS });
   check("no Size change stalls the render thread (the rebuild is sliced)",
         stalls.ok,
-        `${stalls.affected}/${stalls.triggers} changes followed by a call over ` +
-        `${stalls.thresholdMs.toFixed(3)} ms (8x the ${stalls.medianMs.toFixed(3)} ms median, ` +
-        `floor ${QUANTUM_MS.toFixed(3)} ms); worst=${stalls.worstMs.toFixed(3)} ms ` +
+        `stall threshold ${stalls.thresholdMs.toFixed(3)} ms (median ${stalls.medianMs.toFixed(3)} ms, ` +
+        `quantum ${QUANTUM_MS.toFixed(3)} ms); ${stalls.affected}/${stalls.triggers} changes ` +
+        `followed by a stall, worst offset repeated on ${stalls.repeatMax}/${stalls.triggers}, ` +
+        `${stalls.severeCalls} call(s) over the ceiling, ` +
+        `median over a quantum=${stalls.uniformlySlow}; worst=${stalls.worstMs.toFixed(3)} ms ` +
         `(was 15.0 ms with the blocking rebuild)`);
 }
 

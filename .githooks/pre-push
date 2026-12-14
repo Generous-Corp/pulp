@@ -129,6 +129,16 @@ if [ -n "${PYTHON:-}" ]; then
     else
         PULP_PYTHON="$(command -v "${PYTHON}" 2>/dev/null || true)"
     fi
+elif [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+    # shellcheck source=../tools/scripts/pick_yaml_python.sh
+    source "$ROOT/tools/scripts/pick_yaml_python.sh"
+    PULP_PYTHON="$(pulp_pick_yaml_python)"
+    if [ ! -x "${PULP_PYTHON}" ]; then
+        # No candidate was usable by the picker (for example only the system
+        # python exists): keep the original lookup.
+        PULP_PYTHON="$(command -v python3 2>/dev/null || true)"
+        [ -x "${PULP_PYTHON:-}" ] || PULP_PYTHON=/usr/bin/python3
+    fi
 else
     for _python_candidate in \
         "$(command -v python3 2>/dev/null || true)" \
