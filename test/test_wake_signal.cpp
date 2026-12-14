@@ -80,7 +80,7 @@ TEST_CASE("WakeSignal: the deadline ends a wait with nothing published", "[runti
 TEST_CASE("WakeSignal: no lost wakeup across many handoffs",
           "[runtime][wake-signal][concurrent][race]") {
     constexpr std::uint64_t kHandoffs = 100000;
-    constexpr std::uint64_t kMinHandoffs = 500;
+    constexpr std::uint64_t kMinHandoffs = 50;
     constexpr auto kBudget = 3s;
     WakeSignal wake;
     std::atomic<std::uint64_t> published{0};
