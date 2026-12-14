@@ -166,6 +166,14 @@ same as the Catch name; see also ``TEST_PREFIX`` and ``TEST_SUFFIX``.
 
 #------------------------------------------------------------------------------
 function(catch_discover_tests TARGET)
+  # The in-tree Vellum UI mode registers no test of the UI code it leaves out;
+  # it reports each one it retires (PulpVellumUiInTreeTests.cmake).
+  if(PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_vellum_in_tree_test_retired(${TARGET} _pulp_retired)
+    if(_pulp_retired)
+      return()
+    endif()
+  endif()
   cmake_parse_arguments(
     ""
     "SKIP_IS_FAILURE;FAIL_IF_EMPTY"

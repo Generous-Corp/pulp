@@ -20,6 +20,7 @@
 #include <array>
 #include <cstring>
 #include <span>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::au {
 
@@ -59,6 +60,20 @@ UInt32 input_element_count(const Processor* processor) {
         return 0;
     return instrument_input_element_count(processor->descriptor());
 }
+
+// Creates the processor and publishes its runtime context before anything
+// else calls into it: the base-class initializer reads descriptor() for the
+// element counts.
+std::unique_ptr<Processor> create_au_v2_processor(ProcessorFactory factory) {
+    auto processor = factory ? factory() : nullptr;
+    if (processor) {
+        processor->set_runtime_context(
+            make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
+        // Per-plug-in process setup (the GPU device layer's Dawn bootstrap) first.
+        runtime::notify_plugin_instance_created(processor->descriptor().bundle_id);
+    }
+    return processor;
+}
 }  // namespace
 
 PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci)
@@ -67,7 +82,7 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci)
 }
 
 PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, ProcessorFactory factory)
-    : PulpAUInstrument(ci, factory ? factory() : nullptr, static_cast<bool>(factory)) {}
+    : PulpAUInstrument(ci, create_au_v2_processor(factory), static_cast<bool>(factory)) {}
 
 PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Processor> processor,
                                    bool has_factory)
@@ -141,7 +156,7 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
 
             // Resolve host accommodations once so GetLatency() can apply
             // the same policy-gated clamp as the effect adapter.
-            const auto host_info = detect_host_info();
+            const auto& host_info = processor_->runtime_context().host;
             host_quirks_ = resolved_quirks(host_info.type, host_info.version);
 
             for (const auto& param : store_.all_params()) {

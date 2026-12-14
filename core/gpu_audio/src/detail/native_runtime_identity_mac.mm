@@ -3,7 +3,11 @@
 #import <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
 
+// Dawn's native Metal API is not exported by Vellum's provider library, the
+// device layer of a Vellum-UI tree; there the device is found by name.
+#if !defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
 #include "dawn/native/MetalBackend.h"
+#endif
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <cstring>
@@ -148,12 +152,19 @@ NativeRuntimeIdentity observe_native_metal_device(void* dawn_device, std::string
                                                   std::uint64_t selected_device_id) noexcept {
     if (dawn_device == nullptr)
         return {};
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
+    // Without Dawn's native API the Metal device behind `dawn_device` cannot be
+    // read, so it is matched by the adapter's name and PCI identity among all
+    // Metal devices, which stays unresolved when two devices share them.
+    return observe_native_metal(selected_name, selected_vendor_id, selected_device_id);
+#else
     @autoreleasepool {
         const auto device =
             dawn::native::metal::GetMTLDevice(reinterpret_cast<WGPUDevice>(dawn_device));
         return observe_native_metal_device_impl(device, selected_name, selected_vendor_id,
                                                 selected_device_id);
     }
+#endif
 }
 
 } // namespace pulp::gpu_audio::detail

@@ -621,3 +621,11 @@ New test code that needs an ordered-in `NSWindow` calls `order_in_window` and
 `activate_app_for_window` instead of `makeKeyAndOrderFront` /
 `activateIgnoringOtherApps`, or parks the window at a far-off-screen origin.
 `test_foreign_framework_coexistence.mm` proves the policy and that frames still present.
+
+Both window hosts also pick their Dock role through
+`foreground_activation_policy()`: Accessory under the offscreen default,
+Regular otherwise. A hard-coded `NSApplicationActivationPolicyRegular` in a
+host's event loop gives every test and hand-run probe a Dock icon and an
+app-switcher entry, which reads to someone at the desk as an app popping up.
+Headless probes outside ctest should set `PULP_TEST_OFFSCREEN=1` themselves, or
+set `NSApplicationActivationPolicyProhibited` before their first window.

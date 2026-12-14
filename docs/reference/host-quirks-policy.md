@@ -133,8 +133,9 @@ its `QuirkPolicySource` (compile default / env / API) for diagnostics.
 
 ### Adapter consumption (enforcement status)
 
-The format adapters cache `resolved_quirks(detect_host_info()...)` once at
-init and gate accommodations on the flags. Flags wired so far:
+The format adapters cache `resolved_quirks(...)` once at init, from the host in
+the processor's runtime context (see `runtime-environment.md`), and gate
+accommodations on the flags. Flags wired so far:
 
 - **`clamp_latency_to_nonneg`** (P3a) — VST3 / CLAP / AU v2 / AU v3 route
   latency reporting through `reported_latency_samples()`; a negative

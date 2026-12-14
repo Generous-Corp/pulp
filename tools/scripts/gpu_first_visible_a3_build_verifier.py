@@ -32,7 +32,7 @@ RECEIPT_KEYS = {
     "observed_product_sha256", "marker_sha256",
 }
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
+GIT_REVISION = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 MAX_MARKER_BYTES = 16 * 1024
 
 

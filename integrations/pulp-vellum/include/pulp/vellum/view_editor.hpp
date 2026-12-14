@@ -42,6 +42,7 @@
 /// Main thread only, like every editor-host call.
 
 #include <pulp/format/editor_host.hpp>
+#include <pulp/vellum/editor_idle.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -69,16 +70,6 @@ struct ViewEditorHooks {
     std::function<void(format::Processor&, ::vellum::view::View&, std::uint32_t, std::uint32_t)>
         resized;
     std::function<void(format::Processor&, ::vellum::view::View&)> closing;
-};
-
-/// A view that wants the editor's idle tick. Mix it into a `vellum::view::View`
-/// subclass anywhere in the hosted tree.
-class EditorIdleTarget {
-  public:
-    virtual void editor_idle() = 0;
-
-  protected:
-    ~EditorIdleTarget() = default;
 };
 
 /// A `format::EditorFactory` that hosts the view `make` builds.

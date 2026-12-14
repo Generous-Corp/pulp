@@ -207,6 +207,21 @@ Pulp libraries, embeds the blobs, and the product hands each to
 `editor_prewarm()`). A cache miss then takes the embedded bytecode
 (`stats.embedded`) instead of compiling.
 
+- A scripted **Vellum** editor gets this without per-product CMake:
+  `_pulp_apply_ui_script_definition` calls `_pulp_vellum_embed_script_bytecode`
+  (`integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake`), which runs
+  Vellum's `vellum_add_js_bytecode(... WIDGET_BRIDGE_SCRIPT)` on the UI script
+  and adds a generated registrar to the target. `PULP_VELLUM_EMBED_SCRIPT_BYTECODE=OFF`
+  opts out; a script under the engine's 2 KiB cache floor is skipped. Scripts a
+  processor loads after mount (a design or help script) still need the product's
+  own `register_embedded_script_bytecode()` calls. The size floor is read at
+  configure time, so a script edited across 2 KiB needs a reconfigure to gain
+  or lose its blob; a kit's `pulp_use_kit_ui` script replacement embeds the
+  final script as well (the first blob stays, unused). A cross-compile embeds
+  placeholders, so scripts compile from source there. Covered by the Catch
+  cases `[embedded-bytecode]` (CTest label `pulp-vellum-editor`) and by the
+  fixture plug-in tests `ui-script-plugin-editor-*` and
+  `ui-script-plugin-clap-embeds-bytecode`.
 - The blob is trusted code because it sits in the signed binary. That is the
   only reason this does not contradict "never load bytecode from anywhere
   else" above. Never register bytes read from a writable location.
@@ -1493,3 +1508,17 @@ before it is compiled, so the hook can hold the compile in flight until
 `script_bytecode_cache_stats().waits` shows the evaluation waiting. Bound every
 wait in such a test (the hook's and the main thread's) so a regression fails
 instead of hanging, and clear the hook afterwards.
+
+## QuickJS's stack check needs a CHOC patch on MSVC
+
+CHOC compiles QuickJS's stack check out when `_MSC_VER` is defined, so
+`JS_SetMaxStackSize` does nothing there and unbounded JS recursion exhausts the C
+stack and kills the process instead of throwing `InternalError: stack overflow`.
+`pulp_patch_choc_quickjs_msvc_stack_check` in `tools/cmake/PulpPatchChoc.cmake`
+re-enables the check at configure time (`_AddressOfReturnAddress()` on MSVC).
+The limit is measured from the thread that creates the runtime, so
+`set_quickjs_stack_size` also reads the Windows stack bounds and clamps to the
+stack that thread has left; MSVC's default thread stack is 1 MB, the same size as
+the requested limit. A script that only recurses until the engine throws passes
+on macOS without proving any of this: the engine tests in `test_js_engine.cpp`
+run the recursion on the calling thread and on a 256 KB Windows thread.

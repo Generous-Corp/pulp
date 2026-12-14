@@ -1,4 +1,5 @@
 add_library(pulp-content
+    src/content_copy.cpp
     src/content_registry.cpp
 )
 add_library(pulp::content ALIAS pulp-content)

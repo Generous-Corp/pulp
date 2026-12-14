@@ -4,7 +4,7 @@
 # Fires once per Claude Code session. Verifies the Pulp CLI is reachable
 # and prints a friendly install banner if not. Always exits 0 — this
 # hook is informational, never blocking. Most plugin slash commands
-# (/build, /test, /create, /design, /ship, ...) shell out to `pulp`,
+# (/test, /create, /design, /ship, ...) shell out to `pulp`,
 # so without this hook the user sees a confusing "command not found"
 # the first time they invoke any command. With it they see the install
 # command up-front.
@@ -136,7 +136,7 @@ if [ -n "$SOURCE_BUILD" ]; then
 [pulp plugin] \`pulp\` is not on PATH, but a source-tree build exists at:
     $SOURCE_BUILD
 
-Symlink it once and the plugin's slash commands (/build, /test, ...)
+Symlink it once and the plugin's slash commands (/test, /create, ...)
 will work everywhere:
 
     sudo ln -s "$SOURCE_BUILD" /usr/local/bin/pulp
@@ -151,7 +151,7 @@ fi
 # Case 3: pulp not installed at all.
 cat >&2 <<EOF
 [pulp plugin] \`pulp\` CLI is not installed. The plugin's slash commands
-(/build, /test, /create, /design, /ship, /version, /upgrade) shell out
+(/test, /create, /design, /ship, /version, /upgrade) shell out
 to it, so they will fail until you install it.
 
 One-line install (macOS / Linux):

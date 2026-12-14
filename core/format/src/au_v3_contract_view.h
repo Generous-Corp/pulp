@@ -63,6 +63,11 @@ typedef BOOL (^PulpAUv3ContractResizeRequest)(CGSize size);
 /// The open session, or null after -closeEditor.
 - (pulp::format::ContractEditorSession*)session;
 
+/// The open editor's automation surface, or null when no editor is open or it
+/// offers none. A process that loaded the plug-in (a test host) reaches it
+/// through the Objective-C runtime and needs only editor_automation.hpp.
+- (pulp::format::EditorAutomation*)editorAutomation;
+
 /// An orderly close: gestures released, editor detached and dropped. Safe to
 /// call twice. Later resizes and key events touch nothing.
 - (void)closeEditor;

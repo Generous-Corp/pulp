@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/format/graph_runtime_executor.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 
 #include <array>
 #include <cstdint>
@@ -68,12 +69,14 @@ struct VisitLog {
     std::uint32_t command_count = 0;
     std::uint32_t accepted_commands = 0;
     std::uint32_t rejected_commands = 0;
+    bool observed_denormal_flush = false;
 };
 
 bool record_visit(ProcessBlock& block,
                   const GraphRuntimeNodeProcessContext& context,
                   void* user_data) noexcept {
     auto* log = static_cast<VisitLog*>(user_data);
+    log->observed_denormal_flush = pulp::signal::denormals_are_flushed();
     if (block.frame_count != 64 || context.node == nullptr || context.plan == nullptr) {
         return false;
     }
@@ -275,6 +278,8 @@ TEST_CASE("GraphRuntimeExecutor visits snapshot nodes in plan order",
     REQUIRE(log.nodes[0] == 10);
     REQUIRE(log.nodes[1] == 20);
     REQUIRE(log.nodes[2] == 30);
+    if constexpr (pulp::signal::kHardwareFlushSupported)
+        REQUIRE(log.observed_denormal_flush);
     REQUIRE(executor.stats().blocks_processed == 1);
     REQUIRE(executor.stats().nodes_processed == 3);
 }

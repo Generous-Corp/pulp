@@ -5,6 +5,16 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work â€
 
 # Audio harness (observability + validation)
 
+## Paired plugin measurements
+
+`pulp bench ab|fairness|report|env|controls` supplies an experimental coordinator
+and deterministic analysis contract. Platform capture workers are unavailable
+in this build; `report` can reanalyse recorded rows. Use the existing buffer
+analysis library for aligned null evidence. Never promote synthetic controls,
+unavailable probes or missing output equivalence to a live plugin verdict.
+See `docs/guides/plugin-ab-bench.md` for ABBA pairing, chunk leases, control-first
+gates, paired bootstrap and exact paired event tests.
+
 ## Windows ARM64/ARM64EC adapter boundary
 
 The Windows audio harness remains an offline evidence lane: run it against a
@@ -100,6 +110,10 @@ Two traps this table exists to prevent:
 
 
 Read `test/support/README.md` for the authoritative layering contract.
+
+Use `.capture_short_midi_output()` to inspect emitted short MIDI messages in
+`ScenarioResult::short_midi_output`. Each record gives the absolute render
+frame and preserves the processor's event bytes, offset, and timestamp.
 
 ## Run the proofs
 
@@ -1630,3 +1644,11 @@ independent scalar oracle, source head, executable, artifact, and log hashes. A
 registered or generated proof without an executed receipt does not establish
 reachability; retained-state edits also need a positive unchanged-identity case
 and a negative changed-identity case.
+
+## Triggered takes
+
+Test armed capture with a known onset, a quiet interval interrupted just before
+completion, and at least two block schedules. Compare the exact pre-roll and
+take bytes after copying the selected window from RollingAudioCaptureBuffer.
+`pulp::audio::TriggeredTake` receives per-frame decisions and selects the
+window. The caller owns signal detection, history, and publication.

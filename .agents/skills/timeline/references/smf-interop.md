@@ -5,6 +5,12 @@ timeline `Project` through the tempo and meter maps. The public header is
 `core/timeline/include/pulp/timeline/smf.hpp`; the implementation lives in the
 dedicated `pulp::smf-interop` target, not in `pulp::timeline`.
 
+`extract_sysex` (`<pulp/smf/sysex.hpp>`) uses the same target and byte decoder.
+It returns only complete, owned SysEx wire frames in track order, with source
+ticks for both endpoints. Enforce frame size, aggregate bytes, and frame count
+across F0 starts and F7 continuations. Ignore standalone F7 escape events.
+Timeline import retains its existing policy for unsupported events.
+
 The consent-gated surface is a separate installed target and header:
 `pulp::smf-interchange` / `<pulp/smf/interchange.hpp>`. It exposes only
 `pulp::smf::writer()`, a format-bound `FormatBoundExportWriter` handle. Callers

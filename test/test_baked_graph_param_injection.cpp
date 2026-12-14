@@ -28,12 +28,14 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/host/baked_graph_processor.hpp>
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/host/tempo_param_binding.hpp>
 #include <pulp/midi/buffer.hpp>
 #include <pulp/signal/delay_line.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 
 #include "support/thread_progress.hpp"
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -772,4 +774,98 @@ TEST_CASE("Baked param injection rejects malformed declarations and missing runt
         CHECK(plan.reason == LowerRejectReason::NotPrepared);
         CHECK_FALSE(plan.plan.has_value());
     }
+}
+
+TEST_CASE("tempo-derived batch reaches the baked graph and refuses partial updates",
+          "[host][baked][tempo-parameters]") {
+    auto type = make_probe_node();
+    constexpr pulp::state::ParamID kCompanion = 2;
+    type.baked_params[0] = {kProbeId, 0, 2000, 0};
+    type.baked_params.push_back({kCompanion, 0, 1, 0});
+    type.process_instance_baked_param = [](void*, pulp::audio::BufferView<float>& out,
+                                           const pulp::audio::BufferView<const float>&, int count,
+                                           const BakedParamView& params) {
+        auto* samples = out.channel_ptr(0);
+        samples[0] = params.value_at(kProbeId, 0);
+        for (int frame = 1; frame + 1 < count; ++frame)
+            samples[frame] = params.value_at(kCompanion, frame);
+        if (count > 1)
+            samples[count - 1] = params.value_at(kProbeId, count - 1);
+    };
+    BakedFixture fx(type);
+    auto injector = fx.baked().claim_param_injection(fx.custom_node);
+    const std::array bindings{TempoParamBinding{.parameter = kProbeId}};
+    pulp::state::ParameterEventQueue scratch;
+    pulp::format::ProcessContext context;
+    context.num_samples = kFrames;
+    context.tempo_bpm = 120;
+    context.transport_validity.set(pulp::format::TransportField::Tempo);
+    context.transport_validity.set(pulp::format::TransportField::TimeSignature);
+    const std::array plain{pulp::state::ParameterEvent{kCompanion, 4, 0.75f, 2 * kFrames}};
+
+    REQUIRE(publish_tempo_parameters(injector, scratch, plain, bindings, context, 3 * kFrames) ==
+            TempoParamPublishStatus::Published);
+    context.tempo_bpm = 0;
+    REQUIRE(publish_tempo_parameters(injector, scratch, {}, bindings, context) ==
+            TempoParamPublishStatus::InvalidInput);
+    context.tempo_bpm = 60;
+    const std::array stale_binding{TempoParamBinding{.parameter = 99}};
+    CHECK(publish_tempo_parameters(injector, scratch, plain, stale_binding, context) ==
+          TempoParamPublishStatus::InvalidInput);
+    const std::array stale_edit{pulp::state::ParameterEvent{99, 4, 0.5f}};
+    CHECK(publish_tempo_parameters(injector, scratch, stale_edit, bindings, context) ==
+          TempoParamPublishStatus::InvalidInput);
+    std::array<pulp::state::ParameterEvent, pulp::state::ParameterEventQueue::kCapacity - 2>
+        impossible;
+    impossible.fill({kCompanion, 4, 0.25f});
+    CHECK(publish_tempo_parameters(injector, scratch, impossible, bindings, context) ==
+          TempoParamPublishStatus::OverCapacity);
+    std::array<pulp::state::ParameterEvent, pulp::state::ParameterEventQueue::kCapacity - 3>
+        crowded;
+    crowded.fill({kCompanion, 8, 0.25f});
+    crowded.back() = {kCompanion, 9, 0.9f};
+
+    context.tempo_bpm = 120;
+    const auto first = run_block(*fx.result.processor, impulse(kFrames));
+    CHECK(first.front() == 0.0f);
+    CHECK(first[3] == 0.0f);
+    CHECK(first[4] == 0.0f);
+
+    const auto continued = run_block(*fx.result.processor, impulse(kFrames));
+    CHECK(continued.front() > 150.0f);
+    CHECK(continued.front() < 180.0f);
+    CHECK(continued[4] > 0.3f);
+    CHECK(continued[4] < 0.4f);
+
+    context.tempo_bpm = 60;
+    REQUIRE(publish_tempo_parameters(injector, scratch, crowded, bindings, context, 2 * kFrames) ==
+            TempoParamPublishStatus::Published);
+    const auto next = run_block(*fx.result.processor, impulse(kFrames));
+    CHECK(next.front() > 300.0f);
+    CHECK(next.front() < 360.0f);
+    CHECK(next[127] > 600.0f);
+    CHECK(next[127] < 700.0f);
+    CHECK(next[4] == 0.75f);
+    CHECK(next[7] == 0.75f);
+    CHECK(next[8] == 0.25f);
+    CHECK(next[9] == 0.9f);
+}
+
+TEST_CASE("tempo parameter uses meter for bars and exact divisions for notes",
+          "[host][tempo-parameters]") {
+    pulp::format::ProcessContext context;
+    context.tempo_bpm = 120;
+    context.transport_validity.set(pulp::format::TransportField::Tempo);
+    context.transport_validity.set(pulp::format::TransportField::TimeSignature);
+    context.time_sig_numerator = 7;
+    context.time_sig_denominator = 8;
+    CHECK(derive_tempo_parameter({.period = TempoParamPeriod::Bars}, context) == 1750.0f);
+    CHECK(derive_tempo_parameter({.unit = TempoParamUnit::Hertz,
+                                  .division = pulp::timebase::BeatDivision::EighthTriplet},
+                                 context) == 6.0f);
+    context.time_sig_denominator = 0;
+    CHECK_FALSE(derive_tempo_parameter({.period = TempoParamPeriod::Bars}, context));
+    context.time_sig_denominator = 4;
+    context.transport_validity.set(pulp::format::TransportField::Tempo, false);
+    CHECK_FALSE(derive_tempo_parameter({}, context));
 }

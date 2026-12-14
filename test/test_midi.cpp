@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <limits>
 #include <pulp/midi/device.hpp>
 #include <pulp/midi/midi.hpp>
 #include <pulp/midi/midi_file.hpp>

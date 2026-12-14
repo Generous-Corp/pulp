@@ -10,7 +10,34 @@ target_include_directories(pulp-tool-gpu-health-model
     PRIVATE
         $<BUILD_INTERFACE:${choc_SOURCE_DIR}>)
 
+# The compute probe and the check itself need only the GPU device layer, so
+# they build wherever the GPU is on, the in-tree Vellum UI mode included.
 if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
+    add_library(pulp-tool-gpu-health-compute STATIC
+        src/health_check.cpp)
+    add_library(pulp::tool-gpu-health-compute ALIAS pulp-tool-gpu-health-compute)
+    target_compile_features(pulp-tool-gpu-health-compute PUBLIC cxx_std_20)
+    target_include_directories(pulp-tool-gpu-health-compute
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+    target_link_libraries(pulp-tool-gpu-health-compute
+        PUBLIC
+            pulp::tool-gpu-health-model
+        PRIVATE
+            pulp::gpu-device)
+    # pulp::gpu-device keeps PULP_HAS_DAWN private. It defines it exactly when
+    # PULP_HAS_SKIA (core/render/CMakeLists.txt, the PULP_HAS_SKIA provider
+    # loop), because natively Dawn arrives with the Skia slice; mirror that
+    # condition so this library never assumes a backend the device lacks.
+    if(PULP_HAS_SKIA)
+        target_compile_definitions(pulp-tool-gpu-health-compute PRIVATE PULP_HAS_DAWN=1)
+    endif()
+endif()
+
+# The renderer probes render through Pulp's 2D renderer, which the in-tree
+# Vellum UI mode serves from Vellum, so the mode leaves them out.
+if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE AND NOT ANDROID AND NOT IOS
+        AND PROJECT_IS_TOP_LEVEL)
     add_library(pulp-tool-gpu-health-probes STATIC
         src/gpu_health.cpp)
     add_library(pulp::tool-gpu-health-probes ALIAS pulp-tool-gpu-health-probes)
@@ -20,7 +47,7 @@ if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
     target_link_libraries(pulp-tool-gpu-health-probes
         PUBLIC
-            pulp::tool-gpu-health-model
+            pulp::tool-gpu-health-compute
         PRIVATE
             pulp::render)
     if(PULP_ENABLE_SCENE3D)
@@ -44,7 +71,7 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     target_link_libraries(pulp-test-gpu-health-read-result PRIVATE
         pulp::tool-gpu-health-model Catch2::Catch2WithMain)
 
-    if(PULP_ENABLE_GPU)
+    if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
         add_executable(pulp-test-gpu-health-provider
             ${CMAKE_SOURCE_DIR}/test/test_gpu_health_provider.cpp)
         target_link_libraries(pulp-test-gpu-health-provider PRIVATE

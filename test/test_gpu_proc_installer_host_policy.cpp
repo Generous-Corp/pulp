@@ -7,12 +7,21 @@
 // executable holds exactly one test case: no other case may create a GPU
 // object in the same process first. It needs no GPU: every refusal happens
 // before Dawn is touched.
+//
+// On Vellum's provider library Pulp's device layer registers the provider's
+// bootstrap as the image loads, so there the host registers after a bootstrap
+// already exists, as a host that loads a Pulp plug-in does; its installer must
+// still decide.
 
 #include <pulp/render/gpu_compute.hpp>
 #include <pulp/render/gpu_proc_installer.hpp>
 #include <pulp/render/gpu_surface.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+#include <vellum/graphics/dawn_bootstrap.hpp>
+#endif
 
 #include <atomic>
 #include <string>
@@ -42,6 +51,9 @@ TEST_CASE("Dawn proc installer: a verify-only host without a table blocks GPU cr
     using namespace pulp::render;
 
     std::string error;
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+#endif
     REQUIRE(
         set_dawn_proc_installer(DawnProcInstaller{&host_reports_missing_table, nullptr}, &error));
 

@@ -96,6 +96,7 @@
 #include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 #include <vector>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::au {
 
@@ -474,6 +475,12 @@ struct ScopedAuV3HostWriting {
         }
         return nil;
     }
+    // Before any call into the processor. The AU v3 wrapper identity is
+    // resolved for this instance, not from the process-wide host cache.
+    _bridge.processor->set_runtime_context(pulp::format::make_runtime_context(
+        pulp::format::WrapperFormat::au_v3, pulp::format::Embedding::plugin));
+    // Per-plug-in process setup (the GPU device layer's Dawn bootstrap) first.
+    pulp::runtime::notify_plugin_instance_created(_bridge.processor->descriptor().bundle_id);
     // MIDI output reaches the host through MIDIOutputEventBlock when it
     // installs one; the descriptor flag is the adapter's claim.
     _bridge.panic_state = _bridge.processor->panic_state();
@@ -497,7 +504,7 @@ struct ScopedAuV3HostWriting {
     // Qualified: this @implementation method body is at file scope, not
     // inside namespace pulp::format::au, so unqualified lookup misses it.
     {
-        const auto host_info = pulp::format::detect_host_info();
+        const auto& host_info = _bridge.processor->runtime_context().host;
         _bridge.host_quirks =
             pulp::format::resolved_quirks(host_info.type, host_info.version);
     }

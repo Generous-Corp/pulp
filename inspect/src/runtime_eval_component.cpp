@@ -14,8 +14,13 @@ extern "C" PULP_CONTROL_COMPONENT_MARKER const volatile char
 
 #undef PULP_CONTROL_COMPONENT_MARKER
 
-#include <pulp/view/script_inspector_bridge.hpp>
+#include <pulp/view/script_inspector_bridge.hpp> // Pulp-kept; the mode stages it, see inspect/CMakeLists.txt
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/scripted_ui.hpp>
+#else
 #include <pulp/view/scripted_ui.hpp>
+#endif
 
 #include <string>
 #include <optional>
@@ -28,16 +33,16 @@ constexpr char kHighRiskBinaryMarker[] =
     "PULP_INSPECT_RUNTIME_EVAL_HIGH_RISK_COMPONENT_V1";
 
 class ScriptRuntimeEvaluator final : public RuntimeEvaluator {
-public:
-    explicit ScriptRuntimeEvaluator(view::ScriptInspectorBridge* bridge)
+  public:
+    explicit ScriptRuntimeEvaluator(::pulp::view::ScriptInspectorBridge* bridge)
         : bridge_(bridge) {}
     explicit ScriptRuntimeEvaluator(ScriptedUiSessionVisitor visit_session)
         : visit_session_(std::move(visit_session)) {}
 
     RuntimeEvaluatorCapabilities capabilities() const override {
         RuntimeEvaluatorCapabilities out;
-        std::optional<view::ScriptInspectorBridge::Capabilities> capabilities;
-        with_bridge([&](view::ScriptInspectorBridge& bridge) {
+        std::optional<::pulp::view::ScriptInspectorBridge::Capabilities> capabilities;
+        with_bridge([&](::pulp::view::ScriptInspectorBridge& bridge) {
             capabilities = bridge.capabilities();
         });
         if (!capabilities)
@@ -64,8 +69,8 @@ public:
             out.error = "Runtime.evaluate code contains a NUL byte";
             return out;
         }
-        std::optional<view::ScriptInspectorBridge::EvalResult> result;
-        with_bridge([&](view::ScriptInspectorBridge& bridge) {
+        std::optional<::pulp::view::ScriptInspectorBridge::EvalResult> result;
+        with_bridge([&](::pulp::view::ScriptInspectorBridge& bridge) {
             result = bridge.evaluate(std::string(code), timeout, maximum_result_bytes);
         });
         if (!result) {
@@ -89,9 +94,8 @@ public:
 
     bool interrupt() override {
         bool interrupted = false;
-        with_bridge([&](view::ScriptInspectorBridge& bridge) {
-            interrupted = bridge.interrupt();
-        });
+        with_bridge(
+            [&](::pulp::view::ScriptInspectorBridge& bridge) { interrupted = bridge.interrupt(); });
         return interrupted;
     }
 
@@ -99,15 +103,16 @@ public:
         return kHighRiskBinaryMarker;
     }
 
-private:
-    void with_bridge(const std::function<void(view::ScriptInspectorBridge&)>& visitor) const {
+  private:
+    void
+    with_bridge(const std::function<void(::pulp::view::ScriptInspectorBridge&)>& visitor) const {
         if (!visitor)
             return;
         if (visit_session_) {
             visit_session_([&](view::ScriptedUiSession* session) {
                 if (!session)
                     return;
-                if (auto* bridge = view::script_inspector(*session))
+                if (auto* bridge = ::pulp::view::script_inspector(*session))
                     visitor(*bridge);
             });
             return;
@@ -116,14 +121,14 @@ private:
             visitor(*bridge_);
     }
 
-    view::ScriptInspectorBridge* bridge_ = nullptr;
+    ::pulp::view::ScriptInspectorBridge* bridge_ = nullptr;
     ScriptedUiSessionVisitor visit_session_;
 };
 
 } // namespace
 
 std::unique_ptr<RuntimeEvaluator>
-make_script_runtime_evaluator(view::ScriptInspectorBridge* bridge) {
+make_script_runtime_evaluator(::pulp::view::ScriptInspectorBridge* bridge) {
     return std::make_unique<ScriptRuntimeEvaluator>(bridge);
 }
 

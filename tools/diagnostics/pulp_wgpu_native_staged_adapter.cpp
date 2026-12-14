@@ -957,6 +957,7 @@ bool validate_contract_admission() noexcept {
         .fallback_available = false,
         .diagnostics_available = true,
         .prepared_latency_blocks = 1,
+        .unavailable_reason = GpuAudioUnavailableReason::None,
     };
     if (!validate_gpu_audio_program(program, capability).accepted())
         return false;

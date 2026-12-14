@@ -17,13 +17,14 @@
 // inspector protocol handler, and is not part of the SDK public API.
 #pragma once
 
+#include <pulp/inspect/ui_spelling.hpp>
+
 #include <pulp/inspect/editor_url.hpp>
 
 #include <optional>
 #include <string>
 #include <string_view>
 
-namespace pulp::view { class View; }
 
 namespace pulp::inspect {
 
@@ -46,8 +47,7 @@ struct SourceJumpResult {
 /// editor — pure computation, safe for tests. A null `view`, or a view
 /// without a recorded `source_loc()`, yields `ok == false` with a
 /// descriptive `error`.
-SourceJumpResult resolve_source_jump(const InspectorConfig& config,
-                                     const pulp::view::View* view);
+SourceJumpResult resolve_source_jump(const InspectorConfig& config, const view::View* view);
 
 /// Hand an editor URL to the OS handler. Returns true if the launch
 /// command was dispatched successfully. macOS uses `open`, Linux uses
@@ -64,8 +64,7 @@ bool launch_editor_url(std::string_view url, std::string* error = nullptr);
 /// behaves exactly like `resolve_source_jump()` (no process spawned,
 /// `launched` stays false). When false and the resolve succeeded, the
 /// URL is launched and `launched` reflects the OS handler's result.
-SourceJumpResult jump_to_source(const InspectorConfig& config,
-                                const pulp::view::View* view,
+SourceJumpResult jump_to_source(const InspectorConfig& config, const view::View* view,
                                 bool dry_run);
 
 } // namespace pulp::inspect

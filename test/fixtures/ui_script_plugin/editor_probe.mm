@@ -15,7 +15,11 @@
 #include <pulp/host/plugin_slot.hpp>
 #include <pulp/host/scanner.hpp>
 
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <filesystem>
 #include <string>
 
@@ -97,6 +101,38 @@ void pump(double seconds) {
 
 } // namespace
 
+// The plug-in's Vellum script runtime keeps the process-wide bytecode cache; its
+// statistics are read from the loaded provider image, so the probe links no
+// Vellum. A script served from build-time bytecode counts as `embedded`.
+struct BytecodeStats {
+    std::uint64_t compiles, hits, bypassed, precompiled, waits, embedded;
+    std::size_t entries, bytes;
+};
+
+void print_bytecode_stats() {
+    for (std::uint32_t i = 0; i < _dyld_image_count(); ++i) {
+        const char* name = _dyld_get_image_name(i);
+        if (!name || !std::strstr(name, "libvellum-skia-dawn-provider"))
+            continue;
+        void* handle = dlopen(name, RTLD_LAZY | RTLD_NOLOAD);
+        if (!handle)
+            continue;
+        using Fn = BytecodeStats (*)();
+        auto fn =
+            reinterpret_cast<Fn>(dlsym(handle, "_ZN6vellum4view27script_bytecode_cache_statsEv"));
+        if (!fn)
+            continue;
+        const BytecodeStats stats = fn();
+        std::fprintf(stderr, "PROBE: bytecode embedded=%llu compiles=%llu\n",
+                     static_cast<unsigned long long>(stats.embedded),
+                     static_cast<unsigned long long>(stats.compiles));
+        return;
+    }
+    std::fprintf(stderr, "PROBE: stats unavailable: SDK hides "
+                         "vellum::view::script_bytecode_cache_stats "
+                         "(symbol _ZN6vellum4view27script_bytecode_cache_statsEv)\n");
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) {
         std::fprintf(stderr, "usage: %s <vst3|clap|au> <bundle>\n", argv[0]);
@@ -143,6 +179,7 @@ int main(int argc, char** argv) {
         // Let a deferred document load and the first frames run.
         pump(1.5);
         std::fprintf(stderr, "PROBE: editor opened for %s\n", format.c_str());
+        print_bytecode_stats();
         slot->destroy_hosted_editor(std::move(editor));
         slot->release();
         // Disposed while the editor view is still alive: AppKit releases the

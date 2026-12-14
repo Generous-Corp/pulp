@@ -6,7 +6,12 @@
 
 #include <pulp/inspect/motion_scrubber.hpp>
 
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/motion.hpp>
+#else
 #include <pulp/view/motion.hpp>
+#endif
 
 #include <choc/text/choc_JSON.h>
 
@@ -23,8 +28,8 @@ namespace pulp::inspect {
 
 namespace {
 
-using pulp::view::motion::SampleEvent;
-using pulp::view::motion::Sink;
+using view::motion::SampleEvent;
+using view::motion::Sink;
 
 std::optional<std::int64_t> schema_integer(
     choc::value::ValueView value, std::int64_t minimum,

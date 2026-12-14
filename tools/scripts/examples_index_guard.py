@@ -67,7 +67,9 @@ GUARD_FILES = ("examples/CMakeLists.txt", "test/cmake/*.cmake", "test/CMakeLists
 _IF = re.compile(r"\bif\s*\(", re.I)
 _ENDIF = re.compile(r"\bendif\s*\(", re.I)
 _NOT_TARGET = re.compile(r"NOT\s+TARGET\s+([A-Za-z0-9_.+:\-]+)", re.I)
-_ADD_SUBDIR = re.compile(r"add_subdirectory\s*\(\s*\"?([^\s\")]+)", re.I)
+# examples/CMakeLists.txt adds each example through pulp_example_subdirectory()
+# (examples/vellum_mode.cmake), which calls add_subdirectory() for it.
+_ADD_SUBDIR = re.compile(r"(?:add|pulp_example)_subdirectory\s*\(\s*\"?([^\s\")]+)", re.I)
 _PLUGIN = re.compile(r"pulp_add_plugin\s*\(\s*([A-Za-z0-9_\-]+)", re.I)
 _TARGET_DECL = re.compile(
     r"\b(?:add_library|add_executable|add_custom_target)\s*\(\s*([A-Za-z0-9_.+\-]+)", re.I)

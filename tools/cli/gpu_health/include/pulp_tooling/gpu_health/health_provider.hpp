@@ -3,7 +3,9 @@
 #include <pulp_tooling/gpu_health/health_result.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace pulp::tooling::gpu_health {
 
@@ -38,6 +40,23 @@ struct HealthProbeOptions {
 /// Create the native blocking provider and transfer sole ownership to the caller.
 std::unique_ptr<HealthProvider> make_default_health_provider(
     HealthProbeOptions options = {});
+
+/// The probe id of the GPU compute probe.
+inline constexpr std::string_view kComputeProbeId = "gpu-compute-magnitude";
+
+/// Acquire the bounded GPU compute/map observation and CPU-oracle comparison
+/// on its own. It needs only the GPU device layer.
+ProbeEvidence probe_gpu_compute();
+
+/// The check an SDK whose UI comes from Vellum runs itself: the compute probe,
+/// with the Renderer3D and Skia/Graphite probes required and recorded
+/// unavailable, because rendering health is `vellum diagnose-gpu`'s. Its
+/// verdict is therefore never `pass`; read the compute probe's own verdict
+/// with compute_probe_verdict().
+HealthResult run_compute_health_check(bool render_requested = true);
+
+/// The verdict of the compute probe in <result>, if it ran.
+std::optional<Verdict> compute_probe_verdict(const HealthResult& result);
 
 /// Execute the requested probes serially and derive one closed HealthResult.
 ///

@@ -447,6 +447,8 @@ struct InstanceState {
         }
         processor = config.factory ? config.factory() : nullptr;
         if (processor) {
+            processor->set_runtime_context(
+                make_runtime_context(WrapperFormat::aax, Embedding::plugin));
             processor->set_state_store(&store);
             processor->define_parameters(store);
             descriptor = processor->descriptor();
@@ -1081,6 +1083,8 @@ private:
                 runtime::log_error("AAX editor: processor factory returned null");
                 return;
             }
+            processor->set_runtime_context(
+                make_runtime_context(WrapperFormat::aax, Embedding::plugin));
             model->owned_store = std::make_unique<state::StateStore>();
             model->owned_processor = std::move(processor);
             model->owned_processor->set_state_store(model->owned_store.get());

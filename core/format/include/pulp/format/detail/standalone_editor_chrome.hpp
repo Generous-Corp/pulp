@@ -414,12 +414,18 @@ inline std::function<void()> make_standalone_control_idle_callback(
 /// StandaloneApp destroys its Processor. Clearing the host callback prevents
 /// future ticks; retiring the bridge owner also makes an already-dispatched
 /// display-link callback fail closed before touching Processor or StateStore.
+/// The window still holds and paints the released editor tree afterwards, so
+/// EditorOwnerObserver views hear on_owner_released() here, after
+/// on_view_closed and before the processor goes.
 inline void retire_standalone_editor(
     view::WindowHost& window,
     ViewBridge& bridge) noexcept {
     window.set_idle_callback({});
-    bridge.close();
-    bridge.notify_processor_destroyed();
+    // The window keeps the released editor tree, and may paint it again, after
+    // stop() destroys the processor. close_before_owner_destroyed() dispatches
+    // on_view_closed while the processor lives and then tells observer views
+    // their owner is gone before the bridge forgets the tree.
+    bridge.close_before_owner_destroyed();
 }
 
 template <typename ScriptedUi>

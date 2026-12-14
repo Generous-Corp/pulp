@@ -6,9 +6,11 @@
 #include <pulp/vellum_audio/waveform_view.hpp>
 
 #include <vellum/state/store.hpp>
+#include <vellum/canvas/recording_canvas.hpp>
 #include <vellum/view/data_display.hpp>
 #include <vellum/view/screenshot.hpp>
 #include <vellum/view/scripted_ui.hpp>
+#include <vellum/view/theme.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -164,4 +166,38 @@ TEST_CASE("Without a registered provider the script cannot create audio displays
     CHECK(::vellum::view::has_data_display("pulp.series"));
     Mounted again(kScript);
     CHECK(again.loaded);
+}
+
+TEST_CASE("A silent meter paints the theme track with no peak marks, as Pulp's Meter does",
+          "[pulp-vellum-audio][register][render]") {
+    LevelMeter meter;
+    meter.set_theme(::vellum::view::Theme::dark());
+    meter.set_level_orientation(LevelMeter::Orientation::horizontal);
+    meter.set_bounds({0, 0, 120, 8});
+    const auto track =
+        meter.resolve_color("control.track", ::vellum::canvas::Color::rgba8(30, 30, 30));
+    const auto expect = [](float c) { return static_cast<int>(std::lround(c * 255.0f)); };
+
+    std::uint32_t w = 0, h = 0;
+    const auto pixels = ::vellum::view::render_to_rgba(meter, 120, 8, 1.0f, &w, &h);
+    REQUIRE(w == 120);
+    REQUIRE(h == 8);
+    // Every pixel of the middle row is unlit track: no white peak or red held
+    // peak tick at the zero end, and the theme colour rather than a fixed one.
+    std::size_t off_track = 0;
+    for (std::uint32_t x = 0; x < w; ++x) {
+        const auto o = (static_cast<std::size_t>(h / 2) * w + x) * 4;
+        if (std::abs(pixels[o] - expect(track.r)) > 2 ||
+            std::abs(pixels[o + 1] - expect(track.g)) > 2 ||
+            std::abs(pixels[o + 2] - expect(track.b)) > 2)
+            ++off_track;
+    }
+    CHECK(off_track == 0);
+
+    // With a level the fill and both marks appear.
+    meter.set_levels(0.5f, 0.8f);
+    ::vellum::canvas::RecordingCanvas lit;
+    meter.paint(lit);
+    CHECK(lit.count(::vellum::canvas::DrawCommand::Type::fill_rect) == 1);
+    CHECK(lit.count(::vellum::canvas::DrawCommand::Type::stroke_line) == 2);
 }

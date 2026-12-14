@@ -1,15 +1,14 @@
-# Runs the editor probe on one built bundle and asserts that the format adapter
-# built the plug-in's scripted editor: the adapter logs mode=scripted (and
-# gpu=true when the build has the GPU editor host), and the script's own
-# console line proves ui/main.js ran. An adapter that falls back to AutoUi logs
-# mode=autoui and never prints the marker.
+# Runs the editor probe on one built bundle and asserts that the host opened
+# the plug-in's scripted editor: the editor logs `mode=scripted` (the Vellum
+# scripted editor's "Vellum editor: opened ... (mode=scripted, gpu=...)", with
+# gpu=true when it is on the GPU plug-in view host), and the script's own
+# console line proves ui/main.js ran. A generated parameter editor logs no
+# such line and never prints the marker.
 #
 #   cmake -DPROBE=<exe> -DFORMAT=<vst3|clap|au> -DBUNDLE=<path> -DEXPECT_GPU=<bool>
 #         [-DEXPECT_LOG=<regex>] -P check_editor_mode.cmake
 #
-# EXPECT_LOG names a line the probe's teardown must print. The AU probe uses it
-# to prove the editor view outlived the disposed audio unit and that the adapter
-# took the path that leaves the freed parameter store alone.
+# EXPECT_LOG names a further line the probe must print.
 
 foreach(_var PROBE FORMAT BUNDLE)
     if(NOT DEFINED ${_var})
@@ -31,7 +30,7 @@ endif()
 
 string(REGEX MATCH "editor: [^\n]*mode=([a-z]+), gpu=([a-z]+)" _line "${_log}")
 if(NOT _line)
-    message(FATAL_ERROR "no adapter editor log line for ${FORMAT}:\n${_log}")
+    message(FATAL_ERROR "no scripted editor log line for ${FORMAT}:\n${_log}")
 endif()
 set(_mode "${CMAKE_MATCH_1}")
 set(_gpu "${CMAKE_MATCH_2}")

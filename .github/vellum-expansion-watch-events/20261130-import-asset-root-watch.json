@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261130-import-asset-root-watch",
+  "created_at": "2026-11-30T13:24:30Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "chromium-authoring-frontend",
+    "design-ir-contract",
+    "design-output-and-packaging",
+    "design-source-ingest",
+    "render-assets-and-backends"
+  ],
+  "rationale": "pulp-import-design gains --asset-root <dir> (repeatable): an explicit opt-in, carried as DesignIrAssetOptions::extra_asset_roots, that adds a folder the asset collector and the export copy may read local assets from, judged after resolving symlinks so a link inside it cannot point out. The default stays the design folder and the asset cache, and the refusal message names both fixes. CLI option and asset-root plumbing only; no design-import, Chromium, rendering or packaging authority moves.",
+  "tests": [
+    "build/test/pulp-test-design-import \"DesignIR asset collection reads an allowed extra root and nothing beside it\"",
+    "build/test/pulp-test-browser-capture-import \"[assets]\"",
+    "python3 test/test_import_design_external_asset.py --importer build/tools/import-design/pulp-import-design --observer build/tools/import-design/pulp-design-ir-observe",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

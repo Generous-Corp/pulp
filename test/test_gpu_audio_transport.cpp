@@ -536,6 +536,7 @@ TEST_CASE("GpuAudioProgramDescriptor binds only to an authenticated capability",
     capability.prepared_lead_blocks = 2;
     capability.prepared = true;
     capability.fallback_available = true;
+    capability.unavailable_reason = GpuAudioUnavailableReason::None;
 
     CHECK(validate_gpu_audio_program(program, capability).accepted());
 
@@ -559,6 +560,7 @@ TEST_CASE("GpuAudioProgramDescriptor rejects capability drift before execution",
     capability.prepared_lead_blocks = 2;
     capability.prepared = true;
     capability.fallback_available = true;
+    capability.unavailable_reason = GpuAudioUnavailableReason::None;
 
     capability.path = GpuAudioExecutionPath::Staged;
     CHECK(validate_gpu_audio_program(program, capability).error ==
@@ -3199,10 +3201,11 @@ TEST_CASE("GpuAudioTransport coalesces completion wakes instead of spinning",
     config.wake_on_write = true;
     REQUIRE(t.prepare(&node, config));
     REQUIRE(node.notifier_installs == 1);
-    // With a completion notifier installed the worker's fallback wait is one
-    // block (the transport truncates to whole microseconds).
+    // The worker's fallback wait comes from the transport's own cadence rule,
+    // so the bound below follows it (a long block is capped, and the cap is
+    // shorter than one block here).
     const auto fallback_interval =
-        std::chrono::microseconds(static_cast<long>(1.0e6 * kBlock / 48000.0));
+        GpuAudioTransport::worker_fallback_interval(48000.0, kBlock, /*completion_notifier=*/true);
 
     // Park the worker inside a service step, then land every post while it is
     // held. No wait can consume a post in between, so all of them are pending
@@ -3233,6 +3236,23 @@ TEST_CASE("GpuAudioTransport coalesces completion wakes instead of spinning",
     INFO("service steps after " << kPosts << " held posts: " << services << ", window " << window_us
                                 << " us, bound " << bound);
     CHECK(services <= bound);
+}
+
+TEST_CASE("GpuAudioTransport worker fallback interval follows block, notifier and cap",
+          "[gpu_audio][transport][wake]") {
+    using std::chrono::microseconds;
+    // One block with a completion notifier, a quarter block without.
+    CHECK(GpuAudioTransport::worker_fallback_interval(48000.0, 48, true) == microseconds(1000));
+    CHECK(GpuAudioTransport::worker_fallback_interval(48000.0, 48, false) == microseconds(250));
+    // Truncated to whole microseconds.
+    CHECK(GpuAudioTransport::worker_fallback_interval(44100.0, 64, true) == microseconds(1451));
+    // Capped: a 128-frame block at 48 kHz is 2666 us but the wait stays 2000 us.
+    CHECK(GpuAudioTransport::worker_fallback_interval(48000.0, 128, true) == microseconds(2000));
+    CHECK(GpuAudioTransport::worker_fallback_interval(48000.0, 4096, true) == microseconds(2000));
+    // Floored at one microsecond, and a missing sample rate falls back to 800 us.
+    CHECK(GpuAudioTransport::worker_fallback_interval(48000.0, 0, true) == microseconds(1));
+    CHECK(GpuAudioTransport::worker_fallback_interval(0.0, 128, true) == microseconds(800));
+    CHECK(GpuAudioTransport::worker_fallback_interval(0.0, 128, false) == microseconds(200));
 }
 
 TEST_CASE("GpuAudioTransport survives completion events racing release",

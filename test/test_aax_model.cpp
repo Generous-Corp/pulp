@@ -776,3 +776,49 @@ TEST_CASE("AAX model accepts an instrument with an optional main input", "[aax][
     REQUIRE_FALSE(effect.ok);
     REQUIRE(effect.error.find("optional main input bus") != std::string::npos);
 }
+
+namespace {
+bool g_aax_probe_had_context = false;
+pulp::format::RuntimeContext g_aax_probe_context;
+
+class AaxRuntimeContextProbe final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "AaxRuntimeContextProbe";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = "com.pulp.test.aax-runtime-context";
+        d.input_buses = {{"In", 2}};
+        d.output_buses = {{"Out", 2}};
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore&) override {
+        g_aax_probe_had_context = has_runtime_context();
+        g_aax_probe_context = runtime_context();
+    }
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+};
+
+std::unique_ptr<pulp::format::Processor> make_aax_runtime_context_probe() {
+    return std::make_unique<AaxRuntimeContextProbe>();
+}
+} // namespace
+
+TEST_CASE("AAX definition build publishes the runtime context before the first callback",
+          "[aax][model][runtime-context]") {
+    pulp::format::aax::PluginCodes codes{
+        .manufacturer_id = pulp::format::aax::fourcc("Pulp"),
+        .product_id = pulp::format::aax::fourcc("RtCx"),
+        .native_id_base = pulp::format::aax::fourcc("PRtC"),
+    };
+    g_aax_probe_had_context = false;
+    const auto result =
+        pulp::format::aax::build_plugin_definition(make_aax_runtime_context_probe, codes);
+    REQUIRE(result.ok);
+    REQUIRE(g_aax_probe_had_context);
+    CHECK(g_aax_probe_context.format == pulp::format::WrapperFormat::aax);
+    CHECK(g_aax_probe_context.embedding == pulp::format::Embedding::plugin);
+}

@@ -386,9 +386,9 @@ false`, falling back to the `signal::*` CPU path.
 | Capability | Status | Module | Docs |
 |---|---|---|---|
 | GPU audio transport (fixed-latency RT↔GPU bridge) | experimental | [gpu_audio](modules.md#gpu_audio) | [GPU Audio SDK](../guides/gpu-audio-sdk.md) |
-| GPU convolution (`GpuConvolver`) | experimental | [gpu_audio](modules.md#gpu_audio) | [SuperConvolver example](../examples/super-convolver.md) |
-| GPU spectral toolkit (STFT / freeze / morph) | experimental | [gpu_audio](modules.md#gpu_audio) | [Spectral Lab example](../examples/spectral-lab.md) |
-| GPU WaveNet neural-inference primitive | experimental | [render](modules.md#render) | [GPU NAM example](../examples/gpu-nam.md) |
+| GPU convolution (`GpuConvolver`) | experimental | [gpu_audio](modules.md#gpu_audio) | [GPU Audio SDK](../guides/gpu-audio-sdk.md) |
+| GPU spectral toolkit (STFT / freeze / morph) | experimental | [gpu_audio](modules.md#gpu_audio) | [GPU Audio SDK](../guides/gpu-audio-sdk.md) |
+| GPU WaveNet neural-inference primitive | experimental | [render](modules.md#render) | [modules: render](modules.md#render) |
 
 Key headers: `pulp/gpu_audio/gpu_audio_transport.hpp`, `pulp/gpu_audio/gpu_convolver.hpp`, `pulp/gpu_audio/gpu_wavenet.hpp`, `pulp/render/gpu_compute.hpp`
 
@@ -571,6 +571,11 @@ manifest content and its byte hash. Release packaging and archive inspection
 fail closed if the handoff, importer, manifest, or either installed schema is
 missing or disagrees. Consumers should verify this marker from their selected
 SDK rather than combining a manifest or importer from another checkout.
+The handoff is schema v2: it records `ui_from_vellum`, and `importer` is `null`
+exactly when that is true, because an SDK whose UI comes from Vellum ships no
+Pulp design importer. It still binds the capability manifest. Handoffs from
+before v2 (`pulp.agent-capability-handoff.v1`) always describe an SDK with
+Pulp's own UI and an importer.
 
 Schema minor 1 adds the required feature `determinism-contract-v1`. Its
 per-row `determinism` object is deliberately separate from `seed_model` and

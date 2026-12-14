@@ -13,6 +13,18 @@ here. They are recognized in `DEPENDENCIES.md` ("System / OS-Provided
 Dependencies") and on the public licensing page
 (`docs/reference/licensing.md` → generouscorp.com/pulp/licensing).
 
+## Design references
+
+- **MIDIApps**, by Kurt Revis and contributors. SysEx Librarian helped inform
+  multi-message file inspection and the planned capture and transfer workflow:
+  record one or many messages, show message counts, and let users control
+  timing. MIDI Monitor informed the diagnostic workflow around source, time
+  and message details. [MIDIApps](https://github.com/krevis/MIDIApps)
+- **juce-utils**, by Christof Ruch. Its hardware-editor use cases informed the
+  exact integer RPN and NRPN encoder. Pulp's implementation shares the byte
+  encoding with its own MPE builders. The recorder workflow also informed
+  armed capture that finishes after sustained quiet. [juce-utils](https://github.com/christofmuc/juce-utils)
+
 ---
 
 ## AudioUnitSDK
@@ -1924,7 +1936,8 @@ modification, are permitted provided that the following conditions are met:
    may be used to endorse or promote products derived from this software
    without specific prior written permission.
 
-Skia's `chrome/m158` static libraries package the following third-party code,
+Skia's m158 static libraries from `chrome/m158` and `chrome/m158-attested.2`
+package the following third-party code,
 which a plug-in or app that links Skia redistributes. The inventory is the
 builder's content-addressed legal manifest for the macOS universal artifact
 (also recorded in Vellum's `NOTICE.md` and `provenance/third-party-lock.json`);
@@ -2558,7 +2571,7 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 gpu-runtime, the GPU device layer Pulp's macOS device targets forward to: a
 self-contained subproject of the Vellum repository (`gpu-runtime/`), pinned to
-commit `2191e8a3ee823ba1946b83e466c2fd20c3494e4d`. It adds no third-party code to a Pulp build; its Dawn is
+commit `b6d1d4b25398e8c346c0e1354c8461a18c631229`. It adds no third-party code to a Pulp build; its Dawn is
 the Skia toolchain's, covered under Dawn and Skia above.
 
 MIT License

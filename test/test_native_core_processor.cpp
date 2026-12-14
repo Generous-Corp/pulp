@@ -13,6 +13,7 @@
 #include <pulp/midi/buffer.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 #include <pulp/state/store.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
 #include "native_components/rt_test_scope.hpp"
@@ -89,6 +90,7 @@ uint32_t g_first_event_sample_offset = 0;
 uint32_t g_first_event_ramp_duration = 0;
 uint32_t g_last_event_sample_offset = 0;
 uint32_t g_last_event_ramp_duration = 0;
+bool g_native_core_observed_denormal_flush = false;
 
 const pulp_native_descriptor_v1* gain_descriptor() { return &g_desc; }
 const pulp_native_param_v1* gain_parameters(uint32_t* count) {
@@ -123,6 +125,7 @@ void gain_reset(pulp_native_instance*) {}
 
 pulp_native_status gain_process(pulp_native_instance* inst,
                                 const pulp_native_process_v1* io) {
+    g_native_core_observed_denormal_flush = pulp::signal::denormals_are_flushed();
     auto* self = reinterpret_cast<GainInstance*>(inst);
     // Apply the last automation event for our parameter (offset-aware handling
     // is a DSP concern; this fixture just takes the final value for the block).
@@ -327,6 +330,8 @@ TEST_CASE("NativeCoreProcessor bridges automation and processes audio",
     // Output should be input (1.0) scaled by the automated gain (0.5).
     REQUIRE(out.l[0] == 0.5f);
     REQUIRE(out.r[frames - 1] == 0.5f);
+    if constexpr (pulp::signal::kHardwareFlushSupported)
+        REQUIRE(g_native_core_observed_denormal_flush);
 }
 
 TEST_CASE("NativeCoreProcessor forwards parameter-event overflow to native cores",

@@ -8,6 +8,7 @@
 
 #include <pulp/midi/device.hpp>
 #include <pulp/midi/message.hpp>
+#include <pulp/midi/parameter_write.hpp>
 #include <pulp/midi/ump.hpp>
 
 #include <array>
@@ -43,9 +44,13 @@ template <std::size_t Capacity> struct MpeMessageList {
 inline MpeMessageList<3> mpe_configuration_message(uint8_t manager_channel, uint8_t member_count) {
     MpeMessageList<3> out;
     const uint8_t ch = manager_channel == 15 ? uint8_t{15} : uint8_t{0};
-    out.push(MidiEvent::cc(ch, 101, 0));
-    out.push(MidiEvent::cc(ch, 100, 6));
-    out.push(MidiEvent::cc(ch, 6, member_count > 15 ? uint8_t{15} : member_count));
+    const auto write = MidiParameterWrite::encode({
+        .channel = ch,
+        .parameter = 6,
+        .value = member_count > 15 ? 15 : member_count,
+    });
+    for (const auto& message : write)
+        out.push(MidiEvent::cc(ch, message[1], message[2]));
     return out;
 }
 
@@ -63,10 +68,14 @@ inline MpeMessageList<4> mpe_pitch_bend_range_message(uint8_t channel, float sem
     if (cents > 99)
         cents = 99;
     const uint8_t ch = channel & 0x0F;
-    out.push(MidiEvent::cc(ch, 101, 0));
-    out.push(MidiEvent::cc(ch, 100, 0));
-    out.push(MidiEvent::cc(ch, 6, whole));
-    out.push(MidiEvent::cc(ch, 38, static_cast<uint8_t>(cents)));
+    const auto write = MidiParameterWrite::encode({
+        .channel = ch,
+        .parameter = 0,
+        .value = (whole << 7) | cents,
+        .width = MidiParameterValueWidth::k14Bit,
+    });
+    for (const auto& message : write)
+        out.push(MidiEvent::cc(ch, message[1], message[2]));
     return out;
 }
 

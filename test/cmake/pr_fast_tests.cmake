@@ -23,11 +23,19 @@ if(NOT Python3_Interpreter_FOUND)
     return()
 endif()
 
+# The in-tree Vellum UI mode retires some members by name instead of registering
+# them; it writes the list it applied, and the contract excuses exactly those.
+set(_pulp_pr_fast_retired_args "")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_pr_fast_retired_args
+        --retired-file "${CMAKE_BINARY_DIR}/pulp-vellum-in-tree-retired-tests.txt")
+endif()
 add_test(NAME pr-fast-tier-contract
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/pr_fast_tier_check.py"
         --build-dir "${CMAKE_BINARY_DIR}"
-        --ctest "${CMAKE_CTEST_COMMAND}")
+        --ctest "${CMAKE_CTEST_COMMAND}"
+        ${_pulp_pr_fast_retired_args})
 add_test(NAME pr-fast-tier-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_pr_fast_tier_check.py")
@@ -57,22 +65,31 @@ add_test(NAME ctest-unique-names-selftest
 # scripts import and name today, or the affected-test shadow would trust a
 # stale list. Regenerate with
 #   python3 tools/scripts/script_test_inputs.py --build-dir <dir> --write
-add_test(NAME script-test-inputs-drift
-    COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/script_test_inputs.py"
-        --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
-# Its compiled entries hold the gate's configure; on any other (examples ON,
-# a sanitizer, Debug) the check compares the script entries and then reports
-# the compiled half as skipped, with the reason, rather than passing.
-# PULP_DIFF_SCOPED: it blocks only drift this change reaches, so its re-run on
-# a checkout of the base (an empty diff) passes by construction and says
-# nothing about the base (tools/ci/pr_head_affected_tests.py).
-set_tests_properties(script-test-inputs-drift PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
-    PULP_DIFF_SCOPED TRUE)
-# gate-inventory: compares a manifest generated from the gate configure against
-# this build's ctest inventory, so it only means something on the gate profile.
-# The sanitizer lanes exclude the label (tools/ci/test_sanitizer_gate_inventory.py).
-set_property(TEST script-test-inputs-drift APPEND PROPERTY LABELS gate-inventory)
+pulp_test_retired_in_vellum_mode(script-test-inputs-drift _pulp_retired)
+if(NOT _pulp_retired)
+    add_test(NAME script-test-inputs-drift
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/script_test_inputs.py"
+            --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
+    # Its compiled entries hold the gate's configure; on any other (examples ON,
+    # a sanitizer, Debug) the check compares the script entries and then reports
+    # the compiled half as skipped, with the reason, rather than passing.
+    # PULP_DIFF_SCOPED: it blocks only drift this change reaches, so its re-run on
+    # a checkout of the base (an empty diff) passes by construction and says
+    # nothing about the base (tools/ci/pr_head_affected_tests.py).
+    set_tests_properties(script-test-inputs-drift PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77
+        PULP_DIFF_SCOPED TRUE)
+    # gate-inventory: compares a manifest generated from the gate configure against
+    # this build's ctest inventory, so it only means something on the gate profile.
+    # The sanitizer lanes exclude the label (tools/ci/test_sanitizer_gate_inventory.py).
+    set_property(TEST script-test-inputs-drift APPEND PROPERTY LABELS gate-inventory)
+    # Emit expected fragments for the CI failure artifact from this real check only
+    # (the selftests run the same main() on fixtures and must never write there).
+    if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+        set_property(TEST script-test-inputs-drift APPEND PROPERTY
+            ENVIRONMENT "PULP_SCRIPT_INPUTS_EMIT_DIR=$ENV{RUNNER_TEMP}/script-inputs-expected")
+    endif()
+endif()
 add_test(NAME script-test-inputs-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_script_test_inputs.py")
@@ -195,6 +212,8 @@ set(PULP_PR_FAST_TESTS
     interchange-concepts-drift
     interchange-matrix-docs-drift
     interchange-tables-drift
+    legacy-platform-hosts-guard
+    legacy-platform-hosts-guard-negative-contract
     linux-runner-lane-contract
     mac-objc-source-list-guard
     minblep-table-reproducible

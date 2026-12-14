@@ -89,6 +89,7 @@
 # Usage:
 #     ./tools/scripts/gates.sh                     # uses origin/main as base
 #     ./tools/scripts/gates.sh main                # custom base
+#     ./tools/scripts/gates.sh --bootstrap         # also install what preflight finds missing
 #     PULP_GATES_BASE=develop ./tools/scripts/gates.sh
 #
 # Exit codes:
@@ -104,6 +105,32 @@ if [ -z "$ROOT" ]; then
     exit 2
 fi
 cd "$ROOT" || exit 2
+
+# Every prerequisite is checked once, up front, and reported as one list with
+# its fix command (gates_preflight.py); --bootstrap also performs the safe
+# fixes. PULP_GATES_SKIP_PREFLIGHT=1 skips it and is listed as NOT CHECKED.
+gates_bootstrap_args=()
+gates_positional=()
+for gates_arg in "$@"; do
+    case "$gates_arg" in
+        --bootstrap) gates_bootstrap_args+=(--bootstrap) ;;
+        *) gates_positional+=("$gates_arg") ;;
+    esac
+done
+set -- ${gates_positional[@]+"${gates_positional[@]}"}
+if [ -z "${PYTHON:-}" ] && [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+    # shellcheck source=pick_yaml_python.sh
+    source "$ROOT/tools/scripts/pick_yaml_python.sh"
+    PYTHON="$(pulp_pick_yaml_python)"
+fi
+gates_preflight_skipped=0
+if [ "${PULP_GATES_SKIP_PREFLIGHT:-}" = "1" ]; then
+    gates_preflight_skipped=1
+elif [ -f "$ROOT/tools/scripts/gates_preflight.py" ]; then
+    "${PYTHON:-python3}" "$ROOT/tools/scripts/gates_preflight.py" --repo-root "$ROOT" \
+        --base "${1:-${PULP_GATES_BASE:-origin/main}}" \
+        ${gates_bootstrap_args[@]+"${gates_bootstrap_args[@]}"} || exit $?
+fi
 
 if git remote get-url origin >/dev/null 2>&1; then
     if ! git fetch --quiet origin main; then
@@ -132,9 +159,31 @@ fi
 # shellcheck source=gate_host_policy.sh
 source "$ROOT/tools/scripts/gate_host_policy.sh"
 gate_host_builds_skipped=0
-gate_host_skipped_what="compiles, a kept build-gate configure and the source-selftest suites (source-only, workflow-lint, pr-fast ctest, ctest-registered Python)"
+gate_host_skipped_what="compiles, a kept build-gate configure and diff-coverage"
+# The build-free Python suites (source-selftest lanes, the sync job's fixture
+# tests) still run on a gate host: they compile nothing, and both of the
+# 2026-11-26 misses were suites of that kind. They run at nice 19, two at a
+# time, each lane under a wall-time cap (PULP_GATES_GATE_HOST_CAP_S, default
+# 600); a lane that hits the cap is listed NOT CHECKED, never passed.
+# PULP_GATES_GATE_HOST_PYTHON=0 restores the old refusal, listed NOT CHECKED.
+gate_host_python_lanes=1
+gate_host_cap_s="${PULP_GATES_GATE_HOST_CAP_S:-600}"
+gate_python_runner=()
+gate_python_jobs=()
 if pulp_gate_host_builds_reserved; then
     gate_host_builds_skipped=1
+    if [ "${PULP_GATES_GATE_HOST_PYTHON:-1}" = "0" ]; then
+        gate_host_python_lanes=0
+        gate_host_skipped_what="$gate_host_skipped_what and the source-selftest suites (source-only, workflow-lint, pr-fast ctest, ctest-registered Python, sync-job fixtures)"
+    else
+        # nice 19 and background QoS, never above two concurrent suites (or the
+        # operator's lower PULP_BUILD_JOBS), and no suite that compiles. There is
+        # no tartci lease here: the configure-only lane takes one, these do not.
+        gate_host_jobs=2
+        case "${PULP_BUILD_JOBS:-}" in 1) gate_host_jobs=1 ;; esac
+        gate_python_runner=("$PYTHON" "$ROOT/tools/scripts/run_capped.py" --seconds "$gate_host_cap_s" --nice 19 --background --)
+        gate_python_jobs=(--jobs "$gate_host_jobs" --no-compile --shared-host-labels)
+    fi
     pulp_gate_host_skip_line "$gate_host_skipped_what" "tools/scripts/gates.sh $BASE"
 fi
 
@@ -170,6 +219,7 @@ DESIGNATED_INIT_LINT="$ROOT/tools/scripts/designated_initializer_lint.py"
 WIN32_INCLUDE_LINT="$ROOT/tools/scripts/win32_include_lint.py"
 FOUNDATION_INCLUDE_LINT="$ROOT/tools/scripts/foundation_include_lint.py"
 CORE_VELLUM_DIRECTION="$ROOT/tools/scripts/core_vellum_direction.py"
+LEGACY_HOSTS_GUARD="$ROOT/tools/scripts/legacy_platform_hosts_guard.py"
 SAFE_PATH_LINT="$ROOT/tools/scripts/safe_path_guard_lint.py"
 TEXT_ENCODING_LINT="$ROOT/tools/scripts/text_encoding_lint.py"
 PYTHON_FLOOR_SYNTAX="$ROOT/tools/scripts/python_floor_syntax_check.py"
@@ -186,6 +236,7 @@ SEQ_EXPOSURE="$ROOT/tools/scripts/sequencer_exposure_check.py"
 NEG_CAPABILITY="$ROOT/tools/scripts/negative_capability_check.py"
 LABEL_EXCLUSION="$ROOT/tools/scripts/ctest_label_exclusion_guard.py"
 CLOCK_IN_TESTS="$ROOT/tools/scripts/clock_in_tests_lint.py"
+PYTHON_TEST_ENTRYPOINT_LINT="$ROOT/tools/scripts/python_test_entrypoint_lint.py"
 VELLUM_HINT="$ROOT/tools/scripts/vellum_watch_preflight.py"
 VELLUM_BOUNDARY="$ROOT/tools/scripts/vellum_boundary_lint.py"
 CLEAN_OUTPUT_LINT="$ROOT/tools/ui-build/lint/clean_output_lint.py"
@@ -221,11 +272,29 @@ failed_gates=()
 gate_fail() { fail=1; failed_gates+=("$1"); }
 # Every suite a lane could not run locally, collected for the summary.
 not_checked_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-not-checked.XXXXXX")"
+if [ "$gates_preflight_skipped" -eq 1 ]; then
+    echo "[preflight] NOT CHECKED: prerequisites (PULP_GATES_SKIP_PREFLIGHT=1); a gate below can fail on a missing SDK, package, merge driver or history" >>"$not_checked_log"
+fi
 if [ "$gate_host_builds_skipped" -eq 1 ]; then
     # Listed in the summary, so the verdict reads "not a full pass" here.
     echo "[gate-host] NOT CHECKED: $gate_host_skipped_what — refused on this gate host (TARTCI_ROLE=${PULP_GATE_HOST_ROLE:-unknown}); run tools/scripts/gates.sh $BASE on a TARTCI_ROLE=light host (m1) or a disposable VM" >>"$not_checked_log"
 fi
 trap 'rm -f "$not_checked_log"' EXIT
+
+# yaml-guard begin
+# A gate whose checker imports PyYAML runs only when "$PYTHON" has it. Without
+# it the checker dies on ModuleNotFoundError, which reads as a red gate that is
+# not about the change. Say so by name and list the gate NOT CHECKED (CI runs
+# it); never pass it silently and never fail it. Returns 0 when it skipped.
+yaml_unavailable() {
+    if "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
+        return 1
+    fi
+    echo "  $1: NOT CHECKED (PyYAML is not installed for $PYTHON; CI enforces it)." >&2
+    echo "[$1] NOT CHECKED: PyYAML is not installed for $PYTHON (CI runs it); install it or set PYTHON to an interpreter that has it" >>"$not_checked_log"
+    return 0
+}
+# yaml-guard end
 
 echo "gates: base = $BASE" >&2
 
@@ -296,8 +365,10 @@ if [ -f "$VELLUM_HINT" ]; then
     "$PYTHON" "$VELLUM_HINT" --repo "$ROOT" --base "$BASE" --enforce --inventories
     vellum_rc=$?
     if [ "$vellum_rc" -eq 10 ] || [ "$vellum_rc" -eq 11 ] || [ "$vellum_rc" -eq 12 ] ||
-       [ "$vellum_rc" -eq 13 ] || [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
+       [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
         gate_fail "vellum watch-event coverage"
+    elif [ "$vellum_rc" -eq 13 ]; then
+        echo "[vellum-inventories] NOT CHECKED: a freeze-inventory verifier could not run under $PYTHON (exit 13, named above); CI runs it" >>"$not_checked_log"
     fi
 fi
 
@@ -581,9 +652,10 @@ if [ -f "$DEPS_AUDIT" ]; then
         echo "  forge-descriptor-coverage: ok" >&2
     fi
 
-    echo "▸ deps-audit (attribution drift + license truthfulness)" >&2
-    if ! "$PYTHON" "$DEPS_AUDIT" --strict --verify-licenses >/dev/null 2>&1; then
-        echo "  deps-audit: attribution drift detected — run \`python3 tools/deps/audit.py --strict --verify-licenses\` for details." >&2
+    echo "▸ deps-audit (attribution + license truthfulness + pin reads)" >&2
+    if ! _deps_audit_out="$("$PYTHON" "$DEPS_AUDIT" --strict --verify-licenses 2>&1)"; then
+        echo "  deps-audit: failed; last lines of its output:" >&2
+        printf '%s\n' "$_deps_audit_out" | tail -n 40 | sed 's/^/    /' >&2
         gate_fail "deps-audit"
     else
         echo "  deps-audit: ok" >&2
@@ -689,7 +761,7 @@ fi
 # test it fails also fails there, it prints PRE-EXISTING ON BASE and does not
 # fail this script, so a red main is not chased as the branch's fault. A new
 # failing test inside that suite still fails. PULP_SKIP_SOURCE_SELFTESTS=1 skips both.
-if [ "$gate_host_builds_skipped" -eq 0 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
+if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
     for src_lane in manifest workflow-lint pr-fast ctest-python; do
         echo "" >&2
         src_lane_args=()
@@ -714,11 +786,20 @@ if [ "$gate_host_builds_skipped" -eq 0 ] && [ -f "$ROOT/tools/ci/source_selftest
                 echo "▸ source-only selftests (diff-scoped; required on Enforce version & skill sync)" >&2 ;;
         esac
         src_selftest_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-source-selftests.XXXXXX")"
-        if "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run ${src_lane_args[@]+"${src_lane_args[@]}"} \
-                --changed-from "$BASE" --label-base-failures \
-                ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} >"$src_selftest_log" 2>&1; then
+        src_rc=0
+        ${gate_python_runner[@]+"${gate_python_runner[@]}"} "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run \
+                ${src_lane_args[@]+"${src_lane_args[@]}"} --changed-from "$BASE" --label-base-failures \
+                ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} ${gate_python_jobs[@]+"${gate_python_jobs[@]}"} \
+                >"$src_selftest_log" 2>&1 || src_rc=$?
+        if [ "$src_rc" -eq 0 ]; then
             sed -n 's/^source-selftests: /  source-selftests: /p' "$src_selftest_log" >&2
+        elif [ "$src_rc" -eq 124 ] && [ "$gate_host_builds_skipped" -eq 1 ] \
+                && ! grep -qE '\*\*\*Failed|^FAIL:' "$src_selftest_log"; then
+            tail -n 5 "$src_selftest_log" >&2
+            echo "[$src_lane] NOT CHECKED: exceeded the ${gate_host_cap_s}s gate-host wall-time cap; CI runs it" >>"$not_checked_log"
         else
+            [ "$src_rc" -eq 124 ] && echo "  $src_lane: hit the ${gate_host_cap_s}s cap with failures already seen (not yet judged against the base):" >&2 \
+                && grep -E '\*\*\*Failed|^FAIL:' "$src_selftest_log" | head -n 20 >&2
             tail -n 40 "$src_selftest_log" >&2
             echo "  $src_lane: failing — CI runs these; fix before pushing." >&2
             gate_fail "$src_lane"
@@ -742,13 +823,14 @@ fi
 # tools/scripts/test_gates_sync_parity.py fails when the two disagree). Every
 # command runs every time except the two the manifest names as minutes long,
 # which run when the diff can reach them. A failing command is not re-run on the
-# base here: CI fails the same command. A gate host refuses local suites, so
-# there the checks run (a second each) and the fixture tests are listed NOT
-# CHECKED. PULP_SKIP_SOURCE_SELFTESTS=1 skips the lane.
+# base here: CI fails the same command. A gate host runs the whole lane too, at
+# nice 19 under the wall-time cap; unless PULP_GATES_GATE_HOST_PYTHON=0, which
+# keeps the checks (a second each) and lists the fixture tests NOT CHECKED.
+# PULP_SKIP_SOURCE_SELFTESTS=1 skips the lane.
 if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
     echo "" >&2
     sync_job_args=()
-    if [ "$gate_host_builds_skipped" -eq 1 ]; then
+    if [ "$gate_host_python_lanes" -eq 0 ]; then
         sync_job_args=(--sync-job-checks-only)
         echo "▸ required sync job's checks (read from version-skill-check.yml; docs-sync, screenshot-sync, release tags, CLI/MCP parity, source contracts; gate host: fixture tests not run)" >&2
     else
@@ -756,10 +838,17 @@ if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTES
     fi
     sync_job_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-sync-job.XXXXXX")"
     sync_job_base="$(git -C "$ROOT" merge-base "$BASE" HEAD)"
-    if "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run --sync-job "$sync_job_base" \
-            --pr-title "${GITHUB_PR_TITLE:-}" ${sync_job_args[@]+"${sync_job_args[@]}"} \
-            ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} >"$sync_job_log" 2>&1; then
+    sync_rc=0
+    ${gate_python_runner[@]+"${gate_python_runner[@]}"} "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run \
+            --sync-job "$sync_job_base" --pr-title "${GITHUB_PR_TITLE:-}" \
+            ${sync_job_args[@]+"${sync_job_args[@]}"} ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} \
+            ${gate_python_jobs[@]+"${gate_python_jobs[@]}"} >"$sync_job_log" 2>&1 || sync_rc=$?
+    if [ "$sync_rc" -eq 0 ]; then
         sed -n 's/^source-selftests: /  source-selftests: /p' "$sync_job_log" | tail -n 12 >&2
+    elif [ "$sync_rc" -eq 124 ] && [ "$gate_host_builds_skipped" -eq 1 ] \
+            && ! grep -qE '\*\*\*Failed|^FAIL:' "$sync_job_log"; then
+        tail -n 5 "$sync_job_log" >&2
+        echo "[sync-job] NOT CHECKED: exceeded the ${gate_host_cap_s}s gate-host wall-time cap; CI runs it" >>"$not_checked_log"
     else
         tail -n 60 "$sync_job_log" >&2
         echo "  sync-job: failing — the required \`Enforce version & skill sync\` check runs these; fix before pushing." >&2
@@ -841,8 +930,8 @@ fi
 if [ -f "$CODECOV_CFG_TEST" ] && [ -f "$CODECOV_COMP_TEST" ] && [ -f "$CODECOV_SURFACE_TEST" ]; then
     echo "" >&2
     echo "▸ codecov-config drift (flags/components mirror core/*; ignore mirrors diff_cover_excludes)" >&2
-    if ! "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
-        echo "  codecov-config: skipped (PyYAML not installed locally; CI enforces it)." >&2
+    if yaml_unavailable "codecov-config"; then
+        :
     elif ! "$PYTHON" "$CODECOV_SURFACE_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_CFG_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_COMP_TEST" >/dev/null 2>&1; then
@@ -923,6 +1012,18 @@ if [ -f "$CORE_VELLUM_DIRECTION" ]; then
     fi
 fi
 
+# ── 9e. legacy platform hosts quarantine ──
+# Nothing outside integrations/legacy-platform-hosts/ includes, names or links
+# the quarantined Windows, Linux, iOS, Android or web UI hosts. Known edges
+# carry an exact count. Lexical, whole-tree, a few seconds.
+if [ -f "$LEGACY_HOSTS_GUARD" ]; then
+    echo "" >&2
+    echo "▸ legacy platform hosts guard (no new dependency on the quarantined hosts)" >&2
+    if ! "$PYTHON" "$LEGACY_HOSTS_GUARD" --root "$ROOT" >&2; then
+        gate_fail "legacy platform hosts guard"
+    fi
+fi
+
 if [ -f "$SAFE_PATH_LINT" ]; then
     echo "" >&2
     echo "▸ safe-path guard lint (untrusted paths screened by the shared helper)" >&2
@@ -970,7 +1071,9 @@ fi
 if [ -f "$FORK_GUARD" ]; then
     echo "" >&2
     echo "▸ scheduled-workflow fork-guard check" >&2
-    if ! "$PYTHON" "$FORK_GUARD"; then
+    if yaml_unavailable "scheduled-workflow fork-guard check"; then
+        :
+    elif ! "$PYTHON" "$FORK_GUARD"; then
         gate_fail "scheduled-workflow fork-guard check"
     fi
 fi
@@ -979,7 +1082,9 @@ fi
 if [ -f "$FORK_RUNNER_GUARD" ]; then
     echo "" >&2
     echo "▸ fork-runner guard check" >&2
-    if ! "$PYTHON" "$FORK_RUNNER_GUARD"; then
+    if yaml_unavailable "fork-runner guard check"; then
+        :
+    elif ! "$PYTHON" "$FORK_RUNNER_GUARD"; then
         gate_fail "fork-runner guard check"
     fi
 fi
@@ -989,7 +1094,9 @@ fi
 if [ -f "$SCHEDULE_BACKSTOP" ]; then
     echo "" >&2
     echo "▸ schedule-backstop manifest check" >&2
-    if ! "$PYTHON" "$SCHEDULE_BACKSTOP" --root "$ROOT"; then
+    if yaml_unavailable "schedule-backstop manifest check"; then
+        :
+    elif ! "$PYTHON" "$SCHEDULE_BACKSTOP" --root "$ROOT"; then
         gate_fail "schedule-backstop manifest check"
     fi
 fi
@@ -1167,6 +1274,14 @@ if [ -f "$CLOCK_IN_TESTS" ]; then
     echo "▸ clock-in-tests lint (a test must not read the real clock unmarked)" >&2
     if ! "$PYTHON" "$CLOCK_IN_TESTS" --base "$BASE"; then
         gate_fail "clock-in-tests lint"
+    fi
+fi
+
+if [ -f "$PYTHON_TEST_ENTRYPOINT_LINT" ]; then
+    echo "" >&2
+    echo "▸ Python test entrypoint lint (the __main__ block must be last)" >&2
+    if ! "$PYTHON" "$PYTHON_TEST_ENTRYPOINT_LINT" --root "$ROOT"; then
+        gate_fail "Python test entrypoint lint"
     fi
 fi
 

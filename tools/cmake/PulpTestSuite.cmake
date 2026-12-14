@@ -563,6 +563,64 @@ endfunction()
 # explicit and local, so unrelated tag drift still fails closed.
 # ---------------------------------------------------------------------------
 
+# Sets `out` to TRUE when the in-tree Vellum UI mode (PULP_UI_FROM_VELLUM_IN_TREE)
+# retires test `name`: its subject is UI code the mode does not build
+# (integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake lists each one
+# with the reason). Always FALSE outside that mode. A manifest that registers a
+# test target itself, rather than through pulp_add_test_suite(), wraps the
+# registration in `if(NOT <out>)`.
+function(pulp_test_retired_in_vellum_mode name out)
+    set(_retired FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        pulp_vellum_in_tree_test_retired("${name}" _retired)
+    endif()
+    set(${out} ${_retired} PARENT_SCOPE)
+endfunction()
+
+# The editor half a format adapter test compiles beside the adapter. The default
+# build compiles the create_view() GUI, which is built on Pulp's own view. The
+# in-tree Vellum UI mode has no Pulp view, so there the same tests compile the
+# editor-less halves a NO_EDITOR plug-in ships (vst3_no_editor.cpp, the CLAP
+# adapter without PULP_CLAP_GUI), and the adapter behaviour they test runs
+# unchanged.
+#
+# The Standalone a test of the Standalone core links: pulp::standalone, or in
+# that mode, where the Standalone chrome does not build, the view-free core it
+# is built from, pulp::standalone-contract.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(PULP_TEST_STANDALONE pulp::standalone-contract)
+    set(PULP_TEST_VST3_VIEW_SOURCE "${CMAKE_SOURCE_DIR}/core/format/src/vst3_no_editor.cpp")
+    set(PULP_TEST_CLAP_GUI_DEFINITIONS "")
+else()
+    set(PULP_TEST_STANDALONE pulp::standalone)
+    set(PULP_TEST_VST3_VIEW_SOURCE "${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp")
+    set(PULP_TEST_CLAP_GUI_DEFINITIONS PULP_CLAP_GUI=1)
+endif()
+
+# The same for a block that registers several tests: `out` is TRUE when the
+# mode retires every one of `names` (each is reported), and the configure
+# fails when it retires only some, since one guard cannot keep half a block.
+function(pulp_tests_retired_in_vellum_mode out)
+    set(_retired FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_kept "")
+        foreach(_name IN LISTS ARGN)
+            pulp_vellum_in_tree_test_retired("${_name}" _one)
+            if(NOT _one)
+                list(APPEND _kept "${_name}")
+            endif()
+        endforeach()
+        if(NOT _kept)
+            set(_retired TRUE)
+        elseif(NOT _kept STREQUAL "${ARGN}")
+            message(FATAL_ERROR
+                "pulp_tests_retired_in_vellum_mode: ${_kept} are not retired, but the "
+                "rest of their block is: ${ARGN}")
+        endif()
+    endif()
+    set(${out} ${_retired} PARENT_SCOPE)
+endfunction()
+
 # pulp_add_test_group(NAME
 #     [LIBRARIES lib1 lib2 ...]          # linked once; every member compiles against them
 #     [INCLUDE_DIRS dir1 dir2 ...]
@@ -580,6 +638,13 @@ function(pulp_add_test_group NAME)
     endif()
     if(TARGET ${NAME})
         message(FATAL_ERROR "pulp_add_test_group(${NAME}): target already exists")
+    endif()
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        pulp_vellum_in_tree_test_retired(${NAME} _pulp_group_retired)
+        if(_pulp_group_retired)
+            return()
+        endif()
+        pulp_vellum_in_tree_note_test_group(${NAME})
     endif()
 
     # Sources arrive through the members; a group nobody joins fails at
@@ -705,6 +770,25 @@ function(pulp_add_test_suite NAME)
     if(P_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
             "pulp_add_test_suite(${NAME}): unparsed arguments: ${P_UNPARSED_ARGUMENTS}")
+    endif()
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        pulp_vellum_in_tree_test_retired(${NAME} _pulp_suite_retired)
+        if(_pulp_suite_retired)
+            # The Vellum suite lane rebuilds some retired suites against the
+            # installed SDK, from exactly this registration (with the default
+            # source below when SOURCES is not given).
+            set(_pulp_recorded_sources ${P_SOURCES})
+            if(NOT _pulp_recorded_sources)
+                string(REGEX REPLACE "^pulp-test-" "" _stem "${NAME}")
+                string(REPLACE "-" "_" _stem "${_stem}")
+                set(_pulp_recorded_sources "test_${_stem}.cpp")
+            endif()
+            pulp_vellum_in_tree_record_suite(${NAME}
+                SOURCES ${_pulp_recorded_sources} LIBRARIES ${P_LIBRARIES}
+                INCLUDE_DIRS ${P_INCLUDE_DIRS} COMPILE_DEFINITIONS ${P_COMPILE_DEFINITIONS}
+                TEST_SPEC "${P_TEST_SPEC}")
+            return()
+        endif()
     endif()
     if(P_MAY_BE_EMPTY AND NOT P_GROUP)
         message(FATAL_ERROR

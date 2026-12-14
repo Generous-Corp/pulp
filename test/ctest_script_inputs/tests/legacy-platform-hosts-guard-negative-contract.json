@@ -1,0 +1,24 @@
+{
+ "name": "legacy-platform-hosts-guard-negative-contract",
+ "record": {
+  "entry": "tools/scripts/test_legacy_platform_hosts_guard.py",
+  "inputs": [
+   "core/audio/platform/linux/alsa_device.hpp",
+   "core/format/CMakeLists.txt",
+   "core/view/CMakeLists.txt",
+   "core/view/src/view.cpp",
+   "integrations/CMakeLists.txt",
+   "integrations/legacy-platform-hosts/CMakeLists.txt",
+   "integrations/legacy-platform-hosts/README.md",
+   "integrations/legacy-platform-hosts/linux/include/pulp/view/platform/atspi_mapping.hpp",
+   "integrations/legacy-platform-hosts/linux/src/accessibility_linux.cpp",
+   "integrations/legacy-platform-hosts/web/src/web_input.cpp",
+   "ship/CMakeLists.txt",
+   "ship/platform/win/codesign_win.cpp",
+   "test/test_view.cpp",
+   "tools/cmake/PulpWebUi.cmake",
+   "tools/scripts/test_legacy_platform_hosts_guard.py"
+  ],
+  "kind": "python"
+ }
+}

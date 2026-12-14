@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Dependency audit and upstream drift checker for Pulp.
 
+Threat model: this check defends against accidental misconfiguration, drift and agent error. It does not defend against a hostile author with commit access, who could edit this check itself in the same PR; human and agent review of the diff is the control for that. The deny list and shape-only ID checks are recorded boundaries of that model, not defects.
+
 This audit guards the four canonical attribution surfaces:
 
 - ``DEPENDENCIES.md``
@@ -47,13 +49,17 @@ import argparse
 import datetime
 import functools
 import hashlib
+import concurrent.futures
 import json
 import os
+import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterable
@@ -1071,7 +1077,7 @@ PIN_TRANSITION_FILE = "tools/deps/pin_transition.json"
 VELLUM_ARCHIVE_SHA_RE = re.compile(
     r'set\(\s*_vellum_expected_archive_sha256\s+"([0-9A-Fa-f]{64})"\s*\)')
 VELLUM_TUPLE_RE = re.compile(r"(chrome/m\d+)\s+macOS universal tuple")
-FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
+FULL_SHA_RE = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 
 
 def validate_pin_transition(transition: object, artifact_id: str, old_digest: str,
@@ -1159,6 +1165,33 @@ class VellumPinUnavailable(RuntimeError):
     """Vellum's pinned renderer module could not be read at the pinned commit."""
 
 
+class VellumPinNetworkError(VellumPinUnavailable):
+    """The pin could not be fetched over the network (DNS, TLS, timeout).
+
+    This is an environment problem, not attribution or pin drift, so its text
+    names the interpreter whose CA store failed.
+    """
+
+
+def https_ssl_context() -> ssl.SSLContext | None:
+    """An SSL context backed by certifi's CA bundle, or None for urllib's default.
+
+    A python.org framework build ships without CA certificates until its
+    "Install Certificates" step runs; certifi, when importable, supplies them.
+    """
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:  # certifi missing or its bundle unreadable: use the default
+        return None
+
+
+def network_failure_message(error: object) -> str:
+    return (f"unreadable (network/TLS): {error}; interpreter {sys.executable} "
+            f"{platform.python_version()}; try a python with CA certificates "
+            f"or install certifi")
+
+
 def read_vellum_pin_bytes(repository: str, commit: str, path: str) -> bytes:
     """The exact bytes of Vellum's `path` at `commit`, from a local checkout or GitHub.
 
@@ -1187,10 +1220,10 @@ def read_vellum_pin_bytes(repository: str, commit: str, path: str) -> bytes:
     owner, name = match.groups()
     url = f"https://raw.githubusercontent.com/{owner}/{name}/{commit}/{path}"
     try:
-        with urllib.request.urlopen(url, timeout=30) as response:
+        with urllib.request.urlopen(url, timeout=30, context=https_ssl_context()) as response:
             return response.read()
     except (urllib.error.URLError, OSError) as error:
-        raise VellumPinUnavailable(f"cannot read {url}: {error}") from error
+        raise VellumPinNetworkError(network_failure_message(f"{url}: {error}")) from error
 
 
 def read_vellum_pin_source(repository: str, commit: str, path: str) -> str:
@@ -1240,6 +1273,8 @@ def vellum_renderer_drift(manifest: list[dict], read_source=None, *,
     try:
         source = (read_source or read_vellum_pin_source)(repository, commit, path)
     except VellumPinUnavailable as error:
+        if isinstance(error, VellumPinNetworkError):
+            return "unavailable", [f"Vellum renderer pin at {commit} {error}"]
         return "unavailable", [f"Vellum renderer pin unreadable at {commit}: {error}"]
     where = f"{repository} @ {commit} {path}"
     if path.endswith(".json"):
@@ -1325,20 +1360,59 @@ GPU_RUNTIME_ALLOWED_INCLUDES = ("FetchContent",)
 # A second lock the audit evaluates the pin file against. The pin must follow
 # it, so a pin copied into CMake as a literal cannot pass.
 GPU_RUNTIME_PROBE_LOCK = {
-    "schema": "pulp.lock.v1",
+    "schema": "pulp.lock.v2",
     "vellum": {"tag": "v9.8.7", "sha": "0123456789abcdef0123456789abcdef01234567",
-               "sdk_digest": "1" * 64, "gpu_runtime_digest": "2" * 64},
+               "sdk": {"darwin-arm64": {"url": "https://example.invalid/sdk.tar.gz",
+                                        "digest": "1" * 64, "manifest_digest": "4" * 64}},
+               "gpu_runtime": {"darwin-arm64": {"digest": "2" * 64}}},
     "render_toolchain": {"lock_digest": "3" * 64},
 }
 # Set anywhere in the tree, these make FetchContent use a source other than the
 # declared one. A developer's own -D or PULP_FETCHCONTENT_SOURCE_DIR_<NAME>
 # override is outside the tree and not audited here.
 GPU_RUNTIME_SOURCE_OVERRIDE_VARS = ("FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME",
-                                    "FETCHCONTENT_FULLY_DISCONNECTED")
+                                    "FETCHCONTENT_FULLY_DISCONNECTED",
+                                    # The environment override and the markers
+                                    # pulp_register_fetchcontent_source keeps:
+                                    # setting them elsewhere selects a source
+                                    # (or marks one as verified) outside the pin.
+                                    "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME",
+                                    "PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME",
+                                    "PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME",
+                                    "PULP_FETCHCONTENT_MUTABLE_SELECTED_PATH_VELLUM_GPU_RUNTIME")
+# What tools/cmake/PulpGpuRuntimeRecord.cmake reads to refuse a source
+# override in CI: a write elsewhere in the tree would turn that refusal off.
+GPU_RUNTIME_CI_ENVIRONMENT = ("CI", "GITHUB_ACTIONS")
 # Set before the pin file runs, this makes the lock reader read another lock.
 GPU_RUNTIME_LOCK_PATH_VAR = "PULP_VELLUM_LOCK_FILE"
 GPU_RUNTIME_SOURCE_HELPERS = ("pulp_register_fetchcontent_source",
                               "pulp_materialize_mutable_fetchcontent_source")
+# The one registration of vellum_gpu_runtime with Pulp's shared source cache
+# that is allowed, and only in the pin file: keyed by the lock commit, with no
+# DIR. Whether the pin file then verifies the selected checkout is not read from
+# the text: gpu_runtime_cmake_problems runs it against a stale checkout and
+# requires configure to stop before anything is made available.
+GPU_RUNTIME_SHARED_REGISTRATION = ["vellum_gpu_runtime", "REF", "${PULP_GPU_RUNTIME_COMMIT}"]
+GPU_RUNTIME_SHARED_CHECK = "pulp_check_shared_gpu_runtime_source"
+GPU_RUNTIME_RECORD_FILE = "tools/cmake/PulpGpuRuntimeRecord.cmake"
+# The file the driver loads for the shared-cache helpers, as the top-level
+# configure does, and every file it includes in turn. The driver evaluates each
+# of these for real; an include from the helpers of any other file stops the
+# run (record helper_include), so no code configure runs is skipped.
+GPU_RUNTIME_HELPER_ENTRY = "tools/cmake/PulpFetchContent.cmake"
+GPU_RUNTIME_HELPER_INCLUDES = ("tools/cmake/PulpWgpuNative.cmake",)
+# Every file the driver evaluates: what a copied tree needs to stand for the
+# real one, and what may not notice it runs under the driver.
+GPU_RUNTIME_EVALUATED_FILES = (GPU_RUNTIME_PIN_FILE, GPU_RUNTIME_LOCK_READER,
+                               GPU_RUNTIME_RECORD_FILE, GPU_RUNTIME_HELPER_ENTRY,
+                               *GPU_RUNTIME_HELPER_INCLUDES)
+# What tells a file the audit's driver runs it rather than a configure:
+# script mode (CMAKE_SCRIPT_MODE_FILE, CMAKE_ARGC/ARGV<n>, the CMAKE_ROLE
+# property) and the driver's own names. Testing for a command whose original
+# the driver keeps (_message, _include, ...) or listing the commands is the
+# same tell; _audit_aware_problems checks those.
+GPU_RUNTIME_AUDIT_AWARE = re.compile(
+    r"CMAKE_SCRIPT_MODE_FILE|CMAKE_ARG[CV]|CMAKE_ROLE|PULP_DRIVER_|_pulp_driver_", re.IGNORECASE)
 # Commands that read a variable name without writing it.
 CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
 # Commands the driver records; a function() or macro() of the same name
@@ -1346,6 +1420,14 @@ CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
 GPU_RUNTIME_RELIED_COMMANDS = {
     "include", "set", "string", "file", "foreach", "message", "return", "find_package",
     "get_directory_property", "fetchcontent_declare", "fetchcontent_makeavailable",
+}
+# Commands the pin file relies on that the tree defines once, in the named file
+# and nowhere else: a second definition (even an empty one) replaces the first.
+GPU_RUNTIME_SINGLE_DEFINITION = {
+    "pulp_check_shared_gpu_runtime_source": "tools/cmake/PulpGpuRuntimeRecord.cmake",
+    "pulp_register_fetchcontent_source": "tools/cmake/PulpFetchContent.cmake",
+    "pulp_materialize_mutable_fetchcontent_source": "tools/cmake/PulpFetchContent.cmake",
+    "pulp_default_fetchcontent_cache_root": "tools/cmake/PulpFetchContent.cmake",
 }
 
 
@@ -1373,10 +1455,27 @@ def find_cmake() -> str | None:
     return os.environ.get(CMAKE_ENV) or shutil.which("cmake")
 
 
+def _driver_generator() -> tuple[str, str] | None:
+    """The generator and build program the driver's stub configure uses."""
+    for generator, program in (("Ninja", "ninja"), ("Unix Makefiles", "make")):
+        found = shutil.which(program)
+        if found:
+            return generator, found
+    return None
+
+
 def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                            prefix: bool = False, lock_file: Path | None = None,
+                           platform: str | None = None,
+                           cache_root: Path | None = None,
                            cmake: str | None = None) -> GpuRuntimeRun:
-    """Evaluate `source` under `root` with gpu_runtime_driver.cmake."""
+    """Evaluate `source` under `root` with gpu_runtime_driver.cmake.
+
+    The driver runs inside a real configure of a stub project(Pulp NONE), not
+    `cmake -P`: what a file can see differs between script mode and a project
+    (PROJECT_NAME, the generator, script-mode variables), and the evaluation
+    must be the one a configure makes.
+    """
     with tempfile.TemporaryDirectory() as work:
         record = Path(work) / "record.txt"
         trace = Path(work) / "trace.json"
@@ -1389,10 +1488,34 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                    f"-DPULP_DRIVER_PREFIX_MODE={'ON' if prefix else 'OFF'}"]
         if lock_file is not None:
             command.append(f"-D{GPU_RUNTIME_LOCK_PATH_VAR}={lock_file}")
-        command += ["-P", str(GPU_RUNTIME_DRIVER)]
+        if platform is not None:
+            command.append(f"-DPULP_DRIVER_PLATFORM={platform}")
+        # The pin file always selects from a cache root the audit controls, never
+        # the machine's own: empty unless a run prepares a checkout in it.
+        if cache_root is None:
+            cache_root = Path(work) / "empty-cache"
+            cache_root.mkdir()
+        command.append(f"-DPULP_DRIVER_CACHE_ROOT={cache_root}")
+        command.append("-DPULP_DRIVER_HELPER_INCLUDES="
+                       + ";".join(str((root / rel).resolve()) for rel in GPU_RUNTIME_HELPER_INCLUDES))
+        generator = _driver_generator()
+        if generator is None:
+            return GpuRuntimeRun([], "neither ninja nor make was found, so the gpu-runtime "
+                                     "driver cannot run a configure")
+        stub = Path(work) / "stub"
+        stub.mkdir()
+        (stub / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.24)\nproject(Pulp NONE)\n"
+            f"include([==[{GPU_RUNTIME_DRIVER}]==])\n", encoding="utf-8")
+        command += ["-G", generator[0], f"-DCMAKE_MAKE_PROGRAM={generator[1]}",
+                    "-S", str(stub), "-B", str(Path(work) / "build")]
         try:
+            # The developer's CMake and git settings do not reach the probe.
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("GIT_", "PULP_FETCHCONTENT_SOURCE_DIR",
+                                          "PULP_SHARED_FETCHCONTENT_SOURCE_DIR", "CMAKE_"))}
             result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                                    errors="replace", timeout=60, check=False)
+                                    errors="replace", timeout=60, check=False, env=env)
             output = result.stdout + result.stderr
         except (OSError, subprocess.SubprocessError) as error:
             return GpuRuntimeRun([], f"cannot run {command[0]}: {error}")
@@ -1420,7 +1543,7 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
             executed.append((int(event.get("line", 0)), str(event["cmd"]).lower()))
             # CMake keeps tracing block ends while it unwinds from the stop.
             if (executed[-1][1] == "message"
-                    and (event.get("args") or [""])[0] in ("FATAL_ERROR", "SEND_ERROR")):
+                    and (event.get("args") or [""])[0] == "FATAL_ERROR"):
                 break
         return GpuRuntimeRun(calls, output, executed)
 
@@ -1454,8 +1577,116 @@ def _declaration_problems(source: str, args: list[str], sha: str) -> list[str]:
     return problems
 
 
+def _gpu_runtime_checkout(path: Path, *, untracked: bool = False) -> str | None:
+    """Commit a git checkout with the files gpu-runtime needs at `path`; its HEAD, or None.
+
+    With `untracked`, a gpu-runtime/cmake/renderer-lock.json that git does not
+    track is left beside the tracked files, as a shadow of the tracked lock.
+    """
+    # Git's repository-routing variables would send these commands elsewhere.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"})
+    git = shutil.which("git")
+    if git is None:
+        return None
+    try:
+        (path / "gpu-runtime").mkdir(parents=True)
+        (path / "cmake").mkdir()
+        (path / "gpu-runtime/CMakeLists.txt").write_text("project(fixture)\n", encoding="utf-8")
+        (path / "CMakeLists.txt").write_text("project(fixture_root)\n", encoding="utf-8")
+        (path / "cmake/fixture.cmake").write_text("# fixture\n", encoding="utf-8")
+        for args in (["init", "-q"], ["add", "-A"],
+                     ["-c", "user.name=audit", "-c", "user.email=audit@invalid",
+                      "commit", "-q", "-m", "fixture"]):
+            subprocess.run([git, "-C", str(path), *args], env=env, check=True,
+                           capture_output=True, timeout=60)
+        head = subprocess.run([git, "-C", str(path), "rev-parse", "HEAD"], env=env, check=True,
+                              capture_output=True, text=True, encoding="utf-8",
+                              timeout=60).stdout.strip()
+        if untracked:
+            (path / "gpu-runtime/cmake").mkdir()
+            (path / "gpu-runtime/cmake/renderer-lock.json").write_text("{}\n", encoding="utf-8")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return head
+
+
+_FIXTURE_ROOT: tempfile.TemporaryDirectory | None = None
+_FIXTURES: dict[tuple, tuple[Path, Path, str] | None] = {}
+_FIXTURE_LOCK = threading.Lock()
+
+
+def _shared_cache_fixture(label: str, untracked: bool,
+                          named: str | None) -> tuple[Path, Path, str] | None:
+    """(cache root, checkout, HEAD) for one shared-cache fixture, built once per process.
+
+    The checkout sits at <cache root>/vellum_gpu_runtime-<named or its own HEAD>, the
+    name the production helper derives from the lock's commit. The audit only reads it.
+    """
+    global _FIXTURE_ROOT
+    key = (label, untracked, named)
+    with _FIXTURE_LOCK:
+        if key not in _FIXTURES:
+            if _FIXTURE_ROOT is None:
+                _FIXTURE_ROOT = tempfile.TemporaryDirectory(prefix="pulp-audit-gpu-runtime-")
+            cache = Path(tempfile.mkdtemp(prefix=label.replace(", ", "-").replace(" ", "-") + "-",
+                                          dir=_FIXTURE_ROOT.name))
+            entry = cache / "vellum_gpu_runtime-pending"
+            head = _gpu_runtime_checkout(entry, untracked=untracked)
+            if head is None:
+                _FIXTURES[key] = None
+            else:
+                entry = entry.rename(cache / f"vellum_gpu_runtime-{named or head}")
+                _FIXTURES[key] = (cache, entry, head)
+        return _FIXTURES[key]
+
+
+def _fatal_stop(run: GpuRuntimeRun) -> tuple[int, str] | None:
+    """The index and text of the message(FATAL_ERROR) the run ended at, if it did."""
+    if not run.calls or run.calls[-1][0] != "message":
+        return None
+    args = run.calls[-1][1]
+    if not args or args[0] != "FATAL_ERROR":
+        return None
+    return len(run.calls) - 1, "".join(args[1:])
+
+
+def _shared_source_refusal_problems(source: str, run: GpuRuntimeRun, sha: str,
+                                    label: str) -> list[str]:
+    """The run must end at a FATAL_ERROR that names the pin and the fix, before FetchContent.
+
+    A SEND_ERROR does not count: CMake carries on after it and would reach
+    FetchContent with the refused source.
+    """
+    stop = _fatal_stop(run)
+    started = [name for name in ("FetchContent_Declare", "FetchContent_MakeAvailable")
+               if run.named(name)]
+    if stop is None or started or sha not in stop[1] or "setup.sh --deps-only" not in stop[1]:
+        return [f"{source} ({label}) must stop configure with a FATAL_ERROR naming the lock's "
+                f"commit {sha} and ./setup.sh --deps-only when the shared-cache source it "
+                "selected is not that commit's clean checkout, before FetchContent declares or "
+                "makes anything available; it accepted the source"]
+    return []
+
+
+def _shared_source_acceptance_problems(source: str, run: GpuRuntimeRun, shared: Path,
+                                       label: str) -> list[str]:
+    """A clean checkout of the pin in the cache is selected and made available as is."""
+    overrides = [args for _, args in run.named("FetchContentOverrides")
+                 if args[0].endswith("_VELLUM_GPU_RUNTIME")]
+    selected = [args[1] for args in overrides if args[1]]
+    made = [name for name in ("FetchContent_Declare", "FetchContent_MakeAvailable")
+            if run.named(name)]
+    if len(made) != 2 or len(selected) != 1 or Path(selected[0]).resolve() != shared.resolve():
+        return [f"{source} ({label}) must build gpu-runtime from the clean pinned checkout the "
+                f"shared cache holds at {shared} (selected {selected}, "
+                f"stopped with {_fatal_stop(run)})"]
+    return []
+
+
 def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
-                          lock_path: Path, label: str) -> list[str]:
+                          lock_path: Path, label: str, shared: Path | None = None) -> list[str]:
     """One declaration of the pinned commit, made available with no source override."""
     problems = []
     declares = [(i, args) for i, args in run.named("FetchContent_Declare")
@@ -1471,7 +1702,10 @@ def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
         problems.append(f"{source} ({label}) never makes vellum_gpu_runtime available after "
                         "declaring it")
     for _, args in run.named("FetchContentOverrides"):
-        if args[0].endswith("_VELLUM_GPU_RUNTIME") and any(args[1:]):
+        allowed = [str(shared)] if shared is not None else []
+        if (args[0].endswith("_VELLUM_GPU_RUNTIME")
+                and (args[2:3] != [""] and args[2:3] != []
+                     or args[1:2] not in ([""], [], *([s] for s in allowed)))):
             problems.append(f"{source} ({label}): FetchContent takes vellum_gpu_runtime from "
                             f"{args[1] or 'the local tree (FETCHCONTENT_FULLY_DISCONNECTED)'}, "
                             "not the pinned commit")
@@ -1483,10 +1717,11 @@ def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
     return problems
 
 
-def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
+def gpu_runtime_cmake_problems(root: Path, source: str, *,
+                               required_platforms: tuple[str, ...] = ()) -> list[str]:
     """Assert, by running it with real CMake, that `source` builds gpu-runtime from pulp.lock.
 
-    tools/deps/gpu_runtime_driver.cmake evaluates `source` with `cmake -P`,
+    tools/deps/gpu_runtime_driver.cmake evaluates `source` in a stub configure,
     recording the FetchContent, find_package, version-read, include and
     FATAL_ERROR calls it makes. The audit asserts on those calls, so
     comments, quoting, escapes, dead branches and return() behave as CMake
@@ -1501,7 +1736,8 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
     - configure stopping with FATAL_ERROR when, and only when, the fetched
       project's version differs from the lock's tag;
     - the prefix package found by the lock's version (EXACT), after the
-      record and archive checks ran with the lock's sha and archive digest.
+      record and archive checks ran with the lock's sha and the selected
+      platform's archive digest, for every gpu-runtime row.
 
     A file that replaces a recorded command (function(), macro() or
     cmake_language(EVAL)) leaves the recorder unrun, so the record it must
@@ -1512,14 +1748,20 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
     cmake = find_cmake()
     if cmake is None:
         return [f"cmake was not found (set {CMAKE_ENV}); {source} is checked by evaluating it "
-                "with cmake -P, so the gpu-runtime pin cannot be verified"]
+                "with CMake, so the gpu-runtime pin cannot be verified"]
     try:
         lock = load_pulp_lock(root / "pulp.lock")
-        sha = lock["vellum"]["sha"]
-        version = str(lock["vellum"]["tag"]).removeprefix("v")
-        digest = lock["vellum"]["gpu_runtime_digest"]
-    except (ValueError, KeyError, TypeError) as error:
+    except ValueError as error:
         return [f"cannot read pulp.lock to check {source}: {error}"]
+    if invalid_lock := validate_pulp_lock(lock):
+        return invalid_lock
+    vellum = lock["vellum"]
+    sha = vellum["sha"]
+    version = vellum["tag"].removeprefix("v")
+    gpu_rows = vellum["gpu_runtime"]
+    missing = {"darwin-arm64", *required_platforms} - gpu_rows.keys()
+    if missing:
+        return [f"pulp.lock has no vellum.gpu_runtime.{platform} row" for platform in sorted(missing)]
     if not (root / source).is_file():
         return [f"{source} is missing"]
 
@@ -1528,22 +1770,84 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         probe_lock.write_text(json.dumps(GPU_RUNTIME_PROBE_LOCK), encoding="utf-8")
         probe_sha = GPU_RUNTIME_PROBE_LOCK["vellum"]["sha"]
         probe_version = GPU_RUNTIME_PROBE_LOCK["vellum"]["tag"].removeprefix("v")
-        probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime_digest"]
-        runs = {
-            "source": run_gpu_runtime_driver(root, source, version, cmake=cmake),
-            "fetched version above": run_gpu_runtime_driver(root, source, version + ".99",
+        probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime"]["darwin-arm64"]["digest"]
+        # Shared-cache selections, each in a cache root of its own, keyed as the
+        # production helper keys them (vellum_gpu_runtime-<lock sha>). The pinned
+        # and dirty entries are checkouts whose own HEAD the probe lock names; the
+        # stale ones sit under a lock sha they are not at.
+        shared = {}
+        for label, untracked, named in (("pinned", False, None), ("dirty", True, None),
+                                        ("stale", False, sha),
+                                        ("stale, probe lock", False, probe_sha)):
+            built = _shared_cache_fixture(label, untracked, named)
+            if built is None:
+                return [f"cannot build a gpu-runtime checkout with git, so whether {source} "
+                        "selects and verifies a shared-cache source cannot be checked"]
+            shared[label] = built
+        locks = {}
+        for label in ("pinned", "dirty"):
+            lock = json.loads(json.dumps(GPU_RUNTIME_PROBE_LOCK))
+            lock["vellum"]["sha"] = shared[label][2]
+            locks[label] = Path(work) / f"{label}.lock"
+            locks[label].write_text(json.dumps(lock), encoding="utf-8")
+        run_plan = {
+            "source": lambda: run_gpu_runtime_driver(root, source, version, cmake=cmake),
+            "fetched version above": lambda: run_gpu_runtime_driver(root, source, version + ".99",
                                                              cmake=cmake),
-            "fetched version below": run_gpu_runtime_driver(root, source, "0.0.0", cmake=cmake),
-            "probe lock": run_gpu_runtime_driver(root, source, probe_version, cmake=cmake,
+            "fetched version below": lambda: run_gpu_runtime_driver(root, source, "0.0.0", cmake=cmake),
+            "probe lock": lambda: run_gpu_runtime_driver(root, source, probe_version, cmake=cmake,
                                                  lock_file=probe_lock),
-            "prefix": run_gpu_runtime_driver(root, source, version, prefix=True, cmake=cmake),
-            "prefix, probe lock": run_gpu_runtime_driver(root, source, probe_version, prefix=True,
+            "prefix, probe lock": lambda: run_gpu_runtime_driver(root, source, probe_version, prefix=True,
                                                          cmake=cmake, lock_file=probe_lock),
+            "pinned shared source": functools.partial(
+                run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
+                lock_file=locks["pinned"], cache_root=shared["pinned"][0]),
+            "dirty shared source": functools.partial(
+                run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
+                lock_file=locks["dirty"], cache_root=shared["dirty"][0]),
+            "stale shared source": functools.partial(
+                run_gpu_runtime_driver, root, source, version, cmake=cmake,
+                cache_root=shared["stale"][0]),
+            "stale shared source, probe lock": functools.partial(
+                run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
+                lock_file=probe_lock, cache_root=shared["stale, probe lock"][0]),
         }
+        prefix_expectations = {
+            "prefix, probe lock": (probe_lock, "darwin-arm64", probe_sha, probe_version, probe_digest),
+        }
+        for platform, row in sorted(gpu_rows.items()):
+            label = "prefix" if platform == "darwin-arm64" else f"prefix {platform}"
+            run_plan[label] = functools.partial(
+                run_gpu_runtime_driver, root, source, version, prefix=True, platform=platform,
+                cmake=cmake)
+            prefix_expectations[label] = (root / "pulp.lock", platform, sha, version, row["digest"])
+        # Independent configures: run together, keep the labels in order.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {label: pool.submit(call) for label, call in run_plan.items()}
+            runs = {label: future.result() for label, future in futures.items()}
+        modeled = {(root / rel).resolve() for rel in GPU_RUNTIME_HELPER_INCLUDES}
         for label, run in runs.items():
+            # The helpers' own includes are evaluated, never skipped: one the
+            # audit does not model stops the run, and is named here.
+            for _, args in run.named("helper_missing"):
+                problems.append(f"{GPU_RUNTIME_HELPER_ENTRY} is missing, so the shared-cache "
+                                f"selection {source} makes cannot be evaluated ({label})")
+            for _, args in run.named("helper_include"):
+                target = args[0] if len(args) == 1 else None
+                if (target is None or not Path(target).is_absolute()
+                        or Path(target).resolve() not in modeled):
+                    problems.append(
+                        f"{GPU_RUNTIME_HELPER_ENTRY} (or a file it includes) includes {args}, which "
+                        f"the audit does not model ({label}); the shared-cache helpers may include "
+                        f"only {', '.join(GPU_RUNTIME_HELPER_INCLUDES)}, each evaluated as "
+                        "configure evaluates it")
+                elif not Path(target).is_file():
+                    problems.append(f"{GPU_RUNTIME_HELPER_ENTRY} includes {target}, which is "
+                                    f"missing, so the shared-cache helpers cannot be evaluated "
+                                    f"({label})")
             if not run.stopped:
                 tail = "\n".join(run.output.strip().splitlines()[-6:])
-                problems.append(f"evaluating {source} with cmake -P ({label}) failed before a "
+                problems.append(f"evaluating {source} with CMake ({label}) failed before a "
                                 f"FATAL_ERROR or the end of the file:\n{tail}")
             for _, args in run.named("include"):
                 target = args[0] if len(args) == 1 else None
@@ -1560,6 +1864,21 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                                           "source")
         problems += _source_mode_problems(root, source, runs["probe lock"], probe_sha, probe_lock,
                                           "probe lock")
+        # Behaviour, not text: the pin file's own selection, run against a shared
+        # cache the audit prepared. A clean checkout of the pin is used; a checkout
+        # of another commit, or one with a file git does not track, stops configure
+        # with a FATAL_ERROR before anything is declared or made available. A call
+        # that never runs, an emptied check or a second definition of it all leave
+        # the stale checkout accepted.
+        problems += _source_mode_problems(root, source, runs["pinned shared source"],
+                                          shared["pinned"][2], locks["pinned"],
+                                          "pinned shared source", shared["pinned"][1])
+        problems += _shared_source_acceptance_problems(
+            source, runs["pinned shared source"], shared["pinned"][1], "pinned shared source")
+        for label, want in (("dirty shared source", shared["dirty"][2]),
+                            ("stale shared source", sha),
+                            ("stale shared source, probe lock", probe_sha)):
+            problems += _shared_source_refusal_problems(source, runs[label], want, label)
 
         # The version check. These runs differ from the source run only in
         # the fetched project's version. Each must stop with FATAL_ERROR
@@ -1587,10 +1906,14 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                                 "only when, the fetched gpu-runtime's PROJECT_VERSION differs "
                                 f"from the lock's tag ({label})")
 
-        for label, run, want_sha, want_version, want_digest in (
-                ("prefix", runs["prefix"], sha, version, digest),
-                ("prefix, probe lock", runs["prefix, probe lock"], probe_sha, probe_version,
-                 probe_digest)):
+        for label, (lock_path, platform, want_sha, want_version, want_digest) in prefix_expectations.items():
+            run = runs[label]
+            lock_reads = [args for _, args in run.named("lock")]
+            if (len(lock_reads) != 1 or len(lock_reads[0]) != 2
+                    or Path(lock_reads[0][0]).resolve() != lock_path.resolve()
+                    or lock_reads[0][1] != platform):
+                problems.append(f"{source} ({label}) must read {platform} from {lock_path} "
+                                f"(found {lock_reads}, stopped with {_fatal_stop(run)})")
             finds = run.named("find_package")
             if run.named("FetchContent_Declare"):
                 problems.append(f"{source} ({label}) declares a FetchContent source although "
@@ -1621,66 +1944,291 @@ def _named_writes(command: cmake_commands.Command, names: tuple[str, ...]) -> li
     if command.name in CMAKE_READ_ONLY_COMMANDS:
         return []
     upper = {name.upper(): name for name in names}
-    return [upper[argument.value.upper()] for argument in command.arguments
-            if argument.value.upper() in upper]
+    found = []
+    for argument in command.arguments:
+        text = argument.value.upper()
+        # ENV{NAME} is _environment_writes'.
+        if text in upper:
+            found.append(upper[text])
+    return found
 
 
 CMAKE_EXPANSION = re.compile(r"\$\{[^}]*\}|\$ENV\{[^}]*\}|@[A-Za-z_][A-Za-z0-9_]*@|\$<[^>]*>")
 CMAKE_VARIABLE_REFERENCE = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 # Commands whose first argument is the variable they write.
 CMAKE_DESTINATION_COMMANDS = {"set", "unset", "option"}
-CMAKE_SET_KEYWORDS = {"CACHE", "PARENT_SCOPE", "FORCE", "INTERNAL", "BOOL", "FILEPATH", "PATH",
-                      "STRING"}
 
 
-def _expand_known(value: str, known: dict[str, set[str]]) -> set[str]:
-    """Every text `value` can have, substituting the literal variables seen so far."""
+# The most texts a reference or a whole destination is expanded into. Past
+# either limit the text is not enumerated: it is treated as unresolved, never
+# as the first few options.
+CMAKE_EXPAND_OPTION_LIMIT = 8
+CMAKE_EXPAND_RESULT_LIMIT = 64
+# Variables CMake itself sets, whose value no literal set() pins down.
+CMAKE_IMPLICIT_VARIABLE = re.compile(r"ARGV[0-9]*|ARGN|ARGC|CMAKE_MATCH_(?:[0-9]+|COUNT)",
+                                     re.IGNORECASE)
+CMAKE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.+-]*")
+# `unresolvable` holds this when the tree runs code the audit cannot follow
+# (cmake_language(EVAL)), so no variable is trusted to hold only its literals.
+CMAKE_ANY_VARIABLE = "*"
+
+
+def _is_unresolvable(name: str, unresolvable: frozenset[str] | set[str]) -> bool:
+    upper = name.upper()
+    return (CMAKE_ANY_VARIABLE in unresolvable or upper in unresolvable
+            or bool(CMAKE_IMPLICIT_VARIABLE.fullmatch(name))
+            or any(upper.startswith(entry[:-1]) for entry in unresolvable
+                   if entry.endswith("_*")))
+
+
+def _expand_known(value: str, known: dict[str, set[str]],
+                  unresolvable: frozenset[str] | set[str] = frozenset()) -> set[str] | None:
+    """Every text `value` can have, substituting the literal variables seen so far.
+
+    A reference keeps its ${NAME} text, alongside any literals, when NAME is
+    also written some way the audit does not model (`unresolvable`). None
+    means the texts are too many to enumerate.
+    """
     results = {""}
     position = 0
     for match in CMAKE_VARIABLE_REFERENCE.finditer(value):
-        options = known.get(match.group(1).upper()) or {match.group(0)}
+        options = set(known.get(match.group(1).upper(), set()))
+        if not options or _is_unresolvable(match.group(1), unresolvable):
+            options.add(match.group(0))
+        if len(options) > CMAKE_EXPAND_OPTION_LIMIT:
+            return None
         results = {prefix + value[position:match.start()] + option
-                   for prefix in results for option in sorted(options)[:8]}
+                   for prefix in results for option in options}
         position = match.end()
-        if len(results) > 64:
-            return {value}
+        if len(results) > CMAKE_EXPAND_RESULT_LIMIT:
+            return None
     return {prefix + value[position:] for prefix in results}
 
 
-def _record_literal(command: cmake_commands.Command, known: dict[str, set[str]]) -> None:
-    """Remember the literal text set(NAME text) and string(CONCAT NAME ...) give a variable."""
+def _record_literal(command: cmake_commands.Command, known: dict[str, set[str]],
+                    unresolvable: frozenset[str] | set[str] = frozenset()) -> None:
+    """Remember the literal text set(NAME text) and string(CONCAT NAME ...) give a variable.
+
+    A value with too many texts to enumerate is remembered as NAME's own
+    unresolved ${NAME}, never as the first few texts.
+    """
     values = command.values()
-    if command.name == "set" and len(values) >= 2:
-        parts = [value for value in values[1:] if value not in CMAKE_SET_KEYWORDS]
-        if len(parts) == 1 and "PARENT_SCOPE" not in values and "CACHE" not in values:
-            known.setdefault(values[0].upper(), set()).update(_expand_known(parts[0], known))
+    name, texts = None, None
+    if _literal_set(command):
+        name, texts = values[0], _expand_known(values[1], known, unresolvable)
     elif command.name == "string" and len(values) >= 3 and values[0].upper() == "CONCAT":
-        text = {""}
+        name, texts = values[1], {""}
         for part in values[2:]:
-            text = {prefix + option for prefix in text for option in _expand_known(part, known)}
-        known.setdefault(values[1].upper(), set()).update(sorted(text)[:8])
+            options = _expand_known(part, known, unresolvable)
+            if options is None:
+                texts = None
+                break
+            texts = {prefix + option for prefix in texts for option in options}
+            if len(texts) > CMAKE_EXPAND_RESULT_LIMIT:
+                texts = None
+                break
+    if name is None:
+        return
+    known.setdefault(name.upper(), set()).update(
+        texts if texts is not None else {"${" + name + "}"})
+
+
+def _literal_set(command: cmake_commands.Command) -> bool:
+    """set(NAME value): the one write _record_literal can read back.
+
+    The value may be a word such as PATH or STRING: only set(... CACHE <type>)
+    gives those a meaning.
+    """
+    values = command.values()
+    return command.name == "set" and len(values) == 2 and values[1] != "PARENT_SCOPE"
+
+
+def _unresolvable_names(commands: list[cmake_commands.Command], unresolvable: set[str],
+                        depth: int = 0) -> None:
+    """Add to `unresolvable` every variable `commands` can write other than by a literal set().
+
+    An environment destination is resolved through the literal values a file
+    sets, which is sound only for a variable nothing else writes: a foreach or
+    function parameter, a cmake_parse_arguments() prefix, or a variable a
+    string(), list(), file() or any other command writes may hold any name.
+    Any identifier argument of a command that is not read-only counts, since
+    the audit does not know which of them a command writes. Code run through
+    cmake_language(EVAL CODE) is followed; code the audit cannot read makes
+    every variable unresolvable.
+    """
+    known: dict[str, set[str]] = {}
+    for command in commands:
+        values = command.values()
+        if command.name in CMAKE_READ_ONLY_COMMANDS or not values:
+            continue
+        if command.name == "cmake_language" and values[0].upper() == "EVAL":
+            # Followed as _scan_tree_commands follows it; unreadable code can
+            # write anything.
+            try:
+                if len(values) < 3 or values[1].upper() != "CODE" or depth >= CMAKE_EVAL_DEPTH:
+                    raise cmake_commands.CMakeSyntaxError("not EVAL CODE <text>")
+                embedded = cmake_commands.tokenize(_unescape_cmake("".join(values[2:])))
+            except cmake_commands.CMakeSyntaxError:
+                unresolvable.add(CMAKE_ANY_VARIABLE)
+            else:
+                _unresolvable_names(embedded, unresolvable, depth + 1)
+        if command.name == "cmake_parse_arguments":
+            prefix = values[2] if values[0].upper() == "PARSE_ARGV" and len(values) > 2 else values[0]
+            unresolvable.add(prefix.upper() + "_*")
+        if command.name in CMAKE_DESTINATION_COMMANDS and CMAKE_EXPANSION.search(values[0]):
+            # set(${n} v) writes whatever n can name.
+            for text in _expand_known(values[0], known) or set():
+                if CMAKE_IDENTIFIER.fullmatch(text):
+                    unresolvable.add(text.upper())
+        if _literal_set(command):
+            _record_literal(command, known)
+            continue
+        for value in values:
+            if CMAKE_IDENTIFIER.fullmatch(value):
+                unresolvable.add(value.upper())
+
+
+def _environment_name(text: str) -> list[str] | None:
+    """The names inside each ENV{...} of `text` that is not a $ENV{...} read.
+
+    None when an ENV{ is not closed in the same text: a name built in pieces.
+    """
+    names = []
+    for match in re.finditer(r"ENV\{", text, re.IGNORECASE):
+        if match.start() > 0 and text[match.start() - 1] == "$":
+            continue
+        depth, index = 1, match.end()
+        while index < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[index], 0)
+            index += 1
+        if depth:
+            return None
+        names.append(text[match.end():index - 1])
+    return names
+
+
+def _names_environment(text: str) -> bool:
+    """`text` holds an ENV{...} that is not a $ENV{...} read, or an unclosed one."""
+    names = _environment_name(text)
+    return names is None or bool(names)
+
+
+# An expansion, then what is left of "ENV" (or nothing), then a brace: with
+# the expansion unresolved, ${e}{X} and ${e}NV{X} can only be environment names.
+CMAKE_SPLIT_ENVIRONMENT = re.compile(
+    r"(?:\$\{[^}]*\}|\$ENV\{[^}]*\}|@[A-Za-z_][A-Za-z0-9_]*@|\$<[^>]*>)(?:V|NV)?\{",
+    re.IGNORECASE)
+
+
+# CMake treats a variable name that begins with ENV{ as an environment variable
+# (it drops the last character as the brace, closed or not). A name that begins
+# with E, EN or ENV and then an unresolved expansion can begin that way.
+CMAKE_ENVIRONMENT_PREFIX = re.compile(
+    r"(?:E|EN|ENV)(?:\$\{[^}]*\}|\$ENV\{[^}]*\}|@[A-Za-z_][A-Za-z0-9_]*@|\$<[^>]*>)",
+    re.IGNORECASE)
+
+
+def _split_environment(text: str) -> bool:
+    """Part of an ENV{ name is left to an unresolved expansion: ${e}{X}, ${e}NV{X}, ENV${b}X}.
+
+    Checked for the whole text and each ;-separated item, which a function
+    can receive one by one through ARGN.
+    """
+    return bool(CMAKE_SPLIT_ENVIRONMENT.search(text)) or any(
+        CMAKE_ENVIRONMENT_PREFIX.match(item) for item in (text, *text.split(";")))
+
+
+def _could_name_environment(text: str) -> bool:
+    return _names_environment(text) or _split_environment(text)
+
+
+def _environment_writes(command: cmake_commands.Command, names: tuple[str, ...],
+                        known: dict[str, set[str]],
+                        unresolvable: frozenset[str] | set[str]) -> list[str]:
+    """The `names` an environment-variable name in `command` can be; "" when it cannot be resolved.
+
+    set(ENV{X} v) writes the environment whatever follows the value
+    (PARENT_SCOPE included), and an argument holding ENV{X} can reach a
+    set(${out} v) in the function it is passed to. So every argument of a
+    command that is not read-only counts, judged on the texts it expands to
+    with the literal values seen so far: set(${e}{X} v) with e set to ENV is
+    an environment write. A name with no literal part, one too computed to
+    enumerate, an ENV{ the same argument does not close, or an ENV{ partly
+    left to an unresolved expansion (${e}{X}, ${e}NV{X}, ENV${b}X}) can be any
+    environment variable, the gpu-runtime source override included, and is ""
+    (fail closed). A name that begins with an unresolved expansion is the
+    out-parameter boundary _expanded_destination_writes describes.
+    """
+    if command.name in CMAKE_READ_ONLY_COMMANDS:
+        return []
+    found: set[str] = set()
+    for argument in command.arguments:
+        raw = argument.value
+        if not CMAKE_EXPANSION.search(raw):
+            texts: set[str] | None = {raw}
+        else:
+            texts = _expand_known(raw, known, unresolvable)
+            if texts is None:
+                # Too many texts to list: fail closed if any could name one.
+                if _could_name_environment(raw) or any(
+                        _could_name_environment(option)
+                        for match in CMAKE_VARIABLE_REFERENCE.finditer(raw)
+                        for option in known.get(match.group(1).upper(), ())):
+                    found.add("")
+                continue
+        for text in texts:
+            if _split_environment(text):
+                found.add("")
+                continue
+            inner_names = _environment_name(text)
+            if inner_names is None:
+                found.add("")
+                continue
+            for inner in inner_names:
+                if not CMAKE_EXPANSION.search(inner):
+                    found.update(name for name in names if name.upper() == inner.upper())
+                    continue
+                parts = CMAKE_EXPANSION.split(inner)
+                if not any(parts):
+                    found.add("")
+                    continue
+                pattern = ".*".join(re.escape(part) for part in parts)
+                found.update(name for name in names if re.fullmatch(pattern, name, re.IGNORECASE))
+    return sorted(found)
 
 
 def _expanded_destination_writes(command: cmake_commands.Command, names: tuple[str, ...],
-                                 known: dict[str, set[str]]) -> list[str]:
-    """The `names` an expanded destination could be: set(${n} v), set(PULP_${n} v).
+                                 known: dict[str, set[str]],
+                                 unresolvable: frozenset[str] | set[str] = frozenset()) -> list[str]:
+    """The `names` an expanded variable destination could be: set(${n} v), set(PULP_${n} v).
 
-    A destination is resolved through the literal set()/string(CONCAT) values seen
-    earlier in the same file; what stays unresolved is treated as every name its
-    literal text allows, so set(PULP_VELLUM_${s} v) fails closed. A destination
-    that is only an unresolved expansion is the out-parameter idiom
-    (set(${out} v)) the tree uses everywhere, and is not flagged: the name it
-    receives must come from a literal argument or a resolved expansion elsewhere,
-    which is flagged. A write with PARENT_SCOPE targets the caller's variable
-    and is skipped for the same reason.
+    Environment destinations (set(ENV{${n}} v)) are _environment_writes'. A
+    variable destination is resolved through the literal set()/string(CONCAT)
+    values seen earlier in the same file; what stays unresolved is treated as
+    every name its literal text allows, so set(PULP_VELLUM_${s} v) fails
+    closed, and one too computed to enumerate is "" (fail closed).
+
+    The boundary: a variable destination that is only an unresolved expansion
+    is the out-parameter idiom (set(${out} v)) the tree uses everywhere, and
+    is not flagged. The name it receives comes from an argument elsewhere: a
+    literal protected name or ENV{...} there is flagged. A name computed
+    wholly at run time is not followed; the tree does this on purpose in
+    tools/cmake/PulpConfigureCheckCache.cmake (set(${_var} ... CACHE
+    INTERNAL), names from a checked cache file). A write with PARENT_SCOPE
+    targets the caller's variable and is skipped for the same reason.
     """
     if (command.name not in CMAKE_DESTINATION_COMMANDS or not command.arguments
             or "PARENT_SCOPE" in command.values()):
         return []
     if not CMAKE_EXPANSION.search(command.arguments[0].value):
         return []
+    destinations = _expand_known(command.arguments[0].value, known, unresolvable)
+    if destinations is None:
+        return [""]
     found: list[str] = []
-    for destination in _expand_known(command.arguments[0].value, known):
+    for destination in destinations:
+        if re.fullmatch(r"ENV\{.*\}", destination, re.IGNORECASE | re.DOTALL):
+            continue
         if not CMAKE_EXPANSION.search(destination):
             found += [name for name in names if name.upper() == destination.upper()]
             continue
@@ -1704,26 +2252,47 @@ def _unescape_cmake(text: str) -> str:
 
 def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                         protected: tuple[str, ...], known: dict[str, set[str]],
-                        problems: list[str], depth: int) -> None:
+                        problems: list[str], depth: int,
+                        definitions: dict[str, list[str]] | None = None,
+                        unresolvable: frozenset[str] = frozenset()) -> None:
     """Flag what `commands` could do to the gpu-runtime fetch.
 
     cmake_language(EVAL CODE ...) is evaluated: its code text is tokenized and
     scanned as commands too, so the text is not an opaque string. A CALL is
     scanned as the command it calls. Code that cannot be read fails closed.
+    `unresolvable` names the variables written other than by a literal set()
+    anywhere in the scanned tree (_unresolvable_names).
     """
+    if definitions is None:
+        definitions = {}
     for command in commands:
-        if rel != GPU_RUNTIME_SOURCE_HELPER_FILE:
+        expanded_names = _expanded_destination_writes(command, protected, known, unresolvable)
+        if rel == GPU_RUNTIME_SOURCE_HELPER_FILE:
             # The helper file builds FETCHCONTENT_SOURCE_DIR_<name> for any dependency;
             # a call registering vellum_gpu_runtime through it is flagged below.
-            expanded_names = _expanded_destination_writes(command, protected, known)
-        else:
-            expanded_names = [name for name in _expanded_destination_writes(command, protected, known)
+            expanded_names = [name for name in expanded_names
                               if name not in GPU_RUNTIME_SOURCE_OVERRIDE_VARS]
         for name in expanded_names:
-            problems.append(f"{rel}:{command.line} sets a variable named by an expansion that "
-                            f"can be {name}, with {command.name}(), which can make the "
-                            "gpu-runtime fetch use another source or lock")
-        _record_literal(command, known)
+            if name:
+                problems.append(f"{rel}:{command.line} sets a variable named by an expansion "
+                                f"that can be {name}, with {command.name}(), which can make the "
+                                "gpu-runtime fetch use another source or lock")
+            else:
+                problems.append(f"{rel}:{command.line} sets a variable named by an expansion "
+                                f"too computed for the audit to enumerate, with {command.name}(), "
+                                "so it may be a gpu-runtime source or lock variable")
+        for name in _environment_writes(command, (*protected, *GPU_RUNTIME_CI_ENVIRONMENT),
+                                        known, unresolvable):
+            if name:
+                problems.append(f"{rel}:{command.line} writes the environment variable {name} "
+                                f"with {command.name}(), which can make the gpu-runtime fetch use "
+                                "another source or skip its CI refusal")
+            else:
+                problems.append(f"{rel}:{command.line} writes an environment variable whose name "
+                                f"the audit cannot resolve, with {command.name}(), so it may be "
+                                "the gpu-runtime source override "
+                                "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME")
+        _record_literal(command, known, unresolvable)
         for name in _named_writes(command, protected):
             problems.append(f"{rel}:{command.line} sets {name} with {command.name}(), which "
                             "can make the gpu-runtime fetch use another source or lock")
@@ -1742,7 +2311,7 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                         f"audit cannot parse as CMake: {error}")
                     else:
                         _scan_tree_commands(f"{rel}:{command.line} EVAL", embedded, protected,
-                                            known, problems, depth + 1)
+                                            known, problems, depth + 1, definitions, unresolvable)
             elif mode == "CALL":
                 if len(values) < 2:
                     problems.append(f"{rel}:{command.line} cmake_language(CALL) names no command")
@@ -1751,7 +2320,7 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                                     command.line)
                     if not CMAKE_EXPANSION.search(values[1]):
                         _scan_tree_commands(f"{rel} CALL", [called], protected, known,
-                                            problems, depth + 1)
+                                            problems, depth + 1, definitions, unresolvable)
                     else:
                         problems.append(f"{rel}:{command.line} cmake_language(CALL) names its "
                                         f"command by an expansion, {values[1]}, so the audit "
@@ -1760,19 +2329,140 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                 problems.append(f"{rel}:{command.line} sets a dependency provider, which can "
                                 "replace the pinned gpu-runtime fetch")
         if (command.name in GPU_RUNTIME_SOURCE_HELPERS and command.arguments
-                and command.arguments[0].value.lower() == "vellum_gpu_runtime"):
+                and command.arguments[0].value.lower() == "vellum_gpu_runtime"
+                and not (rel == GPU_RUNTIME_PIN_FILE
+                         and command.name == "pulp_register_fetchcontent_source"
+                         and command.values() == GPU_RUNTIME_SHARED_REGISTRATION)):
             problems.append(f"{rel}:{command.line} registers a FetchContent source for "
                             f"vellum_gpu_runtime with {command.name}(), so it may not build "
                             "from the pinned commit")
         if command.name in ("function", "macro") and command.arguments:
             defined = command.arguments[0].value
+            home = GPU_RUNTIME_SINGLE_DEFINITION.get(defined.lower())
+            if home is not None:
+                seen = definitions.setdefault(defined.lower(), [])
+                seen.append(f"{rel}:{command.line}")
+                if rel != home or command.name != "function" or len(seen) > 1:
+                    problems.append(f"{rel}:{command.line} defines {defined}() with "
+                                    f"{command.name}(), but the gpu-runtime pin relies on exactly "
+                                    f"one definition, a function() in {home} (definitions seen: "
+                                    f"{', '.join(seen)})")
+                continue
             if defined.lower() in GPU_RUNTIME_RELIED_COMMANDS or (
                     CMAKE_EXPANSION.search(defined) and any(CMAKE_EXPANSION.split(defined))
                     and any(re.fullmatch(".*".join(re.escape(part) for part in
                                                    CMAKE_EXPANSION.split(defined)), name, re.IGNORECASE)
-                            for name in GPU_RUNTIME_RELIED_COMMANDS)):
+                            for name in (*GPU_RUNTIME_RELIED_COMMANDS, *GPU_RUNTIME_SINGLE_DEFINITION))):
                 problems.append(f"{rel}:{command.line} redefines {defined}() "
                                 "with " + command.name + "(), which the gpu-runtime pin relies on")
+
+
+# Names only the driver defines: its inputs and state, and the originals of the
+# commands it replaces. A computed name that can be one of these is a tell.
+def _driver_names() -> tuple[str, ...]:
+    """Every variable and command name the driver defines, read from the driver itself."""
+    try:
+        text = GPU_RUNTIME_DRIVER.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    names = set(re.findall(r"\b(?:_pulp_driver_\w+|PULP_DRIVER_\w+)", text))
+    # The originals CMake keeps of the commands the driver replaces.
+    names.update("_" + name for name in re.findall(r"^function\((\w+)", text, re.MULTILINE))
+    return tuple(sorted(names)) or ("PULP_DRIVER_ROOT", "_pulp_driver_record", "_message")
+
+
+GPU_RUNTIME_DRIVER_NAMES = _driver_names()
+# Arguments that list every variable, cache entry, command or macro.
+CMAKE_LISTINGS = {"VARIABLES", "CACHE_VARIABLES", "COMMANDS", "MACROS"}
+
+
+def _nested_names(text: str) -> list[str]:
+    """The computed names in `text`: NAME in each ${NAME} whose NAME holds an expansion."""
+    names = []
+    for match in re.finditer(r"\$\{", text):
+        depth, index = 1, match.end()
+        while index < len(text) and depth:
+            if text.startswith("${", index):
+                depth, index = depth + 1, index + 2
+                continue
+            depth += {"}": -1}.get(text[index], 0)
+            index += 1
+        inner = text[match.end():index - 1]
+        if not depth and "${" in inner:
+            names.append(inner)
+    return names
+
+
+def _audit_aware_problems(rel: str, commands: list[cmake_commands.Command],
+                          unresolvable: frozenset[str] | set[str] = frozenset(),
+                          depth: int = 0, known: dict[str, set[str]] | None = None) -> list[str]:
+    """What in a file the driver evaluates can tell the driver from a configure.
+
+    The driver's inputs, its state and the originals of the commands it
+    replaces exist only under it. So a file it evaluates may not name them
+    (GPU_RUNTIME_AUDIT_AWARE), test for a command named _<x> or by a computed
+    name, list the variables, cache entries, commands or macros, or read a
+    variable, test DEFINED or test COMMAND through a computed name that can be
+    one of GPU_RUNTIME_DRIVER_NAMES. A computed name is resolved through the
+    literal values the file sets; one the audit cannot resolve fails closed.
+    Code in cmake_language(EVAL CODE) is read the same way.
+    """
+    if known is None:
+        known = {}
+    problems = []
+    tell = "lets the file behave differently under the audit's driver than in a configure"
+
+    def computed(name_text: str) -> bool:
+        texts = _expand_known(name_text, known, unresolvable)
+        if texts is None:
+            return True
+        for text in texts:
+            parts = CMAKE_EXPANSION.split(text)
+            if not any(parts):
+                return True
+            pattern = ".*".join(re.escape(part) for part in parts)
+            if any(re.fullmatch(pattern, name, re.IGNORECASE) for name in GPU_RUNTIME_DRIVER_NAMES):
+                return True
+        return False
+
+    for command in commands:
+        values = command.values()
+        for value in values:
+            if GPU_RUNTIME_AUDIT_AWARE.search(value):
+                problems.append(f"{rel}:{command.line} reads {value!r}, which {tell}")
+            if rel != GPU_RUNTIME_HELPER_ENTRY and "PULP_SHARED_FETCHCONTENT_SOURCE_DIR" in value.upper():
+                # The driver sets the cache root through it; only the helper
+                # that resolves the cache root reads it.
+                problems.append(f"{rel}:{command.line} reads PULP_SHARED_FETCHCONTENT_SOURCE_DIR, "
+                                f"which the driver sets, which {tell}")
+            for name_text in _nested_names(value):
+                if computed(name_text):
+                    problems.append(f"{rel}:{command.line} reads a variable through the computed "
+                                    f"name {name_text!r}, which can be the driver's, which {tell}")
+        if command.name in ("if", "elseif", "while"):
+            for index, value in enumerate(values[:-1]):
+                tested = values[index + 1]
+                if value == "COMMAND" and (tested.startswith("_") or CMAKE_EXPANSION.search(tested)):
+                    problems.append(f"{rel}:{command.line} tests for the command {tested!r}, "
+                                    f"which {tell}")
+                elif value == "DEFINED" and CMAKE_EXPANSION.search(tested) and computed(tested):
+                    problems.append(f"{rel}:{command.line} tests DEFINED {tested!r}, a computed "
+                                    f"name that can be the driver's, which {tell}")
+        if (command.name in ("get_cmake_property", "get_property", "get_directory_property")
+                and CMAKE_LISTINGS & set(values[1:])):
+            problems.append(f"{rel}:{command.line} lists the defined variables, cache entries, "
+                            f"commands or macros, which {tell}")
+        if (command.name == "cmake_language" and values[:2] == ["EVAL", "CODE"]
+                and depth < CMAKE_EVAL_DEPTH):
+            try:
+                embedded = cmake_commands.tokenize(_unescape_cmake("".join(values[2:])))
+            except cmake_commands.CMakeSyntaxError:
+                pass  # _scan_tree_commands reports code it cannot parse.
+            else:
+                problems += _audit_aware_problems(f"{rel}:{command.line} EVAL", embedded,
+                                                  unresolvable, depth + 1, known)
+        _record_literal(command, known, unresolvable)
+    return problems
 
 
 def gpu_runtime_tree_problems(root: Path) -> list[str]:
@@ -1787,28 +2477,51 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
     replacing a command the pin evaluation relies on.
     """
     problems: list[str] = []
+    definitions: dict[str, list[str]] = {}
     candidates = sorted((root / "tools/cmake").glob("*.cmake"))
     if (root / "CMakeLists.txt").is_file():
         candidates.append(root / "CMakeLists.txt")
+    parsed: list[tuple[str, list[cmake_commands.Command]]] = []
     for path in candidates:
         rel = path.relative_to(root).as_posix()
         try:
-            commands = cmake_commands.tokenize(path.read_text(encoding="utf-8"))
+            parsed.append((rel, cmake_commands.tokenize(path.read_text(encoding="utf-8"))))
         except OSError as error:
             problems.append(f"cannot read {rel}: {error}")
-            continue
         except cmake_commands.CMakeSyntaxError as error:
             problems.append(f"cannot parse {rel} as CMake, so its effect on the gpu-runtime fetch "
                             f"cannot be checked: {error}")
-            continue
+    # Across files: one file's include() runs in its includer's scope.
+    unresolvable: set[str] = set()
+    for _, commands in parsed:
+        _unresolvable_names(commands, unresolvable)
+    for rel, commands in parsed:
         protected = GPU_RUNTIME_SOURCE_OVERRIDE_VARS
         if rel != GPU_RUNTIME_LOCK_READER:
             protected = (*protected, GPU_RUNTIME_LOCK_PATH_VAR)
-        _scan_tree_commands(rel, commands, protected, {}, problems, depth=0)
+        _scan_tree_commands(rel, commands, protected, {}, problems, depth=0,
+                            definitions=definitions, unresolvable=frozenset(unresolvable))
+        if rel in GPU_RUNTIME_EVALUATED_FILES:
+            # The audit runs these files through its own driver. A file that
+            # notices it would behave differently in a real configure than the
+            # audit saw.
+            # Taint from this file: the computed names these files read are
+            # function locals set a few lines earlier.
+            local: set[str] = set()
+            _unresolvable_names(commands, local)
+            problems += _audit_aware_problems(rel, commands, frozenset(local))
+    # The pin relies on each helper being defined exactly once, in its home file.
+    # A tree that defines none (a missing or emptied home file) leaves the call
+    # an unknown command, or the audit's own probe with nothing real to run.
+    for name, home in GPU_RUNTIME_SINGLE_DEFINITION.items():
+        if len(definitions.get(name, [])) != 1:
+            problems.append(f"{home} must define {name}() exactly once, as the gpu-runtime pin "
+                            f"relies on it (definitions seen: {definitions.get(name, [])})")
     return problems
 
 
-def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT) -> list[str]:
+def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT, *,
+                              required_platforms: tuple[str, ...] = ()) -> list[str]:
     """The build must fetch and version-check gpu-runtime from pulp.lock.
 
     tools/cmake/PulpGpuRuntime.cmake is what configure reads and the manifest
@@ -1839,7 +2552,8 @@ def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT) -> list[s
     if sources[0] != GPU_RUNTIME_PIN_FILE:
         return [f"{GPU_RUNTIME_ENTRY} source_files must be exactly {GPU_RUNTIME_PIN_FILE}, "
                 f"not {sources[0]!r}: the audit evaluates only that file"]
-    return [*gpu_runtime_cmake_problems(root, sources[0]), *gpu_runtime_tree_problems(root)]
+    return [*gpu_runtime_cmake_problems(root, sources[0], required_platforms=required_platforms),
+            *gpu_runtime_tree_problems(root)]
 
 
 
@@ -2010,7 +2724,7 @@ def github_latest_release(repo: str) -> str | None:
     if token:
         request.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30, context=https_ssl_context()) as response:
             payload = json.load(response)
     except urllib.error.HTTPError as error:
         # 404 is a real answer: this project publishes tags but not releases, so
@@ -2166,6 +2880,10 @@ def main() -> int:
     parser.add_argument("--check-upstream", action="store_true", help="Query upstream repos")
     parser.add_argument("--format", choices=["text", "markdown"], default="text")
     parser.add_argument("--strict", action="store_true", help="Fail if docs/notices are incomplete")
+    parser.add_argument("--require-gpu-runtime-platform", action="append", default=[],
+                        metavar="PLATFORM",
+                        help="Require this gpu-runtime lock row in addition to auditing all present "
+                             "rows (repeatable, requires --strict)")
     parser.add_argument(
         "--verify-licenses",
         action="store_true",
@@ -2185,6 +2903,8 @@ def main() -> int:
     parser.add_argument("--build-dir", type=Path, default=None,
                         help="Configured build directory whose <name>_SOURCE_DIR names the tree")
     args = parser.parse_args()
+    if args.require_gpu_runtime_platform and (not args.strict or args.offline_fetch_only):
+        parser.error("--require-gpu-runtime-platform requires a full --strict audit")
     global BUILD_DIR
     BUILD_DIR = args.build_dir
     if args.offline_fetch_only:
@@ -2334,20 +3054,21 @@ def main() -> int:
     if args.strict:
         vellum_status, vellum_problems = vellum_renderer_drift(manifest)
         if vellum_problems:
-            print(f"\nVellum renderer pin drift ({vellum_status}):")
+            print(f"\nVellum renderer pin check failed ({vellum_status}):")
             for problem in vellum_problems:
                 print(f"  - {problem}")
         elif vellum_status == "match":
             print("\nVellum renderer pin: matches the manifest or is covered by the base pin transition")
-        pin_problems = gpu_runtime_pin_agreement(manifest)
+        pin_problems = gpu_runtime_pin_agreement(
+            manifest, required_platforms=tuple(args.require_gpu_runtime_platform))
         if pin_problems:
-            print("\ngpu-runtime pin drift:")
+            print("\ngpu-runtime pin problems:")
             for problem in pin_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *pin_problems]
         lock_problems = pulp_lock_agreement(manifest)
         if lock_problems:
-            print("\npulp.lock drift:")
+            print("\npulp.lock problems:")
             for problem in lock_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *lock_problems]

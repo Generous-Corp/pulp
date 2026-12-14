@@ -3,10 +3,18 @@
 // Toggled via Cmd+I (macOS) / Ctrl+I (Windows/Linux).
 #pragma once
 
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/view.hpp>
+#include <vellum/view/input_events.hpp>
+#include <vellum/canvas/canvas.hpp>
+#include <vellum/design/design_knobs.hpp>
+#else
 #include <pulp/view/view.hpp>
 #include <pulp/view/input_events.hpp>
 #include <pulp/canvas/canvas.hpp>
 #include <pulp/design/design_knobs.hpp>
+#endif
 #include <pulp/inspect/editor_url.hpp>
 #include <pulp/inspect/source_jump.hpp>
 #include <pulp/inspect/tweak_store.hpp>
@@ -25,13 +33,12 @@
 #include <unordered_set>
 #include <vector>
 
-namespace pulp::render { class RenderPassManager; }
 namespace pulp::render { class AtlasInventory; }
 
 namespace pulp::inspect {
 
-using namespace pulp::view;
-using namespace pulp::canvas;
+using namespace view;
+using namespace canvas;
 
 class InspectorOverlay {
 public:
@@ -97,10 +104,10 @@ public:
     /// overlay only reads it. Passing nullptr (the default) makes the
     /// atlas tab render its "GPU atlas unavailable" empty state — the
     /// inspector never crashes when no GPU atlas is wired.
-    void set_atlas_inventory(const render::AtlasInventory* inv) {
+    void set_atlas_inventory(const ::pulp::render::AtlasInventory* inv) {
         atlas_inventory_ = inv;
     }
-    const render::AtlasInventory* atlas_inventory() const {
+    const ::pulp::render::AtlasInventory* atlas_inventory() const {
         return atlas_inventory_;
     }
 
@@ -177,8 +184,12 @@ public:
     /// applies the change (pulp::design::apply_knob — persist the local writes
     /// into the artifact's EDITMODE block, apply the token writes at the theme
     /// layer, re-import), so the model stays testable without a filesystem.
-    void set_knob_schema(pulp::design::KnobSchema schema) { knob_schema_ = std::move(schema); }
-    const pulp::design::KnobSchema& knob_schema() const { return knob_schema_; }
+    void set_knob_schema(design::KnobSchema schema) {
+        knob_schema_ = std::move(schema);
+    }
+    const design::KnobSchema& knob_schema() const {
+        return knob_schema_;
+    }
 
     struct KnobApplyEdit {
         std::string knob_id;  ///< the chosen knob's stable id
@@ -979,7 +990,7 @@ private:
     // can resolve a click to a (knob_id, value). The agent text field is a
     // single-line free-text buffer whose bounds + Send-button rect are captured
     // each paint for hit-testing.
-    pulp::design::KnobSchema knob_schema_;
+    design::KnobSchema knob_schema_;
     std::function<void(const KnobApplyEdit&)> knob_apply_sink_ = nullptr;
     std::function<void(const AgentRequestEdit&)> agent_request_sink_ = nullptr;
     std::unordered_map<std::string, std::string> knob_selection_;
@@ -1147,7 +1158,7 @@ private:
     // atlas_row_count_ caches how many rows the last paint laid out so
     // atlas_row_count() can report it to tests without scraping pixels.
     bool atlas_viewer_visible_ = false;
-    const render::AtlasInventory* atlas_inventory_ = nullptr;
+    const ::pulp::render::AtlasInventory* atlas_inventory_ = nullptr;
     float atlas_scroll_y_ = 0.0f;
     std::size_t atlas_row_count_ = 0;
 

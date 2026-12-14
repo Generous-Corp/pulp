@@ -177,6 +177,18 @@ public:
     /// No-op if not open.
     void close();
 
+    /// Close the editor because its owner is about to be destroyed while a
+    /// released view tree (`release_view()`) may keep being painted. Runs
+    /// close() in an order that loses neither notification: `on_view_closed`
+    /// and the Processor-side teardown first, while the owner is alive; then
+    /// the owner token retires and every EditorOwnerObserver view hears
+    /// `on_owner_released()` while the tree is still reachable; then the rest
+    /// of close(). Plain close() followed by notify_processor_destroyed()
+    /// drops the observer notification, because close() forgets the tree
+    /// while the owner is still alive. Main thread only. No-op if not open
+    /// (the owner token still retires).
+    void close_before_owner_destroyed();
+
     /// Notify the bridge that the host resized the editor. Dispatches
     /// `on_view_resized` and stores the new size.
     void resize(uint32_t width, uint32_t height);
@@ -410,6 +422,10 @@ private:
     bool attached_ = false;  ///< true between notify_attached() and close()
     bool owner_release_notified_ = false; ///< see notify_owner_released()
     bool released_ = false;  ///< true after release_view() transfers ownership
+
+    /// close(), optionally retiring the owner and notifying observers after
+    /// on_view_closed and before the tree is forgotten.
+    void close_impl(bool retire_owner);
     uint64_t last_reload_generation_ = 0;  ///< editor-reload generation last applied (1.9)
     uint64_t last_state_restore_revision_ = 0;
     /// Cross-thread liveness (see alive_token()). Flipped false in ~ViewBridge.

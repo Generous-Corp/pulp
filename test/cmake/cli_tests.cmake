@@ -341,6 +341,14 @@ else()
     target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
         PULP_TEST_CONTROL_HEALTH_ENABLED=0)
 endif()
+# The in-tree Vellum UI mode builds pulp with its design commands served from
+# Vellum (PULP_CLI_DESIGN_FROM_VELLUM in tools/cli/CMakeLists.txt): the offline
+# verbs forward to `vellum design` and the live tool is retired; the design case
+# checks that refusal there.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
+        PULP_TEST_CLI_DESIGN_FROM_VELLUM=1)
+endif()
 pulp_bind_cli_shellout_target(pulp-test-cli-shellout-lifecycle)
 # `pulp doctor --versions` reads the plugin manifest through the spawned pulp-cpp.
 pulp_test_data(pulp-test-cli-shellout-lifecycle NO_DEFINE PATHS .claude-plugin/plugin.json)
@@ -739,6 +747,18 @@ target_include_directories(pulp-test-cli-sdk-tarball-filename PRIVATE
 target_link_libraries(pulp-test-cli-sdk-tarball-filename PRIVATE
     Catch2::Catch2WithMain)
 catch_discover_tests(pulp-test-cli-sdk-tarball-filename)
+
+# `pulp sdk available` page walk, release filter and page cap against a fake
+# releases API; no network.
+add_executable(pulp-test-cli-sdk-release-list
+    test_cli_sdk_release_list.cpp)
+target_include_directories(pulp-test-cli-sdk-release-list PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/tools/cli)
+target_link_libraries(pulp-test-cli-sdk-release-list PRIVATE
+    pulp::runtime
+    Catch2::Catch2WithMain)
+catch_discover_tests(pulp-test-cli-sdk-release-list)
 
 # Immutable checkout-backed SDK profile policy and provenance validation.
 # PULP_SOURCE_DIR lets the checkout-SDK case read ensure_checkout_sdk's

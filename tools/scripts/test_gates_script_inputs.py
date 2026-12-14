@@ -79,6 +79,16 @@ FAKE_CENSUS = """import os, sys
 print(os.environ.get("FAKE_CENSUS_SAYS", "consumption_census_verified=true"))
 sys.exit(int(os.environ.get("FAKE_CENSUS_RC", "0")))
 """
+# Stands in for census_profiles.py: its own suite covers the sibling profiles. The
+# gate imports its dependency_coverage, so the stub reports complete coverage (the
+# narrow dispatch these cases assert) and runs as a current all-profile check.
+FAKE_CENSUS_PROFILES = """import os, sys
+def dependency_coverage(root):
+    return set(), True
+if __name__ == "__main__":
+    print(os.environ.get("FAKE_PROFILES_SAYS", "census_profiles: 0 profile(s) current"))
+    sys.exit(int(os.environ.get("FAKE_PROFILES_RC", "0")))
+"""
 STUBS = [
     "tools/scripts/version_bump_check.py",
     "tools/scripts/skill_sync_check.py",
@@ -166,6 +176,7 @@ class GatesScriptInputsTests(unittest.TestCase):
         self.write("test/CMakeLists.txt", "# registrations\n")
         self.write("README.md", "readme\n")
         self.write("tools/scripts/consumption_census.py", FAKE_CENSUS)
+        self.write("tools/scripts/census_profiles.py", FAKE_CENSUS_PROFILES)
         self.write("core/foo/include/pulp/foo/existing.hpp", "#pragma once\n")
         self.write("tools/scripts/changed_surface_script_families.py", FAKE_FAMILIES)
         self.write(".github/workflows/version-skill-check.yml", LANE_WORKFLOW)
@@ -310,8 +321,11 @@ class GatesScriptInputsTests(unittest.TestCase):
                 self.cmake_log.write_text("", encoding="utf-8")
                 governor_log.write_text("", encoding="utf-8")
                 # Source selftests left enabled: the refusal, not the opt-out, must stop them.
+                # The Python lanes a gate host now runs by default are covered by
+                # test_gates_gate_host_python.py; this case pins the refusal path.
                 r = self.gates(FAKE_SERVES_GATE="1", FAKE_TARTCI_ROLE=role,
-                               PULP_SKIP_SOURCE_SELFTESTS="", FAKE_GOVERNOR_LOG=str(governor_log))
+                               PULP_SKIP_SOURCE_SELFTESTS="", PULP_GATES_GATE_HOST_PYTHON="0",
+                               FAKE_GOVERNOR_LOG=str(governor_log))
                 # The one allowance: a single configure, into a temporary tree
                 # under the checkout, governed as one background core, never a build.
                 calls = self.configures()
@@ -525,6 +539,7 @@ class GatesScriptInputsTests(unittest.TestCase):
         import changed_surface_script_families as generator
         import gates_script_inputs as lane
         sample = {".shipyard/config.toml", ".shipyard/changed-surface-families.toml",
+                  ".shipyard/changed-surface-families/script-readers-0.toml",
                   "test/ctest_script_inputs.json", "tools/scripts/changed_surface_script_families.py",
                   "tools/scripts/new_tool.py", "tools/scripts/sub/dir.py", "tools/scripts/run.sh",
                   ".agents/skills/ci/SKILL.md", ".agents/skills/ci/notes.md", "core/x.cpp",
@@ -541,6 +556,31 @@ class GatesScriptInputsTests(unittest.TestCase):
         self.assertIn("stale entry: alpha", r.stderr)
         self.assertIn("python3 tools/scripts/script_test_inputs.py --build-dir build-gate --write",
                       r.stderr)
+
+    def test_unreadable_base_fails_without_suggesting_regeneration(self) -> None:
+        git(self.root, "checkout", "-q", "main")
+        self.write("test/ctest_script_inputs/meta.json", "{\n")
+        self.commit("corrupt the base manifest")
+        git(self.root, "checkout", "-q", "topic")
+        git(self.root, "rm", "test/ctest_script_inputs/tests/alpha.json")
+        self.commit("remove a live entry")
+        result = self.gates()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot read the requested base: manifest at 'main'", result.stderr)
+        self.assertNotIn("script-test-inputs: DRIFT", result.stderr)
+
+    def test_missing_requested_base_fails_before_configure(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(self.root / "tools/scripts/gates_script_inputs.py"),
+             "--base", "definitely-missing-ref", "--repo-root", str(self.root)],
+            cwd=self.root, env=self.env(), capture_output=True, encoding="utf-8", timeout=60,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn("definitely-missing-ref", output)
+        self.assertIn("does not resolve to a commit", output)
+        self.assertNotIn("NOT CHECKED", output)
+        self.assertEqual(self.configures(), [])
 
 
     def test_selftest_added_without_regenerating_the_manifest_fails(self) -> None:
@@ -640,13 +680,13 @@ class GatesScriptInputsTests(unittest.TestCase):
         self.assertNotIn("should not run", r.stderr)
         self.assertEqual(self.configures(), [])
 
-    def test_census_that_cannot_run_is_not_checked_not_passed(self) -> None:
+    def test_census_internal_error_fails_the_gate(self) -> None:
         self.write("core/foo/include/pulp/foo/added.hpp", "#pragma once\n")
         self.commit()
         r = self.gates(FAKE_CENSUS_RC="2", FAKE_CENSUS_SAYS="facts file is missing")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("NOT CHECKED locally: consumption-census-drift", r.stderr)
-        self.assertIn("exited 2", r.stderr)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("NOT CHECKED locally: consumption-census-drift", r.stderr)
+        self.assertIn("ended with status 2", r.stderr)
 
     def test_opt_out_reports_the_census_not_checked(self) -> None:
         self.write("core/foo/include/pulp/foo/added.hpp", "#pragma once\n")

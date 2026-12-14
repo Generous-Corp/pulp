@@ -359,8 +359,8 @@ class CatalogContract(unittest.TestCase):
                 ] + catalog.HANDOFF_SUPPLEMENTAL_INPUT_RECEIPTS.get(entry["id"], [])
                 self.assertEqual(entry["input_receipts"], sorted(expected_inputs))
                 for row in entry["pulp_paths"]:
-                    self.assertRegex(row["revision"], r"^[0-9a-f]{40}$")
-                    self.assertRegex(row["object_id"], r"^[0-9a-f]{40}$")
+                    self.assertRegex(row["revision"], r"^([0-9a-f]{64}|[0-9a-f]{40})$")
+                    self.assertRegex(row["object_id"], r"^([0-9a-f]{64}|[0-9a-f]{40})$")
                     self.assertIn(row["object_type"], {"blob", "tree"})
                 self.assertEqual(
                     entry["deletion_gate"],

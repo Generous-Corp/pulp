@@ -45,6 +45,7 @@ fingerprints retain `claude` provenance; ordinary pages use the distinct
 | `--offline` | Explicitly use the lower-fidelity static HTML parser instead of Chromium. | off |
 | `--allow-browser-network` | Permit only the source document's declared public HTTPS origins during browser evaluation; local/private destinations remain blocked and fetched content is recorded in capture provenance. | off |
 | `--asset-cache <path>` | Asset cache directory for HTTP(S) imports. | `PULP_IMPORT_ASSET_CACHE` or user cache |
+| `--asset-root <dir>` | Also allow local assets under `<dir>`, judged after resolving symlinks; may be repeated. | design folder and asset cache only |
 | `--asset-timeout-ms <ms>` | Per-request network asset timeout. | `30000` |
 | `--asset-hash <uri=sha256>` | Expected content hash for an asset URI; may be repeated. | — |
 | `--tokens <path>` | Output token file | `tokens.json` (`theme.css` for `css-variables`) |

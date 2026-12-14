@@ -29,3 +29,10 @@ set_tests_properties(g11-recording-publication-timing PROPERTIES
     PASS_REGULAR_EXPRESSION "G11 planted defect detected: timing")
 set_tests_properties(g11-recording-publication-stale PROPERTIES
     PASS_REGULAR_EXPRESSION "G11 planted defect detected: stale-publication")
+
+add_executable(pulp-triggered-take triggered_take.cpp)
+target_compile_features(pulp-triggered-take PRIVATE cxx_std_20)
+target_link_libraries(pulp-triggered-take PRIVATE Pulp::audio Pulp::host)
+add_test(NAME triggered-take-publication-workflow COMMAND pulp-triggered-take)
+set_tests_properties(triggered-take-publication-workflow PROPERTIES
+    LABELS "examples;installed-sdk;audio")

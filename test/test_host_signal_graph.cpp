@@ -12,6 +12,7 @@
 #include <pulp/host/scanner.hpp>
 #include <pulp/host/signal_graph.hpp>
 #include <pulp/host/signal_graph_prepared_topology_edit.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/midi/mpe_buffer.hpp>
 #include <pulp/midi/ump_buffer.hpp>
 
@@ -39,6 +40,8 @@
 
 using namespace pulp::host;
 using Catch::Matchers::WithinAbs;
+
+static bool g_signal_graph_observed_denormal_flush = false;
 
 TEST_CASE("SignalGraph accepts the audio workgroup capability handoff",
           "[host][signal-graph][workgroup]") {
@@ -264,10 +267,11 @@ pulp::host::CustomNodeType make_level_type() {
     t.destroy = [](void* p) { delete static_cast<StatefulLevel*>(p); };
     t.reset = [](void* p) { static_cast<StatefulLevel*>(p)->level = 1.0f; };
     t.process_instance = [](void* p, pulp::audio::BufferView<float>& out,
-                            const pulp::audio::BufferView<const float>& in,
-                            int n) {
+                            const pulp::audio::BufferView<const float>& in, int n) {
+        g_signal_graph_observed_denormal_flush = pulp::signal::denormals_are_flushed();
         const float lvl = static_cast<StatefulLevel*>(p)->level;
-        for (int i = 0; i < n; ++i) out.channel_ptr(0)[i] = in.channel_ptr(0)[i] * lvl;
+        for (int i = 0; i < n; ++i)
+            out.channel_ptr(0)[i] = in.channel_ptr(0)[i] * lvl;
     };
     t.save_state = [](void* p) {
         const float lvl = static_cast<StatefulLevel*>(p)->level;
@@ -312,6 +316,8 @@ TEST_CASE("SignalGraph stateful custom node: lifecycle + state round-trip",
     pulp::audio::BufferView<const float> in_view(in_p, 1, 4);
     pulp::audio::BufferView<float> out_view(out_p, 1, 4);
     graph.process(out_view, in_view, 4);
+    if constexpr (pulp::signal::kHardwareFlushSupported)
+        REQUIRE(g_signal_graph_observed_denormal_flush);
     for (int i = 0; i < 4; ++i) REQUIRE(out_s[i] == in_s[i] * 3.0f);
 
     // The live instance's state reflects the loaded level.

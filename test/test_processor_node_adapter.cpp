@@ -2058,3 +2058,80 @@ TEST_CASE("Processor node with no input bus processes its output buses up to the
             REQUIRE(outputs[channel][frame] == static_cast<float>(channel + 1));
     }
 }
+
+namespace {
+
+class ParameterFlagsProcessor final : public pulp::format::Processor {
+  public:
+    static constexpr pulp::state::ParamID kAuto = 1;
+    static constexpr pulp::state::ParamID kPlain = 2;
+    static constexpr pulp::state::ParamID kReadOnly = 3;
+    static constexpr pulp::state::ParamID kBoth = 4;
+
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "ParameterFlags";
+        d.manufacturer = "Pulp";
+        d.bundle_id = "com.pulp.test.parameter-flags";
+        d.version = "1.0.0";
+        d.category = pulp::format::PluginCategory::Effect;
+        d.input_buses = {{"In", 1, false}};
+        d.output_buses = {{"Out", 1, false}};
+        return d;
+    }
+
+    void define_parameters(pulp::state::StateStore& store) override {
+        store.add_parameter({.id = kAuto, .name = "Auto", .range = {0.0f, 1.0f, 0.0f}});
+        auto plain =
+            pulp::state::ParamInfo{.id = kPlain, .name = "Plain", .range = {0.0f, 1.0f, 0.0f}};
+        plain.automatable = false;
+        store.add_parameter(plain);
+        auto read_only = pulp::state::ParamInfo{
+            .id = kReadOnly, .name = "Read only", .range = {0.0f, 1.0f, 0.0f}};
+        read_only.read_only = true;
+        store.add_parameter(read_only);
+        auto both =
+            pulp::state::ParamInfo{.id = kBoth, .name = "Both", .range = {0.0f, 1.0f, 0.0f}};
+        both.automatable = false;
+        both.read_only = true;
+        store.add_parameter(both);
+    }
+
+    void prepare(const pulp::format::PrepareContext&) override {}
+
+    void process(pulp::audio::BufferView<float>& output,
+                 const pulp::audio::BufferView<const float>&, pulp::midi::MidiBuffer&,
+                 pulp::midi::MidiBuffer&, const pulp::format::ProcessContext&) override {
+        output.clear();
+    }
+};
+
+} // namespace
+
+TEST_CASE("processor graph metadata preserves independent automation and read-only flags",
+          "[host][graph][processor-node][parameters]") {
+    auto instance =
+        pulp::format::ProcessorNodeInstance::create(std::make_unique<ParameterFlagsProcessor>());
+    REQUIRE(instance);
+
+    pulp::host::SignalGraph graph;
+    const auto node = graph.add_processor_node(instance);
+    REQUIRE(node != 0);
+
+    const auto params = pulp::host::detail::processor_node_parameters(graph, node);
+    REQUIRE(params);
+    REQUIRE(params->size() == 4);
+
+    const auto find = [&](pulp::state::ParamID id) -> const pulp::host::HostParamInfo& {
+        return *std::find_if(params->begin(), params->end(),
+                             [id](const auto& parameter) { return parameter.id == id; });
+    };
+    CHECK(find(ParameterFlagsProcessor::kAuto).flags.automatable);
+    CHECK_FALSE(find(ParameterFlagsProcessor::kAuto).flags.read_only);
+    CHECK_FALSE(find(ParameterFlagsProcessor::kPlain).flags.automatable);
+    CHECK_FALSE(find(ParameterFlagsProcessor::kPlain).flags.read_only);
+    CHECK_FALSE(find(ParameterFlagsProcessor::kReadOnly).flags.automatable);
+    CHECK(find(ParameterFlagsProcessor::kReadOnly).flags.read_only);
+    CHECK_FALSE(find(ParameterFlagsProcessor::kBoth).flags.automatable);
+    CHECK(find(ParameterFlagsProcessor::kBoth).flags.read_only);
+}

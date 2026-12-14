@@ -1,4 +1,5 @@
 #include <pulp/audio/offline_processor.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/audio/format_registry.hpp>
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/runtime/trace.hpp>
@@ -223,6 +224,10 @@ std::optional<AudioFileData> offline_render(
     // §0c D1). A whole-render span brackets the block loop; per-block spans
     // below carry the DSP timing the load meter's scalar average hides.
     PULP_TRACE_SCOPE_NAMED("dsp", "offline_render");
+    // Offline callbacks are a supported DSP entry point too. Keep third-party
+    // processors and callbacks that do not call snap_to_zero() on the same
+    // numeric-mode contract as live format adapters and graph workers.
+    pulp::signal::ScopedFlushDenormals flush_denormals;
 
     uint32_t channels = input.num_channels();
     const uint64_t input_frames = input.num_frames();

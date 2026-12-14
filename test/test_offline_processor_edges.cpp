@@ -1,11 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/audio/offline_processor.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -93,6 +95,41 @@ TEST_CASE("offline_process preserves mono output shape", "[audio][offline][proce
     REQUIRE(output->num_channels() == 1);
     REQUIRE(output->num_frames() == 3);
     REQUIRE(output->channels[0] == std::vector<float>{1.0f, 2.0f, 3.0f});
+}
+
+TEST_CASE("offline processing enables and restores denormal flush mode",
+          "[audio][offline][denormal][numeric-mode]") {
+    auto input = make_stereo_fixture();
+    const bool before = pulp::signal::denormals_are_flushed();
+    bool observed = false;
+
+    auto output = offline_process(
+        input,
+        [&](const float* in, float* out, int channels, int frames, double) {
+            observed = pulp::signal::denormals_are_flushed();
+            for (int sample = 0; sample < channels * frames; ++sample)
+                out[sample] = in[sample];
+        },
+        2);
+
+    REQUIRE(output.has_value());
+    if constexpr (pulp::signal::kHardwareFlushSupported)
+        REQUIRE(observed);
+    REQUIRE(pulp::signal::denormals_are_flushed() == before);
+}
+
+TEST_CASE("offline processing restores denormal mode when the callback throws",
+          "[audio][offline][denormal][numeric-mode]") {
+    auto input = make_stereo_fixture();
+    const bool before = pulp::signal::denormals_are_flushed();
+
+    REQUIRE_THROWS(offline_process(
+        input,
+        [](const float*, float*, int, int, double) {
+            throw std::runtime_error("denormal test callback");
+        },
+        2));
+    REQUIRE(pulp::signal::denormals_are_flushed() == before);
 }
 
 TEST_CASE("offline_process preserves stereo output shape", "[audio][offline][processor-edges]") {

@@ -5,13 +5,29 @@
 #include <pulp/platform/child_process.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <sstream>
+#include <vector>
+
+#ifndef _WIN32
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+#endif
 
 namespace pulp::cli::tools {
 
@@ -337,41 +353,710 @@ static fs::path npm_tool_wrapper_path(const ToolDescriptor& tool) {
 
 // ── Archive Extraction ──
 
-bool extract_archive(const fs::path& archive, const fs::path& dest,
-                     const std::string& format) {
-    fs::create_directories(dest);
-    std::string cmd;
+// The first entry of an extracted tree that is not a plain file or directory:
+// a symlink, a regular file with more than one hard link, or anything else (a
+// FIFO, a device, a socket). A link can make a later read of a path inside the
+// tree reach a file outside it, and a FIFO hangs that read, so an untrusted
+// archive may carry none of them. Empty when there is none; "unreadable: ..."
+// when the tree cannot be walked (refused too, so an unreadable entry cannot
+// hide one).
+std::string archive_link_entry(const fs::path& root) {
+    std::error_code ec;
+    fs::recursive_directory_iterator it(root, fs::directory_options::none, ec);
+    if (ec)
+        return "unreadable: " + ec.message();
+    // A failed increment turns the iterator into end(), which would end the
+    // loop as if the walk had finished, so the error is read right after it.
+    while (it != fs::recursive_directory_iterator()) {
+        const auto status = it->symlink_status(ec);
+        if (ec)
+            return "unreadable: " + ec.message();
+        // lexically: fs::relative would follow the link being reported.
+        const auto rel = it->path().lexically_relative(root).generic_string();
+        if (fs::is_symlink(status))
+            return rel + " is a symbolic link";
+        if (fs::is_regular_file(status)) {
+            const auto links = fs::hard_link_count(it->path(), ec);
+            if (ec)
+                return "unreadable: " + ec.message();
+            if (links > 1)
+                return rel + " is a hard link (" + std::to_string(links) + " names)";
+        } else if (!fs::is_directory(status)) {
+            return rel + " is not a regular file or directory";
+        }
+        it.increment(ec);
+        if (ec)
+            return "unreadable: " + ec.message();
+    }
+    return {};
+}
 
+namespace {
+
+std::vector<std::string> output_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (!line.empty())
+            lines.push_back(line);
+    }
+    return lines;
+}
+
+// Why a member name could land outside the output directory, or empty.
+std::string unsafe_member_name(const std::string& name) {
+    if (!name.empty() && (name.front() == '/' || name.front() == '\\'))
+        return name + " is an absolute path";
+    if (name.size() > 1 && name[1] == ':')
+        return name + " is an absolute path";
+    std::string part;
+    for (std::size_t i = 0; i <= name.size(); ++i) {
+        if (i == name.size() || name[i] == '/' || name[i] == '\\') {
+            if (part == "..")
+                return name + " climbs out of the archive";
+            part.clear();
+        } else {
+            part += name[i];
+        }
+    }
+    return {};
+}
+
+std::string strip_dot_slash(std::string name) {
+    while (name.size() >= 2 && name[0] == '.' && name[1] == '/')
+        name.erase(0, 2);
+    return name;
+}
+
+// What a long-listing type character says about a member, or empty for a
+// regular file or directory. tar and zipinfo both print the mode string
+// first, with `l` for a symlink and `h` (tar only) for a hard link.
+std::string member_type_refusal(const std::string& name, char type) {
+    if (type == '-' || type == 'd')
+        return {};
+    if (type == 'l')
+        return name + " is a symbolic link";
+    if (type == 'h')
+        return name + " is a hard link";
+    return name + " is not a regular file or directory";
+}
+
+// An archive path the extractor cannot read as an option.
+std::string archive_argument(const fs::path& archive) {
+    return archive.is_relative() ? (fs::path(".") / archive).string() : archive.string();
+}
+
+pulp::platform::ProcessResult list_members(const std::string& command,
+                                           const std::vector<std::string>& args) {
+    return pulp::platform::exec(command, args, 120000);
+}
+
+} // namespace
+
+// Lists every member of <archive> and refuses, before anything is written, a
+// link, a member that is neither a regular file nor a directory, and a name
+// that is absolute or climbs out with `..`. Extracting such an archive could
+// write through a link to a path outside the output directory before any walk
+// of the result could object. Empty when every member is plain.
+static std::string archive_member_refusal(const fs::path& archive, const std::string& format) {
+    const auto cannot_list = [&] { return "cannot list the members of " + archive.string(); };
+    std::vector<std::string> names;
+    std::vector<char> types;
+#ifndef _WIN32
+    if (format == "zip") {
+        // zipinfo: `-1` prints names only; the default long form prints the
+        // mode string, version, host, size, type, method, date, time, name.
+        const auto arg = archive_argument(archive);
+        auto short_list = list_members("unzip", {"-Z1", arg});
+        auto long_list = list_members("unzip", {"-Z", arg});
+        if (short_list.exit_code != 0 || long_list.exit_code != 0)
+            return cannot_list();
+        names = output_lines(short_list.stdout_output);
+        std::size_t matched = 0;
+        for (const auto& line : output_lines(long_list.stdout_output)) {
+            std::istringstream fields(line);
+            std::string mode, version, host, size, kind, method, date, time;
+            if (!(fields >> mode >> version >> host >> size >> kind >> method >> date >> time))
+                continue;
+            if (version.find('.') == std::string::npos ||
+                !std::all_of(size.begin(), size.end(),
+                             [](unsigned char c) { return std::isdigit(c) != 0; }))
+                continue; // the header or totals line
+            std::string name;
+            std::getline(fields, name);
+            if (!name.empty() && name.front() == ' ')
+                name.erase(0, 1);
+            if (matched >= names.size() || names[matched] != name)
+                return cannot_list();
+            // `?` is a Unix entry with no file-type bits, as Python's
+            // zipfile writes by default; unzip makes it a regular file, and
+            // the walk after extraction checks what it made.
+            const char type = mode.empty() ? '!' : mode.front();
+            types.push_back(type == '?' ? '-' : type);
+            ++matched;
+        }
+        if (matched != names.size())
+            return cannot_list();
+    } else
+#endif
+    {
+        // tar (bsdtar or GNU) escapes control characters in a name, so each
+        // member is exactly one line in both listings.
+        const std::string z = format == "tar.gz" ? "z" : format == "tar.xz" ? "J" : "";
+        auto short_list = list_members("tar", {"-t" + z + "f", archive.string()});
+        auto long_list = list_members("tar", {"-tv" + z + "f", archive.string()});
+        if (short_list.exit_code != 0 || long_list.exit_code != 0)
+            return cannot_list();
+        names = output_lines(short_list.stdout_output);
+        for (const auto& line : output_lines(long_list.stdout_output))
+            types.push_back(line.front());
+        if (types.size() != names.size())
+            return cannot_list();
+    }
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const auto name = strip_dot_slash(names[i]);
+        if (auto why = unsafe_member_name(name); !why.empty())
+            return why;
+        if (auto why = member_type_refusal(name.empty() ? names[i] : name, types[i]); !why.empty())
+            return why;
+    }
+    return {};
+}
+
+static bool run_extractor(const fs::path& archive, const fs::path& dest,
+                          const std::string& format) {
 #ifdef _WIN32
     // LCOV_EXCL_START
     // PR diff coverage is macOS-only; Windows archive extraction is covered by
     // the Windows x64 build/test gate and cannot be exercised in this lane.
-    if (format == "zip") {
-        auto r = pulp::platform::exec(
-            "tar", {"xf", archive.string(), "-C", dest.string()},
-            120000);
-        return r.exit_code == 0;
-    }
-    if (format == "tar.gz" || format == "tar.xz") {
-        auto r = pulp::platform::exec(
-            "tar", {"xf", archive.string(), "-C", dest.string()}, 120000);
+    if (format == "zip" || format == "tar.gz" || format == "tar.xz") {
+        auto r = pulp::platform::exec("tar", {"xf", archive.string(), "-C", dest.string()}, 120000);
         return r.exit_code == 0;
     }
     return false;
     // LCOV_EXCL_STOP
 #else
-    if (format == "zip") {
-        cmd = "unzip -o -q '" + archive.string() + "' -d '" + dest.string() + "'";
-    } else if (format == "tar.gz") {
-        cmd = "tar xzf '" + archive.string() + "' -C '" + dest.string() + "'";
-    } else if (format == "tar.xz") {
-        cmd = "tar xJf '" + archive.string() + "' -C '" + dest.string() + "'";
-    } else {
+    // Arguments go to the extractor directly, never through a shell, so a
+    // path holding a quote cannot change the command.
+    if (format == "zip")
+        return pulp::platform::exec(
+                   "unzip", {"-o", "-q", archive_argument(archive), "-d", dest.string()}, 120000)
+                   .exit_code == 0;
+    if (format == "tar.gz")
+        return pulp::platform::exec("tar", {"xzf", archive.string(), "-C", dest.string()}, 120000)
+                   .exit_code == 0;
+    if (format == "tar.xz")
+        return pulp::platform::exec("tar", {"xJf", archive.string(), "-C", dest.string()}, 120000)
+                   .exit_code == 0;
+    return false;
+#endif
+}
+
+namespace {
+
+// Gives the owner write and search permission on every directory under
+// <root>, so an archive's read-only directory can be removed.
+void make_directories_owner_writable(const fs::path& root) {
+    std::error_code ec;
+    const auto owner = fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec;
+    if (fs::is_directory(fs::symlink_status(root, ec)))
+        fs::permissions(root, owner, fs::perm_options::add, ec);
+    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+    while (!ec && it != fs::recursive_directory_iterator()) {
+        std::error_code entry_ec;
+        if (fs::is_directory(it->symlink_status(entry_ec)))
+            fs::permissions(it->path(), owner, fs::perm_options::add, entry_ec);
+        it.increment(ec);
+    }
+}
+
+// A new, empty, owner-only directory in <parent>, created exclusively so no
+// other process can have placed anything in it.
+fs::path create_staging_in(const fs::path& parent, const std::string& stem, std::error_code& ec) {
+#ifndef _WIN32
+    std::string pattern = (parent / (stem + "XXXXXX")).string();
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        ec = std::error_code(errno, std::generic_category());
+        return {};
+    }
+    return pattern;
+#else
+    // LCOV_EXCL_START
+    static std::atomic<unsigned> sequence{0};
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        auto candidate =
+            parent /
+            (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+             "-" + std::to_string(sequence.fetch_add(1)));
+        if (fs::create_directory(candidate, ec))
+            return candidate;
+        if (ec)
+            return {};
+    }
+    ec = std::make_error_code(std::errc::file_exists);
+    return {};
+    // LCOV_EXCL_STOP
+#endif
+}
+
+// Removes the staging directory when the extraction ends, however it ends.
+struct StagingGuard {
+    fs::path path;
+    ~StagingGuard() {
+        if (path.empty())
+            return;
+        std::error_code ignored;
+        make_directories_owner_writable(path);
+        fs::remove_all(path, ignored);
+    }
+};
+
+// Copies <from> to a new file <to> that must not exist. The staging directory
+// is private, so the copy is the one file every later step reads.
+bool snapshot_file(const fs::path& from, const fs::path& to, std::error_code& ec) {
+#ifndef _WIN32
+    const int in = ::open(from.c_str(), O_RDONLY);
+    if (in < 0) {
+        ec = std::error_code(errno, std::generic_category());
         return false;
     }
-    auto r = pulp::platform::exec("/bin/sh", {"-c", cmd}, 120000);
-    return r.exit_code == 0;
+    const int out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (out < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        ::close(in);
+        return false;
+    }
+    std::vector<char> chunk(1 << 16);
+    bool ok = true;
+    for (;;) {
+        const auto got = ::read(in, chunk.data(), chunk.size());
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got < 0) {
+            ec = std::error_code(errno, std::generic_category());
+            ok = false;
+            break;
+        }
+        if (got == 0)
+            break;
+        for (ssize_t done = 0; done < got;) {
+            const auto wrote = ::write(out, chunk.data() + done, static_cast<size_t>(got - done));
+            if (wrote < 0 && errno == EINTR)
+                continue;
+            if (wrote < 0) {
+                ec = std::error_code(errno, std::generic_category());
+                ok = false;
+                break;
+            }
+            done += wrote;
+        }
+        if (!ok)
+            break;
+    }
+    ::close(in);
+    if (::close(out) != 0 && ok) {
+        ec = std::error_code(errno, std::generic_category());
+        ok = false;
+    }
+    return ok;
+#else
+    // LCOV_EXCL_START
+    return fs::copy_file(from, to, fs::copy_options::none, ec);
+    // LCOV_EXCL_STOP
 #endif
+}
+
+#ifndef _WIN32
+// An owned directory or file descriptor.
+struct FdGuard {
+    int fd = -1;
+    explicit FdGuard(int f = -1) : fd(f) {}
+    FdGuard(const FdGuard&) = delete;
+    FdGuard& operator=(const FdGuard&) = delete;
+    ~FdGuard() {
+        if (fd >= 0)
+            ::close(fd);
+    }
+};
+
+std::string errno_text(int err) {
+    return std::generic_category().message(err);
+}
+
+std::function<void(const fs::path&)>& merge_hook() {
+    static std::function<void(const fs::path&)> hook;
+    return hook;
+}
+
+// Moves `name` from one held directory to another only when the target does
+// not exist, atomically. Where there is no atomic no-replace rename this
+// fails closed (ENOTSUP): a check followed by a rename could replace an entry
+// created in between.
+int rename_beneath_exclusive(int from_dir, const char* from_name, int into_dir,
+                             const char* to_name) {
+#if defined(__APPLE__)
+    return ::renameatx_np(from_dir, from_name, into_dir, to_name, RENAME_EXCL);
+#elif defined(__linux__) && defined(SYS_renameat2)
+    // 1 is RENAME_NOREPLACE; through syscall(2) so an older C library still
+    // reaches it.
+    const long rc = ::syscall(SYS_renameat2, from_dir, from_name, into_dir, to_name, 1u);
+    if (rc != 0 && (errno == EINVAL || errno == ENOSYS))
+        errno = ENOTSUP;
+    return rc == 0 ? 0 : -1;
+#else
+    (void)from_dir;
+    (void)from_name;
+    (void)into_dir;
+    (void)to_name;
+    errno = ENOTSUP;
+    return -1;
+#endif
+}
+
+// Moves the entries of the held directory `from` into the held directory
+// `into`, the way tar writes into an existing tree: a directory present on
+// both sides is merged and keeps its mode, a file or link is replaced (the
+// link itself, never what it names), and nothing in `into` that the archive
+// does not name is touched. Every step is relative to a descriptor opened
+// without following a link, so renaming or replacing anything under the
+// destination while this runs cannot redirect a write outside the tree that
+// was opened. `shown` names `into` in messages. Returns an error text.
+std::string merge_beneath(int from, int into, const fs::path& shown) {
+    if (merge_hook())
+        merge_hook()(shown);
+    std::vector<std::string> names;
+    {
+        const int listing = ::dup(from);
+        DIR* dir = listing < 0 ? nullptr : ::fdopendir(listing);
+        if (dir == nullptr) {
+            if (listing >= 0)
+                ::close(listing);
+            return "cannot list the extracted tree: " + errno_text(errno);
+        }
+        errno = 0;
+        while (const dirent* entry = ::readdir(dir)) {
+            const std::string name = entry->d_name;
+            if (name != "." && name != "..")
+                names.push_back(name);
+        }
+        const int err = errno;
+        ::closedir(dir);
+        if (err != 0)
+            return "cannot list the extracted tree: " + errno_text(err);
+    }
+    for (const auto& name : names) {
+        const auto target = shown / name;
+        struct stat source{};
+        if (::fstatat(from, name.c_str(), &source, AT_SYMLINK_NOFOLLOW) != 0)
+            return "cannot read " + name + ": " + errno_text(errno);
+        struct stat existing{};
+        const bool target_exists =
+            ::fstatat(into, name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0;
+        if (!target_exists && errno != ENOENT)
+            return "cannot inspect " + target.string() + ": " + errno_text(errno);
+        const bool source_dir = S_ISDIR(source.st_mode);
+        const bool target_dir = target_exists && S_ISDIR(existing.st_mode);
+        if (source_dir && target_dir) {
+            FdGuard child_from(
+                ::openat(from, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+            FdGuard child_into(
+                ::openat(into, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+            if (child_from.fd < 0 || child_into.fd < 0)
+                return "cannot open " + target.string() +
+                       " without following a link: " + errno_text(errno);
+            if (auto why = merge_beneath(child_from.fd, child_into.fd, target); !why.empty())
+                return why;
+            continue;
+        }
+        if (target_dir)
+            return target.string() + " is a directory and the archive has a file of that name";
+        if (target_exists && ::unlinkat(into, name.c_str(), 0) != 0 && errno != ENOENT)
+            return "cannot replace " + target.string() + ": " + errno_text(errno);
+        // Moving a directory to another parent needs write permission on it;
+        // its own mode is put back afterwards through a descriptor that
+        // follows the directory, not its name.
+        FdGuard moved_dir;
+        if (source_dir) {
+            moved_dir.fd =
+                ::openat(from, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (moved_dir.fd < 0 || ::fchmod(moved_dir.fd, source.st_mode | S_IWUSR) != 0)
+                return "cannot prepare " + name + " for the move: " + errno_text(errno);
+        }
+        if (rename_beneath_exclusive(from, name.c_str(), into, name.c_str()) != 0)
+            return "cannot move " + name + " into " + shown.string() + ": " + errno_text(errno);
+        if (source_dir && ::fchmod(moved_dir.fd, source.st_mode & 07777) != 0)
+            return "cannot restore the mode of " + target.string() + ": " + errno_text(errno);
+    }
+    return {};
+}
+#endif
+
+// Merges the extracted tree into the existing directory <into>; see
+// merge_beneath. Windows merges by path, best-effort against a concurrent
+// writer (the PARKED/windows follow-up).
+std::string merge_into(const fs::path& from, const fs::path& into) {
+#ifndef _WIN32
+    FdGuard from_fd(::open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (from_fd.fd < 0)
+        return "cannot open " + from.string() + ": " + errno_text(errno);
+    FdGuard into_fd(::open(into.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (into_fd.fd < 0)
+        return "cannot open " + into.string() + " without following a link: " + errno_text(errno);
+    return merge_beneath(from_fd.fd, into_fd.fd, into);
+#else
+    // LCOV_EXCL_START
+
+    std::error_code ec;
+    std::vector<fs::path> entries;
+    for (fs::directory_iterator it(from, ec); !ec && it != fs::directory_iterator();
+         it.increment(ec))
+        entries.push_back(it->path());
+    if (ec)
+        return "cannot list " + from.string() + ": " + ec.message();
+    for (const auto& entry : entries) {
+        const auto target = into / entry.filename();
+        const auto source_status = fs::symlink_status(entry, ec);
+        if (ec)
+            return "cannot read " + entry.string() + ": " + ec.message();
+        const auto target_status = fs::symlink_status(target, ec);
+        const bool target_exists = !ec && fs::exists(target_status);
+        ec.clear();
+        const bool source_dir = fs::is_directory(source_status);
+        const bool target_dir = target_exists && fs::is_directory(target_status);
+        if (source_dir && target_dir) {
+            if (auto why = merge_into(entry, target); !why.empty())
+                return why;
+            continue;
+        }
+        if (target_dir)
+            return target.string() + " is a directory and the archive has a file of that name";
+        if (target_exists) {
+            fs::remove(target, ec); // a file or a link: the link itself, never what it names
+            if (ec)
+                return "cannot replace " + target.string() + ": " + ec.message();
+        }
+        // Moving a directory to another parent needs write permission on it;
+        // its own mode is put back after the move.
+        std::optional<fs::perms> mode;
+        if (source_dir) {
+            mode = source_status.permissions();
+            fs::permissions(entry, fs::perms::owner_write, fs::perm_options::add, ec);
+            ec.clear();
+        }
+        fs::rename(entry, target, ec);
+        if (ec)
+            return "cannot move " + entry.filename().string() + " into " + into.string() + ": " +
+                   ec.message();
+        if (mode) {
+            fs::permissions(target, *mode, fs::perm_options::replace, ec);
+            if (ec)
+                return "cannot restore the mode of " + target.string() + ": " + ec.message();
+        }
+    }
+    return {};
+    // LCOV_EXCL_STOP
+#endif
+}
+
+} // namespace
+
+void set_extract_merge_hook_for_testing(std::function<void(const fs::path&)> hook) {
+#ifndef _WIN32
+    merge_hook() = std::move(hook);
+#else
+    (void)hook;
+#endif
+}
+
+namespace {
+std::function<void()>& read_beneath_hook() {
+    static std::function<void()> hook;
+    return hook;
+}
+} // namespace
+
+void set_read_beneath_hook_for_testing(std::function<void()> hook) {
+    read_beneath_hook() = std::move(hook);
+}
+
+bool read_regular_file_beneath(const fs::path& root, const fs::path& rel, std::string& out,
+                               std::string& error) {
+    auto refuse = [&](const std::string& why) {
+        error = rel.generic_string() + " " + why;
+        return false;
+    };
+    std::vector<std::string> parts;
+    for (const auto& part : rel) {
+        const auto text = part.string();
+        if (text.empty() || text == ".")
+            continue;
+        if (text == ".." || part.has_root_name() || part.has_root_directory())
+            return refuse("is not a relative path inside the package");
+        parts.push_back(text);
+    }
+    if (parts.empty())
+        return refuse("names no file");
+#ifndef _WIN32
+    FdGuard dir(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (dir.fd < 0)
+        return refuse("cannot be read: the package root cannot be opened: " + errno_text(errno));
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        FdGuard next(
+            ::openat(dir.fd, parts[i].c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (next.fd < 0)
+            return refuse("is not inside the package without a link: " + errno_text(errno));
+        std::swap(dir.fd, next.fd);
+    }
+    // O_NONBLOCK: a FIFO under the name must not block the open.
+    FdGuard file(
+        ::openat(dir.fd, parts.back().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    if (file.fd < 0)
+        return refuse(errno == ELOOP ? "is a symbolic link"
+                                     : "cannot be opened: " + errno_text(errno));
+    struct stat st{};
+    if (::fstat(file.fd, &st) != 0)
+        return refuse("cannot be read: " + errno_text(errno));
+    if (!S_ISREG(st.st_mode))
+        return refuse("is not a regular file");
+    if (st.st_nlink != 1)
+        return refuse("is a hard link");
+    if (read_beneath_hook())
+        read_beneath_hook()();
+    std::string bytes;
+    char buffer[1 << 14];
+    for (;;) {
+        const auto got = ::read(file.fd, buffer, sizeof buffer);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got < 0)
+            return refuse("cannot be read: " + errno_text(errno));
+        if (got == 0)
+            break;
+        bytes.append(buffer, static_cast<std::size_t>(got));
+    }
+    out = std::move(bytes);
+    return true;
+#else
+    // LCOV_EXCL_START
+    // Windows checks by path, best-effort against a concurrent writer (the
+    // PARKED/windows follow-up).
+    const auto path = root / rel;
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    if (ec || !fs::is_regular_file(status))
+        return refuse("is not a regular file");
+    if (fs::hard_link_count(path, ec) != 1 || ec)
+        return refuse("is a hard link");
+    if (read_beneath_hook())
+        read_beneath_hook()();
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return refuse("cannot be opened");
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+    // LCOV_EXCL_STOP
+#endif
+}
+
+bool extract_archive(const fs::path& archive, const fs::path& dest_in, const std::string& format,
+                     std::string* error, const std::string& expected_sha256) {
+    auto fail = [&](std::string why) {
+        if (error)
+            *error = std::move(why);
+        return false;
+    };
+    if (format != "zip" && format != "tar.gz" && format != "tar.xz")
+        return fail("unsupported archive format '" + format + "'");
+    fs::path dest = dest_in;
+    if (!dest.has_filename())
+        dest = dest.parent_path();
+    if (dest.empty())
+        return fail("no destination given");
+    // The destination is a real directory or absent: a link to a directory
+    // would send the move below into whatever it names.
+    std::error_code ec;
+    const auto dest_status = fs::symlink_status(dest, ec);
+    const bool dest_absent = ec == std::errc::no_such_file_or_directory || !fs::exists(dest_status);
+    if (ec && !dest_absent)
+        return fail("cannot inspect " + dest.string() + ": " + ec.message());
+    if (!dest_absent && !fs::is_directory(dest_status))
+        return fail("refusing to extract into " + dest.string() +
+                    ": it is not a real directory (a link or a file)");
+    // A bare relative name has an empty parent; the staging directory goes
+    // beside the destination, so that parent is the current directory.
+    fs::path parent = dest.parent_path();
+    if (parent.empty())
+        parent = ".";
+    ec.clear();
+    fs::create_directories(parent, ec);
+    if (ec)
+        return fail("cannot create " + parent.string() + ": " + ec.message());
+    // Everything below happens in a private staging directory that is removed
+    // however this returns: a snapshot of the archive (so the checksum, the
+    // member list and the extraction read the same bytes), and the extracted
+    // tree, which reaches <dest> only after it passes.
+    StagingGuard guard;
+    const auto staging =
+        create_staging_in(parent, "." + dest.filename().string() + ".extract-", ec);
+    if (ec || staging.empty())
+        return fail("cannot create a staging directory beside " + dest.string() + ": " +
+                    ec.message());
+    guard.path = staging;
+    const auto snapshot = staging / "archive";
+    if (!snapshot_file(archive, snapshot, ec))
+        return fail("cannot read " + archive.string() + ": " + ec.message());
+    if (!expected_sha256.empty()) {
+        auto lower = [](std::string text) {
+            for (auto& c : text)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return text;
+        };
+        if (lower(sha256_file_hex(snapshot)) != lower(expected_sha256))
+            return fail(archive.filename().string() +
+                        " changed after its checksum was verified; nothing was extracted");
+    }
+    // First layer: read the member list and refuse before anything is written.
+    if (const auto why = archive_member_refusal(snapshot, format); !why.empty())
+        return fail("refusing " + archive.filename().string() + ": " + why +
+                    "; a downloaded archive may contain only regular files and directories");
+    // Second layer: extract and walk the result, so an extractor that
+    // disagrees with its own listing still cannot hand over a link.
+    const auto tree = staging / "tree";
+    fs::create_directory(tree, ec);
+    if (ec)
+        return fail("cannot create " + tree.string() + ": " + ec.message());
+    if (!run_extractor(snapshot, tree, format))
+        return fail("the " + format + " extractor failed on " + archive.string());
+    if (const auto link = archive_link_entry(tree); !link.empty())
+        return fail("refusing " + archive.filename().string() + ": " + link +
+                    "; a downloaded archive may contain only regular files and directories");
+    // An absent <dest> takes the tree whole, by one rename in the same
+    // parent. An existing one is written into the way tar would: its own
+    // mode and every file the archive does not name stay as they are.
+    if (dest_absent) {
+#ifndef _WIN32
+        // Exclusive: a destination created since it was found absent is
+        // never replaced.
+        FdGuard staging_fd(
+            ::open(staging.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        FdGuard parent_fd(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        const auto leaf = dest.filename().string();
+        if (staging_fd.fd < 0 || parent_fd.fd < 0 ||
+            rename_beneath_exclusive(staging_fd.fd, "tree", parent_fd.fd, leaf.c_str()) != 0)
+            return fail("cannot move the extracted tree to " + dest.string() + ": " +
+                        errno_text(errno));
+#else
+        fs::rename(tree, dest, ec);
+        if (ec)
+            return fail("cannot move the extracted tree to " + dest.string() + ": " + ec.message());
+#endif
+        return true;
+    }
+    if (auto why = merge_into(tree, dest); !why.empty())
+        return fail("cannot move the extracted tree into " + dest.string() + ": " + why);
+    return true;
 }
 
 static bool verify_video_proof_artifact_manifest(const ToolDescriptor& tool,
@@ -444,8 +1129,9 @@ static bool resolve_verified_artifact_package_root(const ToolDescriptor& tool,
     auto staging = unique_temp_dir("pulp-video-proof-tool-artifact");
     std::error_code ec;
     fs::remove_all(staging, ec);
-    if (!extract_archive(artifact_path, staging, "zip")) {
-        error = "failed to extract artifact zip: " + artifact_path.string();
+    std::string extract_error;
+    if (!extract_archive(artifact_path, staging, "zip", &extract_error)) {
+        error = "failed to extract artifact zip: " + extract_error;
         return false;
     }
     package_root = staging / "tools" / "local-ci";
@@ -735,8 +1421,10 @@ ToolInstallResult install_binary_tool(const ToolDescriptor& tool, bool force) {
     // Extract
     auto extract_dir = download_dir / (tool.id + "-extract");
     fs::remove_all(extract_dir);
-    if (!extract_archive(archive_path, extract_dir, source.archive_format)) {
-        result.error = "Failed to extract " + archive_path.string();
+    std::string extract_error;
+    if (!extract_archive(archive_path, extract_dir, source.archive_format, &extract_error,
+                         observed)) {
+        result.error = "Failed to extract " + archive_path.string() + ": " + extract_error;
         return result;
     }
 

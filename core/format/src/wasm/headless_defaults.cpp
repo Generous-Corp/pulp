@@ -47,7 +47,11 @@ namespace pulp::format {
 
 class AraDocumentController {};
 
-Processor::~Processor() = default;
+// Out of line, so the declaration (and the vtable layout) is unchanged; the
+// body frees the runtime context an adapter published for this instance.
+Processor::~Processor() {
+    detail::release_runtime_context(this);
+}
 
 std::unique_ptr<view::View> Processor::create_view() { return nullptr; }
 

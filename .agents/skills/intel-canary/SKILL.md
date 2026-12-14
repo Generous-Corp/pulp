@@ -149,6 +149,14 @@ lint alone does not establish Intel configuration or native execution.
   resolves the Windows *target* architecture and has a paired x86_64 branch;
   `PulpWindowsSkiaProvider.cmake` is the current example. A host-architecture
   fallback alone does not justify an exemption.
+- **A single-platform prebuilt gets one named constant, not scattered
+  literals.** `PulpVellumResolve.cmake` fetches Vellum's darwin-arm64-only SDK.
+  It names that platform once (`_PULP_VELLUM_PREBUILT_PLATFORM`) and compares
+  it against the target arch (`CMAKE_OSX_ARCHITECTURES`, then
+  `CMAKE_SYSTEM_PROCESSOR`), so only the constant and the arch test are
+  allowlisted. Every other target builds without Vellum rather than fetching
+  the arm64 SDK. Repeating the literal at each use would need an allowlist
+  entry per line and hide a new one.
 - **Class 3 skips comment lines** (`^\s*#`, `^\s*//`) but Python **docstrings**
   are not `#` comments — the `fetch_*` docstrings that list `darwin-arm64,
   darwin-x64, …` are allowlisted explicitly.
@@ -297,3 +305,12 @@ Intel capacity. Its job also skips the release bot's `release/version-bump`
 pull request (`github.head_ref != 'release/version-bump' && (...)`): the bump's
 tree is main's plus version files. Keep that guard on any job added here;
 `tools/scripts/test_bump_fastpath.py` checks it.
+
+### Allowlist entries follow the construct
+
+An allowlist entry matches one source line, so a refactor that moves or rewrites the
+excused construct leaves a stale entry (finding C6) and the new spelling is a fresh C3.
+When a lock or resolver module changes how it names the Darwin arm64 platform, replace
+the entries in `tools/scripts/intel_canary_allowlist.txt` in the same change and say why
+each remaining occurrence is arch-aware (a script-mode default, a name normalisation, or
+a legacy path); never delete an entry without running `intel_canary_lint.py`.

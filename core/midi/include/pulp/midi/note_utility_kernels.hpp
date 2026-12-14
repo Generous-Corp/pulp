@@ -2,7 +2,43 @@
 
 #include <pulp/midi/utility_contract.hpp>
 
+#include <cmath>
+
 namespace pulp::midi {
+
+enum class NoteVelocityMode { Scale, Compress, Fixed, Curve };
+
+struct NoteVelocityMapping {
+    NoteVelocityMode mode = NoteVelocityMode::Scale;
+    float amount = 0;
+    std::uint8_t fixed_velocity = 100;
+};
+
+/// Map a MIDI 1 attack velocity. Zero is reserved for release. For Curve,
+/// positive amounts expand and negative amounts soften the response, keeping
+/// the maximum strike at 127. Compress moves toward or away from velocity 64.
+inline std::uint8_t map_note_velocity(std::uint8_t velocity, NoteVelocityMapping spec) noexcept {
+    if (velocity == 0)
+        return 0;
+    const auto amount = std::isfinite(spec.amount) ? std::clamp(spec.amount, -1.0f, 1.0f) : 0.0f;
+    const float input = std::min<std::uint8_t>(velocity, 127);
+    float mapped = input;
+    switch (spec.mode) {
+    case NoteVelocityMode::Scale:
+        mapped = input * (1.0f + amount);
+        break;
+    case NoteVelocityMode::Compress:
+        mapped = 64.0f + (input - 64.0f) * (1.0f - amount);
+        break;
+    case NoteVelocityMode::Fixed:
+        mapped = spec.fixed_velocity;
+        break;
+    case NoteVelocityMode::Curve:
+        mapped = amount == 0 ? input : 127.0f * std::pow(input / 127.0f, std::exp2(amount));
+        break;
+    }
+    return static_cast<std::uint8_t>(std::clamp(std::lround(mapped), 1L, 127L));
+}
 
 struct NoteLengthSpec {
     std::int64_t length_samples = 1;

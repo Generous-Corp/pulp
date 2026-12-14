@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What Is This
 
-Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C++20 core, Swift on Apple, JS-scripted GPU UIs via Dawn/Skia/QuickJS. See `VISION.md` for the full picture.
+Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C++20 core, Swift on Apple, and GPU editors drawn with Skia on Dawn: Vellum in the released Apple Silicon SDK, the in-tree view layer elsewhere (see "Choosing a UI stack" below). See `VISION.md` for the full picture.
 
 ---
 
@@ -13,9 +13,9 @@ Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C
 ### Build type — Release is the default
 
 **Always build Release unless you're actively investigating a bug.** A
-Debug build of a JS-scripted GPU UI is dramatically slower than its
+Debug build of a GPU editor is dramatically slower than its
 Release equivalent (no -O3, no NDEBUG, asserts live, no inlining of
-canvas / Skia / Yoga / QuickJS) — slow enough that a UX-perceived
+canvas / Skia / Yoga / the JS engine) — slow enough that a UX-perceived
 regression in a Debug build is almost always the build type, not the
 code. A fresh `pulp build`/`dev`/`loop` configure pins `-G Ninja` (when on
 PATH), `-DCMAKE_BUILD_TYPE=${PULP_BUILD_TYPE:-Release}`, and, in the source
@@ -366,7 +366,7 @@ pulp tool run audio-quality-lab -- compare /tmp/ref.wav /tmp/cand.wav --profile 
 
 `compare` runs ONE axis, **no timestamps** (localized output: `run --out-dir`;
 multi-axis: `regression-net`, which does NOT shell to `pulp audio render`).
-`core/host/plugin_slot.hpp` + `offline_signal_graph_host.hpp` are the spine. See the
+`core/host/include/pulp/host/plugin_slot.hpp` + `offline_signal_graph_host.hpp` are the spine. See the
 [`hosting`](.agents/skills/hosting/SKILL.md) skill. **Caveat:** `pulp audio render`
 is bundle-only — an in-tree `Processor` must be rendered test-side via
 `RenderScenario` and written to WAV first.
@@ -482,7 +482,7 @@ Pulp's layout primitives are **CSS Flexbox + CSS Grid**, carried by two engines:
 When implementing a feature or assessing a compat gap, **don't reach for layout primitives outside flex and grid**. If a property in `compat.json` is marked `wontfix` because it requires block/inline/table/multi-column/float/print primitives, that's the architectural ceiling — not a bug to fix. Reasons:
 
 1. **Yoga is the engine.** Adding non-Yoga layout means either a parallel layout engine (double maintenance) or block/table/columns reimplemented over Yoga (massive refactor).
-2. **React Native parity.** RN is also flex+grid-only. `@pulp/react` and the JS bridge depend on this contract.
+2. **React Native parity.** RN is Flexbox-only, so its layouts fit inside this model. `@pulp/react` and the JS bridge depend on this contract.
 3. **GPU-first render pipeline.** Skia/Dawn favor a single tree-walk layout pass; multi-pass sequential algorithms (block flow, table cell auto-sizing, multi-column balancing, float wrap, paginated layout) don't compose with the render pipeline cleanly.
 4. **Use case is structured panels.** Pulp targets audio plugin UIs + cross-platform apps — knobs, faders, side panels, popovers. Newspaper columns and complex tables are not real Pulp use cases.
 5. **Modern design tools output flex/grid.** Figma, Stitch, v0, Pencil all produce flex containers + grid as their default layout primitives. Tooling alignment matters for the design-import path.
@@ -649,29 +649,19 @@ pulp/
 ├── NOTICE.md              # Third-party attribution
 ├── DEPENDENCIES.md        # Tracked dependency inventory with licenses
 ├── CMakeLists.txt         # Root build
-├── Package.swift          # SPM manifest (Apple)
 │
-├── core/                  # Cross-platform C++ subsystems
-│   ├── runtime/
-│   ├── events/
-│   ├── audio/
-│   ├── music/
-│   ├── midi/
-│   ├── signal/
-│   ├── state/
-│   ├── format/
-│   ├── platform/
-│   ├── canvas/
-│   ├── render/
-│   └── view/
-│
-├── apple/                 # Swift subsystems (Apple only)
+├── core/                  # Cross-platform C++ subsystems. `pulp authority list` and
+│                          #   docs/reference/modules.md route to them. canvas/,
+│                          #   render/ and view/ are frozen while UI moves to Vellum.
+├── integrations/          # Editor seams: pulp-vellum*, pulp-native, rmlui-native
+├── apple/                 # Swift subsystems and Package.swift (Apple only)
 ├── inspect/               # Component inspector
 ├── tools/                 # Build tooling, CMake modules, scripts, templates
 ├── test/                  # Test framework and harnesses
 ├── ship/                  # Packaging, signing, distribution
-├── ci/                    # GitHub Actions workflows
-├── claude/                # Claude Code plugin (commands, skills)
+├── ci/                    # Coverage surface/target maps, visual-harness Dockerfile
+├── .claude-plugin/        # Claude Code plugin manifest (commands in .claude/commands/,
+│                          #   skills in .agents/skills/, hooks in hooks/)
 ├── examples/              # Example projects
 ├── external/              # Third-party dependencies (vendored or fetched)
 ├── docs/                  # PUBLIC documentation (getting-started, API, guides)
@@ -1097,6 +1087,7 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
 - Validate complete matched GPU-audio trial captures and summarize their declared CPU, latency, transfer, and disposition evidence. → `tools/scripts/gpu_audio_p4_evidence.py`
   - ⚠ **Cannot see:** Validates recorded evidence only; does not run the product benchmark, authenticate provider/build attestations, or assign a physical program verdict.
 - Build and verify blinded capture packs for a sampler heritage profile without recording machine identity. → `tools/audio/heritage-calibration/heritage_calibration.py`
+- Reanalyse paired plugin measurements with quiet gates, calibrated controls and confidence intervals. → `pulp bench report`
 
 **build** — build and test only what a diff touches
 - Build or test only what your diff touches — the selection behind `pulp build/dev/loop/test` in a source checkout (projection lives in changed_surface_inventory.py). → `pulp affected`
@@ -1114,10 +1105,14 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
   - ⚠ **Cannot see:** Replays with TODAY's classify_changes.py and today's required-context list, and reads required contexts as check-runs completed before the group, so an old head's eligibility is approximate. History records no runner image (null on both sides, so no image check applies), no recorded source keys (`source-keys` reconstructs tier-1a keys from git and ONE build graph, so pairs far from that graph's commit are approximate) and no exoneration verdicts (every final failure counts as real). A build-failed group is excluded from test scoring; `build_failures_skipped` lists the ones a build-skipping policy would have skipped. `collect` exits 1 when it finds no merge groups or no head pairs (a broken instrument, not an empty history).
 
 **editor-open** — measure what a host shows while a plug-in editor opens
+- You need to know whether a candidate build of a plug-in's editor is at least as fast and as smooth as a reference build (the Pulp-UI build for a UI-stack change or a Vellum pin bump, pinned main otherwise), with gates that fail on the specific defects of a slow embedded editor. → `tools/editor-open/editor_ab.py`
+  - ⚠ **Cannot see:** Editors run off-screen and never key, so focus, keyboard, on-screen vsync and a host's own window handling are out of reach; frame counts are relative between A and B, not real fps. Ratchet verdicts are only as good as A's floor, which is wide on a loaded host (a busy host has put a 700 ms spread on one build's open time), so run it under a lease. A first run is the cold load and is reported apart. The watch gates fingerprint presented frames, so an editor whose content is static in A but animates in B fails idle-static, and one that animates only on input needs a watch step after input.
 - A user reports an AU editor opening in stages in Logic (small/placeholder, then empty, then the UI) and you need the stages a host window actually showed out of process, and how long the host waited for the view. → `tools/editor-open/editor_open_oop_probe.sh`
   - ⚠ **Cannot see:** Reads back the host's own window with CGWindowListCreateImage, which must run in the logged-in GUI session (hence --gui-session over ssh) and has read back only the host backdrop on a macOS 27 host while the editor was demonstrably drawing; a run whose every image is host-empty proves the instrument blind, not the editor. It sees what is composited, not why — pair it with a trace from the plug-in process (~/.config/pulp/trace-autostart in a traced build).
 - You need host-side evidence that built plug-in bundles (CLAP, VST3, AU v2) load, open/resize/close/reopen their editors, keep audio byte-identical with the editor open, and coexist with another plug-in in one process — the data the Vellum parity host lane compares. → `tools/editor-open/host_lane_probe.sh`
   - ⚠ **Cannot see:** Records observations, never a verdict — the paired comparison and its negative controls live in Vellum tools/parity/host_lane.py. Read-back uses CGWindowListCreateImage on the probe's own off-screen window; a frame with read=false is a blind instrument, not an empty editor. Animated editors do not reproduce pixel for pixel across runs.
+- You need before/after numbers for plug-in startup or editor cost in a real host (instantiate, editor open, first frame, idle CPU, RSS, bundle size), with an A/A noise floor so only a real move is flagged. → `tools/testing/daw-smoke/reaper_perf_capture.py`
+  - ⚠ **Cannot see:** Measures only what the named slices cover; an uninstrumented cost shows up only in the OS CPU and RSS numbers. Slice times are wall clock (a macOS plug-in trace has no thread CPU time) and wall timings on a shared host are noise, reported but never deciding. No param-to-pixel latency. Editor metrics are INCONCLUSIVE, never zero, when the display is locked. Comparisons are distribution-free permutation tests (Hodges-Lehmann shift, Holm-corrected); seeded under the gate recipe at 10 runs the false-regression rate is under 1% and no-change runs are inconclusive under 2% for Gaussian, t(3), lognormal and 10%-outlier noise, but power for a +3 sigma shift falls from 95% (Gaussian) to 36% (outlier runs), and a tail of 3 bad runs in 10 cannot be flagged by any distribution-free test (5 can). Only the shift family exits 1; spread and tail growth are INCONCLUSIVE. Timing, memory and size need 5 runs a side, a gate needs 10 (--recipe row10-editor-ab), and a 3-run capture proves counts only. Quality covers frame, repaint and present counts and event-driven determinism only, and visual and audio parity are not checked, and with --editor the quality block is null (INCONCLUSIVE) when frame counts are missing. A/A runs through the same comparison, so its flags are the measured false-positive rate, not a proof the floor is right. No AU.
 
 **artifact-census**
 - Before shipping or reviewing a plug-in or app that draws with Dawn (a Vellum editor, a GPU view) — prove each artifact brings at most one Dawn into a process, keeps a bundled one hidden, and installs the proc table only through the one bootstrap. → `tools/scripts/dawn_binding_census.py`
@@ -1310,7 +1305,7 @@ When you modify files in `core/`, `examples/`, or `tools/cli/`:
    - `reference/modules.md` — module descriptions
    - `reference/cli.md` — CLI reference
    - `reference/capabilities.md` — capability listings
-   - Example pages in `docs/examples/` if examples changed
+   - The page under `docs/examples/` that documents an example, if that example changed
 4. Run `tools/check-docs.sh` (or `pulp docs check`) to validate consistency.
 
 ### CI / Config Docs Maintenance Rule
@@ -1345,7 +1340,7 @@ Skills in `.agents/skills/` are living documents. When you discover a gotcha, fi
 2. **What to add**: Gotchas, conventions, corrected assumptions, new build/deploy recipes. Not ephemeral task state.
 3. **What NOT to add**: Things derivable from reading the code or git log. Skills capture *why* and *watch out for*, not *what exists*.
 4. **Mapping**: Match the change path to the skill:
-   - `core/render/platform/android/`, `android/`, `tools/cmake/PulpAndroid.cmake` → `android`
+   - `integrations/legacy-platform-hosts/android/src/`, `android/`, `tools/cmake/PulpAndroid.cmake` → `android`
    - `tools/cli/`, `core/format/src/standalone.cpp` → `cli-maintenance`
    - `core/format/src/aax*`, AAX SDK → `aax`
    - `ci/`, `tools/local-ci/`, `.github/workflows/` → `ci`
@@ -1429,7 +1424,7 @@ Shipyard is pinned in `tools/shipyard.toml` and auto-discovers Pulp's `tools/scr
 | Config doc     | `Config-Doc: skip reason="..."` (a mapped CI/release config surface changed without its guide doc — see `tools/scripts/config_doc_map.json`) |
 
 **Reference-Lineage trailer** (required on any commit touching
-`core/format/host_quirks.cpp` or `core/format/include/pulp/format/host_quirks/`):
+`core/format/src/host_quirks.cpp` or `core/format/include/pulp/format/host_quirks/`):
 
 | Trailer                                                                                  |
 |------------------------------------------------------------------------------------------|
@@ -1508,7 +1503,7 @@ Use only these values for `status:` fields in manifests:
 - Screenshot capture and comparison (automated in CI)
 - The component inspector (pulp-inspect) doubles as a validation tool
 - WebDriver-based automation via tauri-plugin-webdriver patterns
-- **Headless screenshot verification**: Before launching a UI window for visual inspection, use `render_to_file()` or the `--screenshot` flag on preview apps to capture a headless PNG and verify the rendering is correct. Never show the user an empty or broken window. Example: `./build/examples/ui-preview/pulp-ui-preview --screenshot` renders to `/tmp/pulp-animation-preview.png` without opening a window.
+- **Headless screenshot verification**: Before launching a UI window for visual inspection, use `render_to_file()` or the `--screenshot` flag on preview apps to capture a headless PNG and verify the rendering is correct. Never show the user an empty or broken window. Example: `pulp run --headless --screenshot ui.png` renders a standalone offscreen and saves the PNG without opening a window.
   - **Prefer the Skia backend for any UI with images** (assets, icons, imported designs). `render_to_png`'s default macOS backend is CoreGraphics. Its canvas now composites file images (`#6223 S34` wired the ImageIO decoder into `draw_image_from_file` / `measure_image_from_file`); before that it rendered each image's *filename as placeholder text* (empty boxes + scattered `*.png`), which looked like a broken import but was just the backend. Even now that CG draws images, the Skia backend (`ScreenshotBackend::skia`) is the fidelity reference — its gradient/anti-aliasing raster matches the live GPU compositor an import runs on, while CG's differs. `pulp import-design --validate` defaults to `--screenshot-backend skia` for this reason; only pass `coregraphics` deliberately. Re-render with Skia before calling a CoreGraphics render the import result. See the `screenshot` skill.
 
 **Audio:**
@@ -1864,11 +1859,9 @@ every agent (Claude and Codex) and contributor, not optional:
 2. **Adversarial review** (complete-feature bar, not happy-path) — hunt for
    correctness bugs, missed edge cases, and unverified claims.
 
-Run both **inline by default** (cheap — you read the diff and apply the two
-lenses) or via `/code-review`. The heavier `autoreview` (Codex panel) and
-`thermo-nuclear-code-quality-review` skills are **opt-in** — use them only when
-you want the deep/expensive pass. Either way the review happens and findings are
-swept before the PR lands.
+Run both **inline by default** or via `/code-review`; `autoreview` and the thermo-nuclear
+skills are **opt-in**. Depth scales with risk ([`docs/guides/code-review.md`](docs/guides/code-review.md));
+new public headers follow [`docs/guides/api-design.md`](docs/guides/api-design.md) (`api-design` skill).
 
 ---
 
@@ -1981,6 +1974,7 @@ Alphabetical. One line of purpose per skill. Each directory at `.agents/skills/<
 | `ableton-link` | Configure, implement, and test Pulp's optional desktop Ableton Link tempo-sync adapter while preserving the developer-supplied SDK, licensing, realtime, latency-compensation, and no-install boundaries. |
 | `agent-capabilities` | Maintain Pulp's installed design-time agent capability manifest and public-surface ledger. |
 | `android` | Android platform development for Pulp — NDK cross-compilation, Oboe audio, Dawn/Skia GPU rendering, JNI bridge, touch interaction, emulator workflows, and end-to-end smoke validation. |
+| `api-design` | Design rules for new public headers and APIs in Pulp: layering of the audio core, strong types for quantities, small composable processors, separation of processing, model and presentation, lean includes, and docs order. |
 | `ara` | Optional ARA support for Pulp, including developer-supplied ARA SDK setup, CMake enablement, adapter companion APIs, validation, and ARA-aware plugin implementation guidance. |
 | `audio-harness` | The measurement surface for ALL Pulp DSP and audio-pipeline work — read it BEFORE writing or gating DSP, not only when something already sounds wrong. |
 | `audio-headless-debug` | Reproduce and debug "only happens in a DAW" audio plugin bugs (cutouts, glitches, parameter-change failures) entirely offline — headless Processor scenes for DSP bugs and a standalone AudioUnit host probe for adapter/host-interaction bugs. |
@@ -2044,13 +2038,14 @@ Alphabetical. One line of purpose per skill. Each directory at `.agents/skills/<
 | `trace-sql` | SQL discipline for querying Pulp Perfetto traces (.pftrace) with trace_processor — idempotent CREATE OR REPLACE PERFETTO views, GLOB not LIKE, dur = -1 incomplete-slice handling, EXTRACT_ARG for span args, joining on stable utid/upid, SPAN_JOIN PARTITIONED, and the draft→validate→execute loop. |
 | `update-demos` | Rebuild, re-pin, and republish Pulp's downstream demo/example repos against a new or the latest SDK. |
 | `upgrade` | Guide users through `pulp upgrade` — discover new CLI releases, interpret migration notes for the hop they're performing, and apply breaking-change fixes (CMake macro renames, API surface changes, config file moves). |
+| `vellum-editor-performance` | The performance contract for a plug-in editor built with Pulp and Vellum (`--ui vellum`, `pulp_add_vellum_editor_package`, a scripted Vellum editor). |
 | `video-proof` | Record, compose, publish, serve, and review short desktop validation video proofs for Pulp UX/test-harness work. |
 | `view-bridge` | Plugin editors — load before writing or changing a JS/scripted plugin UI, its create_view(), or anything an editor does at open (view-first document load, never blocking the host's view-creation call), or a UI that animates, shows meters, analyzers or modulation, or handles pointer drawing, drag or zoom, and for editor lifecycle and multi-view attach. |
 | `vst3` | VST3 format adapter for Pulp — SingleComponentEffect wiring, bus arrangement negotiation, parameter / MIDI event routing, state round-trip, and the pitfalls discovered while wiring the adapter against Steinberg's SDK. |
 | `web-plugins` | Pulp in the browser — the WAM v2 and WebCLAP adapters, the wasm runtime, the Skia/WebGL2 browser window host, and the WebGPU (emdawnwebgpu) GPU-audio lane. |
 | `webview-ui` | Build or iterate on a Pulp WebView UI using the native WebView bridge, embedded assets, directory-backed dev resources, and focused WebView validation. |
 
-This table of 72 skills is GENERATED from each
+This table of 74 skills is GENERATED from each
 `.agents/skills/<name>/SKILL.md` frontmatter by
 `tools/scripts/skills_doc_check.py --write`. Do not edit it by hand.
 <!-- generated:end id=skills-digest -->
@@ -2059,7 +2054,7 @@ When adding a new skill, register its subsystem in `tools/scripts/skill_path_map
 
 ### Claude Code Plugin
 
-Pulp ships as a Claude Code plugin with slash commands (`/build`, `/test`, `/create`, `/status`, `/validate`, `/design`, `/ship`, `/import-design`, `/audio-harness`), skills, and hooks. The plugin manifest is at `.claude-plugin/plugin.json`. See `docs/guides/claude-code-plugin.md` for installation and full details.
+Pulp ships as a Claude Code plugin with slash commands (`/test`, `/create`, `/status`, `/validate`, `/design`, `/ship`, `/import-design`, `/audio-harness`), skills, and hooks. The plugin manifest is at `.claude-plugin/plugin.json`. See `docs/guides/claude-code-plugin.md` for installation and full details.
 
 ### How a PR lands here
 

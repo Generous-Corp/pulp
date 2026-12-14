@@ -191,6 +191,17 @@ std::string WamDescriptorData::to_json() const {
 
 // ── WamProcessorBridge ──────────────────────────────────────────────────
 
+namespace {
+// A WAM runs in a browser AudioWorklet: there is no host process to classify
+// and no host-name channel, so the context names only the wrapper.
+RuntimeContext wam_runtime_context() {
+    RuntimeContext context;
+    context.format = WrapperFormat::wam;
+    context.embedding = Embedding::plugin;
+    return context;
+}
+} // namespace
+
 WamProcessorBridge::WamProcessorBridge(ProcessorFactory factory)
     : factory_(factory) {}
 
@@ -200,6 +211,7 @@ bool WamProcessorBridge::initialize(double sample_rate, int max_block_size) {
     processor_ = factory_();
     if (!processor_) return false;
 
+    processor_->set_runtime_context(wam_runtime_context());
     processor_->set_state_store(&store_);
     processor_->define_parameters(store_);
 
@@ -654,6 +666,7 @@ bool WamStage::initialize(std::unique_ptr<Processor> processor,
     processor_ = std::move(processor);
     if (!processor_) return false;
 
+    processor_->set_runtime_context(wam_runtime_context());
     processor_->set_state_store(&store_);
     processor_->define_parameters(store_);
 

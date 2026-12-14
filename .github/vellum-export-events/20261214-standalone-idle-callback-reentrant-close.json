@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261214-standalone-idle-callback-reentrant-close",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-14T05:51:14Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/include/pulp/view/host_frame_pump.hpp",
+    "core/view/platform/mac/window_host_mac.mm"
+  ],
+  "vellum_inherits": false,
+  "rationale": "The Pulp macOS window hosts hold the idle callback in a slot that never destroys a callable while it is running. Pulp-only edit; the transferred Vellum framework has its own window hosts.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "the edit is to Pulp-owned macOS window host code; after the framework transfer Vellum carries its own host code, which this change does not touch and which is not audited here",
+  "covers_commits": [
+    "4cf75ed98492cd52e4ff89187cd5997280fbd350"
+  ]
+}

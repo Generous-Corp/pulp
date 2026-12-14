@@ -36,7 +36,7 @@ EXPECTED_CHECK_APP_IDS = {
     "sterile-consumer": 15368,
 }
 EXPECTED_VELLUM_READER_APP_ID = 3878000
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 EVENT_ID_RE = re.compile(r"^[0-9]{8}-[a-z0-9][a-z0-9-]{2,79}$")
 SLICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,79}$")
@@ -224,7 +224,7 @@ def validate_map(mapping: dict[str, Any]) -> None:
         raise FreezeError("activation.state must be prepared or active")
     base = activation.get("pulp_extraction_base")
     if not isinstance(base, str) or not SHA_RE.fullmatch(base):
-        raise FreezeError("activation.pulp_extraction_base must be a 40-character SHA")
+        raise FreezeError("activation.pulp_extraction_base must be a 40- or 64-character SHA")
     if state == "prepared":
         if any(activation.get(field) is not None for field in (
             "vellum_authority_commit",
@@ -569,7 +569,7 @@ def validate_event(
             allowed.add("framework_commit")
             commit = event.get("framework_commit")
             if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
-                raise FreezeError(f"event {path} needs a 40-character framework_commit")
+                raise FreezeError(f"event {path} needs a 40- or 64-character framework_commit")
         elif disposition == "emergency-exception":
             allowed.update({"owner", "expiry", "follow_up"})
             owner = event.get("owner")
@@ -618,7 +618,7 @@ def validate_event(
             raise FreezeError(f"event {path} has an invalid authority transition shape")
         commit = event.get("vellum_authority_commit")
         if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
-            raise FreezeError(f"event {path} needs a 40-character authority commit")
+            raise FreezeError(f"event {path} needs a 40- or 64-character authority commit")
         if event.get("approved_by") != EXPECTED_FREEZE_OWNER:
             raise FreezeError(f"event {path} requires the freeze owner's approval")
         counterpart = event.get("counterpart")
@@ -1385,6 +1385,16 @@ def _receipt_mode(args: argparse.Namespace) -> int:
         repo = args.repo.resolve()
         base = args.base or merge_base(args.base_branch, args.head, repo)
         report = receipt.check(repo, base, args.head)
+    except receipt.ReceiptInputError as exc:
+        # A committed input the gate rejects is a verdict, not a failure to
+        # run: write it, so a local preflight reports it instead of reading
+        # an absent report as clean. The exit stays 1.
+        rejected = {"status": "fail", "state": "active", "rejected": str(exc)}
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(rejected, indent=2, sort_keys=True) + "\n",
+                               encoding="utf-8")
+        print(f"vellum-freeze receipt mode: {exc}", file=sys.stderr)
+        return 1
     except (receipt.ReceiptDriftError, FreezeError, OSError) as exc:
         print(f"vellum-freeze receipt mode: {exc}", file=sys.stderr)
         return 1
@@ -1406,6 +1416,9 @@ def _receipt_mode(args: argparse.Namespace) -> int:
             # The framework-transfer record must be Vellum's transfer record at
             # its framework_commit, a commit on Vellum's main.
             problems += receipt.transfer_copy_problems(repo, (base, args.head), fetch)
+            # Each vellum_ref an added export event names must be a Vellum
+            # issue, or a commit on Vellum's main.
+            problems += receipt.claim_ref_problems(repo, base, args.head, fetch)
         except (receipt.ReceiptDriftError, FreezeError, OSError) as exc:
             print(f"vellum-freeze receipt mode: {exc}", file=sys.stderr)
             return 1

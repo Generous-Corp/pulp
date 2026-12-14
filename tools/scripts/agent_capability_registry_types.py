@@ -4,10 +4,10 @@ from __future__ import annotations
 from typing import Any
 
 
-def availability() -> dict[str, Any]:
+def availability(platforms: tuple[str, ...] = ("all",)) -> dict[str, Any]:
     return {
-        "state": "available",
-        "platforms": ["all"],
+        "state": "available" if platforms == ("all",) else "conditional",
+        "platforms": list(platforms),
         "required_features": [],
     }
 
@@ -19,6 +19,7 @@ def binding(
     include: str,
     qualified_name: str,
     target: str,
+    platforms: tuple[str, ...] = ("all",),
     address_expression: str | None = None,
     header_fingerprint: str | None = None,
 ) -> dict[str, Any]:
@@ -34,7 +35,7 @@ def binding(
         "include": include,
         "qualified_name": qualified_name,
         "target": target,
-        "availability": availability(),
+        "availability": availability(platforms),
     }
     if header_fingerprint is not None:
         result["_legacy_header_fingerprint"] = header_fingerprint

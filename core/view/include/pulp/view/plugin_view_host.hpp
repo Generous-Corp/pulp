@@ -212,10 +212,12 @@ public:
     // view, so the first thing it composites is that frame rather than the
     // backing layer's colour. `ViewBridge::prepare_first_frame()` calls this
     // once the document is mounted (content-first open). A host that can paint
-    // without a window (the macOS GPU host draws into its CAMetalLayer) does so
-    // and returns true; one that only paints from the platform's display pass
-    // marks itself dirty, so that first pass draws the tree, and returns false.
-    // Main thread only.
+    // before its first display pass (the macOS GPU host draws into its
+    // CAMetalLayer) does so and returns true; the macOS GPU host waits when
+    // its view has no window yet, presents the frame as the view joins one, at
+    // that window's scale, and returns false. A host that only paints from the
+    // platform's display pass marks itself dirty, so that first pass draws the
+    // tree, and returns false. Main thread only.
     virtual bool present_first_frame() {
         repaint();
         return false;

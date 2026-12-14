@@ -12,7 +12,7 @@
 #include <pulp/format/detail/standalone_key_schedule.hpp>
 #include <pulp/format/detail/standalone_key_sequence.hpp>
 #include <pulp/format/detail/standalone_musical_typing.hpp>
-#include <pulp/format/detail/standalone_updater.hpp>
+#include <pulp/format/detail/standalone_updater_menu.hpp>
 #include <pulp/format/detail/standalone_window_factory.hpp>
 #include <pulp/format/editor_idle_pump.hpp>
 #include <pulp/format/editor_ui.hpp>
@@ -103,7 +103,7 @@ bool StandaloneApp::run_view_editor(bool use_gpu, const StandaloneConfig& effect
     // before the chrome is built, so the Settings panel offers its Updates tab.
     const auto updater_plan = detail::plan_standalone_updater(
         detail::probe_standalone_updater_environment(effective_config.headless));
-    set_app_update_service(detail::make_standalone_update_service(updater_plan));
+    detail::install_standalone_updater(updater_plan);
 
     std::string editor_error;
     auto bridge = std::make_unique<ViewBridge>(
@@ -167,8 +167,6 @@ bool StandaloneApp::run_view_editor(bool use_gpu, const StandaloneConfig& effect
         size_hints, chrome, desc.name + " — Standalone", use_gpu, bridge->editor_background_rgb());
     detail::add_standalone_settings_menu_command(opts, chrome);
     detail::add_standalone_updater_menu_command(opts, updater_plan);
-    if (updater_plan.start_at_launch)
-        detail::start_standalone_updater();
     opts.initially_hidden = effective_config.headless;
     if (musical_typing_)
         musical_typing_->add_menu_command(opts);
@@ -339,13 +337,15 @@ bool StandaloneApp::run_view_editor(bool use_gpu, const StandaloneConfig& effect
     // / settings poll) rather than clobbering it: capture the current
     // `pre_screenshot_idle` (empty in the inspector-off build, where the
     // standalone idle callback is installed directly) and call it first.
-    // poll() is cheap and safe when the window is hidden or no probe is set.
+    // The inspector polls only while it is on screen: the probe's capture ring
+    // has a single reader, and a hidden inspector draining it would take whole
+    // blocks from the PULP_AUDIO_CAPTURE_WAV and scope dumps.
     if (audio_inspector_ptr) {
         auto prior_idle = pre_screenshot_idle;
         pre_screenshot_idle = [prior_idle, audio_inspector_ptr] {
             if (prior_idle)
                 prior_idle();
-            audio_inspector_ptr->poll();
+            audio_inspector_ptr->poll_when_visible();
         };
         window->set_idle_callback(pre_screenshot_idle);
     }

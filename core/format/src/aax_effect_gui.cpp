@@ -8,20 +8,30 @@
 // it reports one from GetViewSize and pushes later changes back through
 // AAX_IViewContainer::SetViewSize. That is closer to the AU v2 model (forward
 // native size changes) than to VST3's (host asks, then tells).
+//
+// Two editors share this glue: the contract editor a processor's
+// editor_factory() builds (ContractEditorShell), and the create_view() editor
+// on Pulp's view layer (ViewBridge and PluginViewHost). An SDK built with
+// PULP_FORMAT_LEGACY_VIEW=0 serves its UI from Vellum and has no Pulp view
+// layer, so there only the contract editor is compiled.
 
 #include <pulp/format/aax_effect_gui.hpp>
 
 #include <pulp/format/aax_editor.hpp>
 #include <pulp/format/aax_native_view.hpp>
 #include <pulp/format/aax_model.hpp>
+#include <pulp/format/legacy_view.hpp>
 #include <pulp/format/plugin_descriptor.hpp>
-#include <pulp/format/gpu_host_select.hpp>
-#include <pulp/format/editor_idle_pump.hpp>
-#include <pulp/format/view_bridge.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/state/store.hpp>
+
+#if PULP_FORMAT_LEGACY_VIEW
+#include <pulp/format/editor_idle_pump.hpp>
+#include <pulp/format/gpu_host_select.hpp>
+#include <pulp/format/view_bridge.hpp>
 #include <pulp/view/plugin_view_host.hpp>
+#endif
 
 #include <AAX_CEffectGUI.h>
 #include <AAX_Enums.h>
@@ -75,16 +85,32 @@ public:
       // host that drops the GUI without that call would otherwise leak the
       // bridge and strand Processor::on_view_closed.
       teardown();
+      contract_.close();
   }
 
 private:
-    // ── AAX_CEffectGUI pure virtual interface ──────────────────────────────
+  // ── AAX_CEffectGUI pure virtual interface ──────────────────────────────
 
-    /// Called from Initialize(), before any window exists. The editor is built
-    /// in CreateViewContainer() instead, where the parent is known, so open and
-    /// close stay symmetric and a plug-in whose window never appears never
-    /// builds a view tree.
-    void CreateViewContents() override {}
+  /// Called from Initialize(), before any window exists. A processor with an
+  /// editor factory has its editor built here, unattached, so GetViewSize can
+  /// answer with the editor's own size before Pro Tools makes the window.
+  /// The create_view() editor is built in CreateViewContainer() instead,
+  /// where the parent is known, so a plug-in whose window never appears never
+  /// builds a view tree.
+  void CreateViewContents() override {
+      if (!kAaxParentSizeReadable)
+          return;
+      auto* model = host_model();
+      if (model == nullptr || !ContractEditorShell::applies(*model))
+          return;
+      if (!contract_.create(
+              *model,
+              [this](uint32_t w, uint32_t h) {
+                  return publish_view_size(w, h, "editor request") == AAX_SUCCESS;
+              },
+              kAaxParentSizeReadable))
+          runtime::log_error("AAX editor: the editor factory built no editor");
+  }
 
     /// Called from SetViewContainer() once a valid window is present.
     void CreateViewContainer() override {
@@ -117,6 +143,14 @@ private:
             return;
         }
 
+        // A processor with an editor factory: the contract editor built in
+        // CreateViewContents() is attached into the host's view.
+        if (kAaxParentSizeReadable && ContractEditorShell::applies(*model)) {
+            attach_contract_editor(*model, parent);
+            return;
+        }
+
+#if PULP_FORMAT_LEGACY_VIEW
         Processor* processor = model->editor_processor();
         state::StateStore* store = model->editor_store();
         if (!processor || !store) {
@@ -264,8 +298,39 @@ private:
                           plan.width, plan.height, gpu.mode, host_->is_gpu_backed());
 
         reconcile_native_parent(parent, plan);
+#else
+        runtime::log_info("AAX editor: the processor has no editor factory");
+#endif
     }
 
+    /// Attach the factory-built editor to the host's view, building it first
+    /// when CreateViewContents() ran before the model had a processor.
+    void attach_contract_editor(EditorHost& model, void* parent) {
+        if (!contract_.create(
+                model,
+                [this](uint32_t w, uint32_t h) {
+                    return publish_view_size(w, h, "editor request") == AAX_SUCCESS;
+                },
+                kAaxParentSizeReadable)) {
+            runtime::log_error("AAX editor: the editor factory built no editor");
+            return;
+        }
+        NativeParent native;
+#if defined(__APPLE__)
+        native.kind = NativeParentKind::cocoa_view;
+#elif defined(_WIN32)
+        native.kind = NativeParentKind::win32_window;
+#endif
+        native.handle = parent;
+        if (!contract_.attach(native))
+            return;
+        aax_scale_ = aax_display_scale(parent);
+        if (const auto plan = contract_.plan())
+            runtime::log_info("AAX editor: contract editor attached ({}x{})", plan->width,
+                              plan->height);
+    }
+
+#if PULP_FORMAT_LEGACY_VIEW
     /// Fit the native child to the parent Pro Tools handed down.
     ///
     /// `PluginViewHost::attach_to_parent` only adds the child at origin (0,0),
@@ -326,6 +391,7 @@ private:
         schedule_geometry_report(parent, 3.0);
 #endif
     }
+#endif // PULP_FORMAT_LEGACY_VIEW
 
     /// Called from SetViewContainer() when the window goes away.
     void DeleteViewContainer() override { teardown(); }
@@ -336,11 +402,11 @@ private:
         if (!oViewSize) {
             return AAX_ERROR_NULL_ARGUMENT;
         }
-        const auto hints = size_hints();
-        if (!hints) {
+        const auto planned = size_plan();
+        if (!planned) {
             return AAX_ERROR_NULL_OBJECT;
         }
-        const auto plan = plan_editor_size(*hints);
+        const auto& plan = *planned;
         oViewSize->horz = static_cast<float>(aax_host_dimension(plan.width, aax_scale_));
         oViewSize->vert = static_cast<float>(aax_host_dimension(plan.height, aax_scale_));
         log_size_query("GetViewSize", view_size_queries_, *oViewSize);
@@ -353,11 +419,11 @@ private:
         if (!oMinimumViewSize) {
             return AAX_ERROR_NULL_ARGUMENT;
         }
-        const auto hints = size_hints();
-        if (!hints) {
+        const auto planned = size_plan();
+        if (!planned) {
             return AAX_ERROR_NULL_OBJECT;
         }
-        const auto plan = plan_editor_size(*hints);
+        const auto& plan = *planned;
         oMinimumViewSize->horz = static_cast<float>(aax_host_dimension(plan.min_width, aax_scale_));
         oMinimumViewSize->vert =
             static_cast<float>(aax_host_dimension(plan.min_height, aax_scale_));
@@ -395,7 +461,8 @@ private:
         if (n > kLoggedQueries)
             return;
         runtime::log_info("AAX editor: {} #{} -> {}x{} ({})", query, n, static_cast<int>(size.horz),
-                          static_cast<int>(size.vert), bridge_ ? "editor open" : "no editor yet");
+                          static_cast<int>(size.vert),
+                          editor_open() ? "editor open" : "no editor yet");
     }
 
     /// A host parameter change (automation, control surface, another editor).
@@ -404,9 +471,11 @@ private:
     /// work with no GUI open, so it cannot live here. This is the AAX-native
     /// nudge that the next frame should reflect the new value.
     AAX_Result ParameterUpdated(AAX_CParamID /*paramID*/) override {
+#if PULP_FORMAT_LEGACY_VIEW
         if (auto* view = bridge_ ? bridge_->view() : nullptr) {
             view->request_repaint();
         }
+#endif
         return AAX_SUCCESS;
     }
 
@@ -420,6 +489,12 @@ private:
     /// paints the current modulation state.
     AAX_Result TimerWakeup() override {
         PULP_TRACE_SCOPE_NAMED("render", "aax_timer_wakeup");
+        // A contract editor ticks itself from its session's own timer; this
+        // timer is where it learns the host's container changed size.
+        contract_.follow_parent_frame([](void* parent, uint32_t& width, uint32_t& height) {
+            return aax_native_parent_size(parent, width, height);
+        });
+#if PULP_FORMAT_LEGACY_VIEW
         if (!bridge_)
             return AAX_SUCCESS;
         // The view host's frame driver already runs this pump once per
@@ -436,6 +511,7 @@ private:
             idle_pump_();
         if (auto* view = bridge_->view())
             view->request_repaint();
+#endif
         return AAX_SUCCESS;
     }
 
@@ -465,15 +541,43 @@ private:
     /// scripted UI may revise them as it loads. Deferring to
     /// `AAX_CEffectGUI::GetViewSize()` is not an option: it returns AAX_SUCCESS
     /// without writing the point, so the host would read whatever it passed in.
+    /// The sizing plan the host queries answer from: the contract editor's
+    /// own when one is built, else the create_view() editor's hints.
+    std::optional<EditorSizePlan> size_plan() const {
+        if (kAaxParentSizeReadable) {
+            if (auto plan = contract_.plan())
+                return plan;
+        }
+        const auto hints = size_hints();
+        if (!hints)
+            return std::nullopt;
+        return plan_editor_size(*hints);
+    }
+
     std::optional<ViewSize> size_hints() const {
+#if PULP_FORMAT_LEGACY_VIEW
         if (bridge_) {
             return bridge_->size_hints();
         }
+#endif
         auto* model = host_model();
         return model ? model->editor_view_size() : std::nullopt;
     }
 
+    /// Whether the create_view() editor is open (always false without it).
+    bool editor_open() const {
+#if PULP_FORMAT_LEGACY_VIEW
+        return bridge_ != nullptr;
+#else
+        return false;
+#endif
+    }
+
     void teardown() {
+        // A contract editor outlives its container: detached here, destroyed
+        // with this GUI.
+        contract_.detach();
+#if PULP_FORMAT_LEGACY_VIEW
         if (!bridge_ && !host_) {
             return;  // editor never opened
         }
@@ -500,9 +604,10 @@ private:
             bridge_->close();
             bridge_.reset();
         }
+#endif
     }
 
-#if defined(__APPLE__)
+#if PULP_FORMAT_LEGACY_VIEW && defined(__APPLE__)
     /// Read-only: log the parent/child/window frames after the host has had
     /// `delay_seconds` to finish its own window layout. Pro Tools can resize
     /// the container after SetViewContainer returns, and only a later read
@@ -527,19 +632,25 @@ private:
     }
 #endif
 
+    // Declared first so it is destroyed last, after the create_view() editor.
+    ContractEditorShell contract_;
+#if PULP_FORMAT_LEGACY_VIEW
     std::unique_ptr<ViewBridge> bridge_;
     std::unique_ptr<view::PluginViewHost> host_;
     std::function<void()> idle_pump_;
     view::PluginViewHost::GpuSurfaceSubscription gpu_surface_binding_;
+#endif
 #if defined(__APPLE__)
     std::shared_ptr<std::atomic<bool>> geometry_report_alive_;
 #endif
     uint32_t published_width_ = 0; ///< last size handed to SetViewSize
     uint32_t published_height_ = 0;
+#if PULP_FORMAT_LEGACY_VIEW
     /// When the view host's frame driver last ran the idle pump; the timer
     /// defers to the driver while it is within this window.
     static constexpr std::chrono::milliseconds kDriverQuietAfter{120};
     std::chrono::steady_clock::time_point last_driver_pump_{};
+#endif
     mutable std::atomic<uint32_t> view_size_queries_{0};
     mutable std::atomic<uint32_t> minimum_size_queries_{0};
     float aax_scale_ = 1.0f;

@@ -109,7 +109,7 @@ def _git_head() -> str:
     result = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
                             capture_output=True, text=True, check=False, encoding="utf-8")
     head = result.stdout.strip()
-    if result.returncode or not re.fullmatch(r"[0-9a-f]{40}", head):
+    if result.returncode or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", head):
         raise RuntimeError("unable to establish immutable source revision")
     dirty = subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain",
                             "--untracked-files=no"], capture_output=True, text=True,
@@ -233,7 +233,7 @@ def _gpu_health_identity(command: list[str], source_revision: str) -> dict[str, 
         if manifest is None:
             return {"status": "invalid", "reason": "build_identity_missing"}
         text = manifest.read_text(encoding="utf-8")
-        match = re.search(r'kGitSha\s*=\s*"([0-9a-f]{40})"', text)
+        match = re.search(r'kGitSha\s*=\s*"((?:[0-9a-f]{64}|[0-9a-f]{40}))"', text)
         if match is None or match.group(1) != source_revision:
             return {"status": "invalid", "reason": "build_source_revision_mismatch"}
         executable_sha = _file_sha256(executable)
@@ -348,7 +348,7 @@ def collect(*, runner: Callable[..., subprocess.CompletedProcess] = subprocess.r
             source_revision: str | None = None) -> dict[str, Any]:
     """Collect observations and return a receipt, including blocked status."""
     source = source_revision or _git_head()
-    if not re.fullmatch(r"[0-9a-f]{40}", source):
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", source):
         raise RuntimeError("source_revision is not an immutable commit SHA")
     observations = [
         _run([str(HOST_VITALS), "--json"], runner),

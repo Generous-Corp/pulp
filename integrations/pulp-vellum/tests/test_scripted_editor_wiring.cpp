@@ -1,12 +1,23 @@
 #include "../src/scripted_editor_root.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
+#include <vellum/view/scripted_editor_session.hpp>
+#include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/format/editor_assets.hpp>
 #include <pulp/format/editor_prewarm.hpp>
+#include <pulp/format/registry.hpp>
+#include <pulp/runtime/log_sink.hpp>
 #include <pulp/vellum/scripted_editor.hpp>
 #include <vellum/view/scripted_ui_prewarm.hpp>
 
+#include "support/portable_env.hpp"
+#include "support/unique_temp_dir.hpp"
+
 #include <cstdint>
+#include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,7 +39,7 @@ class Processor final : public pulp::format::Processor {
   public:
     pulp::format::PluginDescriptor descriptor() const override {
         pulp::format::PluginDescriptor descriptor;
-        descriptor.bundle_id = "test.vellum.scripted-wiring";
+        descriptor.bundle_id = bundle_id;
         descriptor.name = "Scripted wiring";
         return descriptor;
     }
@@ -41,6 +52,7 @@ class Processor final : public pulp::format::Processor {
         return sizing;
     }
     pulp::format::ViewSize sizing;
+    std::string bundle_id = "test.vellum.scripted-wiring";
     EditorPrewarm editor_prewarm() const override {
         return {{"first script", "second script"}, {"first document", "second document"}};
     }
@@ -48,7 +60,9 @@ class Processor final : public pulp::format::Processor {
 
 class Context final : public pulp::format::EditorContext {
   public:
-    explicit Context(pulp::format::ParamPort& port) : port_(port) {}
+    explicit Context(pulp::format::ParamPort& port,
+                     pulp::format::EditorHostKind kind = pulp::format::EditorHostKind::plugin)
+        : port_(port), kind_(kind) {}
     pulp::format::ParamPort& params() override {
         return port_;
     }
@@ -62,20 +76,30 @@ class Context final : public pulp::format::EditorContext {
         return false;
     }
     pulp::format::EditorHostKind host_kind() const override {
-        return pulp::format::EditorHostKind::plugin;
+        return kind_;
     }
 
   private:
     pulp::format::ParamPort& port_;
+    pulp::format::EditorHostKind kind_;
 };
 
 struct RecordingSession {
     static inline std::vector<::vellum::render::GpuSurface*> attachments;
+    static inline std::optional<::vellum::view::ScriptedUiOptions> options;
+    static inline std::string host_kind;
+    static inline bool load_succeeds = true;
     RecordingSession(::vellum::view::View&, ::vellum::value::ParamModel&,
-                     ::vellum::view::ScriptedUiOptions) {}
-    void set_host_kind(const char*) {}
-    bool load(std::string*) {
-        return true;
+                     ::vellum::view::ScriptedUiOptions opened_with) {
+        options = std::move(opened_with);
+    }
+    void set_host_kind(const char* kind) {
+        host_kind = kind;
+    }
+    bool load(std::string* error) {
+        if (!load_succeeds && error)
+            *error = "no such script";
+        return load_succeeds;
     }
     const char* script_label() const {
         return "recording session";
@@ -179,6 +203,34 @@ TEST_CASE("Scripted root forwards surface replacement and unsubscribes on close"
     REQUIRE(RecordingSession::attachments.size() == 6);
 }
 
+TEST_CASE("Scripted root logs its mode when it opens", "[pulp-vellum][scripted-wiring][log]") {
+    FactoryReset reset;
+    pulp::runtime::CaptureLogSink capture;
+    pulp::runtime::ScopedLogSink scoped(capture);
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    REQUIRE(host);
+    // A host test reads this line to tell the scripted editor from a
+    // generated one. It is logged on attach, not at construction.
+    CHECK_FALSE(capture.contains("mode=scripted"));
+    const pulp::format::NativeParent parent{.kind = pulp::format::NativeParentKind::cocoa_view,
+                                            .handle = host};
+    REQUIRE(editor.attach(parent));
+    CHECK(capture.contains("Vellum editor: opened 'recording session' (mode=scripted, gpu=true)"));
+    editor.detach();
+}
+
 TEST_CASE("Format-core prewarm reaches the Vellum scheduler with both payload lists",
           "[pulp-vellum][scripted-wiring][prewarm]") {
     // Referencing the public factory pulls the production registration object
@@ -241,4 +293,641 @@ TEST_CASE("Scripted root preserves processor resize bounds and design viewport",
     REQUIRE(editor.set_size({1800, 1200, 1.0}));
     CHECK(editor.size().width == 1200);
     CHECK(editor.size().height == 800);
+}
+
+namespace {
+
+constexpr unsigned char kEmbeddedScript[] = "createLabel('status', 'embedded', '');\n";
+
+// The binary-wide editor record a UI_SCRIPT target registers, plus the on-disk
+// copy a dev build also records, cleared again when the case ends.
+struct RegisteredEditorScript {
+    pulp::test::ScopedTempDir dir{"pulp-vellum-scripted-assets"};
+    std::string dev_path = (dir.path / "main.js").string();
+    std::optional<std::string> saved_hot_reload;
+
+    RegisteredEditorScript() {
+        std::ofstream(dev_path) << "createLabel('status', 'disk', '');\n";
+        if (const char* value = std::getenv("PULP_DEV_HOT_RELOAD"))
+            saved_hot_reload = value;
+        pulp::test::unset_env_var("PULP_DEV_HOT_RELOAD");
+        pulp::format::EditorAssets assets;
+        assets.script_path = dev_path.c_str();
+        assets.script_name = "main.js";
+        assets.script = kEmbeddedScript;
+        assets.script_size = sizeof(kEmbeddedScript) - 1;
+        pulp::format::register_editor_assets(assets);
+        RecordingSession::options.reset();
+        RecordingSession::host_kind.clear();
+    }
+    ~RegisteredEditorScript() {
+        pulp::format::reset_editor_assets_for_testing();
+        pulp::format::reset_registry_for_testing();
+        if (saved_hot_reload)
+            pulp::test::set_env_var("PULP_DEV_HOT_RELOAD", saved_hot_reload->c_str());
+        else
+            pulp::test::unset_env_var("PULP_DEV_HOT_RELOAD");
+    }
+};
+
+// Opens the scripted root the way a format adapter does and returns the
+// options its script session was built with.
+::vellum::view::ScriptedUiOptions open_scripted_root(Processor& processor,
+                                                     pulp::format::EditorHostKind kind) {
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port, kind);
+    ::vellum::view::PluginViewHost::set_factory(
+        [](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            return std::make_unique<RecordingHost>();
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    REQUIRE(RecordingSession::options);
+    return *RecordingSession::options;
+}
+
+} // namespace
+
+TEST_CASE("Scripted root evaluates the embedded script in a plug-in host",
+          "[pulp-vellum][scripted-wiring][editor-assets]") {
+    RegisteredEditorScript registered;
+    Processor processor;
+    const auto options = open_scripted_root(processor, pulp::format::EditorHostKind::plugin);
+    CHECK(RecordingSession::host_kind == "plugin");
+    CHECK(options.script_source == reinterpret_cast<const char*>(kEmbeddedScript));
+    CHECK(options.script_name == "main.js");
+    CHECK(options.script_path.empty());
+    CHECK_FALSE(options.enable_hot_reload);
+    CHECK(options.storage_identity == "test.vellum.scripted-wiring/main.js");
+}
+
+TEST_CASE("Scripted root reads the dev build's script file only when it hot reloads",
+          "[pulp-vellum][scripted-wiring][editor-assets]") {
+    RegisteredEditorScript registered;
+    Processor processor;
+
+    SECTION("the standalone app is the dev tool and always reloads") {
+        const auto options =
+            open_scripted_root(processor, pulp::format::EditorHostKind::standalone);
+        CHECK(RecordingSession::host_kind == "standalone");
+        CHECK(options.enable_hot_reload);
+        CHECK(options.script_source.empty());
+        CHECK(options.script_path == std::filesystem::path(registered.dev_path));
+    }
+    SECTION("a plug-in host reloads when the developer exports PULP_DEV_HOT_RELOAD") {
+        REQUIRE(pulp::test::set_env_var("PULP_DEV_HOT_RELOAD", "1") == 0);
+        const auto options = open_scripted_root(processor, pulp::format::EditorHostKind::plugin);
+        CHECK(RecordingSession::host_kind == "plugin");
+        CHECK(options.enable_hot_reload);
+        CHECK(options.script_path == std::filesystem::path(registered.dev_path));
+    }
+    SECTION("a reloading editor keeps the embedded script once the file is gone") {
+        std::filesystem::remove(registered.dev_path);
+        const auto options =
+            open_scripted_root(processor, pulp::format::EditorHostKind::standalone);
+        CHECK(options.enable_hot_reload);
+        CHECK(options.script_source == reinterpret_cast<const char*>(kEmbeddedScript));
+        CHECK(options.script_path.empty());
+    }
+}
+
+TEST_CASE("Scripted root opens the editor its own bundle entry registered",
+          "[pulp-vellum][scripted-wiring][editor-assets]") {
+    RegisteredEditorScript registered;
+    const auto keyed_path = (registered.dir.path / "keyed.js").string();
+    std::ofstream(keyed_path) << "createLabel('status', 'keyed', '');\n";
+    pulp::format::register_plugin(pulp::format::PluginRegistration{
+        .id = "test.vellum.keyed",
+        .factory = nullptr,
+        .ui_script = keyed_path.c_str(),
+    });
+
+    Processor keyed;
+    keyed.bundle_id = "test.vellum.keyed";
+    const auto keyed_options = open_scripted_root(keyed, pulp::format::EditorHostKind::plugin);
+    CHECK(keyed_options.script_path == std::filesystem::path(keyed_path));
+    CHECK(keyed_options.script_source.empty());
+
+    // Another plug-in in the same image falls back to the binary-wide record.
+    Processor other;
+    other.bundle_id = "test.vellum.other";
+    const auto other_options = open_scripted_root(other, pulp::format::EditorHostKind::plugin);
+    CHECK(other_options.script_source == reinterpret_cast<const char*>(kEmbeddedScript));
+    CHECK(other_options.storage_identity == "test.vellum.other/main.js");
+}
+
+TEST_CASE("A scripted editor whose script does not load opens no editor",
+          "[pulp-vellum][scripted-wiring][editor-open]") {
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    int hosts_created = 0;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            ++hosts_created;
+            return std::make_unique<RecordingHost>();
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::EditorFactory<Root> factory;
+
+    RecordingSession::load_succeeds = false;
+    auto failed = factory.create(processor, context, pulp::format::EditorRole::editor);
+    RecordingSession::load_succeeds = true;
+    CHECK(failed == nullptr);
+    CHECK(hosts_created == 0);
+
+    auto opened = factory.create(processor, context, pulp::format::EditorRole::editor);
+    CHECK(opened != nullptr);
+    CHECK(hosts_created == 1);
+}
+
+// pulp::vellum::Editor's first-frame settle: attach presents and returns, and
+// one main-thread task then evaluates the root's pending document, runs its
+// settle rounds back to back and presents again. A recording host stands in
+// for Vellum's, and a recording dispatcher backend holds the task until the
+// test runs it.
+namespace {
+
+class SettleProcessor final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor descriptor;
+        descriptor.bundle_id = "test.vellum.first-frame-settle";
+        descriptor.name = "First-frame settle";
+        return descriptor;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+};
+
+class SettleContext final : public pulp::format::EditorContext {
+  public:
+    explicit SettleContext(pulp::format::ParamPort& port) : port_(port) {}
+    pulp::format::ParamPort& params() override {
+        return port_;
+    }
+    pulp::format::VisualPort* visuals() override {
+        return nullptr;
+    }
+    bool request_resize(const pulp::format::EditorSize&) override {
+        return false;
+    }
+    bool host_action(const pulp::format::HostActionRequest&) override {
+        return false;
+    }
+    pulp::format::EditorHostKind host_kind() const override {
+        return pulp::format::EditorHostKind::plugin;
+    }
+
+  private:
+    pulp::format::ParamPort& port_;
+};
+
+// A document that is pending at attach and owes `rounds_owed` settle rounds
+// once evaluated. Every call is counted, so a test can tell what ran when.
+class SettleSession final : public ::vellum::view::ScriptedEditorSession {
+  public:
+    bool pending = true;
+    int rounds_owed = 3;
+    int loads = 0;
+    int polls = 0;
+    bool document_load_pending() const noexcept override {
+        return pending;
+    }
+    bool borrows_root(const ::vellum::view::View&) const noexcept override {
+        return false;
+    }
+    int evaluated_on_poll = 0;
+    bool load_ok = true;
+    // Run inside complete_pending_load() and poll(): script that closes the
+    // editor or swaps the session.
+    std::function<void()> on_load;
+    std::function<void()> on_poll;
+    // As ScriptedUiSession: a poll evaluates a deferred document, and each
+    // later poll serves one settle round.
+    bool poll(std::string* = nullptr) override {
+        ++polls;
+        if (on_poll)
+            on_poll();
+        if (pending) {
+            pending = false;
+            ++evaluated_on_poll;
+        } else if (rounds_owed > 0) {
+            --rounds_owed;
+        }
+        return true;
+    }
+    bool settling() const noexcept override {
+        return !pending && rounds_owed > 0;
+    }
+    bool complete_pending_load(std::string* error = nullptr) override {
+        ++loads;
+        pending = false;
+        if (on_load)
+            on_load();
+        if (!load_ok && error)
+            *error = "document threw";
+        return load_ok;
+    }
+    void release_root() noexcept override {}
+    void set_host_kind(std::string) override {}
+    void attach_gpu_surface(::vellum::render::GpuSurface*) override {}
+};
+
+SettleSession* g_session = nullptr; // the session the next root offers
+int g_idle_calls = 0;
+
+class SettleRoot final : public ::vellum::view::View {
+  public:
+    SettleRoot(pulp::vellum::EditorEnv&, pulp::format::Processor&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {};
+    }
+    void editor_opened() {}
+    void editor_idle() {
+        ++g_idle_calls;
+        if (g_session != nullptr)
+            (void)g_session->poll();
+    }
+    void editor_closing() {}
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
+        return g_session;
+    }
+};
+
+// A root with the session hook and an idle hook, but no editor_opened().
+class SettleSessionOnlyRoot final : public ::vellum::view::View {
+  public:
+    SettleSessionOnlyRoot(pulp::vellum::EditorEnv&, pulp::format::Processor&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {};
+    }
+    void editor_idle() {
+        ++g_idle_calls;
+        if (g_session != nullptr)
+            (void)g_session->poll();
+    }
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
+        return g_session;
+    }
+};
+
+// A root that defers its presentation until its document has settled.
+class SettleDeferredRoot final : public ::vellum::view::View {
+  public:
+    SettleDeferredRoot(pulp::vellum::EditorEnv&, pulp::format::Processor&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {};
+    }
+    void editor_opened() {}
+    void editor_idle() {
+        ++g_idle_calls;
+        if (g_session != nullptr)
+            (void)g_session->poll();
+    }
+    bool editor_defers_presentation() const {
+        return true;
+    }
+    bool editor_content_ready() const {
+        return g_session != nullptr && !g_session->document_load_pending() &&
+               !g_session->settling();
+    }
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
+        return g_session;
+    }
+};
+
+// A root painted on the CPU that also offers its session.
+class SettleCpuRoot final : public ::vellum::view::View {
+  public:
+    SettleCpuRoot(pulp::vellum::EditorEnv&, pulp::format::Processor&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {};
+    }
+    static bool editor_paints_on_cpu() {
+        return true;
+    }
+    void editor_opened() {}
+    void editor_idle() {
+        ++g_idle_calls;
+        if (g_session != nullptr)
+            (void)g_session->poll();
+    }
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
+        return g_session;
+    }
+};
+
+class SettleHost final : public ::vellum::view::PluginViewHost {
+  public:
+    ::vellum::view::NativeViewHandle native_handle() override {
+        return this;
+    }
+    void attach_to_parent(::vellum::view::NativeViewHandle parent) override {
+        attached = parent == this;
+    }
+    bool is_attached() const noexcept override {
+        return attached;
+    }
+    void detach() override {
+        attached = false;
+    }
+    void repaint() override {}
+    void set_size(uint32_t, uint32_t) override {}
+    Size get_size() const override {
+        return {};
+    }
+    bool present_first_frame() override {
+        ++presents;
+        session_settled_at_present.push_back(g_session == nullptr || !g_session->settling());
+        return true;
+    }
+    void resume_presentation() override {
+        ++resumes;
+    }
+    bool attached = false;
+    int presents = 0;
+    int resumes = 0;
+    std::vector<bool> session_settled_at_present;
+};
+
+// Holds main-thread tasks until the test runs them.
+struct SettleQueuedBackend {
+    std::vector<pulp::events::Task> tasks;
+    pulp::events::MainThreadDispatcher::Token token = 0;
+    explicit SettleQueuedBackend(bool install = true) {
+        if (!install)
+            return;
+        pulp::events::MainThreadDispatcher::Backend backend;
+        backend.post = [this](pulp::events::Task task) {
+            tasks.push_back(std::move(task));
+            return true;
+        };
+        backend.is_main_thread = [] { return true; };
+        token = pulp::events::MainThreadDispatcher::register_backend(std::move(backend));
+    }
+    ~SettleQueuedBackend() {
+        if (token != 0)
+            pulp::events::MainThreadDispatcher::unregister_backend(token);
+    }
+    void run_all() {
+        auto pending = std::move(tasks);
+        tasks.clear();
+        for (auto& task : pending)
+            task();
+    }
+};
+
+struct SettleFixture {
+    SettleFixture() {
+        ::vellum::view::PluginViewHost::set_factory(
+            [this](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options& options) {
+                auto result = std::make_unique<SettleHost>();
+                host = result.get();
+                use_gpu = options.use_gpu;
+                defer_presentation = options.defer_presentation;
+                return result;
+            });
+        g_idle_calls = 0;
+    }
+    ~SettleFixture() {
+        ::vellum::view::PluginViewHost::clear_factory();
+        g_session = nullptr;
+    }
+    pulp::format::NativeParent parent() const {
+        return {.kind = pulp::format::NativeParentKind::cocoa_view, .handle = host};
+    }
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port{store};
+    SettleContext context{port};
+    SettleProcessor processor;
+    SettleHost* host = nullptr;
+    bool use_gpu = true;
+    bool defer_presentation = false;
+};
+
+} // namespace
+
+TEST_CASE("attach returns before the document settles; one main-thread task settles it",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(f.host != nullptr);
+    REQUIRE(editor.attach(f.parent()));
+    // Attach did not evaluate the document, and left the open's only frame to
+    // the settle task.
+    CHECK(f.host->presents == 0);
+    CHECK(session.loads == 0);
+    REQUIRE(backend.tasks.size() == 1);
+
+    backend.run_all();
+    // The task evaluated the document, ran its three rounds back to back, and
+    // presented the settled document.
+    CHECK(session.loads == 1);
+    CHECK(session.rounds_owed == 0);
+    CHECK(g_idle_calls == 3);
+    CHECK(f.host->presents == 1);
+    // Every frame the open presented showed the settled document.
+    CHECK(f.host->session_settled_at_present.back());
+    REQUIRE(f.host->session_settled_at_present.size() == 1);
+    CHECK(backend.tasks.empty());
+    editor.detach();
+}
+
+TEST_CASE("a settled document queues no first-frame settle", "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    session.pending = false;
+    session.rounds_owed = 0;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    CHECK(f.host->presents == 1);
+    CHECK(backend.tasks.empty());
+    editor.detach();
+}
+
+TEST_CASE("a settle queued for an attach that ended does not run on the next attach",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    REQUIRE(backend.tasks.size() == 1);
+    editor.detach();
+    // The first attach's task is still queued when the editor attaches again.
+    REQUIRE(editor.attach(f.parent()));
+    REQUIRE(backend.tasks.size() == 2);
+    backend.run_all();
+    // Only the second attach's task settled and presented: had the first one
+    // run on the live attachment, the second would present again.
+    CHECK(session.loads == 1);
+    CHECK(g_idle_calls == 3);
+    CHECK(f.host->presents == 1);
+    CHECK(f.host->session_settled_at_present.back());
+    editor.detach();
+}
+
+TEST_CASE("a destroyed editor is not touched by its queued settle",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    {
+        pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+        REQUIRE(editor.attach(f.parent()));
+        REQUIRE(backend.tasks.size() == 1);
+    }
+    backend.run_all();
+    CHECK(session.loads == 0);
+    CHECK(g_idle_calls == 0);
+}
+
+TEST_CASE("a root that offers only the session hook is settled too",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleSessionOnlyRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    // No editor_opened(): the host painted when it parented the view, and the
+    // settle is still queued.
+    CHECK(f.host->presents == 0);
+    REQUIRE(backend.tasks.size() == 1);
+    backend.run_all();
+    CHECK(session.loads == 1);
+    CHECK(session.rounds_owed == 0);
+    CHECK(f.host->presents == 1);
+    CHECK(f.host->session_settled_at_present.back());
+    editor.detach();
+}
+
+TEST_CASE("a root that defers presentation is settled, and its gate presents it",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleDeferredRoot> editor(f.context, f.processor);
+    CHECK(f.defer_presentation);
+    REQUIRE(editor.attach(f.parent()));
+    // Not ready at attach: nothing presented, presentation still held.
+    CHECK(f.host->presents == 0);
+    CHECK(f.host->resumes == 0);
+    REQUIRE(backend.tasks.size() == 1);
+    backend.run_all();
+    // The settle made the content ready; the gate, not the settle, showed it.
+    CHECK(session.loads == 1);
+    CHECK(session.rounds_owed == 0);
+    CHECK(f.host->resumes == 1);
+    CHECK(f.host->presents == 0);
+    editor.detach();
+}
+
+TEST_CASE("a root that paints on the CPU is settled on its CPU host",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleCpuRoot> editor(f.context, f.processor);
+    CHECK_FALSE(f.use_gpu);
+    REQUIRE(editor.attach(f.parent()));
+    CHECK(f.host->presents == 0);
+    REQUIRE(backend.tasks.size() == 1);
+    backend.run_all();
+    CHECK(session.loads == 1);
+    CHECK(session.rounds_owed == 0);
+    CHECK(f.host->presents == 1);
+    CHECK(f.host->session_settled_at_present.back());
+    editor.detach();
+}
+
+// Attach left the open's frame to the settle task, so every way the task can
+// end while the editor is still attached presents exactly once.
+TEST_CASE("the settle task presents the open however the settle ends",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    SettleSession other;
+    other.pending = false;
+    other.rounds_owed = 0;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    REQUIRE(f.host->presents == 0);
+    REQUIRE(backend.tasks.size() == 1);
+
+    SECTION("the root holds no session by the time the task runs") {
+        g_session = nullptr;
+    }
+    SECTION("the root's session was replaced before the task runs") {
+        g_session = &other;
+    }
+    SECTION("evaluating the document replaces the session") {
+        session.on_load = [&] { g_session = &other; };
+    }
+    SECTION("the document fails to load") {
+        session.load_ok = false;
+    }
+    SECTION("the document settled before the task runs") {
+        session.pending = false;
+        session.rounds_owed = 0;
+    }
+    backend.run_all();
+    CHECK(f.host->presents == 1);
+    editor.detach();
+}
+
+TEST_CASE("an editor closed by its own settle round is not presented",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    session.on_poll = [&] { editor.detach(); };
+    backend.run_all();
+    CHECK(session.loads == 1);
+    CHECK(session.polls == 1);
+    CHECK(f.host->presents == 0);
+}
+
+TEST_CASE("without a main-thread backend the open keeps the idle-driven settle",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend none(/*install=*/false);
+    REQUIRE_FALSE(pulp::events::MainThreadDispatcher::has_backend());
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    // One open frame either way: attach's own, or, with the attach present
+    // skipped, the one attach falls back to when it cannot queue the settle.
+    CHECK(f.host->presents == 1);
+    CHECK(session.loads == 0);
+    // The idle tick then evaluates the document and settles it.
+    for (int i = 0; i < 5; ++i)
+        editor.idle();
+    CHECK(session.evaluated_on_poll == 1);
+    CHECK_FALSE(session.document_load_pending());
+    CHECK(session.rounds_owed == 0);
+    editor.detach();
 }

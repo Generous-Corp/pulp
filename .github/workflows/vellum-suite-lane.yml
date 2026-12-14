@@ -1,0 +1,135 @@
+# Vellum suite lane: Pulp's retired UI suites against the installed Vellum-mode SDK.
+#
+# An SDK built with PULP_UI_FROM_VELLUM_IN_TREE serves Pulp's view, canvas and
+# 2D-renderer names from the Vellum it bundles, so the in-tree mode retires
+# Pulp's own suites for that code. This lane installs such an SDK at pulp.lock's
+# pinned Vellum, the one a release ships, and rebuilds the suites
+# test/vellum-suite-lane/manifest.json puts in the lane against it, respelt to
+# Vellum's names (tools/scripts/vellum_suite_lane.py). Each suite's sources,
+# include directories and definitions come from its own CMake registration,
+# recorded by a tests-on configure of the mode, so nothing respelt is checked in.
+#
+# It also checks the accounting: every suite the mode retires as Pulp-UI code
+# has exactly one disposition in the manifest.
+#
+# Advisory: not a required check. It becomes a gate for the in-tree mode's
+# flip once green, with `vellum_suite_lane.py account --gate` (no suite left
+# waiting) added.
+name: Vellum suite lane
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  pull_request:
+    paths:
+      - 'tools/scripts/vellum_suite_lane.py'
+      - 'tools/scripts/test_vellum_suite_lane.py'
+      - 'test/vellum-suite-lane/**'
+      - 'integrations/pulp-vellum/cmake/**'
+      - 'tools/cmake/PulpTestSuite.cmake'
+      - 'tools/cmake/PulpInstallRules.cmake'
+      - 'tools/scripts/bundle_vellum_sdk.py'
+      - 'pulp.lock'
+      - '.github/workflows/vellum-suite-lane.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: vellum-suite-lane-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-advisory-macos:
+    name: Resolve isolated advisory macOS runner
+    if: github.head_ref != 'release/version-bump' && (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)
+    runs-on: ubuntu-latest
+    outputs:
+      selector_json: ${{ steps.resolve.outputs.selector_json }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: resolve
+        shell: bash
+        env:
+          CONFIGURED_JSON: ${{ vars.PULP_ADVISORY_MACOS_RUNS_ON_JSON }}
+        run: |
+          python3 tools/scripts/resolve_advisory_macos_runner.py \
+            --configured-json "$CONFIGURED_JSON" \
+            --fallback-json '"macos-15"' \
+            --event-name "${{ github.event_name }}"
+
+  lane:
+    name: Vellum suite lane (macOS)
+    needs: resolve-advisory-macos
+    runs-on: ${{ fromJSON(needs.resolve-advisory-macos.outputs.selector_json) }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Accounting
+        shell: bash
+        run: python3 tools/scripts/vellum_suite_lane.py account
+
+      - name: Stage pulp.lock's pinned Vellum
+        id: vellum
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/bundle_vellum_sdk.py --lock pulp.lock --platform darwin-arm64 \
+            --vellum pinned --prefix-root "$RUNNER_TEMP/vellum" --cache-dir "$RUNNER_TEMP/vellum-cache" \
+            --integrations integrations --result "$RUNNER_TEMP/vellum.json"
+          sdk_dir="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdk_dir"])' "$RUNNER_TEMP/vellum.json")"
+          echo "vellum_dir=$sdk_dir/lib/cmake/Vellum" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch Skia (darwin-arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/fetch_skia_for_release.py darwin-arm64 \
+            --cache-root "${PULP_SKIA_CACHE_ROOT:-$HOME/.cache/pulp/skia}" \
+            --cache-lock-timeout "${PULP_SKIA_CACHE_LOCK_TIMEOUT_SECS:-300}"
+
+      - name: Deps
+        shell: bash
+        run: ./setup.sh --ci --deps-only
+
+      - name: Install the Vellum-mode SDK and record the retired suites' registrations
+        shell: bash
+        env:
+          VELLUM_DIR: ${{ steps.vellum.outputs.vellum_dir }}
+        run: |
+          set -euo pipefail
+          mode=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON
+                -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+                -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+                -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+                -DVellum_DIR="$VELLUM_DIR")
+          # Tests on, configure only: the registrations.
+          cmake -S . -B build-lane-registry "${mode[@]}" -DPULP_BUILD_TESTS=ON
+          # Tests off: the SDK the lane builds against.
+          cmake -S . -B build-lane-sdk "${mode[@]}" -DPULP_BUILD_TESTS=OFF
+          tools/ci/governed-build.sh cmake --build build-lane-sdk
+          cmake --install build-lane-sdk --prefix "$RUNNER_TEMP/lane-sdk"
+
+      - name: Build and run the lane
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lane-logs"
+          python3 tools/scripts/vellum_suite_lane.py generate \
+            --registration-build build-lane-registry --out "$RUNNER_TEMP/lane"
+          cmake -S "$RUNNER_TEMP/lane" -B build-lane -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/lane-sdk"
+          tools/ci/governed-build.sh cmake --build build-lane
+          ctest --test-dir build-lane -L vellum-suite-lane --output-on-failure --timeout 300 \
+            --output-junit "$RUNNER_TEMP/lane-logs/junit.xml"
+
+      - name: Upload the lane logs
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vellum-suite-lane-logs
+          path: ${{ runner.temp }}/lane-logs
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,10 +1,19 @@
 #include <pulp/inspect/motion_inspector.hpp>
 
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <pulp/vellum_components/view_inspector.hpp>
+#include <vellum/view/motion.hpp>
+#include <vellum/view/motion_cost.hpp>
+#include <vellum/view/ui_components.hpp> // ScrollView (Motion.startTrace scroll-geometry)
+#include <vellum/view/view.hpp>
+#else
 #include <pulp/view/inspector.hpp>
 #include <pulp/view/motion.hpp>
 #include <pulp/view/motion_cost.hpp>
 #include <pulp/view/ui_components.hpp>  // ScrollView (Motion.startTrace scroll-geometry)
 #include <pulp/view/view.hpp>
+#endif
 
 #include <choc/text/choc_JSON.h>
 #include <choc/text/choc_UTF8.h>
@@ -24,17 +33,17 @@ namespace pulp::inspect {
 
 namespace {
 
-using pulp::view::motion::Coordinator;
-using pulp::view::motion::CostAttributor;
-using pulp::view::motion::CostSample;
-using pulp::view::motion::GeometryProperty;
-using pulp::view::motion::GeometrySource;
-using pulp::view::motion::GeometrySpace;
-using pulp::view::motion::Provenance;
-using pulp::view::motion::SampleEvent;
-using pulp::view::motion::TraceBuilder;
-using pulp::view::motion::TraceHandle;
-using pulp::view::motion::TraceOptions;
+using view::motion::Coordinator;
+using view::motion::CostAttributor;
+using view::motion::CostSample;
+using view::motion::GeometryProperty;
+using view::motion::GeometrySource;
+using view::motion::GeometrySpace;
+using view::motion::Provenance;
+using view::motion::SampleEvent;
+using view::motion::TraceBuilder;
+using view::motion::TraceHandle;
+using view::motion::TraceOptions;
 
 std::optional<std::int64_t> schema_integer(
     choc::value::ValueView value, std::int64_t minimum,
@@ -150,8 +159,8 @@ GeometrySpace parse_geometry_space(std::string_view s) {
 // CamelCase property names mirror what TraceBuilder emits into fixtures,
 // so callers can pass the same names back through the wire. Callers validate
 // against the frozen enum before invoking this conversion.
-pulp::view::motion::ScrollProperty parse_scroll_property(std::string_view s) {
-    using SP = pulp::view::motion::ScrollProperty;
+view::motion::ScrollProperty parse_scroll_property(std::string_view s) {
+    using SP = view::motion::ScrollProperty;
     if (s == "contentOffsetX")   return SP::ContentOffsetX;
     if (s == "contentOffsetY")   return SP::ContentOffsetY;
     if (s == "visibleRectMinX")  return SP::VisibleRectMinX;
@@ -224,8 +233,7 @@ choc::value::Value components_to_object(
 
 // ── MotionInspector ──────────────────────────────────────────────────
 
-MotionInspector::MotionInspector(pulp::view::View& root,
-                                 InspectorEventSink event_sink)
+MotionInspector::MotionInspector(view::View& root, InspectorEventSink event_sink)
     : root_(&root), event_sink_(std::move(event_sink)) {
     sink_id_ = Coordinator::instance().add_sink(
         [this](const SampleEvent& e) { broadcast_event(e); });
@@ -280,7 +288,7 @@ MotionTraceAttachResult MotionInspector::attach_trace(const MotionTraceSpec& spe
 
     TraceBuilder builder = Coordinator::instance().trace(spec.view_name, {spec.fps});
     for (const auto& metric : spec.geometry) {
-        auto* target = pulp::view::ViewInspector::find_by_id(*root_, metric.node_id);
+        auto* target = ViewInspector::find_by_id(*root_, metric.node_id);
         if (!target)
             return {.error = "geometry observation node is unavailable"};
         auto properties = metric.properties;
@@ -292,8 +300,8 @@ MotionTraceAttachResult MotionInspector::attach_trace(const MotionTraceSpec& spe
                          metric.source);
     }
     for (const auto& metric : spec.scroll_geometry) {
-        auto* target = pulp::view::ViewInspector::find_by_id(*root_, metric.node_id);
-        auto* scroll = dynamic_cast<pulp::view::ScrollView*>(target);
+        auto* target = ViewInspector::find_by_id(*root_, metric.node_id);
+        auto* scroll = dynamic_cast<view::ScrollView*>(target);
         if (!scroll)
             return {.error = "scroll observation node is unavailable"};
         auto properties = metric.properties;
@@ -545,7 +553,7 @@ InspectorMessage MotionInspector::start_trace(const InspectorMessage& req) {
 
         if (kind == "geometry") {
             const std::string node_id(m["node_id"].getString());
-            auto* target = pulp::view::ViewInspector::find_by_id(*root_, node_id);
+            auto* target = ViewInspector::find_by_id(*root_, node_id);
             if (!target) {
                 return make_error(req.id,
                                   "Motion.startTrace: node not found: " + node_id);
@@ -574,18 +582,18 @@ InspectorMessage MotionInspector::start_trace(const InspectorMessage& req) {
             // inspector spellings) and the camelCase form Swift /
             // Kotlin facades pass through verbatim.
             const std::string node_id(m["node_id"].getString());
-            auto* view_target = pulp::view::ViewInspector::find_by_id(*root_, node_id);
+            auto* view_target = ViewInspector::find_by_id(*root_, node_id);
             if (!view_target) {
                 return make_error(req.id,
                                   "Motion.startTrace: node not found: " + node_id);
             }
-            auto* scroll_target = dynamic_cast<pulp::view::ScrollView*>(view_target);
+            auto* scroll_target = dynamic_cast<view::ScrollView*>(view_target);
             if (!scroll_target) {
                 return make_error(req.id,
                     "Motion.startTrace: scroll-geometry node is not a ScrollView: "
                     + node_id);
             }
-            std::vector<pulp::view::motion::ScrollProperty> props;
+            std::vector<view::motion::ScrollProperty> props;
             if (m.hasObjectMember("properties")) {
                 const auto& parr = m["properties"];
                 for (uint32_t j = 0; j < parr.size(); ++j) {

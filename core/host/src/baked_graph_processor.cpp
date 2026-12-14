@@ -1402,6 +1402,11 @@ BakedGraphProcessor::BakedGraphProcessor(
         runtime->latency_samples = std::move(binding.latency_samples);
         if (!runtime->params.params.empty() && runtime->params.process) {
             runtime->mailbox = std::make_shared<detail::BakedParamMailbox>();
+            auto& ids = runtime->mailbox->parameter_ids;
+            ids.reserve(runtime->params.params.size());
+            for (const auto& parameter : runtime->params.params)
+                ids.push_back(parameter.id);
+            std::sort(ids.begin(), ids.end());
         }
         custom_nodes_.emplace(node_id, std::move(runtime));
     }

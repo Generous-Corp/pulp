@@ -885,6 +885,17 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
     // recovered from a faithful_capture child's negative offset, and native
     // panel lowering emits no such child, so the crop silently became zero and
     // every native panel was scored against a misregistered oracle.
+    // Chromium serializes canonical asset paths. Match that spelling before
+    // the reader's lexical containment check (macOS /var aliases /private/var).
+    // Keep the original workspace path for publication and fail closed if the
+    // capture directory no longer exists.
+    std::error_code asset_base_error;
+    const auto capture_asset_base = fs::canonical(transient_capture, asset_base_error);
+    if (asset_base_error) {
+        std::cerr << "Validation error: could not resolve capture asset directory: "
+                  << asset_base_error.message() << "\n";
+        return BrowserImportFailure{1};
+    }
     const auto comparison =
         operations.validate_capture(design_ir, {.reference = reference_image,
                                                 .rendered = rendered_path,
@@ -893,7 +904,8 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
                                                 .height = render_height,
                                                 .fail_below_percent = request.fail_below_percent,
                                                 .require_canvas_ink = request.require_canvas_ink,
-                                                .backend = request.screenshot_backend});
+                                                .backend = request.screenshot_backend,
+                                                .asset_base_directory = capture_asset_base});
     if (!comparison.valid) {
         std::cerr << "Validation error: " << comparison.error << "\n";
         return BrowserImportFailure{1};
@@ -910,9 +922,9 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
             transient_capture / "localized-output";
         const auto staged_output_file =
             localized_output_staging / request.output_file.filename();
-        if (!operations.localize_assets(
-                design_ir, staged_output_file.string(),
-                &localization_error)) {
+        // Every asset a capture publishes was written inside its workspace.
+        if (!operations.localize_assets(design_ir, staged_output_file.string(), {transient_capture},
+                                        &localization_error)) {
             std::cerr << "Error: " << localization_error << "\n";
             return BrowserImportFailure{1};
         }

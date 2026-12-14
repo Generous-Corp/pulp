@@ -20,20 +20,8 @@ std::optional<std::vector<HostParamInfo>> processor_node_parameters(const Signal
     std::vector<HostParamInfo> params;
     const auto catalog = processor->second->instance->parameter_catalog();
     params.reserve(catalog.size());
-    for (const auto& source : catalog) {
-        HostParamInfo param;
-        param.id = source.id;
-        param.name = source.name;
-        param.unit = source.unit;
-        param.min_value = source.range.min;
-        param.max_value = source.range.max;
-        param.default_value = source.range.default_value;
-        param.rate = source.rate;
-        param.flags.stepped = state::is_discrete_param(source);
-        param.flags.rampable = !param.flags.stepped;
-        param.flags.modulatable = !param.flags.stepped;
-        params.push_back(std::move(param));
-    }
+    for (const auto& source : catalog)
+        params.push_back(host_param_info_from(source));
     return params;
 }
 

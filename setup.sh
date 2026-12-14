@@ -10,6 +10,7 @@
 #   ./setup.sh --dry-run    # Show what would be done without doing it
 #   ./setup.sh --debug      # Configure/build Debug instead of Release
 #   ./setup.sh --examples   # Also build the example projects
+#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache, offline
 #   ./setup.sh --print-plan # Print the resolved configure/build plan and exit
 #   ./setup.sh --print-skia-ci-dest # Resolve the exact CI cache generation
 
@@ -24,6 +25,7 @@ DEPS_ONLY=false
 NON_INTERACTIVE=false
 PRINT_SKIA_CI_DEST=false
 PRINT_PLAN=false
+LINK_CACHED_SDKS=false
 ERRORS=0
 PULP_UI="${PULP_UI:-vellum}"
 
@@ -54,6 +56,7 @@ for arg in "$@"; do
         --examples) BUILD_EXAMPLES=ON ;;
         --no-examples) BUILD_EXAMPLES=OFF ;;
         --print-plan) PRINT_PLAN=true ;;
+        --link-cached-sdks) LINK_CACHED_SDKS=true ;;
         --help|-h)
             echo "Usage: ./setup.sh [--ci] [--deps-only] [--non-interactive] [--dry-run]"
             echo ""
@@ -66,6 +69,7 @@ for arg in "$@"; do
             echo "  --release   Configure/build Release (the default)"
             echo "  --examples  Also build the example projects (default: off)"
             echo "  --no-examples Skip the example projects (the default)"
+            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache without network, then exit (3 if the cache lacks them)"
             echo "  --print-plan Print the resolved configure/build plan and exit"
             echo "  --print-skia-ci-dest Print the manifest-selected CI Skia cache and exit"
             exit 0
@@ -206,7 +210,12 @@ fi
 
 fetchcontent_cache_root() {
     if [ -n "${PULP_SHARED_FETCHCONTENT_SOURCE_DIR:-}" ]; then
-        echo "$PULP_SHARED_FETCHCONTENT_SOURCE_DIR"
+        # Absolute, because callers change directory (the primer works inside its
+        # staging checkout) and derive the target, stage and lock paths from it.
+        case "$PULP_SHARED_FETCHCONTENT_SOURCE_DIR" in
+            /*|[A-Za-z]:*) echo "$PULP_SHARED_FETCHCONTENT_SOURCE_DIR" ;;
+            *) echo "$PWD/$PULP_SHARED_FETCHCONTENT_SOURCE_DIR" ;;
+        esac
         return
     fi
 
@@ -304,34 +313,30 @@ git_checkout_matches_cache() {
     [ "$have" = "$want" ]
 }
 
+replace_shared_source_link() (
+    local shared_dir="$1" local_dir="$2" staging_dir
+    staging_dir="$(mktemp -d "${local_dir}.link.XXXXXX")" || return 1
+    trap 'rm -f "$staging_dir/link"; rmdir "$staging_dir"' EXIT
+
+    # Stage beside the destination so the rename stays on the same filesystem.
+    MSYS=winsymlinks:nativestrict ln -s "$shared_dir" "$staging_dir/link" || return 1
+    [ -L "$local_dir" ] || return 1
+    case "$OSTYPE" in
+        darwin*|*bsd*) mv -fh "$staging_dir/link" "$local_dir" ;;
+        *)             mv -fT "$staging_dir/link" "$local_dir" ;;
+    esac
+)
+
 reuse_shared_git_source() {
     local label="$1"
     local shared_dir="$2"
     local local_dir="$3"
     local marker_path="$4"
 
-    # A symlink is only current if it points at the shared cache for the ref
-    # pinned RIGHT NOW. The cache directory name embeds the ref, so a re-pin
-    # leaves the old link intact and every later run reports "linked from shared
-    # cache" while the tree stays a version behind — which is how a GPL-era VST3
-    # checkout outlived the move to the MIT v3.8.0 pin, with the build, the
-    # tests, and the plug-ins all silently using it. Repointing a symlink
-    # destroys nothing, so repair it rather than report it.
-    if [ -L "$local_dir" ]; then
-        local link_target
-        link_target="$(readlink "$local_dir" 2>/dev/null || true)"
-        if [ "$link_target" = "$shared_dir" ] && [ -e "$local_dir/$marker_path" ]; then
-            info "$label linked from shared cache"
-            return 0
-        fi
-        if [ -n "$link_target" ] && [ "$link_target" != "$shared_dir" ]; then
-            info "$label link is stale ($link_target); re-pointing at $shared_dir"
-        fi
-        rm "$local_dir"
-    elif [ -e "$local_dir" ]; then
+    if [ ! -L "$local_dir" ] && [ -e "$local_dir" ]; then
         # A real directory is developer-managed (a hand clone, an unpacked
-        # release), so never delete it — but say so loudly, because a stale one
-        # builds everything against the wrong version in silence.
+        # release), so never delete it, but say so loudly: a stale one builds
+        # everything against the wrong version in silence.
         if [ ! -e "$local_dir/$marker_path" ]; then
             fail "$label at $local_dir is missing $marker_path — remove the directory and re-run ./setup.sh"
             return 1
@@ -345,13 +350,34 @@ reuse_shared_git_source() {
     fi
 
     if [ ! -d "$shared_dir/.git" ]; then
-        warn "Shared $label cache missing at $shared_dir"
+        warn "Shared $label cache at $shared_dir is missing .git"
+        return 1
+    fi
+    if [ ! -e "$shared_dir/$marker_path" ]; then
+        warn "Shared $label cache at $shared_dir is missing $marker_path"
         return 1
     fi
 
-    mkdir -p "$(dirname "$local_dir")"
-
-    if [ "$PLATFORM" = "Windows" ]; then
+    # A symlink is current only if it points at the shared cache for the ref
+    # pinned now. The cache directory name embeds the ref, so after a re-pin an
+    # old link keeps resolving and the build silently uses the previous SDK
+    # version. Repoint it. The shared cache is validated above first, and the
+    # replacement is a same-filesystem rename, so a failed or invalid cache
+    # never leaves the link missing.
+    if [ -L "$local_dir" ]; then
+        if [ "$(readlink "$local_dir")" = "$shared_dir" ]; then
+            info "$label linked from shared cache"
+            return 0
+        fi
+        info "Relinking $label from shared cache..."
+        if ! dry "replace link $local_dir with $shared_dir" &&
+            ! replace_shared_source_link "$shared_dir" "$local_dir"; then
+            fail "Could not replace $label link at $local_dir"
+            return 1
+        fi
+    elif ! mkdir -p "$(dirname "$local_dir")"; then
+        return 1
+    elif [ "$PLATFORM" = "Windows" ]; then
         info "Cloning $label from shared cache..."
         dry "git -c protocol.file.allow=always clone --local --no-hardlinks $shared_dir $local_dir" || {
             if ! git -c protocol.file.allow=always clone --local --no-hardlinks "$shared_dir" "$local_dir" >/dev/null 2>&1; then
@@ -371,7 +397,7 @@ reuse_shared_git_source() {
         fi
     else
         info "Linking $label from shared cache..."
-        dry "ln -s $shared_dir $local_dir" || ln -s "$shared_dir" "$local_dir"
+        dry "ln -sn $shared_dir $local_dir" || ln -sn "$shared_dir" "$local_dir" || return 1
     fi
 
     if [ -e "$local_dir/$marker_path" ]; then
@@ -721,7 +747,7 @@ ensure_shared_archive_source() {
         fi
 
         info "Downloading shared $label source cache..."
-        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $url -o $target.zip && verify sha256=${expected_sha256:-none} && unzip -q $target.zip -d $target"; then
+        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $url -o $target.zip && verify sha256=${expected_sha256:-none} && extract $target.zip into $target"; then
             return 0
         fi
 
@@ -760,11 +786,28 @@ ensure_shared_archive_source() {
         # extraction leaves only a .partial directory, never a half-filled cache.
         rm -rf "$target.partial"
         mkdir -p "$target.partial" || exit 1
-        unzip -q "$tmpdir/archive.zip" -d "$target.partial" || exit 1
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$tmpdir/archive.zip" -d "$target.partial" || exit 1
+        else
+            # Git Bash installations may omit unzip.
+            local archive_path
+            archive_path="$(CDPATH= cd -- "$tmpdir" && pwd -P)/archive.zip" || exit 1
+            (CDPATH= cd -- "$target.partial" && cmake -E tar xf "$archive_path") || exit 1
+        fi
         mv "$target.partial" "$target" || exit 1
         mark_source_cache_complete "$dir_name" "$url" "$expected_sha256" || exit 1
         rm -rf "$tmpdir"
     )
+}
+
+# The first retry delay in seconds: PULP_RETRY_SLEEP when it is a nonnegative
+# integer (tests set 0), else 5. A malformed value must not break the
+# arithmetic the backoff does with it.
+retry_sleep_seconds() {
+    case "${PULP_RETRY_SLEEP:-5}" in
+        ''|*[!0-9]*) echo 5 ;;
+        *) echo "$((10#${PULP_RETRY_SLEEP:-5}))" ;;
+    esac
 }
 
 # Retry a git network command up to 3 times with exponential backoff.
@@ -776,7 +819,8 @@ retry_git() {
     local label="$1"
     shift
     local attempts=3
-    local sleep_s=5
+    local sleep_s
+    sleep_s="$(retry_sleep_seconds)"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -802,7 +846,8 @@ retry_git_clone() {
     local target="${@: -1}"   # last positional arg is the destination
     shift
     local attempts=3
-    local sleep_s=5
+    local sleep_s
+    sleep_s="$(retry_sleep_seconds)"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -854,7 +899,8 @@ ensure_shared_git_source_with_retry() {
     local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
     local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
     local attempts="${PULP_PRIMING_RETRY_ATTEMPTS:-3}"
-    local sleep_s=5
+    local sleep_s
+    sleep_s="$(retry_sleep_seconds)"
     local i rc
 
     for i in $(seq 1 "$attempts"); do
@@ -976,6 +1022,136 @@ restore_source_cache_verbatim_eol() {
     # leaves a cache the completeness check re-primes rather than trusts.
     rm -f "$index_path"
     git -C "$dir" reset --hard --quiet
+}
+
+# gpu_runtime_source_is_pin <dir> <commit>
+#
+# True only when <dir> IS the pinned gpu-runtime checkout in content: HEAD is the
+# commit (replace refs off), every file of the sparse set hashes to the blob the
+# pinned tree names, nothing untracked or ignored sits under it, and no
+# skip-worktree or assume-unchanged bit hides an edit. The same predicate as
+# pulp_check_shared_gpu_runtime_source in tools/cmake/PulpGpuRuntimeRecord.cmake,
+# which the test suite runs against the same fixtures.
+gpu_runtime_source_is_pin() (
+    local dir="$1" ref="$2" flags status tree want have disk treefiles
+    local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE
+        GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
+        git --no-replace-objects -c core.quotepath=false
+        "--git-dir=$dir/.git" "--work-tree=$dir")
+    # A real .git directory: a file or symlink (or core.worktree in its config,
+    # which --work-tree overrides) would point git at another tree than this one.
+    [ -d "$dir/.git" ] && [ ! -L "$dir/.git" ] || return 1
+    cd "$dir" 2>/dev/null || return 1
+    [ "$("${g[@]}" rev-parse HEAD 2>/dev/null)" = "$ref" ] || return 1
+    "${g[@]}" fsck --no-dangling >/dev/null 2>&1 || return 1
+    flags="$("${g[@]}" ls-files -v -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    [ -n "$flags" ] || return 1
+    if printf '%s\n' "$flags" | grep -qv '^H '; then return 1; fi
+    # git's own result first: an unreadable status is not a clean one. Only the
+    # exact Finder basename is ignored, as the CMake check does.
+    status="$("${g[@]}" status --porcelain --untracked-files=all --ignored \
+        -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    status="$(printf '%s\n' "$status" | grep -Ev '^.. (.*/)?\.DS_Store$' || true)"
+    [ -z "$status" ] || return 1
+    tree="$("${g[@]}" ls-tree -r "$ref" -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    [ -n "$tree" ] || return 1
+    if printf '%s\n' "$tree" | grep -qv '^[0-7]* blob [0-9a-f]*	'; then return 1; fi
+    want="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob \([0-9a-f]*\)	.*/\1/p')"
+    treefiles="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob [0-9a-f]*	//p')"
+    have="$(printf '%s\n' "$treefiles" | "${g[@]}" hash-object --no-filters --stdin-paths 2>/dev/null)" || return 1
+    [ "$want" = "$have" ] || return 1
+    # The files on disk are exactly the tree's files (.DS_Store is Finder noise).
+    disk="$({ find gpu-runtime cmake \( -type f -o -type l \) 2>/dev/null; \
+        [ -e CMakeLists.txt ] && echo CMakeLists.txt; } | grep -Ev '(^|/)\.DS_Store$' | LC_ALL=C sort)"
+    [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ]
+)
+
+# prime_gpu_runtime_source <repo-url> <commit> <dir-name>
+#
+# Primes the shared cache entry PulpGpuRuntime.cmake registers for the Vellum
+# gpu-runtime source build (pulp_register_fetchcontent_source(vellum_gpu_runtime
+# REF <pulp.lock vellum.sha>)). It is deliberately NOT ensure_shared_git_source:
+# that helper keeps full history (hundreds of MiB, rsynced into every gate guest)
+# and seeds from any local clone of the same origin, which could carry unpushed
+# local branches into a guest. This one fetches exactly one commit, shallow,
+# from the named repository only, and checks out only gpu-runtime/ plus the
+# root CMakeLists.txt and cmake/ it reads through ../ (version, Skia/Dawn
+# platform module). The entry is
+# built beside its final name and renamed into place, so a half-written checkout
+# is never visible (an old entry is absent for the instant between two renames). Network git runs with credential helpers emptied and no
+# terminal prompt, so an auth challenge fails in seconds instead of hanging.
+prime_gpu_runtime_source() {
+    local repo="$1" ref="$2" dir_name="$3"
+    local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
+    local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
+
+    if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+        fail "gpu-runtime pin '$ref' is not a full 40-character commit hash"
+        return 1
+    fi
+    # A plan touches nothing: no lock, no cache root, no verification of an entry.
+    if $DRY_RUN; then
+        dry "verify the shared Vellum gpu-runtime source cache $target is $ref, or fetch that one commit (sparse) into it"
+        return 0
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+
+    (
+        set -e
+        stage=""
+        aside=""
+        acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime"
+        trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"; [ -z "$aside" ] || rm -rf "$aside"' EXIT
+
+        if gpu_runtime_source_is_pin "$target" "$ref"; then
+            info "Shared Vellum gpu-runtime source cache already at $ref"
+            exit 0
+        fi
+
+        info "Priming shared Vellum gpu-runtime source cache (one commit, sparse)..."
+        # A leftover entry that is not at the pin is replaced, never reused.
+        stage="$target.stage.$$"
+        rm -rf "$stage"
+        mkdir -p "$stage"
+        git -C "$stage" init -q
+        # Byte-verified cache: no end-of-line conversion, whatever the user's
+        # git configuration says, so the checkout hashes to the pinned blobs.
+        pin_source_cache_verbatim_eol "$stage"
+        git -C "$stage" remote add origin "$repo"
+        git -C "$stage" sparse-checkout set --no-cone '/gpu-runtime/' '/CMakeLists.txt' '/cmake/'
+        retry_git "Vellum gpu-runtime fetch $ref" \
+            env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false \
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+                git -C "$stage" fetch -q --depth 1 origin "$ref"
+        git -C "$stage" checkout -q --detach FETCH_HEAD
+        if ! (cd "$stage" && gpu_runtime_source_is_pin "$stage" "$ref"); then
+            fail "Vellum gpu-runtime checkout is not a clean copy of $ref"
+            exit 1
+        fi
+        # Replace with the shortest gap git and mv allow: the old entry moves
+        # aside, the verified one moves in, and the old one is removed. This is
+        # not atomic. A configure that looks in that gap finds no shared entry
+        # and fetches the pinned commit itself, which is slower but still the
+        # pin. Each step is checked, because this runs inside an OR-list where
+        # errexit is off.
+        if [ -e "$target" ]; then
+            aside="$target.old.$$"
+            rm -rf "$aside"
+            mv "$target" "$aside" || { fail "cannot move $target aside"; exit 1; }
+            if ! mv "$stage" "$target"; then
+                mv "$aside" "$target" || warn "could not restore $target from $aside"
+                aside=""
+                fail "cannot move the verified Vellum gpu-runtime checkout into $target"
+                exit 1
+            fi
+            rm -rf "$aside"
+            aside=""
+        else
+            mv "$stage" "$target" || { fail "cannot move the verified Vellum gpu-runtime checkout into $target"; exit 1; }
+        fi
+        stage=""
+        mark_source_cache_complete "$dir_name" "$ref" || { fail "cannot record $target as complete"; exit 1; }
+    )
 }
 
 ensure_shared_git_source() {
@@ -1148,6 +1324,7 @@ refuse_full_setup_on_gate_host() {
     $DEPS_ONLY && return 0
     $DRY_RUN && return 0
     $PRINT_PLAN && return 0
+    $LINK_CACHED_SDKS && return 0
     [ "${PULP_SETUP_ALLOW_FULL:-0}" = 1 ] && return 0
     local tartci_bin profile reserved
     tartci_bin="$(command -v tartci 2>/dev/null || true)"
@@ -1162,6 +1339,38 @@ refuse_full_setup_on_gate_host() {
 }
 
 refuse_full_setup_on_gate_host
+
+
+# Offline link-only mode, used by .githooks/post-checkout on a fresh worktree.
+# It only symlinks SDKs the shared cache already holds at the pinned refs (from
+# tools/deps/shared-source-contract.txt); it never downloads, audits the host,
+# or touches any other dependency. Exit 3 means the cache lacks a pinned SDK
+# and `./setup.sh --deps-only` is needed.
+if $LINK_CACHED_SDKS; then
+    case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
+    FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
+    link_contract_ref() {
+        tr ';' '\n' < "$REPO_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
+    }
+    link_cached_sdk() {
+        local label="$1" base="$2" ref="$3" local_dir="$4" marker_path="$5" dir_name
+        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 1; }
+        dir_name="$(fetchcontent_cache_dir_name "$base" "$ref")"
+        if [ ! -d "$FETCHCONTENT_CACHE_ROOT/$dir_name" ] || [ ! -e "$(source_cache_marker "$dir_name")" ]; then
+            warn "$label ($ref) is not in the shared cache $FETCHCONTENT_CACHE_ROOT"
+            return 1
+        fi
+        reuse_shared_git_source "$label" "$FETCHCONTENT_CACHE_ROOT/$dir_name" "$local_dir" "$marker_path"
+    }
+    LINK_RC=0
+    link_cached_sdk "VST3 SDK" "vst3sdk" "$(link_contract_ref vst3)" \
+        "$REPO_ROOT/external/vst3sdk" "pluginterfaces" || LINK_RC=3
+    if [ "$PLATFORM" = "macOS" ]; then
+        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" "$(link_contract_ref ausdk)" \
+            "$REPO_ROOT/external/AudioUnitSDK" "include/AudioUnitSDK/AUBase.h" || LINK_RC=3
+    fi
+    exit "$LINK_RC"
+fi
 
 # ── Platform detection ───────────────────────────────────────────────────────
 
@@ -1445,54 +1654,88 @@ FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
 info "Shared FetchContent source cache: $FETCHCONTENT_CACHE_ROOT"
 
 vellum_lock_value() {
-    python3 - "$REPO_ROOT/pulp.lock" "$1" <<'PY'
+    python3 - "$REPO_ROOT/pulp.lock" "$@" <<'PY'
 import json, sys
-print(json.load(open(sys.argv[1], encoding="utf-8"))["vellum"][sys.argv[2]])
+
+def no_repeats(pairs):
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError("repeated JSON key %r" % key)
+        seen.add(key)
+    return dict(pairs)
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        value = json.load(handle, object_pairs_hook=no_repeats)["vellum"]
+except (OSError, ValueError, KeyError, TypeError) as exc:
+    print("pulp.lock is unreadable or ambiguous: %s" % exc, file=sys.stderr)
+    sys.exit(2)
+try:
+    for key in sys.argv[2:]:
+        value = value[key]
+except (KeyError, TypeError):
+    sys.exit(1)
+print(value)
 PY
 }
 
 if [ "$PULP_UI" = "vellum" ]; then
+    # A malformed or ambiguous pulp.lock must fail the requested Vellum setup,
+    # not fall through to the audio-only branch below (a missing key exits 1).
+    LOCK_RC=0
+    vellum_lock_value tag >/dev/null || LOCK_RC=$?
+    if [ "$LOCK_RC" -ne 0 ]; then
+        fail "pulp.lock is unreadable, ambiguous or has no vellum.tag; cannot set up PULP_UI=vellum"
+    fi
     VELLUM_PLATFORM=""
     if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
         VELLUM_PLATFORM="darwin-arm64"
     fi
-    if [ "$VELLUM_PLATFORM" = "darwin-arm64" ]; then
+    # A lock that lists this platform's SDK but gives it no readable url is
+    # invalid, not "not yet available": fail rather than continue audio-only.
+    if [ -n "$VELLUM_PLATFORM" ] \
+        && vellum_lock_value sdk "$VELLUM_PLATFORM" >/dev/null 2>&1 \
+        && ! vellum_lock_value sdk "$VELLUM_PLATFORM" url >/dev/null 2>&1; then
+        fail "pulp.lock lists a $VELLUM_PLATFORM Vellum SDK without a url; cannot set up PULP_UI=vellum"
+    fi
+    if [ -n "$VELLUM_PLATFORM" ] \
+        && VELLUM_SDK_URL="$(vellum_lock_value sdk "$VELLUM_PLATFORM" url 2>/dev/null)"; then
+        # The same helper and cache configure uses when it fetches Vellum on
+        # demand (tools/cmake/PulpVellumResolve.cmake), so a staged SDK serves both.
         step "Staging the pinned Vellum SDK"
-        VELLUM_SDK_URL="$(vellum_lock_value sdk_url)"
-        VELLUM_SDK_DIGEST="$(vellum_lock_value sdk_digest)"
+        VELLUM_TAG="$(vellum_lock_value tag)"
         VELLUM_SDK_CACHE="${PULP_VELLUM_SDK_CACHE:-${HOME}/.cache/pulp/vellum-sdk}"
-        VELLUM_SDK_ARCHIVE="$VELLUM_SDK_CACHE/$(basename "$VELLUM_SDK_URL")"
-        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $VELLUM_SDK_URL -o $VELLUM_SDK_ARCHIVE"; then
+        VELLUM_SDK_ROOT="${PULP_VELLUM_SDK_ROOT:-${HOME}/.local/share/pulp/vellum}"
+        VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${VELLUM_SDK_ROOT}/${VELLUM_TAG}}"
+        VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
+        if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$VELLUM_SDK_URL"))"; then
             :
+        elif python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned \
+                --lock "$REPO_ROOT/pulp.lock" --cache-dir "$VELLUM_SDK_CACHE" \
+                --prefix "$VELLUM_PREFIX" --platform "$VELLUM_PLATFORM" \
+                --integrations "$REPO_ROOT/integrations"; then
+            info "Vellum UI projects find it with CMAKE_PREFIX_PATH=$VELLUM_STAGED/sdk"
         else
-            mkdir -p "$VELLUM_SDK_CACHE"
-            if [ ! -f "$VELLUM_SDK_ARCHIVE" ] || [ "$(sha256_of_file "$VELLUM_SDK_ARCHIVE" 2>/dev/null || true)" != "$VELLUM_SDK_DIGEST" ]; then
-                curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 \
-                    "$VELLUM_SDK_URL" -o "$VELLUM_SDK_ARCHIVE"
-            fi
-            if [ "$(sha256_of_file "$VELLUM_SDK_ARCHIVE")" != "$VELLUM_SDK_DIGEST" ]; then
-                fail "Vellum SDK archive digest does not match pulp.lock"
-            else
-                VELLUM_TAG="$(vellum_lock_value tag)"
-                VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${HOME}/.local/share/pulp/vellum/${VELLUM_TAG}}"
-                VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
-                if [ -f "$VELLUM_STAGED/pulp-sdk-digest.txt" ] && \
-                   [ "$(tr -d '[:space:]' < "$VELLUM_STAGED/pulp-sdk-digest.txt")" = "$VELLUM_SDK_DIGEST" ]; then
-                    info "Vellum SDK $VELLUM_TAG already staged in $VELLUM_STAGED"
-                elif python3 tools/scripts/bundle_vellum_sdk.py \
-                        --lock "$REPO_ROOT/pulp.lock" --prefix "$VELLUM_PREFIX" \
-                        --platform "$VELLUM_PLATFORM" --archive "$VELLUM_SDK_ARCHIVE" \
-                        --integrations "$REPO_ROOT/integrations"; then
-                    info "Vellum SDK $VELLUM_TAG staged in $VELLUM_STAGED"
-                else
-                    fail "Vellum SDK staging failed (set PULP_UI=none to continue audio-only)"
-                fi
-                info "Vellum UI projects find it with CMAKE_PREFIX_PATH=$VELLUM_STAGED/sdk"
-            fi
+            fail "Vellum SDK staging failed (set PULP_UI=none to continue audio-only)"
         fi
     else
         info "Vellum SDK not yet available for $OS-$ARCH; continuing audio-only"
     fi
+fi
+
+# The gpu-runtime source build clones Vellum at the pulp.lock commit. Prime it
+# here so a nested configure never goes to the network for it. The directory
+# name must equal the one pulp_register_fetchcontent_source(vellum_gpu_runtime
+# REF <sha>) derives: test_setup_source_cache.sh pins the pairing.
+# Only a build with Skia/Dawn (darwin-arm64, PULP_UI is not none) reaches the gpu-runtime
+# source branch of PulpGpuRuntime.cmake; an audio-only checkout returns before
+# it, so a Vellum fetch failure must not fail its setup.
+if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ] && [ "$PULP_UI" != "none" ] && [ -f "$REPO_ROOT/pulp.lock" ]; then
+    GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"
+    prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git" \
+        "$GPU_RUNTIME_COMMIT" "$(fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT")" \
+        || fail "Vellum gpu-runtime source priming failed"
 fi
 
 ensure_shared_git_source_with_retry "CHOC" "https://github.com/danielraffel/choc.git" \

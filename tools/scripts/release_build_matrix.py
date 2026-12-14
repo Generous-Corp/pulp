@@ -46,16 +46,17 @@ from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
 # Per-platform leg configuration, keyed by the platform names used in
 # release_product_matrix.json. Dict order is the canonical leg order.
 BUILD_LEGS: dict[str, dict[str, str]] = {
-    "darwin-arm64": {"os": "macos-15", "artifact": "pulp"},
-    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp"},
+    "darwin-arm64": {"os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"},
+    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "OFF"},
     "linux-x64": {
         "os": "ubuntu-24.04",
         "artifact": "pulp",
         "container": "ubuntu:22.04",
+        "ui_from_vellum": "OFF",
     },
-    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp"},
-    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe"},
-    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe"},
+    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
+    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
 }
 
 

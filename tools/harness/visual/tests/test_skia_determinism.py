@@ -50,7 +50,7 @@ def test_visual_dependency_pins_match_manifest() -> None:
         assert determinism["release_assets"][platform]["sha256"] == expected_sha
 
 
-def test_renderer_archive_selection_for_vellum_0_2_0(monkeypatch) -> None:
+def test_renderer_archive_selection_matches_vellum_mirror(monkeypatch) -> None:
     from tools.scripts.fetch_skia_for_release import manifest_asset
 
     monkeypatch.chdir(REPO_ROOT)
@@ -63,8 +63,55 @@ def test_renderer_archive_selection_for_vellum_0_2_0(monkeypatch) -> None:
     assert mirror["libdawn_combined_sha256"] == "9012e32207a540c5eaa8f60afb3377381a3d5de66d3fa57e5ae029ec57b494bc"
     for platform in ("darwin-arm64", "darwin-x64", "darwin-universal"):
         _, asset = manifest_asset(platform)
-        assert asset["sha256"] == "dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250"
-        assert asset["url"].endswith("/chrome/m158/skia-build-mac-universal-gpu-release.zip")
+        assert asset["sha256"] == mirror["sha256"]
+        assert asset["url"] == mirror["url"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "archive", "sha256"),
+    [
+        (
+            "linux-x64",
+            "skia-build-linux-x64-gpu-release.zip",
+            "ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc",
+        ),
+        (
+            "linux-arm64",
+            "skia-build-linux-arm64-gpu-release.zip",
+            "368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349",
+        ),
+        (
+            "windows-x64",
+            "skia-build-win-x64-gpu-release.zip",
+            "6ce4bc023a4d3254301598eb351e13c1f1cef82fd284daa7f7a9fb637aec50d0",
+        ),
+        (
+            "windows-arm64",
+            "skia-build-win-arm64-gpu-release.zip",
+            "b66098dddaebf1185b7b6778709b02eccfeaad6774836f63bd36c7cf46b6d248",
+        ),
+        (
+            "android-arm64-v8a",
+            "skia-build-android-arm64-v8a-gpu-release.zip",
+            "d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734",
+        ),
+        (
+            "android-x86_64",
+            "skia-build-android-x86_64-gpu-release.zip",
+            "17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1",
+        ),
+    ],
+)
+def test_renderer_archive_selection_matches_pinned_urls_and_digests(monkeypatch, platform, archive, sha256):
+    from tools.scripts.fetch_skia_for_release import manifest_asset
+
+    monkeypatch.chdir(REPO_ROOT)
+    _, asset = manifest_asset(platform)
+    assert asset is not None
+    assert asset["url"] == (
+        f"{pins.SKIA_BUILDER_FORK}/releases/download/chrome/m158-attested.2/{archive}"
+    )
+    assert asset["sha256"] == sha256
 
 
 def test_bundled_font_hashes_are_stable() -> None:

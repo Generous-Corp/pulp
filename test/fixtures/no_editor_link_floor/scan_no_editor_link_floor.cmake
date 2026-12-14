@@ -1,7 +1,11 @@
 # Artifact half of the NO_EDITOR link floor. For every editor-less module:
 # no GPU-runtime load dependency, and no defined symbol from the view, canvas,
-# render, Skia, Dawn or wgpu layers. The control module (same processor, default
-# link path) must show each family, or the scanner proves nothing.
+# render, Skia, Dawn, wgpu or Vellum layers. The control module (same
+# processor, default link path) must show each family, or the scanner proves
+# nothing. In an SDK that serves its UI from Vellum the control's editor is the
+# generated Vellum editor: it shows the Vellum family and loads a Vellum
+# library (CONTROL_UI_RUNTIME, a pattern over its load dependencies), which no
+# editor-less module may load.
 # Script mode starts with no policies set; pin them so IN_LIST (CMP0057) works
 # under CMake 3.x as well as 4.x.
 cmake_minimum_required(VERSION 3.24)
@@ -28,7 +32,8 @@ set(_families
     "render=[A-Za-z] pulp::render::"
     "skia=[A-Za-z] (Sk[A-Z][A-Za-z0-9_]*::|skgpu::)"
     "dawn=[A-Za-z] dawn::"
-    "wgpu=[A-Za-z] _?wgpu[A-Z]")
+    "wgpu=[A-Za-z] _?wgpu[A-Z]"
+    "vellum=[A-Za-z] (pulp::vellum::|vellum::)")
 include("${CMAKE_CURRENT_LIST_DIR}/no_editor_runtime_deps.cmake")
 if(APPLE)
     pulp_no_editor_runtime_deps(_runtime_deps apple)
@@ -77,6 +82,10 @@ if(NOT DEFINED CONTROL_FAMILIES OR NOT DEFINED CONTROL_GPU_RUNTIME)
 endif()
 string(REPLACE "|" ";" CONTROL_FAMILIES "${CONTROL_FAMILIES}")
 _scan("${CONTROL}" _control_deps _control_symbols)
+if(CONTROL_UI_RUNTIME AND NOT _control_deps MATCHES "${CONTROL_UI_RUNTIME}")
+    message(FATAL_ERROR
+        "control module loads no UI runtime matching '${CONTROL_UI_RUNTIME}'; the check is blind:\n${_control_deps}")
+endif()
 if(CONTROL_GPU_RUNTIME AND NOT _control_deps MATCHES "${_runtime_deps}")
     message(FATAL_ERROR
         "control module has no GPU-runtime dependency; the dependency check is blind:\n${_control_deps}")
@@ -114,6 +123,9 @@ foreach(_fmt VST3 CLAP AU LV2)
     _scan("${${_fmt}}" _deps _symbols)
     if(_deps MATCHES "${_runtime_deps}")
         message(FATAL_ERROR "NO_EDITOR ${_fmt} module links a GPU runtime: ${${_fmt}}\n${_deps}")
+    endif()
+    if(CONTROL_UI_RUNTIME AND _deps MATCHES "${CONTROL_UI_RUNTIME}")
+        message(FATAL_ERROR "NO_EDITOR ${_fmt} module loads the UI runtime: ${${_fmt}}\n${_deps}")
     endif()
     foreach(_family IN LISTS _families)
         string(REPLACE "=" ";" _pair "${_family}")

@@ -2,6 +2,7 @@
 // Used by: kit verification, MCP server, CI pipelines
 
 #include <pulp/view/view.hpp>
+#include "../import-design/document_asset_base.hpp"
 #include <pulp/view/widgets.hpp>
 #include <pulp/view/theme.hpp>
 #include <pulp/view/script_engine.hpp>
@@ -670,7 +671,7 @@ int main(int argc, char* argv[]) {
             // Load library JS files from the same directory. Import artifacts
             // reference assets relative to the script (assets/<file> next to
             // ui.js), not relative to the process working directory.
-            auto js_dir = std::filesystem::path(options.script_path).parent_path();
+            const auto js_dir = pulp::import_design::document_asset_base(options.script_path);
             bridge.set_script_base_dir(js_dir);
             // A developer screenshot of the developer's own artifact: bundled
             // font paths are baked absolute into generated JS and may point
@@ -706,7 +707,7 @@ int main(int argc, char* argv[]) {
             try {
                 auto ir = parse_design_ir_json(ir_text);
                 const auto ir_base =
-                    std::filesystem::path(options.design_ir_path).parent_path();
+                    pulp::import_design::document_asset_base(options.design_ir_path);
                 // Bridge-JS generation consumes the node's resolved
                 // `asset_path`, whereas direct native materialization can
                 // resolve `asset_ref` through the manifest at runtime. Keep
@@ -722,8 +723,7 @@ int main(int argc, char* argv[]) {
                 // Chromium paint tree cannot alias the hidden behavior tree.
                 codegen.root_variable = options.script_path.empty()
                     ? "root" : "__pulp_design_ir_root__";
-                bridge.set_script_base_dir(
-                    std::filesystem::path(options.design_ir_path).parent_path());
+                bridge.set_script_base_dir(ir_base);
                 bridge.set_allow_unreviewed_file_paths(true);
                 const auto generated = generate_pulp_js(ir, codegen);
                 if (const char* dump = std::getenv("PULP_SHOT_DUMP_DESIGN_JS"))

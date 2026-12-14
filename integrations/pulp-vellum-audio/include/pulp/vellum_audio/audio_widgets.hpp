@@ -94,7 +94,9 @@ class LevelMeter final : public ::vellum::view::View,
     std::unique_ptr<pulp::dataplane::MeterBallistics> ballistics_;
     float bar_ratio_ = 1.0f;
     Orientation orientation_ = Orientation::vertical;
-    ::vellum::canvas::Color background_{0.08f, 0.08f, 0.1f, 1.0f};
+    // Explicit track colour from set_level_fill(); unset means the theme's
+    // control.track, as Pulp's Meter draws it.
+    std::optional<::vellum::canvas::Color> background_override_;
     // Explicit fill from set_level_fill(); unset means theme threshold colours.
     std::optional<::vellum::canvas::Color> fill_override_;
     AudioFrameInfo info_;

@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <pulp/format/editor_host.hpp>
 #include <pulp/format/au_v2_adapter.hpp>
 #include <pulp/format/au_v2_instrument.hpp>  // pulls the MusicDevice SDK bits
 #include <pulp/format/au_v2_midi_processor.hpp>
@@ -1112,6 +1113,18 @@ TEST_CASE("AU parameter bridge suppresses automation mirrors and preserves edits
     CHECK(events[2].first == kAudioUnitEvent_EndParameterChangeGesture);
     for (const auto& event : events)
         CHECK(event.second == 1);
+    events.clear();
+
+    // A one-shot through the editor port that mirrors automation is silent
+    // too, bracket included; one to an untouched parameter keeps its bracket.
+    format::StateStoreParamPort port(store);
+    automate();
+    port.set(1, 0.4f);
+    CHECK(events.empty());
+    port.set(2, 0.5f);
+    REQUIRE(events.size() == 3);
+    CHECK(events[0].first == kAudioUnitEvent_BeginParameterChangeGesture);
+    CHECK(events[2].first == kAudioUnitEvent_EndParameterChangeGesture);
     events.clear();
 
     automate();

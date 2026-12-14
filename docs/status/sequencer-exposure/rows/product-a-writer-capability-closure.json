@@ -57,9 +57,15 @@
         },
         {
           "kind": "executor_binding",
-          "path": "inspect/src/control_standalone_host.cpp",
+          "path": "inspect/src/control_standalone_host_core.hpp",
           "needles": [
-            "make_control_timeline_document_session_executor(",
+            "make_control_timeline_document_session_executor("
+          ]
+        },
+        {
+          "kind": "executor_binding",
+          "path": "inspect/src/control_standalone_registry.inc",
+          "needles": [
             "install_standalone_timeline_document_session_factory("
           ]
         },

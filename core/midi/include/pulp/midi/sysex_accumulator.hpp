@@ -37,6 +37,8 @@
 // Unit tests live in test/test_sysex_accumulator.cpp — see that file
 // for coverage of the edge cases referenced in the state machine above.
 
+#include <pulp/midi/detail/sysex_bytes.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -87,10 +89,10 @@ public:
         if (is_realtime(byte)) return Classification::passthrough;
 
         if (!in_sysex_) {
-            if (byte == 0xF0) {
+            if (byte == detail::kSysexStart) {
                 in_sysex_ = true;
                 buffer_.clear();
-                buffer_.push_back(0xF0);
+                buffer_.push_back(byte);
                 return Classification::in_sysex;
             }
             // Regular short-message byte — caller handles it.
@@ -98,15 +100,15 @@ public:
         }
 
         // In-sysex branch.
-        if (byte == 0xF7) {
-            buffer_.push_back(0xF7);
+        if (byte == detail::kSysexEnd) {
+            buffer_.push_back(byte);
             emit(buffer_, /*complete=*/true);
             in_sysex_ = false;
             buffer_.clear();
             return Classification::completed;
         }
 
-        if (is_status(byte)) {
+        if (detail::is_midi_status_byte(byte)) {
             // New status interrupted an unterminated F0. Flush the
             // partial payload (without F7) and return without consuming
             // the aborter — caller re-feeds it as a fresh status.
@@ -149,7 +151,6 @@ public:
     std::size_t partial_size() const noexcept { return buffer_.size(); }
 
 private:
-    static bool is_status(std::uint8_t b) noexcept { return (b & 0x80) != 0; }
     static bool is_realtime(std::uint8_t b) noexcept {
         // MIDI 1.0 System Realtime Messages occupy 0xF8-0xFF, minus
         // 0xF7 (EOX, handled explicitly in feed()). 0xF9 and 0xFD are

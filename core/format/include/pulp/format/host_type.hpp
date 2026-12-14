@@ -24,14 +24,15 @@ enum class HostType {
     Maschine,
     AudacityTenacity,
     Ardour,
-    Mixbus32C,   // Harrison Mixbus 32C — Ardour derivative with separate quirk profile
+    Mixbus32C,        // Harrison Mixbus 32C: Ardour derivative with separate quirk profile
     DigitalPerformer, // MOTU Digital Performer — VST3 controller-swap quirk profile
-    Standalone,  // Pulp standalone host
+    Standalone, // Pulp standalone app; set from Embedding::standalone_app, never from a process name
     Other
 };
 
-/// Detect the current plugin host from the running process.
-/// Call once during plugin initialization and cache the result.
+/// Classify the current plugin host from the running process, uncached.
+/// Adapters read the per-instance `RuntimeContext` instead, and other callers
+/// `detect_host_info()`, which classifies the process once.
 ///
 /// On Apple platforms this prefers the AU v3 wrapper-reported host
 /// identifier (see `host_type_from_auv3_wrapper`) before falling back
@@ -40,7 +41,9 @@ enum class HostType {
 /// not the host. DAW-quirks row 22 (item 5.11 / 3.1).
 HostType detect_host_type();
 
-/// Classify a host from an executable path or process name.
+/// Classify a host from an executable path or process name. Never returns
+/// `HostType::Standalone`: whether Pulp's own standalone app owns the processor
+/// is a fact its runtime context records, not something a name can tell.
 HostType host_type_from_process_name(std::string_view process_name);
 
 /// Classify the AU v3 wrapper-reported host identifier (row 22).

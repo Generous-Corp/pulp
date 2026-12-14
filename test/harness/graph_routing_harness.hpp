@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -73,6 +74,25 @@ inline pulp::format::GraphRuntimeBufferPool make_pool(
     const pulp::format::GraphRuntimeSnapshot& snapshot, int frames) {
     pulp::format::GraphRuntimeBufferPool pool;
     REQUIRE(pool.reset(snapshot.buffer_slot_count(), static_cast<std::uint32_t>(frames)));
+    return pool;
+}
+
+// Like make_pool, but every routing slot starts as a quiet NaN instead of zero.
+// A node input or the output bus that reads a slot nothing wrote this block
+// then surfaces as NaN rather than silently reading zeros (NaN survives FTZ/DAZ
+// and `0 * NaN` stays NaN, so zero-gain nodes cannot hide it). Slots are NOT
+// re-stamped between blocks: feedback, persistent outputs and skipped nodes
+// legitimately carry state across blocks. Use it only for graphs without
+// feedback, whose first block must not read an unwritten slot.
+// Blind spot: delay rings are left zeroed (their leading delay reads silence by
+// contract), so a stale read of a ring is not detected here.
+inline pulp::format::GraphRuntimeBufferPool
+make_poisoned_pool(const pulp::format::GraphRuntimeSnapshot& snapshot, int frames) {
+    auto pool = make_pool(snapshot, frames);
+    for (std::uint32_t s = 0; s < pool.slot_count(); ++s) {
+        float* d = pool.slot_data(s);
+        std::fill_n(d, static_cast<std::size_t>(frames), std::numeric_limits<float>::quiet_NaN());
+    }
     return pool;
 }
 

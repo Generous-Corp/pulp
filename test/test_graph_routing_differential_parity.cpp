@@ -47,6 +47,7 @@ using pulp::graph::GraphRuntimeConnectionSpec;
 using pulp::graph::GraphRuntimeNodeKind;
 using pulp::graph::GraphRuntimeNodeSpec;
 using pulp::test::graph_routing::GainState;
+using pulp::test::graph_routing::make_poisoned_pool;
 using pulp::test::graph_routing::make_pool;
 using pulp::test::graph_routing::make_snapshot;
 using pulp::test::graph_routing::RoutedHarness;
@@ -372,12 +373,20 @@ TEST_CASE("Routed executor matches SignalGraph across random audio-only DAGs",
             const auto specs = build_runtime_specs(rg, states, /*feedback_on_gain=*/false, 0);
             GraphRuntimeSnapshot snapshot;
             REQUIRE(make_snapshot(snapshot, specs.nodes, specs.conns, specs.bindings));
-            auto pool = make_pool(snapshot, frames);
+            auto pool = make_poisoned_pool(snapshot, frames);
             GraphRuntimeExecutor exec;
             RoutedHarness h(kSr, frames, {x}, 1);
             REQUIRE(h.run(exec, snapshot, pool).ok());
 
             REQUIRE(exact_equal(ref, h.outs[0]));
+
+            // Second block on the same pool: slots now hold block-one results,
+            // so an input that is not rewritten reads stale data.
+            const auto x2 = test_signal(frames, 0.3f);
+            const auto ref2 = signal_graph_block(g, frames, x2);
+            RoutedHarness h2(kSr, frames, {x2}, 1);
+            REQUIRE(h2.run(exec, snapshot, pool).ok());
+            REQUIRE(exact_equal(ref2, h2.outs[0]));
         }
     }
     // Guard against a silently-degenerate generator: these floors are well below

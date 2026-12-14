@@ -412,6 +412,22 @@ retain those fields in the PR/landing evidence.
   fork pull request ignores these variables and runs its darwin-arm64 leg on
   hosted `macos-15` (`--fork-pr-gate-route`), so a fork PR's macOS timing is
   not evidence about the self-hosted gate.
+- A macOS Skia pin and Vellum's gpu-runtime renderer lock move in the SAME
+  PR. At configure, gpu-runtime hashes the archive and `libdawn_combined.a`
+  against its lock and stops with `libdawn_combined.a does not match the
+  lock` on any difference. So a Skia-only move that `audit.py --strict`
+  accepts through `tools/deps/pin_transition.json` still breaks every macOS
+  GPU configure. Move the Skia selectors first in the tree, then run
+  `tools/deps/pulp_lock_update.py --tag <vellum tag>`. It refuses a lock
+  change the Skia pin does not already follow, and once both move, the
+  audit matches directly. A transition entry reads old = Pulp's pinned
+  digest, new = the digest Vellum's lock names. Check its prose against
+  the archive bytes: one entry once called the unpatched archive "the
+  corrected" one. A release tag is no proof of content either. The
+  chrome/m158 universal asset was replaced in place and then restored
+  (see the release's replacement ledger), so compare the
+  `ShaderModuleMTL.mm.o` disassembly, or the published lock's
+  `builder_commit`, before you claim an archive carries a Dawn patch.
 - A Skia milestone name alone does not select a V8 revision. Resolve through Chromium's
   milestone branch, preserve its raw Skia SHA, and separately prove the release's
   validated `built_skia`/`built_dawn` pair equals Pulp's active provider.
@@ -626,6 +642,15 @@ A consumer that locks a renderer milestone can also refuse a closure exported
 against a different Skia archive, so the Pulp side must be on the new milestone
 before a downstream re-export.
 
+When aligning an attested re-cut within the same milestone, compare each
+platform's release URL and archive digest with Vellum's renderer lock.
+The Linux x64 asset's release tag also feeds the visual-harness Dockerfile.
+Android closure exports use the manifest's prebuilt selectors for both ABIs.
+For x64, the fetcher accepts `android-x86_64` and reads the identically named
+`release_assets` key. With `android-x64`, the plain fetch warns and exits 0
+without fetching. Keyed-cache mode returns an error. Normal Android builds
+can use the source builder.
+
 The Skia and V8 fetchers download through the shared `tools/scripts/download_retry.py`
 policy (6 attempts, 5-60s jittered backoff, 5xx/timeouts only; 4xx and sha256
 mismatches fail at once). A test that copies `fetch_skia_for_release.py` into a
@@ -637,12 +662,92 @@ scratch tree must copy `download_retry.py` beside it.
 and the sha256 of the SDK and gpu-runtime archives. `PulpVellumLock.cmake` reads
 it and fails closed on a malformed field or a digest mismatch, and
 `PulpGpuRuntime.cmake` takes its commit from it rather than a second copy. When
-the release moves, change `pulp.lock` first, then the `vellum-gpu-runtime` entry
-in `tools/deps/manifest.json` (version and upstream commit), `DEPENDENCIES.md`
-and `NOTICE.md`. `python3 tools/deps/audit.py --strict` reports any disagreement
-between the lock and the manifest. A gpu-runtime release can rename its imported
+the release moves, do not hand-edit: run
+
+```bash
+python3 tools/deps/pulp_lock_update.py --tag v0.2.4 [--dry-run]   # or --latest
+```
+
+It reads the release read-only (`--ghread` routes the API calls through the
+`ghread` wrapper), requires the published `SHA256SUMS` to list the SDK archive,
+downloads the SDK and gpu-runtime archives into a temporary directory and hashes
+them (never extracting), dereferences the tag to its commit, and hashes
+`gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
+`SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
+neither has it, or both disagree, it refuses. This is a same-origin integrity check (the archives match the
+checksums published in the same release), not proof of authenticity: it does not
+check the release's immutable flag, per-asset API digests or attestation, so the
+reviewer of the bump PR is the second check. Only after every check passes does it
+write `pulp.lock` and the mirrors the strict audit requires to agree with it (the
+`vellum-gpu-runtime` and `vellum-sdk` entries and the Skia
+`vellum_renderer_drift_check.commit` in `tools/deps/manifest.json`,
+`DEPENDENCIES.md`, `NOTICE.md`), then re-runs the lock validator and the audit's
+agreement checks on the result. It refuses a downgrade, a prerelease, a
+non-semver tag, or a `lock_digest` change the Skia pin does not already follow
+(that is a render-toolchain update: advance Vellum's renderer lock, then Pulp's
+Skia pin, then the lock). `.github/workflows/vellum-pin-bump.yml` runs it on
+every push to main (GitHub drops most scheduled runs), every few hours, and on
+dispatch, and opens one `chore(deps): pin Vellum <tag>` PR per release
+(`tools/ci/vellum_pin_bump_pr.py`: one branch per tag, a closed PR is not reopened,
+an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
+--strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
 targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
+
+### One version, one fetcher
+
+`pulp.lock` is the only file that may name the Vellum version a reader copies
+from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
+lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
+fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+The PR-head selector uses the same scan scope and also treats `pulp.lock` as
+an input. When a pin reader moves, check that the version gate still reaches
+the new path through that predicate so the first run can catch the change
+before the merge queue.
+The audit's agreement files (`tools/deps/manifest.json`, `DEPENDENCIES.md`,
+`NOTICE.md`) and history (CHANGELOG, reports) are outside its scope. So a bump
+edits the lock and those agreement files, nothing else.
+
+`setup.sh` and configure stage the SDK through the same helper,
+`tools/scripts/bundle_vellum_sdk.py --vellum pinned|latest|vX.Y.Z`, into the same
+places (`~/.cache/pulp/vellum-sdk`, `~/.local/share/pulp/vellum/<tag>`). Release
+lookup and checksum verification live in `tools/deps/vellum_release.py`, shared
+with the pin updater, so a release is judged the same way when it is pinned and
+when it is consumed. Gotchas:
+
+- A pinned fetch downloads `SHA256SUMS` by URL, not through the GitHub API, and
+  needs it to agree with `vellum.sdk_digest`; a release that re-publishes its SDK
+  archive is refused until the lock moves. `latest` spends one API call, at most
+  once a day per build directory (`_PULP_VELLUM_LATEST_TAG` and
+  `_PULP_VELLUM_LATEST_AT` in the cache). Only a real lookup moves
+  `_PULP_VELLUM_LATEST_AT`; re-fetching a remembered tag must not, or the answer
+  never expires. `-DPULP_VELLUM_REFRESH=ON` forces a lookup and turns itself off.
+- `read_release` refuses a release that is not `immutable` or whose assets lack
+  GitHub's `sha256:` digest, and cross-checks that digest against SHA256SUMS. A
+  test fake must publish both, as real releases do; the updater's fake in
+  `tools/deps/test_pulp_lock_update.py` and the resolver's in
+  `tools/scripts/test_vellum_resolve.py` do.
+- Only the integration options request an SDK (the list is
+  `_PULP_VELLUM_REQUEST_OPTIONS`). A sub-option such as
+  `PULP_ENABLE_PULP_VELLUM_SCRIPTED` defaults ON and is cache-sticky; matching a
+  `PULP_ENABLE_PULP_VELLUM*` pattern made `-DPULP_ENABLE_PULP_VELLUM=OFF` still
+  fetch. A new integration option goes in that list.
+- Staging is serialised by a `flock` the helper takes on the staging root, so
+  `setup.sh` and configure share it. The selftest's transport is swapped with
+  `PULP_VELLUM_TEST_FETCHER` (a Python file defining `Fetcher`); there is no
+  command override, so the verifier always runs.
+- Configure records the SDK it chose in `_PULP_VELLUM_RESOLVED_DIR` and treats a
+  `Vellum_DIR` equal to it as its own. Without that, find_package's cached
+  `Vellum_DIR` would read as a developer override on the next configure and pin
+  the build to the first release it resolved.
+- A completed staging is the `pulp-sdk-digest.txt` marker with no
+  `.vellum-sdk-publish-pending` beside it. For `latest` or another tag, CMake
+  reads that marker directly, so a cached configure starts no Python and makes
+  no network call. The pinned release always goes through the helper, which
+  re-hashes the staged tree against the manifest `pulp.lock` anchors (about
+  0.2 s for v0.2.4, still no network) before configure loads anything from it.
+  A marker alone would let a changed `VellumConfig.cmake` be loaded long before
+  the install-time check sees it.
 
 ### What the lock's digests enforce
 
@@ -653,6 +758,64 @@ covers a prebuilt package: `PULP_GPU_RUNTIME_PREFIX` also needs
 stops unless that archive hashes to the lock, the prefix's
 `gpu-runtime-artifact.json` equals the archive's, every file it lists hashes as
 recorded, and the prefix holds nothing else. The installed prefix carries no
-archive digest of its own, which is why the archive must be supplied. Pulp
-ingests no Vellum SDK archive (the SDK consumer lane tracks Vellum main), so
-`sdk_digest` is checked only when a caller passes `PULP_VELLUM_SDK_ARCHIVE`.
+archive digest of its own, which is why the archive must be supplied. `sdk_digest`
+is checked when configure or `setup.sh` stages the pinned SDK (see above) and
+when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `sdk_manifest_digest` is the
+sha256 of the manifest `bundle_vellum_sdk.py` writes when it stages that archive
+(`archive_manifest_digest`). The manifest sits beside the staged tree, so the
+lock is what anchors it: staging refuses a pinned archive that stages to another
+manifest, configure's cached fast path hands a staging whose manifest differs to
+the helper (which refuses it and names the directory to remove), and an install
+records `pinned-release` only for that manifest. The updater extracts the SDK
+archive to compute it, so a fake SDK archive in its tests must be a real
+tarball that carries `sdk/share/doc/Vellum/NOTICE.md` (the stager requires
+it, and the updater refuses an archive the stager would reject). The value
+pins the manifest format (v3 records each file's owner-execute bit): a change to what the manifest records (a new schema,
+file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
+for the current pin. It reads the release, requires every other field to match
+it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
+lacks the field. Rules that keep the anchor honest:
+- **One layout check.** `staging_layout_error` is shared by the stager, the updater and
+  installed reuse. It requires the notice as UTF-8 and refuses an archive that ships a
+  name staging writes itself (`pulp-sdk-manifest.txt`, `pulp-sdk-digest.txt`,
+  `pulp-vellum-provenance.json`).
+- **Modes stay out of the v2 manifest.** Adding them would change the format and every
+  anchor. Where modes matter, the comparison is made with the archive itself: the
+  release gate does this, and so does installed reuse in `bundle_vellum_sdk.py`
+  (`tree_entries`: paths, empty directories, contents, links and modes).
+- **Remove the whole tag directory to recover.** A refused staging names
+  `<prefix-root>/<tag>`, which holds the SDK and its integrations. Removing only the SDK
+  leaves integrations that the next staging refuses to overwrite.
+- **Install provenance checks a mode policy and the anchored exec bits.** No file or
+  directory below the copy's root (the root itself follows the installing
+  user's umask) may be group- or other-writable or carry a setuid, setgid or
+  sticky bit. Symlinks are skipped: their own mode means nothing, and the
+  manifest already pins each link's target. The v3 manifest records
+  `exec` or `file` for every regular file (its owner-execute bit), so the
+  anchored manifest authenticates that bit: a tool that lost it and a header
+  that gained it are both recorded `local`, unverified. Directory modes and the
+  other permission bits are policy, not content. The release gate's `--archive`
+  comparison still checks every mode against the pinned archive. A staging made
+  from an older manifest is staged again. The install copies with `USE_SOURCE_PERMISSIONS` and pins directories to 0755, so
+  an honest install passes under any umask. Modes are read with `stat(1)`, not
+  `find -perm`: BSD find ignores setuid and setgid on a nosuid volume
+  (`/Volumes/Atelier` is one), so a `-perm -u+s` test passes a setuid file.
+- **Install provenance checks the anchor first.** It checks the anchor before it opens
+  any manifest path, and every path must stay inside the installed tree: relative, no
+  `.` or `..` segments, and no parent directory that resolves outside the tree.
+
+## Commit IDs are 40 or 64 hex
+
+`pulp_lock_update.py`, `validate_hosts.py`, `validate_render_update.py`, `build-skia.sh` and `verify_skia_m153_capabilities.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pin.
+
+## The release dispatch guard is covered by a behavioural test
+
+`test_release_workflow_test_step.py` now executes the `release-cli.yml` tag guard against a fake `gh` instead of only matching its text. Keep that test when changing the guard; it is the only place the exact-tag-ref rule is proven to refuse.
+
+## A matched V8 fetch in CI needs a GitHub token before any request
+
+`fetch_v8_for_release.py` exits before any network request for a
+`chromium-milestone` pair when `GITHUB_ACTIONS` is set and neither `GH_TOKEN`
+nor `GITHUB_TOKEN` is, so a release job fails early instead of hitting a 403
+late. Outside CI it prints a one-line warning and fetches anonymously within
+GitHub's rate limit, so local and external-cloner use is unchanged.

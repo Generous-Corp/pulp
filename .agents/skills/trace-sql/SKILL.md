@@ -115,7 +115,7 @@ hand each time. Each `.sql` file carries a header comment explaining its shape.
 | `pulp_frames_over_budget` | frames past the vsync budget (fn takes a budget) | `--preset frames-over-budget` |
 | `pulp_xruns` | xrun / deadline-miss instant events | `pulp trace xruns` |
 | `pulp_layout_vs_paint` | frame-pipeline cost split, one row per stage | `pulp trace layout-vs-paint` |
-| `pulp_frame_stage_cost(name)` | per frame: stage SELF time (layout/canvas/js/text/state/render), whole-surface repaint requests, layout passes | `tools/scripts/trace_frame_cost.py` |
+| `pulp_frame_stage_cost(name)` | per frame: stage SELF time (layout/canvas/js/text/state/render/gpu), the rAF pump that preceded it (`raf_ms`), whole-surface repaint requests, layout passes | `tools/scripts/trace_frame_cost.py` |
 | `pulp_motion_join` | frames joined to their motion `trace_id` | `--preset motion-join` |
 | `pulp_gpu_startup_breakdown` | ranked startup GPU/render stages | `pulp trace gpu-startup` |
 | `pulp_gpu_health_transitions` | health/device-loss evidence | `pulp trace gpu-health` |
@@ -356,6 +356,12 @@ GROUP BY name ORDER BY avg_all_us DESC;
 - **Empty result ≠ zero cost.** An empty query often means the category was not
   traced, or the ring overflowed and the trace is silently truncated. Check
   `SELECT DISTINCT category FROM slice` before concluding "nothing was slow."
+- **An A/B delta needs the slice on both sides.** Two UI stacks can name or
+  emit their spans differently: a Vellum editor build and its Pulp-UI build do
+  not share every `render` or editor-open slice. A query that finds the slice in
+  A and nothing in B reads as a huge win. Count each slice name per trace first,
+  and treat a one-sided slice as unmeasured. The `vellum-editor-performance`
+  skill lists the comparison rules.
 - **Wall time, not CPU time.** `slice.dur` is wall-clock span duration. A long
   slice may be *blocked*, not computing — the `trace-analysis` skill's
   wall-time-vs-CPU-time rule (join to `thread_state`) decides which.
@@ -498,6 +504,16 @@ Two other capture-shaping facts worth knowing before you blame a query:
   `pulp status` prints a `Tracing:` line for the current checkout, and
   `pulp build --trace` produces a build that can emit. A prefix or directory
   whose *name* contains `trace` proves nothing; only the cache does.
+- **A Vellum-UI capture without the host's marks may be two runtimes.** With
+  a Vellum SDK built without tracing (every released one), Pulp keeps its own
+  Perfetto and the Vellum UI emits nothing, so `editor_first_present` and the
+  renderer's `graphics.*` tracks are absent from a healthy capture. With a
+  tracing Vellum SDK both stacks share one runtime and one file. The configure
+  output says which: "tracing through the Vellum foundation library's
+  Perfetto" or "a Vellum SDK built without tracing". Several plug-ins in one
+  DAW (a Pulp-UI one, or Vellum-UI ones built against different Vellum
+  commits) each keep their own session and all write `PULP_TRACE_PATH`; the
+  last to stop overwrites the file.
 - **Zero rows for `frame`/`gpu_*` can mean the host never emitted them.** A
   query over render spans returning nothing is not automatically a bad query or
   a bad capture: an editor that is neither scripted nor declares
@@ -751,3 +767,7 @@ Compare `covered_s` with the requested `PULP_TRACE_SECONDS`. A 240 s capture
 that covers 19 s with a `traced_buf_incremental_sequences_dropped` stat is a
 wrapped ring, not a short session (Pulp's session now re-emits incremental
 state every 5 s, so this reads as at most a few seconds lost after a wrap).
+
+## Commit IDs are 40 or 64 hex
+
+The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

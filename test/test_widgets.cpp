@@ -2421,6 +2421,37 @@ TEST_CASE("Toggle renders switch", "[view][widget]") {
     REQUIRE(canvas.count(DrawCommand::Type::fill_text) >= 1);
 }
 
+TEST_CASE("an unsized Toggle in a flex row takes its own size, not 0x0", "[view][widget][layout]") {
+    View row;
+    row.set_bounds({0, 0, 300, 80});
+    row.flex().direction = FlexDirection::row;
+    row.flex().align_items = FlexAlign::center;
+
+    auto plain_owned = std::make_unique<Toggle>();
+    auto labelled_owned = std::make_unique<Toggle>();
+    labelled_owned->set_label("Bypass");
+    auto sized_owned = std::make_unique<Toggle>();
+    sized_owned->flex().preferred_width = 54;
+    sized_owned->flex().preferred_height = 30;
+    auto* plain = plain_owned.get();
+    auto* labelled = labelled_owned.get();
+    auto* sized = sized_owned.get();
+    REQUIRE_FALSE(row.add_child(std::move(plain_owned)));
+    REQUIRE_FALSE(row.add_child(std::move(labelled_owned)));
+    REQUIRE_FALSE(row.add_child(std::move(sized_owned)));
+    row.layout_children();
+
+    CHECK_THAT(plain->bounds().width, Catch::Matchers::WithinAbs(36.0, 0.01));
+    CHECK_THAT(plain->bounds().height, Catch::Matchers::WithinAbs(20.0, 0.01));
+    // A caption reserves its strip below the switch.
+    CHECK_THAT(labelled->bounds().width, Catch::Matchers::WithinAbs(36.0, 0.01));
+    CHECK_THAT(labelled->bounds().height,
+               Catch::Matchers::WithinAbs(20.0 + Toggle::kCaptionStrip, 0.01));
+    // An authored size still wins.
+    CHECK_THAT(sized->bounds().width, Catch::Matchers::WithinAbs(54.0, 0.01));
+    CHECK_THAT(sized->bounds().height, Catch::Matchers::WithinAbs(30.0, 0.01));
+}
+
 TEST_CASE("Audio widgets render declarative schemas and invalid schema fallback",
           "[view][widget][schema]") {
     Knob knob;

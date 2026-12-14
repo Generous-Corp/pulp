@@ -5,6 +5,8 @@
 #include <pulp/format/detail/standalone_environment.hpp>
 #include <pulp/format/detail/standalone_persistence.hpp>
 #include <pulp/format/detail/standalone_contract_editor.hpp>
+#include <pulp/format/detail/standalone_updater.hpp>
+#include <pulp/format/detail/standalone_test_hooks.hpp>
 #include <pulp/format/detail/standalone_settings_window.hpp>
 #include <pulp/format/detail/standalone_key_driver.hpp>
 #include <pulp/format/detail/standalone_key_sequence.hpp>
@@ -535,8 +537,22 @@ void StandaloneApp::render_audio_block(
         };
 #endif
 
-        // Determine actual input: test signal overrides hardware input
+        // Determine actual input: an optional external input device replaces
+        // the output device input. Test signal still overrides both.
         const audio::BufferView<const float>* actual_input = &input;
+        audio::BufferView<const float> external_input_view;
+        if (audio_input_device_) {
+            for (std::size_t c = 0; c < external_input_storage_.size(); ++c)
+                external_input_ptrs_[c] = external_input_storage_[c].data();
+            external_input_handoff_.pull(
+                audio::BufferView<float>(external_input_ptrs_.data(), external_input_ptrs_.size(),
+                                         static_cast<std::size_t>(ctx.buffer_size)),
+                static_cast<std::uint64_t>(ctx.buffer_size));
+            external_input_view = audio::BufferView<const float>(
+                const_cast<const float* const*>(external_input_ptrs_.data()),
+                external_input_ptrs_.size(), static_cast<std::size_t>(ctx.buffer_size));
+            actual_input = &external_input_view;
+        }
         audio::BufferView<const float> test_input_view;
         if (test_signal_.is_active()) {
             int ch = static_cast<int>(test_ptrs_.size());
@@ -679,6 +695,11 @@ void StandaloneApp::render_audio_block(
 }
 
 bool StandaloneApp::start() {
+    if (!config_.audio_input_device_id.empty() &&
+        config_.audio_input_device_id == config_.audio_device_id) {
+        runtime::log_error("Standalone: input and output devices must differ to prevent feedback");
+        return false;
+    }
     if (!tracing_.attached())
         tracing_ = runtime::ScopedTracingAttachment{};
     // Create the processor once and reuse it across audio reconfigurations
@@ -691,7 +712,8 @@ bool StandaloneApp::start() {
             runtime::log_error("Standalone: failed to create processor");
             return false;
         }
-        processor_->set_editor_host_kind(EditorHostKind::standalone);
+        processor_->set_runtime_context(
+            make_runtime_context(WrapperFormat::standalone, Embedding::standalone_app));
         processor_->set_state_store(&store_);
         processor_->define_parameters(store_);
         init_program_change();
@@ -766,19 +788,21 @@ bool StandaloneApp::start() {
         return true;
     }
 
-    // Set up audio. PULP_AUDIO_DEVICE=null renders through a real-time paced
-    // device that opens no platform audio API, so a measurement session can
-    // run the whole audio graph without touching the user's output.
+    // Set up audio. PULP_AUDIO_DEVICE=null, or a test run without an explicit
+    // device, renders through a real-time paced device that opens no platform
+    // audio API and makes no HAL query (each one draws a Microphone check).
     const auto device_env = runtime::get_env("PULP_AUDIO_DEVICE");
-    const bool null_device = !audio_system_factory_ && device_env &&
-        detail::null_audio_device_requested(device_env->c_str());
+    const auto test_env = runtime::get_env("PULP_TEST_OFFSCREEN");
+    const bool null_device = !audio_system_factory_ &&
+                             detail::null_audio_device_selected(
+                                 device_env ? device_env->c_str() : nullptr,
+                                 config_.audio_device_id, test_env ? test_env->c_str() : nullptr);
     audio_system_ = audio_system_factory_ ? audio_system_factory_()
                     : null_device         ? detail::create_null_audio_system()
                                           : audio::create_audio_system();
     if (null_device) {
-        runtime::log_info(
-            "Standalone: PULP_AUDIO_DEVICE=null — rendering in real time with no "
-            "audio output device");
+        runtime::log_info("Standalone: null audio device (PULP_AUDIO_DEVICE=null or a test run) — "
+                          "rendering in real time with no audio output device");
     }
     if (!audio_system_) {
         runtime::log_error("Standalone: failed to create audio system");
@@ -795,11 +819,62 @@ bool StandaloneApp::start() {
     audio_config.sample_rate = config_.sample_rate;
     audio_config.buffer_size = config_.buffer_size;
     audio_config.output_channels = config_.output_channels;
-    audio_config.input_channels = config_.input_channels;
+    audio_config.input_channels =
+        config_.audio_input_device_id.empty() ? config_.input_channels : 0;
 
     if (!audio_device_->open(audio_config)) {
         runtime::log_error("Standalone: failed to open audio device");
         return false;
+    }
+    config_.sample_rate = audio_device_->sample_rate();
+    config_.buffer_size = audio_device_->buffer_size();
+
+    if (config_.input_channels > 0 && !config_.audio_input_device_id.empty() &&
+        config_.audio_input_device_id == audio_device_->info().id) {
+        runtime::log_error(
+            "Standalone: input device resolves to the output device; refusing feedback route");
+        audio_device_->close();
+        return false;
+    }
+
+    if (config_.input_channels > 0 && !config_.audio_input_device_id.empty()) {
+        audio_input_device_ = audio_system_->create_device(config_.audio_input_device_id);
+        if (!audio_input_device_) {
+            audio_device_->close();
+            return false;
+        }
+        auto input_config = audio_config;
+        input_config.device_id = config_.audio_input_device_id;
+        input_config.input_channels = config_.input_channels;
+        input_config.output_channels = 0;
+        if (!audio_input_device_->open(input_config)) {
+            audio_input_device_.reset();
+            audio_device_->close();
+            return false;
+        }
+        const auto channels = static_cast<std::uint32_t>(
+            std::min(input_config.input_channels, audio_input_device_->info().max_input_channels));
+        const auto handoff_block = static_cast<std::uint32_t>(std::max(config_.buffer_size, 4096));
+        if (channels == 0 ||
+            !external_input_handoff_.prepare(
+                {channels, channels, audio_input_device_->sample_rate(), config_.sample_rate,
+                 static_cast<std::uint64_t>(handoff_block * 8), handoff_block, handoff_block})) {
+            audio_input_device_->close();
+            audio_input_device_.reset();
+            audio_device_->close();
+            return false;
+        }
+        external_input_storage_.assign(
+            channels, std::vector<float>(static_cast<std::size_t>(handoff_block), 0.0f));
+        external_input_ptrs_.resize(channels);
+        if (!audio_input_device_->start([this](const auto& in, auto&, const auto&) {
+                external_input_handoff_.push(in, in.num_samples());
+            })) {
+            audio_input_device_->close();
+            audio_input_device_.reset();
+            audio_device_->close();
+            return false;
+        }
     }
 
     // CoreAudio exposes its IO-thread workgroup only after open(). An embedded
@@ -817,9 +892,6 @@ bool StandaloneApp::start() {
     // The null device is a session choice, never a saved device.
     if (!config_.audio_device_id.empty() && !null_device)
         config_.audio_device_id = audio_device_->info().id;
-    config_.sample_rate = audio_device_->sample_rate();
-    config_.buffer_size = audio_device_->buffer_size();
-
     if (auto test_signal =
             detail::test_signal_config_from_environment(config_.sample_rate)) {
         test_signal_.set_config(*test_signal);
@@ -861,6 +933,12 @@ bool StandaloneApp::start() {
     if (!ok) {
         runtime::log_error("Standalone: failed to start audio");
         running_.store(false);
+        if (audio_input_device_) {
+            audio_input_device_->stop();
+            audio_input_device_->close();
+            audio_input_device_.reset();
+        }
+        audio_device_->close();
         return false;
     }
 
@@ -907,6 +985,7 @@ bool StandaloneApp::apply_config(const StandaloneConfig& new_config) {
 }
 
 void StandaloneApp::create_panels(const StandaloneConfig& config) {
+    detail::install_standalone_panels();
     StandalonePanelContext context{
         config, [this](const midi::MidiEvent& event) { return ui_midi_collector_.push_now(event); },
         [] { return detail::standalone_text_input_has_focus(); }};
@@ -920,6 +999,10 @@ void StandaloneApp::shutdown_panels() noexcept {
     panels_.clear();
 }
 
+void StandaloneApp::set_test_hooks(const detail::StandaloneTestHooks& hooks) {
+    test_hooks_ = std::make_unique<detail::StandaloneTestHooks>(hooks);
+}
+
 bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
     if (!detail::standalone_contract_editor_supported()) {
         runtime::log_error(
@@ -931,10 +1014,31 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
     options.headless = config_.headless;
     options.screenshot_path = config_.screenshot_path;
     options.screenshot_frame_delay = config_.screenshot_frame_delay;
+#if PULP_ENABLE_AUDIO_PROBES
+    // A headless run that asks for a live readout (probe or scope JSON, a
+    // capture WAV) writes it from the window's loop at the capture frame, the
+    // same moment the view standalone writes it, with or without a frame.
+    if (config_.headless &&
+        (!config_.audio_probe_json_path.empty() || !config_.audio_scope_json_path.empty() ||
+         !config_.audio_capture_wav_path.empty() || !config_.audio_capture_rolling_path.empty())) {
+        options.on_headless_dump = [this] {
+            detail::write_audio_probe_json_file(config_.audio_probe_json_path, output_probe_);
+            detail::write_audio_scope_json_file(config_.audio_scope_json_path, output_probe_,
+                                                config_);
+            detail::write_audio_capture_wav_file(config_.audio_capture_wav_path, output_probe_,
+                                                 config_);
+            detail::write_audio_capture_rolling_wav_file(
+                config_.audio_capture_rolling_path, rolling_capture_, config_,
+                rolling_capture_channels_.load(std::memory_order_relaxed));
+        };
+    }
+#endif
     options.key_frame_delay = config_.test_key_frame_delay;
     options.screen_visible_width = config_.test_screen_visible_width;
     options.screen_visible_height = config_.test_screen_visible_height;
     options.on_window_ready = config_.test_on_editor_window;
+    if (test_hooks_)
+        options.test_open_plugin_settings_frame = test_hooks_->open_plugin_settings_frame;
     if (!config_.test_key_sequence.empty()) {
         std::string error;
         if (!detail::parse_key_sequence(config_.test_key_sequence, options.key_steps, error)) {
@@ -950,6 +1054,22 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
         config_.transport_playing = playing;
     };
     options.on_open_settings = [this] { return open_settings_window(); };
+    // In-app updates, as the view standalone installs them: Sparkle when the
+    // app embeds it, or the development stub. Installed before the editor
+    // opens, so an editor's update bridge reads a live service at once.
+    bool offer_updates = false;
+    const bool test_service = test_hooks_ && test_hooks_->update_service;
+    if (test_service) {
+        set_app_update_service(test_hooks_->update_service);
+        offer_updates = true;
+    } else {
+        offer_updates = detail::install_standalone_updater(detail::plan_standalone_updater(
+            detail::probe_standalone_updater_environment(config_.headless)));
+    }
+    if (offer_updates)
+        options.on_check_for_updates = [] { check_for_app_updates(); };
+    if (test_hooks_ && test_hooks_->on_app_menu)
+        options.test_on_app_menu = test_hooks_->on_app_menu;
     for (const auto& panel : panels_)
         options.panels.push_back(panel.get());
     options.on_idle = [this] {
@@ -960,6 +1080,9 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
     };
     const bool ran = detail::run_standalone_contract_editor(*processor_, store_, factory, options);
     detail::close_standalone_settings_windows(this);
+    // A test's service is the test's: it does not outlive the window.
+    if (test_service)
+        set_app_update_service(nullptr);
     return ran;
 }
 
@@ -1083,6 +1206,14 @@ void StandaloneApp::stop_audio_keep_processor() {
         close_audio_device_after_workgroup_release(client, *audio_device_);
         audio_device_.reset();
     }
+    if (audio_input_device_) {
+        audio_input_device_->stop();
+        audio_input_device_->close();
+        audio_input_device_.reset();
+    }
+    external_input_handoff_.reset();
+    external_input_storage_.clear();
+    external_input_ptrs_.clear();
 }
 
 void StandaloneApp::stop() {
@@ -1129,6 +1260,7 @@ void StandaloneApp::stop() {
 namespace {
 
 constexpr std::string_view kKeyAudioDevice    = "standalone.audio_device_id";
+constexpr std::string_view kKeyAudioInputDevice = "standalone.audio_input_device_id";
 constexpr std::string_view kKeyMidiInput      = "standalone.midi_input_id";
 constexpr std::string_view kKeySampleRate     = "standalone.sample_rate";
 constexpr std::string_view kKeyBufferSize     = "standalone.buffer_size";
@@ -1152,6 +1284,8 @@ StandaloneConfig StandaloneApp::load_persisted_config(std::string_view app_name,
     const auto& user = props.user_settings();
 
     if (auto v = user.get_string(kKeyAudioDevice))    cfg.audio_device_id = *v;
+    if (auto v = user.get_string(kKeyAudioInputDevice))
+        cfg.audio_input_device_id = *v;
     if (auto v = user.get_string(kKeyMidiInput))      cfg.midi_input_id   = *v;
     if (auto v = user.get_double(kKeySampleRate))     cfg.sample_rate     = *v;
     if (auto v = user.get_int(kKeyBufferSize))        cfg.buffer_size     = static_cast<int>(*v);
@@ -1174,6 +1308,7 @@ bool StandaloneApp::save_persisted_config(std::string_view app_name,
     auto& user = props.user_settings();
 
     user.set_string(kKeyAudioDevice, config.audio_device_id);
+    user.set_string(kKeyAudioInputDevice, config.audio_input_device_id);
     user.set_string(kKeyMidiInput, config.midi_input_id);
     user.set_double(kKeySampleRate, config.sample_rate);
     user.set_int(kKeyBufferSize, config.buffer_size);

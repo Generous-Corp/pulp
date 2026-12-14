@@ -1,5 +1,6 @@
 #include "spectral_graph_internal.hpp"
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -137,6 +138,7 @@ SignalGraph::SpectralBoundary SignalGraph::capture_spectral_boundary_() noexcept
 void SignalGraph::process_spectral_(audio::BufferView<float>& output,
                                     const audio::BufferView<const float>& input, int count,
                                     const format::ProcessContext* transport) {
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (count <= 0)
         return;
     process_spectral_boundary_(capture_spectral_boundary_(), output, input, count, transport);

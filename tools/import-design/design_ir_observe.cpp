@@ -23,6 +23,7 @@
 #include <iostream>
 #include <optional>
 
+#include "document_asset_base.hpp"
 #include "observer_script_lane.hpp"
 #include "text_diagnostic_observer.hpp"
 #include <pulp/view/widgets.hpp>
@@ -869,14 +870,14 @@ int main(int argc, char** argv) {
     // points at its bytes is recovered by content hash from the asset folders
     // beside it. Without this the tool depends on the process CWD.
     const ViewCounterSnapshot before_build;
+    const auto asset_base = pulp::import_design::document_asset_base(input_path);
     std::unique_ptr<pulp::view::View> native_root;
     std::unique_ptr<pulp::import_design::ObservedScript> script_root;
     if (emitter == "js")
-        script_root =
-            pulp::import_design::ObservedScript::run(ir, input_path.parent_path(), width, height);
+        script_root = pulp::import_design::ObservedScript::run(ir, asset_base, width, height);
     else
-        native_root = pulp::view::build_native_view_tree(
-            ir, ir.asset_manifest, {.asset_base_directory = input_path.parent_path()});
+        native_root = pulp::view::build_native_view_tree(ir, ir.asset_manifest,
+                                                         {.asset_base_directory = asset_base});
     pulp::view::View* root = script_root ? &script_root->root() : native_root.get();
     // Captured `antialiased` text is drawn unhinted, which matches Chromium
     // only on a surface created with the matching preblend.

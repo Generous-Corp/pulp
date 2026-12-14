@@ -2,6 +2,7 @@
 
 #include <pulp/audio/buffer.hpp>
 #include <pulp/format/processor_block_adapter.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/midi/mpe_buffer.hpp>
 #include <pulp/midi/ump_buffer.hpp>
 
@@ -45,6 +46,7 @@ public:
                  pulp::midi::MidiBuffer& midi_out,
                  const pulp::format::ProcessContext& context) override {
         if (throw_on_process) throw std::runtime_error("test");
+        observed_denormal_flush = pulp::signal::denormals_are_flushed();
         ++calls;
         input_channels = audio_input.num_channels();
         output_channels = audio_output.num_channels();
@@ -60,6 +62,7 @@ public:
     }
 
     bool throw_on_process = false;
+    bool observed_denormal_flush = false;
     int calls = 0;
     std::size_t input_channels = 0;
     std::size_t output_channels = 0;
@@ -103,6 +106,8 @@ TEST_CASE("process_processor_block invokes Processor with main buses",
 
     REQUIRE(pulp::format::process_processor_block(processor, block, scratch));
     REQUIRE(processor.calls == 1);
+    if constexpr (pulp::signal::kHardwareFlushSupported)
+        REQUIRE(processor.observed_denormal_flush);
     REQUIRE(processor.input_channels == 2);
     REQUIRE(processor.output_channels == 2);
     REQUIRE(processor.frame_count == 64);

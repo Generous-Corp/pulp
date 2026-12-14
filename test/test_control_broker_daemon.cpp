@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <choc/text/choc_JSON.h>
@@ -124,10 +125,12 @@ private:
 ///
 /// `deadline` is the loop's own deadline, so elapsed time is derived rather
 /// than threaded separately through every call site.
-std::string wait_timeout_report(std::string_view what,
-                                std::string_view endpoint,
+// What a bounded wait spent and saw. It goes into INFO, which Catch2 also
+// prints with any later failure in the same scope, so a wait that succeeded
+// says so and never claims the launch failed.
+std::string wait_timeout_report(std::string_view what, std::string_view endpoint,
                                 std::chrono::steady_clock::time_point deadline,
-                                std::string_view observed) {
+                                std::string_view observed, bool satisfied) {
     const auto budget = broker_wait_budget();
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
         deadline - std::chrono::steady_clock::now());
@@ -144,7 +147,9 @@ std::string wait_timeout_report(std::string_view what,
               + std::to_string(spent.count()) + "ms";
     if (!observed.empty())
         report += "; last observed: " + std::string{observed};
-    if (remaining <= std::chrono::milliseconds::zero()) {
+    if (satisfied) {
+        report += ". The wait succeeded.";
+    } else if (remaining <= std::chrono::milliseconds::zero()) {
         report += ". The budget was exhausted, so this host may simply be slow "
                   "-- re-run with a larger PULP_TEST_BROKER_WAIT_MS to tell a "
                   "starved launch from a failed one.";
@@ -795,8 +800,9 @@ TEST_CASE("installed daemon process enforces host policy and recovers after cras
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the installed broker to accept a client connection", endpoint.string(), connect_deadline,
-                             connection ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the installed broker to accept a client connection",
+                             endpoint.string(), connect_deadline,
+                             connection ? "connected" : "never connected", connection != nullptr));
     REQUIRE(connection);
     CHECK_FALSE(std::filesystem::exists(stale_observer));
     CHECK(connection->manage("host-prepare", "{}").status_id == "session-required");
@@ -837,8 +843,9 @@ TEST_CASE("installed daemon process enforces host policy and recovers after cras
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the installed broker to accept a connection after its crash-restart", endpoint.string(), restart_deadline,
-                             restarted ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the installed broker to accept a connection after its crash-restart",
+                             endpoint.string(), restart_deadline,
+                             restarted ? "connected" : "never connected", restarted != nullptr));
     REQUIRE(restarted);
     REQUIRE(restarted->manage("enroll").status_id == "accepted");
     const auto empty_inventory = restarted->manage("instances");
@@ -906,8 +913,9 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the installed broker to accept a client connection", endpoint.string(), connect_deadline,
-                             connection ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the installed broker to accept a client connection",
+                             endpoint.string(), connect_deadline,
+                             connection ? "connected" : "never connected", connection != nullptr));
     REQUIRE(connection);
     REQUIRE(connection->manage("enroll").status_id == "accepted");
 
@@ -974,8 +982,9 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
     }
     // This is the assertion merge-group run 31899922031 failed as a bare
     // `0 == 1`, which named neither the budget it had nor what it last saw.
-    INFO(wait_timeout_report("the author host to register", endpoint.string(), registration_deadline,
-                             choc::json::toString(instances, false)));
+    INFO(wait_timeout_report("the author host to register", endpoint.string(),
+                             registration_deadline, choc::json::toString(instances, false),
+                             instances.size() == 1));
     REQUIRE(instances.size() == 1);
     const auto instance = instances[0];
     CHECK(instance["plugin_id"].getString() == expected_plugin);
@@ -998,6 +1007,17 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
         REQUIRE(instance["capabilities"].size() == 3);
         CHECK(choc::json::toString(instance["capabilities"], false)
                   .find("dev.pulp.gpu/health.read@1") != std::string::npos);
+#elif PULP_TEST_INSTALLED_CONTROL_CONTRACT
+        // The contract composition (the UI comes from Vellum) serves GPU health
+        // through Vellum, and its installed host adds session control and a
+        // parameter gesture to the two reads.
+        REQUIRE(instance["capabilities"].size() == 4);
+        const auto encoded = choc::json::toString(instance["capabilities"], false);
+        for (const auto capability :
+             {"dev.pulp.instance/read@1", "dev.pulp.state/read@1", "dev.pulp.session/control@1",
+              "dev.pulp.state/parameter-gesture@1"})
+            CHECK(encoded.find(capability) != std::string::npos);
+        CHECK(encoded.find("dev.pulp.gpu/health.read@1") == std::string::npos);
 #else
         REQUIRE(instance["capabilities"].size() == 2);
         CHECK(choc::json::toString(instance["capabilities"], false)
@@ -1042,8 +1062,10 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
             else
                 std::this_thread::sleep_for(1ms);
         }
-        INFO(wait_timeout_report("the enrolled broker to accept a client connection", endpoint.string(), enroll_connect_deadline,
-                                 connection ? "connected" : "never connected"));
+        INFO(wait_timeout_report("the enrolled broker to accept a client connection",
+                                 endpoint.string(), enroll_connect_deadline,
+                                 connection ? "connected" : "never connected",
+                                 connection != nullptr));
         REQUIRE(connection);
         CHECK(connection
                   ->manage("host-prepare-installed", choc::json::toString(named, false))
@@ -1075,8 +1097,10 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
             else
                 std::this_thread::sleep_for(1ms);
         }
-        INFO(wait_timeout_report("the enrolled broker to accept a client connection", endpoint.string(), reenroll_connect_deadline,
-                                 connection ? "connected" : "never connected"));
+        INFO(wait_timeout_report("the enrolled broker to accept a client connection",
+                                 endpoint.string(), reenroll_connect_deadline,
+                                 connection ? "connected" : "never connected",
+                                 connection != nullptr));
         REQUIRE(connection);
         const auto restored_prepared = connection->manage(
             "host-prepare-installed", choc::json::toString(named, false), 15s);
@@ -1126,6 +1150,371 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
     INFO(stopped->stderr_output);
 #else
     SUCCEED("installed ordinary Standalone hosting is currently macOS-only");
+#endif
+}
+
+// The contract composition (a Standalone whose editor comes from Vellum) runs
+// the same installed host as the full one, so session control and its
+// controller lease gate a parameter gesture exactly as they do there. The host
+// is the one an in-tree Vellum-mode build produces, named by
+// PULP_CONTROL_CONTRACT_HOST; this build's own host holds the full composition.
+TEST_CASE("a contract-composition Standalone host serves session control and a leased gesture",
+          "[inspect][control][daemon][host][standalone][e2e][contract-composition]") {
+    if (pulp::test::skip_when_sanitizer_perturbs_runtime_closure())
+        return;
+#ifdef __APPLE__
+    const auto* contract_host_environment = std::getenv("PULP_CONTROL_CONTRACT_HOST");
+    if (contract_host_environment == nullptr || *contract_host_environment == '\0')
+        SKIP("PULP_CONTROL_CONTRACT_HOST names no contract-composition Standalone host");
+    const std::filesystem::path installed_host{contract_host_environment};
+    REQUIRE(std::filesystem::is_regular_file(installed_host));
+    DaemonRoot root;
+    const auto broker_executable = current_executable();
+    ControlBrokerDaemon daemon({
+        .runtime_root = root.runtime,
+        .state_root = root.state,
+        .sdk_version = "0.798.0-test",
+        .executable_path = broker_executable,
+        .process_generation = 212,
+        .installed_host_selections = {{.host_id = "contract-standalone",
+                                       .intent = {.executable = installed_host,
+                                                  .arguments = {},
+                                                  .working_directory = installed_host.parent_path(),
+                                                  .host_tier = ControlHostTier::Standalone}}},
+        .decide_consent =
+            [](const ControlGrantConsentRequest&) {
+                return ControlConsentDecision{true,
+                                              ControlConsentAuthority::TrustedHostUi,
+                                              "contract-standalone-test-consent",
+                                              {}};
+            },
+    });
+    REQUIRE(daemon.start());
+    ControlClientConnection connection(
+        {.endpoint_path = daemon.endpoint_path(), .expected_broker_executable = broker_executable});
+    REQUIRE(connection.connect());
+    const auto enrolled = connection.manage("enroll");
+    REQUIRE(enrolled.status_id == "accepted");
+    const auto client_id =
+        std::string(choc::json::parse(enrolled.data_json)["client_id"].getString());
+
+    auto named = choc::value::createObject("");
+    named.addMember("host_id", choc::value::createString("contract-standalone"));
+    const auto prepared =
+        connection.manage("host-prepare-installed", choc::json::toString(named, false), 15s);
+    INFO(prepared.explanation);
+    REQUIRE(prepared.status_id == "prepared");
+    auto launch = choc::value::createObject("");
+    launch.addMember("inventory_id",
+                     choc::value::createString(std::string(
+                         choc::json::parse(prepared.data_json)["inventory_id"].getString())));
+    REQUIRE(connection.manage("host-launch", choc::json::toString(launch, false), 15s).status_id ==
+            "launched");
+
+    std::string instance_id;
+    std::string registration_id;
+    std::string publication_id;
+    for (const auto deadline = poll_deadline(); polling(deadline);) {
+        const auto inventory = connection.manage("instances");
+        REQUIRE(inventory.status_id == "completed");
+        const auto inventory_data = choc::json::parse(inventory.data_json);
+        const auto instances = inventory_data["instances"];
+        if (instances.size() == 1) {
+            CHECK(choc::json::toString(instances[0]["capabilities"], false)
+                      .find("dev.pulp.session/control@1") != std::string::npos);
+            instance_id = std::string(instances[0]["instance_id"].getString());
+            registration_id = std::string(instances[0]["registration_id"].getString());
+            publication_id = std::string(instances[0]["publication_id"].getString());
+            break;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE_FALSE(instance_id.empty());
+    auto grant = choc::value::createObject("");
+    grant.addMember("instance_id", choc::value::createString(instance_id));
+    grant.addMember("profile", choc::value::createString("develop"));
+    const auto granted = connection.manage("grant-request", choc::json::toString(grant, false));
+    INFO(granted.explanation);
+    REQUIRE(granted.status_id == "granted");
+    const auto grant_id = std::string(choc::json::parse(granted.data_json)["grant_id"].getString());
+
+    ControlClient client(connection);
+    REQUIRE(
+        client.negotiate({.mandatory_features = {"receipts"}, .optional_features = {"artifacts"}})
+            .succeeded());
+    std::uint64_t sequence = 0;
+    const auto invoke = [&](std::string operation, std::string params,
+                            std::uint64_t expected_generation = 0) {
+        ControlRequestEnvelope next{
+            .request_id = "contract-standalone-" + std::to_string(++sequence),
+            .client_id = client_id,
+            .registration_id = registration_id,
+            .grant_id = grant_id,
+            .instance_generation = publication_id,
+            .operation_id = std::move(operation),
+            .operation_version = 1,
+            .idempotency_key = "contract-standalone-key-" + std::to_string(sequence),
+            .deadline_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    (std::chrono::system_clock::now() + 5s).time_since_epoch())
+                                    .count(),
+            .params_json = std::move(params),
+        };
+        next.expected_state_generation = expected_generation;
+        next.request_hash = *control_request_hash(next);
+        return client.request(next, 5s);
+    };
+
+    const auto read_state = [&] {
+        const auto state = invoke("dev.pulp.state/read@1", R"({"include_catalog":true})");
+        INFO(state.explanation);
+        REQUIRE(state.succeeded());
+        REQUIRE(state.response->state == ControlReceiptState::Completed);
+        const auto detail = choc::json::parse(state.response->detail_json);
+        return std::pair{static_cast<std::uint64_t>(detail["state_generation"].getInt64()),
+                         detail["parameters"][0]["normalized"].getFloat64()};
+    };
+    const auto [initial_generation, initial_value] = read_state();
+    REQUIRE(initial_value != 0.75);
+
+    // Control: without the controller lease the gesture is refused, and the
+    // parameter keeps its value.
+    const auto denied = invoke(
+        "dev.pulp.state/parameter-gesture@1",
+        R"({"idempotency_key":"contract-missing-controller","normalized_value":0.75,"parameter_id":1})",
+        initial_generation);
+    REQUIRE(denied.response);
+    CHECK(denied.response->result_code == ControlResultCode::LeaseConflict);
+    CHECK(read_state().second == initial_value);
+
+    const auto acquired = invoke("dev.pulp.session/control@1", R"({"action":"acquire"})");
+    INFO(acquired.explanation);
+    REQUIRE(acquired.succeeded());
+    REQUIRE(acquired.response->state == ControlReceiptState::Completed);
+    REQUIRE_FALSE(acquired.response->result_code);
+
+    const auto gesture =
+        invoke("dev.pulp.state/parameter-gesture@1",
+               R"({"idempotency_key":"contract-gesture","normalized_value":0.75,"parameter_id":1})",
+               initial_generation);
+    INFO(gesture.explanation);
+    REQUIRE(gesture.succeeded());
+    REQUIRE(gesture.response->state == ControlReceiptState::Completed);
+    CHECK(choc::json::parse(gesture.response->detail_json)["applied"].getBool());
+    const auto [applied_generation, applied_value] = read_state();
+    CHECK(applied_value == 0.75);
+
+    const auto released = invoke("dev.pulp.session/control@1", R"({"action":"release"})");
+    REQUIRE(released.succeeded());
+    REQUIRE(released.response->state == ControlReceiptState::Completed);
+
+    // After release the lease is gone again: a gesture is refused and the value
+    // the leased gesture applied stays.
+    const auto after_release = invoke(
+        "dev.pulp.state/parameter-gesture@1",
+        R"({"idempotency_key":"contract-after-release","normalized_value":0.25,"parameter_id":1})",
+        applied_generation);
+    REQUIRE(after_release.response);
+    CHECK(after_release.response->result_code == ControlResultCode::LeaseConflict);
+    CHECK(read_state().second == 0.75);
+    daemon.stop();
+#else
+    SKIP("the installed control host is macOS-only");
+#endif
+}
+
+TEST_CASE("a contract-composition Standalone host serves a leased sequencer edit and loop write",
+          "[inspect][control][daemon][host][standalone][e2e][contract-sequencer]") {
+    if (pulp::test::skip_when_sanitizer_perturbs_runtime_closure())
+        return;
+#ifdef __APPLE__
+    const auto* host_environment = std::getenv("PULP_CONTROL_CONTRACT_SEQUENCER_HOST");
+    if (host_environment == nullptr || *host_environment == '\0')
+        SKIP("PULP_CONTROL_CONTRACT_SEQUENCER_HOST names no contract sequencer host");
+    const std::filesystem::path installed_host{host_environment};
+    REQUIRE(std::filesystem::is_regular_file(installed_host));
+    DaemonRoot root;
+    const auto broker_executable = current_executable();
+    ControlBrokerDaemon daemon({
+        .runtime_root = root.runtime,
+        .state_root = root.state,
+        .sdk_version = "0.798.0-test",
+        .executable_path = broker_executable,
+        .process_generation = 213,
+        .installed_host_selections = {{.host_id = "contract-sequencer",
+                                       .intent = {.executable = installed_host,
+                                                  .arguments = {},
+                                                  .working_directory = installed_host.parent_path(),
+                                                  .host_tier = ControlHostTier::Standalone}}},
+        .decide_consent =
+            [](const ControlGrantConsentRequest&) {
+                return ControlConsentDecision{true,
+                                              ControlConsentAuthority::TrustedHostUi,
+                                              "contract-sequencer-test-consent",
+                                              {}};
+            },
+    });
+    REQUIRE(daemon.start());
+    ControlClientConnection connection(
+        {.endpoint_path = daemon.endpoint_path(), .expected_broker_executable = broker_executable});
+    REQUIRE(connection.connect());
+    const auto enrolled = connection.manage("enroll");
+    REQUIRE(enrolled.status_id == "accepted");
+    const auto client_id =
+        std::string(choc::json::parse(enrolled.data_json)["client_id"].getString());
+
+    auto named = choc::value::createObject("");
+    named.addMember("host_id", choc::value::createString("contract-sequencer"));
+    const auto prepared =
+        connection.manage("host-prepare-installed", choc::json::toString(named, false), 15s);
+    INFO(prepared.explanation);
+    REQUIRE(prepared.status_id == "prepared");
+    auto launch = choc::value::createObject("");
+    launch.addMember("inventory_id",
+                     choc::value::createString(std::string(
+                         choc::json::parse(prepared.data_json)["inventory_id"].getString())));
+    REQUIRE(connection.manage("host-launch", choc::json::toString(launch, false), 15s).status_id ==
+            "launched");
+
+    std::string instance_id;
+    std::string registration_id;
+    std::string publication_id;
+    for (const auto deadline = poll_deadline(); polling(deadline);) {
+        const auto inventory = connection.manage("instances");
+        REQUIRE(inventory.status_id == "completed");
+        const auto inventory_data = choc::json::parse(inventory.data_json);
+        const auto instances = inventory_data["instances"];
+        if (instances.size() == 1) {
+            const auto declared = choc::json::toString(instances[0]["capabilities"], false);
+            CHECK(declared.find("dev.pulp.sequencer/state.edit@1") != std::string::npos);
+            CHECK(declared.find("dev.pulp.sequencer/transport.loop.write@1") != std::string::npos);
+            instance_id = std::string(instances[0]["instance_id"].getString());
+            registration_id = std::string(instances[0]["registration_id"].getString());
+            publication_id = std::string(instances[0]["publication_id"].getString());
+            break;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE_FALSE(instance_id.empty());
+    auto grant = choc::value::createObject("");
+    grant.addMember("instance_id", choc::value::createString(instance_id));
+    grant.addMember("profile", choc::value::createString("develop"));
+    const auto granted = connection.manage("grant-request", choc::json::toString(grant, false));
+    INFO(granted.explanation);
+    REQUIRE(granted.status_id == "granted");
+    const auto grant_id = std::string(choc::json::parse(granted.data_json)["grant_id"].getString());
+
+    ControlClient client(connection);
+    REQUIRE(
+        client.negotiate({.mandatory_features = {"receipts"}, .optional_features = {"artifacts"}})
+            .succeeded());
+    std::uint64_t sequence = 0;
+    const auto invoke = [&](std::string operation, std::string params) {
+        ControlRequestEnvelope next{
+            .request_id = "contract-sequencer-" + std::to_string(++sequence),
+            .client_id = client_id,
+            .registration_id = registration_id,
+            .grant_id = grant_id,
+            .instance_generation = publication_id,
+            .operation_id = std::move(operation),
+            .operation_version = 1,
+            .idempotency_key = "contract-sequencer-key-" + std::to_string(sequence),
+            .deadline_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    (std::chrono::system_clock::now() + 5s).time_since_epoch())
+                                    .count(),
+            .params_json = std::move(params),
+        };
+        next.request_hash = *control_request_hash(next);
+        return client.request(next, 5s);
+    };
+    const auto engine_report = [&] {
+        const auto diagnostics = invoke("dev.pulp.diagnostics/read@1", "{}");
+        INFO(diagnostics.explanation);
+        REQUIRE(diagnostics.succeeded());
+        REQUIRE(diagnostics.response->state == ControlReceiptState::Completed);
+        REQUIRE(diagnostics.response->artifacts.size() == 1);
+        const auto artifact = client.read_artifact(diagnostics.response->artifacts[0].artifact_id,
+                                                   0, 1024 * 1024, 5s);
+        REQUIRE(artifact.status == ControlArtifactStatus::Read);
+        REQUIRE(artifact.eof);
+        return std::string(reinterpret_cast<const char*>(artifact.bytes.data()),
+                           artifact.bytes.size());
+    };
+
+    constexpr std::string_view kEdit =
+        R"({"kind":"set-cell","gesture_phase":"update","transaction_id":7,"pattern":1,)"
+        R"("lane":2,"step":3,"cell":{"enabled":true,"velocity":100,"probability":127,)"
+        R"("pitch_offset":0,"gate_ticks":48,"ratchet":1}})";
+    // Four quarter notes at timebase::kTicksPerQuarter (705600). At the host's
+    // 120 bpm and 48 kHz that is exactly 96000 samples, so the transport
+    // accepts the range as given.
+    constexpr std::int64_t kFourQuarters = 4 * 705'600;
+    const std::string loop_write = R"({"action":"set-range","start_tick":0,"end_tick":)" +
+                                   std::to_string(kFourQuarters) +
+                                   R"(,"idempotency_key":"contract-loop"})";
+
+    // Without the controller lease both writes are refused, and the refused
+    // edit never reaches the engine.
+    const auto denied_edit = invoke("dev.pulp.sequencer/state.edit@1", std::string{kEdit});
+    REQUIRE(denied_edit.response);
+    CHECK(denied_edit.response->result_code == ControlResultCode::LeaseConflict);
+    const auto read_loop = [&] {
+        const auto read = invoke("dev.pulp.sequencer/transport.loop.read@1", "{}");
+        INFO(read.explanation);
+        REQUIRE(read.succeeded());
+        const auto state = choc::json::parse(read.response->detail_json);
+        return std::pair{state["start_tick"].getWithDefault<std::int64_t>(-1),
+                         state["end_tick"].getWithDefault<std::int64_t>(-1)};
+    };
+    const auto loop_before = read_loop();
+    const auto denied_loop = invoke("dev.pulp.sequencer/transport.loop.write@1", loop_write);
+    REQUIRE(denied_loop.response);
+    CHECK(denied_loop.response->result_code == ControlResultCode::LeaseConflict);
+    // The refused write left the transport's loop as it was.
+    CHECK(read_loop() == loop_before);
+    CHECK(loop_before != std::pair<std::int64_t, std::int64_t>{0, kFourQuarters});
+    CHECK(engine_report().find("popped=0") != std::string::npos);
+
+    const auto acquired = invoke("dev.pulp.session/control@1", R"({"action":"acquire"})");
+    INFO(acquired.explanation);
+    REQUIRE(acquired.succeeded());
+    REQUIRE(acquired.response->state == ControlReceiptState::Completed);
+    REQUIRE_FALSE(acquired.response->result_code);
+
+    const auto edit = invoke("dev.pulp.sequencer/state.edit@1", std::string{kEdit});
+    INFO(edit.explanation);
+    REQUIRE(edit.succeeded());
+    REQUIRE(edit.response->state == ControlReceiptState::Completed);
+    CHECK(choc::json::parse(edit.response->detail_json)["applied"].getBool());
+    const auto report = engine_report();
+    INFO(report);
+    CHECK(report.find("popped=1") != std::string::npos);
+    CHECK(report.find("set-cell pattern=1 lane=2 step=3 velocity=100") != std::string::npos);
+
+    const auto loop = invoke("dev.pulp.sequencer/transport.loop.write@1", loop_write);
+    INFO(loop.explanation);
+    REQUIRE(loop.succeeded());
+    REQUIRE(loop.response->state == ControlReceiptState::Completed);
+    CHECK(choc::json::parse(loop.response->detail_json)["applied"].getBool());
+    const auto loop_read = invoke("dev.pulp.sequencer/transport.loop.read@1", "{}");
+    INFO(loop_read.explanation);
+    REQUIRE(loop_read.succeeded());
+    const auto loop_state = choc::json::parse(loop_read.response->detail_json);
+    CHECK(loop_state["start_tick"].getInt64() == 0);
+    CHECK(loop_state["end_tick"].getInt64() == kFourQuarters);
+
+    const auto released = invoke("dev.pulp.session/control@1", R"({"action":"release"})");
+    REQUIRE(released.succeeded());
+    REQUIRE(released.response->state == ControlReceiptState::Completed);
+    const auto after_release = invoke("dev.pulp.sequencer/state.edit@1", std::string{kEdit});
+    REQUIRE(after_release.response);
+    CHECK(after_release.response->result_code == ControlResultCode::LeaseConflict);
+    // The refused edit never reached the engine: it still popped one command.
+    const auto final_report = engine_report();
+    INFO(final_report);
+    CHECK(final_report.find("popped=1") != std::string::npos);
+    daemon.stop();
+#else
+    SKIP("the installed control host is macOS-only");
 #endif
 }
 
@@ -1816,8 +2205,9 @@ TEST_CASE("broker and host SIGKILL fail closed during a deferred operation",
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the broker to accept a client connection before the SIGKILL case", endpoint.string(), connect_deadline,
-                             connection ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the broker to accept a client connection before the SIGKILL case",
+                             endpoint.string(), connect_deadline,
+                             connection ? "connected" : "never connected", connection != nullptr));
     REQUIRE(connection);
     const auto enrolled = connection->manage("enroll");
     INFO(enrolled.explanation);
@@ -1942,8 +2332,9 @@ TEST_CASE("broker and host SIGKILL fail closed during a deferred operation",
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the broker to accept a connection after SIGKILL", endpoint.string(), restart_deadline,
-                             restarted ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the broker to accept a connection after SIGKILL", endpoint.string(),
+                             restart_deadline, restarted ? "connected" : "never connected",
+                             restarted != nullptr));
     REQUIRE(restarted);
     const auto restarted_enrollment = restarted->manage("enroll");
     REQUIRE(restarted_enrollment.status_id == "accepted");
@@ -2124,4 +2515,28 @@ TEST_CASE("the broker wait budget falls back when the override is unusable",
         const ScopedEnvironment planted{"PULP_TEST_BROKER_WAIT_MS", "-5"};
         CHECK(broker_wait_budget() == std::chrono::milliseconds{60'000});
     }
+}
+
+TEST_CASE("a broker wait report never says a satisfied wait failed", "[inspect][control][daemon]") {
+    // The report goes into INFO, which Catch2 prints with any later failure
+    // in the same scope: a wait that succeeded must not claim the launch
+    // failed, or a later unrelated failure sends the reader the wrong way.
+    const auto future = std::chrono::steady_clock::now() + std::chrono::hours(1);
+    const auto past = std::chrono::steady_clock::now() - std::chrono::hours(1);
+
+    const auto satisfied =
+        wait_timeout_report("the broker", "/tmp/broker.sock", future, "connected", true);
+    CHECK(satisfied.find("The wait succeeded.") != std::string::npos);
+    CHECK(satisfied.find("failed") == std::string::npos);
+    CHECK(satisfied.find("exhausted") == std::string::npos);
+
+    const auto failed_early =
+        wait_timeout_report("the broker", "/tmp/broker.sock", future, "never connected", false);
+    CHECK(failed_early.find("the launch itself failed") != std::string::npos);
+    CHECK(failed_early.find("succeeded") == std::string::npos);
+
+    const auto timed_out =
+        wait_timeout_report("the broker", "/tmp/broker.sock", past, "never connected", false);
+    CHECK(timed_out.find("The budget was exhausted") != std::string::npos);
+    CHECK(timed_out.find("succeeded") == std::string::npos);
 }

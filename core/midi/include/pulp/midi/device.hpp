@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pulp/midi/detail/sysex_bytes.hpp>
 #include <pulp/midi/message.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -106,12 +107,8 @@ inline constexpr std::size_t kMaxSysexSendBytes = 1u << 20;
 inline bool is_valid_sysex_message(std::span<const std::uint8_t> bytes) noexcept {
     if (bytes.size() < 2 || bytes.size() > kMaxSysexSendBytes)
         return false;
-    if (bytes.front() != 0xF0 || bytes.back() != 0xF7)
-        return false;
-    for (std::size_t i = 1; i + 1 < bytes.size(); ++i)
-        if (bytes[i] & 0x80)
-            return false;
-    return true;
+    const auto scan = detail::scan_strict_sysex_frame(bytes, kMaxSysexSendBytes);
+    return scan.status == detail::SysexFrameStatus::kComplete && scan.position == bytes.size();
 }
 
 // MIDI output port

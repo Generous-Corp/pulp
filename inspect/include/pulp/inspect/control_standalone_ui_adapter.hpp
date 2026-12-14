@@ -1,14 +1,11 @@
 #pragma once
 
 #include <pulp/inspect/control_host_ui_executor.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
 
 #include <memory>
 #include <string>
 
-namespace pulp::view {
-class View;
-class WindowHost;
-} // namespace pulp::view
 
 namespace pulp::inspect {
 

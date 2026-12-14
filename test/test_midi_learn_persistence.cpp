@@ -249,6 +249,25 @@ TEST_CASE("engine: save and load a state chunk", "[state][midi-learn][persistenc
     CHECK_THAT(s.get_normalized(1), WithinAbs(0.75f, 1e-5f));
 }
 
+TEST_CASE("engine: a state saved before mappings existed loads as an empty table",
+          "[state][midi-learn][persistence][engine]") {
+    StateStore s;
+    populate(s);
+    MidiLearnEngine fresh;
+    const auto none = fresh.load_state({}, &s);
+    CHECK(none.status == Status::ok);
+    CHECK(none.loaded == 0);
+    CHECK(fresh.mappings().empty());
+
+    // Loading it over a populated table replaces the table with nothing.
+    MidiLearnEngine e;
+    REQUIRE(e.set_mapping(mk(MidiSourceKind::cc7, 0, 21, 1)));
+    const auto cleared = e.load_state({}, &s);
+    CHECK(cleared.status == Status::ok);
+    CHECK(cleared.changed);
+    CHECK(e.mappings().empty());
+}
+
 TEST_CASE("engine: load drops unknown parameters and keeps the table on corrupt data",
           "[state][midi-learn][persistence][engine]") {
     StateStore s;

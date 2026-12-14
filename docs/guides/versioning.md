@@ -128,7 +128,7 @@ Verdict rules per surface, in order:
    Version-Bump: sdk=major reason="removed PulpFoo::bar"
    Version-Bump: plugin=skip reason="docs-only PR, no plugin behavior change"
    ```
-   Per-surface. The trailer applies only to surfaces whose paths were actually touched — it cannot authorize a bump for an untouched surface.
+   Per-surface. The trailer applies only to surfaces whose paths were actually touched — it cannot authorize a bump for an untouched surface. Such an override is ignored, and `version_bump_check.py` prints a `warning: Version-Bump: <surface>=<level> is ignored` line saying so (the exit status does not change). The SDK's trigger paths include the release bootstrap (`setup.sh` and the fetchers it runs), so a fix there scores a patch on its own.
 
 ### `skill_sync_check.py`
 
@@ -342,6 +342,10 @@ guard on every job.
 `coverage.yml` routes a fork pull request, including one whose fork was
 deleted, to GitHub-hosted runners on every leg; the gate's verdict for a fork is
 unchanged.
+
+Windows coverage is opt-in: `coverage.yml` skips it unless a dispatch passes a
+Windows `runs-on` selector, and then that leg is required for the run. Pushes and
+schedules need only the Linux and macOS reports.
 
 ### Action-major pins in the gate workflows
 

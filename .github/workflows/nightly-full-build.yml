@@ -15,6 +15,15 @@ name: Nightly full build
 # pattern, modeled on auto-release-watchdog.yml and
 # release-cadence-check.yml); on the next green run it auto-closes it.
 #
+# Budget: the stale-run reaper cancels any run executing longer than 240
+# minutes (stale-run-reaper.yml). The suite is ~28k tests and ~3 hours of
+# serial ctest time, so ctest runs in parallel at the governed share and the
+# job carries its own step timeouts that sum to less than the reaper's cutoff.
+# A run that overruns therefore ends in a named step timeout and a tracking
+# issue naming the tests still running, not in an anonymous reaper cancel
+# (tools/scripts/test_nightly_full_build_workflow.py holds the invariant).
+# nightly-freshness-check.yml opens an issue when no run has succeeded for 36h.
+#
 # Runner: GitHub-hosted macos-15 — free for public repos and
 # deliberately NOT the self-hosted M1 runners. A nightly must not
 # compete with PR CI for the M1's 2 runners, and overnight latency is
@@ -40,6 +49,9 @@ jobs:
     name: Full build (examples + all tests)
     if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
     runs-on: macos-15
+    # Below stale-run-reaper.yml's 240-minute cutoff, with room for the
+    # reporting steps. Step budgets: setup <= 20, build 115, ctest 95.
+    timeout-minutes: 232
 
     outputs:
       result: ${{ steps.report.outputs.result }}
@@ -94,6 +106,7 @@ jobs:
 
       - name: Build everything (keep-going)
         id: build
+        timeout-minutes: 115
         shell: bash
         run: |
           set -o pipefail
@@ -108,10 +121,26 @@ jobs:
 
       - name: Run test suite (informational — does not gate the run)
         id: test
+        # The status output is written only when ctest returns. A step that is
+        # killed by this timeout never writes it, and "Compute result" reads
+        # that as an unfinished suite rather than a pass.
+        timeout-minutes: 95
         shell: bash
         run: |
           set -o pipefail
-          if ctest --test-dir "${BUILD_DIR}" --output-on-failure 2>&1 | tee ctest-nightly.log; then
+          # Parallelism is the governed share, never the whole machine: the
+          # same tier-0 bound `pulp build` uses (min of cores and RAM / 1.5 GiB),
+          # capped at 4 because several tests configure and build whole trees.
+          jobs="$(tools/ci/governed-build.sh --probe-jobs 2>/dev/null | sed -n 's/^jobs=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+          case "$jobs" in ''|*[!0-9]*|0) jobs=2 ;; esac
+          if [ "$jobs" -gt 4 ]; then jobs=4; fi
+          echo "ctest parallelism: -j${jobs}"
+          # --timeout 120 is the per-PR gate's default for a test that sets no
+          # TIMEOUT of its own; the slow configure and packaging tests set
+          # theirs, so one hung test cannot hold the whole run. No label is
+          # excluded: this is the one run of the `validation`, `slow`,
+          # `performance`, `bench` and `quality-lab` groups.
+          if ctest --test-dir "${BUILD_DIR}" --output-on-failure -j"${jobs}" --timeout 120 2>&1 | tee ctest-nightly.log; then
             echo "status=pass" >> "$GITHUB_OUTPUT"
           else
             echo "status=fail" >> "$GITHUB_OUTPUT"
@@ -120,12 +149,10 @@ jobs:
           # GitHub-hosted macos-15, which lacks the self-hosted M1's GPU,
           # installed fonts, and registered AU components — so a chunk of
           # golden / GPU / auval / platform-harness tests fail here even
-          # though they pass on the M1 in PR CI. The run's pass/fail is
-          # gated on the BUILD step only (see "Compute result" — that is
-          # #2462's actual concern: test targets that do not COMPILE).
-          # ctest results are surfaced in the run summary for eyeballing.
+          # though they pass on the M1 in PR CI. A failing TEST does not fail
+          # the run (see "Compute result"); a ctest that never FINISHES does.
           {
-            echo "## Nightly ctest (informational — does not gate the run)"
+            echo "## Nightly ctest (-j${jobs})"
             grep -E 'tests passed|tests failed out of' ctest-nightly.log || true
             echo
             echo '```'
@@ -141,6 +168,7 @@ jobs:
           path: |
             build-nightly.log
             ctest-nightly.log
+            ctest-summary.md
           retention-days: 14
           if-no-files-found: ignore
 
@@ -148,23 +176,23 @@ jobs:
         id: report
         if: always()
         shell: bash
+        env:
+          BUILD_STATUS: ${{ steps.build.outputs.status }}
+          TEST_STATUS: ${{ steps.test.outputs.status }}
         run: |
           set -euo pipefail
-          build='${{ steps.build.outputs.status }}'
-          test='${{ steps.test.outputs.status }}'
-          # Gate on the BUILD only. #2462's concern is test targets that
-          # do not COMPILE — caught by the build step. ctest runs on
-          # GitHub-hosted macos-15, whose environment differs from the
-          # M1 (no GPU / fonts / AU components), so its runtime failures
-          # are not reliable signal and must not fail the run. ctest
-          # results are still surfaced in the run summary.
-          if [ "$build" = "pass" ]; then
-            result="success"
-          else
-            result="failure"
-          fi
-          echo "result=${result}"          >> "$GITHUB_OUTPUT"
-          echo "Build=${build:-skipped} Test=${test:-skipped} (informational) -> ${result}"
+          # Gate on the BUILD (#2462: test targets that do not COMPILE) and on
+          # ctest FINISHING. A failing test stays informational because the
+          # hosted runner lacks the self-hosted GPU, fonts and AU components;
+          # a ctest killed by its step timeout or a cancel leaves TEST_STATUS
+          # empty and fails the run, since the full-suite net did not run.
+          python3 tools/ci/nightly_ctest_report.py decide \
+            --build "${BUILD_STATUS}" --test "${TEST_STATUS}" | tee decision.txt >> "$GITHUB_OUTPUT"
+          cat decision.txt
+          incomplete=""
+          case "${TEST_STATUS}" in pass|fail) ;; *) incomplete="--incomplete" ;; esac
+          python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete} > ctest-summary.md
+          cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Maintain tracking issue
         if: always()
@@ -173,6 +201,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TRACKING_TITLE: 'Nightly full build is broken — test targets rotting on main'
           RESULT: ${{ steps.report.outputs.result }}
+          REASON: ${{ steps.report.outputs.reason }}
           BUILD_STATUS: ${{ steps.build.outputs.status }}
           TEST_STATUS: ${{ steps.test.outputs.status }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -220,11 +249,18 @@ jobs:
             echo "test target that PR CI never compiles. See #2462 for the systemic"
             echo "background."
             echo
-            echo "**Build step:** ${BUILD_STATUS:-skipped}"
-            echo "**Test step:** ${TEST_STATUS:-skipped}"
+            echo "**Build step:** ${BUILD_STATUS:-did not finish}"
+            echo "**Test step:** ${TEST_STATUS:-did not finish}"
+            echo "**Why:** ${REASON:-unknown}"
             echo "**Run:** ${RUN_URL}"
             echo "**Tip SHA:** \`${RUN_SHA}\`"
             echo
+            if [ -s ctest-summary.md ]; then
+              echo "### ctest"
+              echo
+              cat ctest-summary.md
+              echo
+            fi
             echo "Download the \`nightly-full-build-logs\` artifact from the run for the"
             echo "full \`cmake --build --keep-going\` and \`ctest\` output — \`--keep-going\`"
             echo "means every broken target is listed, not just the first."

@@ -42,7 +42,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_common import git_range_trailers  # noqa: E402
 from version_bump_heuristics import surface_trailer_override  # noqa: E402
 from version_bump_surfaces import load_config  # noqa: E402
-from version_at_land import APPLIED_MARKER, last_applied_marker  # noqa: E402
+from version_at_land import (  # noqa: E402
+    PLUGIN_PATCH_MAX_HOLD_MINUTES,
+    last_applied_marker,
+    first_unheld_landing_epoch,
+    oldest_intent_epoch,
+)
 
 POSITIVE_LEVELS = ("patch", "minor", "major")
 # Above version-at-land's coalescing window (COALESCE_WINDOW_MINUTES) plus
@@ -83,12 +88,16 @@ def oldest_pending_intent_epoch(
 def assess(
     repo: Path, config_path: Path, head: str = "HEAD",
     grace_minutes: int = DEFAULT_GRACE_MINUTES, now_epoch: int | None = None,
+    route: str = "direct",
 ) -> dict:
     """Pure detection. Returns a dict:
         {"overdue": [ {surface, level, age_minutes} ... ],
          "pending": [ ... within grace ... ],
          "base": <marker sha or None>}
     ``overdue`` non-empty == ALARM.
+
+    ``route`` is the version-at-land landing route. Only the PR route holds
+    plugin-only patches, so only it gives them the longer bound.
     """
     now_epoch = now_epoch if now_epoch is not None else int(time.time())
     cfg = load_config(config_path)
@@ -104,6 +113,11 @@ def assess(
     trailers = git_range_trailers(base, head, no_merges=True, cwd=repo)
     overdue: list[dict] = []
     pending: list[dict] = []
+    holds = route == "pr"
+    # Both clocks below are landing times, the ones version-at-land's drain
+    # decision uses, not the feature commit's committer time.
+    unheld_epoch = (first_unheld_landing_epoch(repo, cfg, base, head)
+                    if holds else None)
     for surface in cfg.surfaces:
         level = surface_trailer_override(
             trailers, cfg.trailer_version_bump, surface.name
@@ -115,9 +129,18 @@ def assess(
         )
         if started is None:
             continue
+        row_grace = grace_minutes
+        if holds and surface.name == "plugin":
+            landed = oldest_intent_epoch(repo, cfg, base, head)
+            if landed is not None:
+                # Held up to a day from landing; once another intent lands the
+                # patch rides that bump, so the deadline can only move EARLIER.
+                started = landed + PLUGIN_PATCH_MAX_HOLD_MINUTES * 60
+                if unheld_epoch is not None:
+                    started = min(started, unheld_epoch)
         age_min = max(0, (now_epoch - started) // 60)
         row = {"surface": surface.name, "level": level, "age_minutes": age_min}
-        (overdue if age_min >= grace_minutes else pending).append(row)
+        (overdue if age_min >= row_grace else pending).append(row)
     return {"overdue": overdue, "pending": pending, "base": base}
 
 
@@ -137,10 +160,16 @@ def main(argv: list[str]) -> int:
         default=int(os.environ.get("PULP_PENDING_INTENT_GRACE_MIN",
                                    DEFAULT_GRACE_MINUTES)),
     )
+    ap.add_argument(
+        "--route", choices=["direct", "pr"],
+        default=("pr" if os.environ.get("PULP_BUMP_ROUTE") == "pr" else "direct"),
+        help="version-at-land landing route; only `pr` holds plugin-only patches.",
+    )
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
-    result = assess(args.repo, args.config, args.head, args.grace_minutes)
+    result = assess(args.repo, args.config, args.head, args.grace_minutes,
+                    route=args.route)
     if args.json:
         import json
         print(json.dumps(result))

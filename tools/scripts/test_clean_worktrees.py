@@ -19,7 +19,13 @@ Covered:
   7. The primary worktree is never a candidate.
   8. Preconditions refuse rather than guess: a repo with no origin/main exits 2
      without removing anything.
-  9. Unknown argument exits 2; --help exits 0; --repo requires a value.
+  9. `--json --yes` removes exactly what `--yes` removes and reports the
+     removed and refused counts, with stdout a single JSON document.
+ 10. Finder noise: a worktree dirty only by `.DS_Store` files (untracked or
+     tracked-modified, any depth) is removed, with the files deleted first;
+     any other dirt alongside them, a `.DS_Store` directory, or `x.DS_Store`
+     keeps it.
+ 11. Unknown argument exits 2; --help exits 0; --repo requires a value.
 
 Run:
     python3 tools/scripts/test_clean_worktrees.py
@@ -213,6 +219,26 @@ class CleanWorktreesTest(unittest.TestCase):
         self.assertEqual(report["active"], 1)
         self.assertFalse(report["applied"])
 
+    def test_json_with_yes_removes_and_reports_counts(self) -> None:
+        result = self.run_script("--json", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["applied"])
+        # wt-merged and wt-busy (no process staged here) are both removable.
+        self.assertEqual(report["removable"], 2)
+        self.assertEqual(report["removed"], 2)
+        self.assertEqual(report["refused"], 0)
+        self.assertFalse(self.merged.is_dir(), "--json --yes must remove, like --yes")
+        self.assertNotIn(str(self.merged), git(self.primary, "worktree", "list"))
+        self.assert_survivors()
+
+    def test_json_without_yes_removes_nothing(self) -> None:
+        result = self.run_script("--json")
+        report = json.loads(result.stdout)
+        self.assertFalse(report["applied"])
+        self.assertEqual(report["removed"], 0)
+        self.assertTrue(self.merged.is_dir())
+
     def test_missing_baseline_refuses_rather_than_guesses(self) -> None:
         solo = self.root / "solo"
         subprocess.run(
@@ -230,6 +256,100 @@ class CleanWorktreesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("origin/main", result.stderr)
         self.assertIn("nothing removed", result.stderr)
+
+    # --- .DS_Store handling -------------------------------------------------
+
+    def _trunk_with_tracked_ds_store(self) -> str:
+        """Publish a trunk commit tracking `.DS_Store` and `sub/.DS_Store`."""
+        (self.primary / ".DS_Store").write_bytes(b"v1")
+        (self.primary / "sub").mkdir()
+        (self.primary / "sub" / ".DS_Store").write_bytes(b"v1")
+        git(self.primary, "add", "-f", ".DS_Store", "sub/.DS_Store")
+        git(self.primary, "commit", "-qm", "track finder files")
+        git(self.primary, "push", "-q", "origin", "main")
+        git(self.primary, "fetch", "-q", "origin")
+        return git(self.primary, "rev-parse", "origin/main")
+
+    def test_untracked_ds_store_only_is_removed(self) -> None:
+        wt = self._worktree("wt-ds-untracked", self.main_sha)
+        (wt / ".DS_Store").write_bytes(b"x")
+        (wt / "deep" / "er").mkdir(parents=True)
+        (wt / "deep" / "er" / ".DS_Store").write_bytes(b"x")
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(wt.is_dir(), result.stdout)
+        self.assertNotIn(str(wt), git(self.primary, "worktree", "list"))
+        self.assert_survivors()
+
+    def test_tracked_modified_ds_store_only_is_removed(self) -> None:
+        tip = self._trunk_with_tracked_ds_store()
+        wt = self._worktree("wt-ds-tracked", tip)
+        (wt / ".DS_Store").write_bytes(b"v2 modified")
+        (wt / "sub" / ".DS_Store").write_bytes(b"v2 modified")
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(wt.is_dir(), result.stdout)
+        self.assert_survivors()
+
+    def test_dry_run_lists_ds_store_only_worktree_and_keeps_files(self) -> None:
+        wt = self._worktree("wt-ds-dry", self.main_sha)
+        (wt / ".DS_Store").write_bytes(b"x")
+        result = self.run_script()
+        self.assertIn("dry-run", result.stdout)
+        self.assertIn(str(wt), result.stdout)
+        self.assertTrue((wt / ".DS_Store").is_file(), "dry-run must not delete")
+
+    def test_ds_store_plus_other_untracked_file_is_kept(self) -> None:
+        wt = self._worktree("wt-ds-plus-untracked", self.main_sha)
+        (wt / ".DS_Store").write_bytes(b"x")
+        (wt / ".codex-status.md").write_text("notes\n", encoding="utf-8")
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(wt.is_dir())
+        self.assertTrue((wt / ".codex-status.md").is_file())
+        self.assertTrue((wt / ".DS_Store").is_file(), "kept worktrees are untouched")
+        self.assertIn("AT RISK", result.stdout)
+
+    def test_ds_store_plus_other_modified_file_is_kept(self) -> None:
+        wt = self._worktree("wt-ds-plus-modified", self.main_sha)
+        (wt / ".DS_Store").write_bytes(b"x")
+        (wt / "seed.txt").write_text("edited\n", encoding="utf-8")
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(wt.is_dir())
+        self.assertEqual((wt / "seed.txt").read_text(encoding="utf-8"), "edited\n")
+        self.assertTrue((wt / ".DS_Store").is_file())
+
+    def test_ds_store_named_directory_is_not_ignored(self) -> None:
+        wt = self._worktree("wt-ds-dir", self.main_sha)
+        (wt / ".DS_Store").mkdir()
+        (wt / ".DS_Store" / "precious.txt").write_text("work\n", encoding="utf-8")
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(wt.is_dir())
+        self.assertTrue((wt / ".DS_Store" / "precious.txt").is_file())
+
+    def test_name_merely_ending_in_ds_store_is_not_ignored(self) -> None:
+        wt = self._worktree("wt-ds-suffix", self.main_sha)
+        (wt / "x.DS_Store").write_text("work\n", encoding="utf-8")
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(wt.is_dir())
+        self.assertTrue((wt / "x.DS_Store").is_file())
+
+    def test_ds_store_worktree_that_is_live_is_not_touched(self) -> None:
+        wt = self._worktree("wt-ds-live", self.main_sha)
+        (wt / ".DS_Store").write_bytes(b"x")
+        proc = subprocess.Popen(
+            ["python3", "-c", "import time; time.sleep(30)", "cmake", "-B", str(wt)]
+        )
+        self.addCleanup(proc.kill)
+        time.sleep(0.5)
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((wt / ".DS_Store").is_file(), "a busy tree is never modified")
+        proc.kill()
+        proc.wait()
 
     def test_argument_handling(self) -> None:
         bad = self.run_script("--wat")

@@ -404,7 +404,9 @@ bool pulp_resize_logic_auv2_editor(NSView* editor_view,
     const auto resize_bridge_alive = resize_bridge->alive_token();
     view::PluginViewHost* resize_host = host.get();
     __unsafe_unretained NSView* resize_view = editorView;
-    const auto resize_host_info = format::detect_host_info();
+    const auto resize_host_info = ctx.processor && ctx.processor->has_runtime_context()
+                                      ? ctx.processor->runtime_context().host
+                                      : format::detect_host_info();
     const bool resize_logic_container =
         format::resolved_quirks(resize_host_info.type, resize_host_info.version)
             .logic_au_v2_container_resize;
@@ -505,9 +507,10 @@ bool pulp_resize_logic_auv2_editor(NSView* editor_view,
     bridge->notify_attached();
 
     // Content-first: the host shows this view the moment the call returns
-    // (out of process, AUHostingService sends it on arrival), so the view's
-    // layer must already hold the mounted document. See
-    // ViewBridge::prepare_first_frame().
+    // (out of process, AUHostingService sends it on arrival), so the document
+    // is mounted now. The view has no window yet, so the GPU host presents the
+    // frame as the view joins one, at that window's scale and in the same
+    // transaction as the insertion. See ViewBridge::prepare_first_frame().
     bridge->prepare_first_frame(*host);
 
     // Transfer C++ ownership to an ObjC wrapper attached to the NSView.

@@ -227,6 +227,46 @@ class LinkClosureRules(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("INCONCLUSIVE", stderr)
 
+    def renderer_free(self) -> None:
+        """The properties a build without pulp-render writes."""
+        for key in check.RENDER_KEYS:
+            del self.props[key]
+        self.props["render.present"] = "0"
+
+    def test_renderer_free_build_passes_the_device_rules(self) -> None:
+        self.renderer_free()
+        self.assertEqual(self.codes(), [])
+        self.assertEqual(self.run_main()[0], 0)
+
+    def test_renderer_free_device_header_including_view_fails(self) -> None:
+        self.renderer_free()
+        (self.include / "pulp/render/gpu_diagnostics.hpp").write_text(
+            "#pragma once\n#include <pulp/view/view.hpp>\n", encoding="utf-8")
+        self.assertEqual(self.codes(), ["api-header-reaches-out"])
+        code, stderr = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("api-header-reaches-out", stderr)
+
+    def test_renderer_free_build_keeps_the_device_link_rules(self) -> None:
+        self.renderer_free()
+        self.props["device.link"] += ";pulp::view-core"
+        self.props["device.interface_link"] = "skia::skia"
+        self.props["api.interface_link"] = "skia::dawn"
+        self.assertEqual(self.codes(),
+                         ["api-links-something", "device-provider-public", "device-reaches-up"])
+
+    def test_renderer_free_build_keeps_the_deletion_list(self) -> None:
+        self.renderer_free()
+        self.assertEqual(self.deletion_violations(["render/src/gpu_surface_dawn.cpp"]),
+                         ["device-file-on-deletion-list"])
+
+    def test_missing_renderer_keys_without_the_marker_is_inconclusive(self) -> None:
+        for key in check.RENDER_KEYS:
+            del self.props[key]
+        code, stderr = self.run_main()
+        self.assertEqual(code, 2)
+        self.assertIn("render.link", stderr)
+
     def test_split_list_keeps_generator_expressions_whole(self) -> None:
         self.assertEqual(
             check.split_list("a;$<LINK_ONLY:$<BUILD_INTERFACE:b;c>>;d"),

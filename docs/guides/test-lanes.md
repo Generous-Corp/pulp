@@ -15,7 +15,7 @@ single source of truth for that model.
 | **RmlUi native adapter** (`rmlui-native`) | PRs touching `integrations/rmlui-native/**`, `integrations/pulp-native/**`, `integrations/CMakeLists.txt`, the root `CMakeLists.txt`, `setup.sh`, `tools/ci/governed-build.sh`, `tools/ci/rmlui_native_lane.sh`, `tools/deps/manifest.json`, the adapter and native-surface tests, or the editor-host contract, session and AppKit key headers (the workflow's `paths:` list is the source of truth) | advisory (not required) | no | hosted `macos-15` (whether it provides a Metal device is unverified): builds Vellum's `rmlui/` project at the commit `vellum-rmlui-sdk` pins in `tools/deps/manifest.json` (cached by the pin and build options), then builds and runs `pulp-test-rmlui-native-surface` without the `[performance]` cases; fails if the program is absent, a case fails or skips (`PULP_REQUIRE_METAL` makes a missing device a failure), and a negative control proves it. The Metal renderer suite is not in it yet |
 | **API contracts** (`api-contracts`) | every PR + every merge group | advisory pending promotion (see below) | no | the Doxygen strict pass over the catalogued public headers, ~3 s of work |
 | **iOS compile gate** (inside `macos`'s Build step) | PRs + merge groups that touch an iOS-only surface (`ios_surface` in `classify_changes.py`: `apple/**`, iOS sources or sources branching on an iOS target, non-test CMake, dependency pins, the gate's own wiring); nightly on main; every release tag | yes when it runs on a PR or merge group; the nightly opens a tracking issue; the release publish requires it | iOS AUv3 GPU smoke example | the two-SDK iOS compile (`test/cmake/test_ios_compile_gate.sh`). Shared code is compiled for macOS by the same job, so it no longer runs the per-PR iOS gate |
-| **Nightly full build** | schedule (nightly) | no — **informational** | yes | everything, including all five excluded label groups; results eyeballed, build failures file an issue |
+| **Nightly full build** | schedule (nightly) | no — **informational** | yes | everything, including all five excluded label groups, run with a parallel, per-test-bounded ctest; build failures and an unfinished ctest file an issue, and `nightly-freshness-check.yml` files one when no run has succeeded for 36 hours (see [local-ci.md](local-ci.md#the-nightly-full-build-has-a-time-budget-and-a-freshness-alarm)) |
 | **cross-platform-check** | nightly (07:17 UTC) on `main`, plus `workflow_dispatch`; x86-64 Linux, arm64 Linux, x86-64 Linux and arm64 Linux on GitHub-hosted runners, x86-64 Windows on the self-hosted Windows x64 lane (GitHub-hosted only with `PULP_ALLOW_HOSTED_WINDOWS=1`) | advisory (failures on `main` file a per-platform tracking issue; dispatches from other branches run in parallel, one concurrency group per ref) | no | core tests, excludes `validation` + `slow` **only** — so the timing group does run here, off the reference platform. **The only lane that runs the Windows ctest suite** |
 | **Windows on a PR** (`windows` check) | every PR | advisory | no | **nothing on Windows.** On `pull_request` the `windows` check is an Ubuntu aggregate job that exits green with "Windows runs in nightly/explicit validation, not on the PR head": no Windows compile, zero tests. The `build.yml` `Windows (x64)` build + ctest leg is skipped on `pull_request` and `merge_group` (it runs on `workflow_dispatch` on the self-hosted Windows x64 lane, and hosted only when opted in: `allow_hosted_windows=true` or `PULP_ALLOW_HOSTED_WINDOWS=1`, which also adds it to a push to `main`), and the compile-only `Windows MSVC release-path gate`, `Windows MIDI Services SDK compile-gate` and `Windows BLE compile-gate` are skipped on `pull_request`, `merge_group` and push, running only on a `workflow_dispatch` that opts in to hosted Windows. The one PR-time Windows job is `Windows CLI compile (MSVC)` (`windows-cli-compile.yml`): compile-only, `pulp-cli` and `pulp-mcp` only, and only when `windows_cli_compile_scope.py` says the change can reach them. A green `windows` on a PR is not evidence that Windows compiles or passes tests |
 
@@ -265,7 +265,35 @@ stopped compiling and no Pulp check noticed.
 
 - **Triggers.** Nightly, which is the run that catches a Vellum change; pull
   requests that touch the slice, the acceptance runner or the lane; and manual
-  dispatch, optionally pinned to one Vellum run id. A nightly run stops after the
+  dispatch, optionally pinned to one Vellum run id. Pull requests that touch any
+  `core/**/CMakeLists.txt`, `inspect/CMakeLists.txt`, or the
+  `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, as do
+  pull requests that touch test registration (`test/CMakeLists.txt`,
+  `test/cmake/*_tests.cmake`, `test/web-compat/CMakeLists.txt`, `test/fixtures/**`, `PulpTestSuite.cmake`, `PulpCatch.cmake` and
+  `PulpTestData.cmake`), because the same test compares the mode's full
+  `ctest -N` set with the default build's and refuses any test that is neither
+  registered nor listed as retired. It runs as
+  `cmake-vellum-ui-in-tree-real` (label `pulp-vellum`) and also pins the in-tree
+  consumers that still name a UI target the mode leaves out, and a change that
+  ports or adds one must be judged by it before it lands. So do pull requests
+  that touch `test/cmake/test_create_templates_default.cmake` or its CLAP host
+  probe, because with a Vellum SDK `cmake-create-templates-default` opens the
+  `--ui vellum` effect and instrument editors and joins this lane. So do
+  pull requests that touch the effect or instrument `view.hpp.template`: the
+  editor test expands both and checks that the generated output meter
+  repaints only when it moves. Pull
+  requests that touch the standalone contract window
+  (`core/format/src/standalone_contract_editor*` and its detail header) or its
+  test (`test/test_standalone_contract_editor.mm` and the recording editor it
+  uses) trigger it too: `pulp-test-standalone-vellum-editor` builds that test
+  with a Vellum editor and checks which keys its main and settings windows
+  receive. Pull requests that touch Pulp's trace categories or tracing module
+  (`core/runtime/include/pulp/runtime/trace.hpp`, `core/runtime/src/trace.cpp`,
+  `tools/cmake/PulpTracing.cmake`) or the two tracing checks trigger it as
+  well: `pulp-vellum-trace-categories` requires Pulp's categories to equal the
+  SDK's in name and order, because a tracing build against a tracing Vellum SDK
+  compiles Pulp's trace macros against the Vellum foundation's registry. A
+  nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
@@ -274,6 +302,21 @@ stopped compiling and no Pulp check noticed.
   the artifact's `SHA256SUMS`, and records the run id, head sha, artifact id and
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
   artifact. Any lookup or digest failure fails the step; nothing falls back.
+  Extraction refuses a member or hard link that leaves the destination (a hard
+  link is resolved from the archive root), and tarfile's `data` filter repeats
+  the checks. The lane refuses to extract when
+  that filter is unavailable or the interpreter predates its CVE-2025-4517
+  fixes, refuses any symlink member (the SDK ships none), and walks the
+  extracted tree afterwards: a symlink resolving outside it, a special file, a
+  hard link with a name outside it, or a directory it cannot list removes the
+  tree and fails. Runs are
+  recognised by the proof's workflow path and id, never its display name, and
+  each reuse hop must name and land on the same git tree. A manual `vellum_run_id` pin is accepted
+  only for a successful push run on Vellum `main` that contains the required
+  minimum commit; when that run reused an earlier proof, its reuse chain is
+  followed with the same checks. A reuse hop (a proof run that names the run whose evidence
+  it reused) may also land on the `merge_group` run Vellum's main merge queue
+  ran for the same tree, but never on a pull-request or other-branch run.
 - **Runs without an SDK are passed over.** A green push run whose change the
   classifier skipped (an observatory-only commit, for example) builds and
   uploads nothing. A reused proof names its source run in a "Tree <sha> was
@@ -293,16 +336,42 @@ stopped compiling and no Pulp check noticed.
   --dump-tree` and compares node rectangles with the Yoga goldens. Fixtures that
   use a property Vellum's authoring layout has no equivalent for are skipped by
   name; the runner exits 3 when it measured nothing.
-- **GPU adapter probe.** The bridge configure also builds
-  `pulp-vellum-gpu-adapter-probe`, which renders a fixed scene on the SDK's GPU
-  runtime and judges the adapter identity and three sampled pixels. Its
-  `pulp-vellum` ctest entries require a pass, and require that the same run with
-  the adapter name dropped fails with reason `empty-adapter`.
+- **GPU adapter probe.** The bridge configure registers the SDK's own
+  `bin/vellum-gpu-adapter-probe`, the probe `vellum diagnose-gpu` runs for
+  `pulp doctor gpu`. It renders a fixed scene on the SDK's GPU runtime and
+  judges the adapter identity and three sampled pixels. Its `pulp-vellum` ctest
+  entries require a pass, and require that the same run with the adapter name
+  dropped fails with reason `empty-adapter`; the probe's exit status and its one
+  JSON result are both checked exactly. In that configure (tests on), a Vellum
+  0.2.5 or later SDK without the probe fails it, which
+  `pulp-vellum-adapter-probe-configure` proves by configuring the project
+  against the SDK with only the probe left out.
 - **MCP UI tools.** After the bridge, the lane builds `pulp-test-mcp-server` in
   the same configure and runs its `[ui]` cases with
   `PULP_TEST_VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`. The live
   case drives the real host (view tree, a press, a frame), and a skipped live
   case fails the step so the lane cannot pass without running it.
+- **Vellum-mode installed SDK.** A separate job, `installed-in-tree`, configures
+  the tree with `PULP_UI_FROM_VELLUM_IN_TREE` against the same SDK (tests and
+  examples off), builds all of it, and runs
+  `test/cmake/test_vellum_installed_sdk_smoke.cmake` on the result. In that mode
+  the smoke requires a Vellum-mode SDK (`PULP_SDK_UI_FROM_VELLUM` ON) that
+  carries the Vellum it was built against under `share/pulp/vellum-sdk`, ships
+  `libpulp-editor-bridge.a` and no archive of a Pulp UI target or of a target
+  the mode does not build, installs none of `PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS`,
+  lists every remaining header whose Pulp includes do not resolve in
+  `PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS`, and records the carried Vellum's
+  provenance. A consumer and a CLAP
+  plug-in that names no editor build from the Pulp prefix alone, and without
+  Vellum a `NO_EDITOR` plug-in still configures while the default one is refused
+  with the Vellum version it needs. The same job then runs every
+  `cmake-*-sdk-consumer` test against the mode tree through
+  `test/cmake/test_vellum_installed_sdk_consumers.cmake`: those tests register
+  only with tests on, which the mode does not configure yet, so the driver reads
+  their commands from a default-mode tests-on configure and swaps in the mode
+  tree. The consumers that cannot run in the mode yet are listed in the driver,
+  each with its reason. It is its own job so the full build does not share the
+  consumer job's time.
 - **Parameter bridge.** The same SDK also builds `integrations/pulp-vellum` in a
   separate configure (`PULP_ENABLE_PULP_VELLUM=ON`) and runs its `pulp-vellum`
   ctest label, so a Vellum change that breaks the bridge shows up here. Pull
@@ -312,8 +381,11 @@ stopped compiling and no Pulp check noticed.
 - **Every labelled test is built.** The bridge configure does not list targets
   by hand. `tools/ci/vellum_sdk_consumer.py labelled-targets` reads the CMake
   file API (requested with `--prepare` before the configure) and names every
-  executable defined under `integrations/pulp-vellum*/` plus every program a
-  `pulp-vellum*` ctest entry runs; the lane builds exactly that set. A Catch2
+  executable defined under `integrations/pulp-vellum*/`, every program a
+  `pulp-vellum*` ctest entry runs, and every executable such an entry names in
+  its arguments (a `cmake -P` scenario that is handed
+  `-DPULP_CONTROL_DAEMON_TEST=$<TARGET_FILE:...>`, for example); the lane
+  builds exactly that set. A Catch2
   executable that is never built registers no ctest entry at all, so the target
   graph, not `ctest -N`, is the source of truth. After the build, `--verify`
   fails when a selected target or a labelled test's program is absent, and the
@@ -343,8 +415,9 @@ stopped compiling and no Pulp check noticed.
   (ctest label `pulp-vellum-renderer3d`, also matched by `-L pulp-vellum`)
   renders through gpu-runtime's device and, while `core/render` still has the
   legacy renderer, renders each frame with both and requires identical pixels.
-  On Metal it also checks the frame fingerprint that `renderer3d-goldens.json`
-  records. PRs touching
+  On Metal it also checks the frame fingerprints that `renderer3d-goldens.json`
+  records, and `pulp-vellum-renderer3d-probe-{hardcoded,boxtextured}` and their
+  `-manifest` twins run the package's probe against those goldens. PRs touching
   `integrations/pulp-vellum-renderer3d/**` run the lane.
 - **Graph editor.** `PULP_ENABLE_PULP_VELLUM_GRAPH` is on in the same
   configure. `pulp-test-pulp-vellum-graph` (ctest label `pulp-vellum-graph`,
@@ -389,6 +462,18 @@ stopped compiling and no Pulp check noticed.
   from `resolve_advisory_macos_runner.py`, so it never claims a runner the
   required `macos` gate needs, and the acceptance runner builds through
   `tools/ci/governed-build.sh`.
+
+### The Vellum suite lane
+
+When `PULP_UI_FROM_VELLUM_IN_TREE` is on, Pulp's own suites for its view, canvas and 2D-renderer code are retired. The code they tested ships from the Vellum the SDK bundles. The Vellum suite lane (`.github/workflows/vellum-suite-lane.yml`) runs those suites against what ships. It installs a mode SDK at `pulp.lock`'s pinned Vellum, then rebuilds the suites that `test/vellum-suite-lane/manifest.json` marks `lane` against that SDK, respelt to Vellum's names.
+
+- **Generated, not checked in.** In the mode, `pulp_add_test_suite()` records each retired suite's registration: sources, libraries, include directories, compile definitions and test spec. It writes them to `pulp-vellum-in-tree-retired-suites.json` in the build directory. `tools/scripts/vellum_suite_lane.py generate` builds the lane project from that file.
+  - Sources, and the test-local headers they include, are copied with `pulp/{view,canvas,render,state,design}` respelt to `vellum/...`.
+  - Each original's directory stays on the include path, so quoted relative includes still resolve.
+- **Not every suite can go in the lane.** The generator refuses a lane suite that includes the render unit's surfaces, which the installed mirror refuses outside a Vellum build. It also refuses one that calls Skia directly, since the SDK keeps Skia inside Vellum's provider. Those suites are `vellum-side-render` or `vellum-side-skia` and are tracked in Vellum.
+- **Accounting.** `vellum_suite_lane.py account` (ctest `vellum-suite-lane-selftest`) checks that every suite the mode retires as Pulp-UI code has exactly one disposition. The dispositions are `lane`, `lane-queued`, `vellum-side-*`, `split-pending`, `covered-elsewhere`, `not-shipping`, `mis-retired` and `triage-pending`. `--gate` also fails while any suite is still waiting, which makes the flip gate mechanical.
+- **Adding suites.** Move a `lane-queued` suite to `lane` once it builds and passes. To try every queued suite at once, run `generate` with a manifest that marks them `lane`, and configure with `-DVELLUM_SUITE_LANE_TRIAL=ON`, which skips a suite whose libraries the SDK does not export instead of failing.
+- **Runner.** Advisory, on the same isolated advisory macOS runner as the consumer lane.
 
 ### Affected slow proofs
 
@@ -669,6 +754,10 @@ from its own directory, `PulpReleaseArtifactScan.cmake` and
 release-artifact scan applies). A downstream SDK that staged the scanner
 without its list would fail closed at scan time; this check fails it at
 install time instead.
+
+**Windows coverage is opt-in.** `coverage.yml` runs the Windows leg only when a
+dispatch passes a Windows `runs-on` selector; pushes and schedules skip it, so a
+missing Windows runner cannot stall a coverage refresh.
 
 **The release bot's bump skips the advisory lanes.** `control-shipping-native.yml`,
 `examples-validation.yml`, `intel-portability.yml` and `coverage.yml` AND
@@ -983,7 +1072,12 @@ do not start on every `pull_request` push. The `pulp pr` wrapper calls
 path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
 so nightly main runs are the interim signal until the Shipyard arm hook lands.
 The sanitizer workflow keeps ASan and UBSan on non-draft PRs that touch
-`core/**`, while TSan is nightly or explicitly dispatched. Coverage is the only
+`core/**`, while TSan is nightly or explicitly dispatched. The UBSan
+lane leaves out three tests that run only Python or a preprocessor
+(`deps-audit-vellum-drift-selftest`, `clean-lane-builds-selftest`,
+`format-core-public-headers-ui-free-closure`): UBSan instruments none of what
+they exercise, and at `-j<ncpu>` on the 3-core hosted runner they overran their
+120 s budget on every run. They keep that budget, and run, on the required gate. Coverage is the only
 matrix with a `max-parallel: 2` cap; sanitizer legs are independent named jobs,
 not one matrix, so no aggregate cap is claimed. These lanes remain advisory and
 do not replace the required Vellum checks. The hosted Linux and macOS coverage
@@ -1001,3 +1095,7 @@ Windows leg broken.
 The files under `docs/evidence/hosted-macos-advisory/` are labeled pre-change
 baselines. A post-merge follow-up must capture hosted-macOS running plus queued
 jobs and the Vellum required-check queue wait at the same hour of day.
+
+## Commit IDs are 40 or 64 hex
+
+The Vellum SDK consumer lane (`tools/ci/vellum_sdk_consumer.py`) reads a tree ID in a full lowercase object ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

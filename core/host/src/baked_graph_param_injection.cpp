@@ -144,6 +144,11 @@ void ParamInjector::release() noexcept {
     mailbox_.reset();
 }
 
+std::span<const state::ParamID> ParamInjector::declared_parameter_ids() const noexcept {
+    return mailbox_ ? std::span<const state::ParamID>{mailbox_->parameter_ids}
+                    : std::span<const state::ParamID>{};
+}
+
 InjectStatus ParamInjector::inject(const state::ParameterEventQueue& events) noexcept {
     if (!mailbox_) return InjectStatus::InvalidHandle;
     auto& scratch = mailbox_->writer_scratch;

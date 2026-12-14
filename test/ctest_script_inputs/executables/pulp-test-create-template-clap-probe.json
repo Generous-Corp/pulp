@@ -1,0 +1,18 @@
+{
+ "name": "pulp-test-create-template-clap-probe",
+ "record": {
+  "data": "none",
+  "inputs": [],
+  "kind": "compiled",
+  "runtime_targets": [
+   "pulp-test-fake-automation-clap"
+  ],
+  "sources": [],
+  "spawning_sources": [
+   "test/fixtures/create_templates_in_tree/clap_editor_probe.cpp"
+  ],
+  "spawns": "declared",
+  "undeclared_sources": []
+ },
+ "scanned": true
+}

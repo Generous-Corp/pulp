@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -66,6 +67,19 @@ TEST_CASE("GPU health v2 parser rejects missing and unknown fields",
     unknown.insert(unknown.find('{') + 1, "\"unexpected\":true,");
     REQUIRE_FALSE(gh::from_json(unknown, &error).has_value());
     REQUIRE(error.find("unknown member") != std::string::npos);
+}
+
+TEST_CASE("GPU health parser refuses a document that is not an object", "[gpu][doctor][contract]") {
+    // A CLI that printed nothing, or anything but an object, is malformed
+    // evidence: the parser reports it rather than throwing at its caller.
+    for (const std::string_view text : {"", "[]", "3", "\"pass\"", "null"}) {
+        INFO(text);
+        std::string error;
+        std::optional<gh::HealthResult> parsed;
+        REQUIRE_NOTHROW(parsed = gh::from_json(text, &error));
+        REQUIRE_FALSE(parsed.has_value());
+        REQUIRE_FALSE(error.empty());
+    }
 }
 
 TEST_CASE("GPU health v2 rejects unsupported identity and evidence claims",
@@ -166,4 +180,33 @@ TEST_CASE("GPU health v2 requires its machine measurement timestamp",
     json.erase(begin, end - begin + 1);
     REQUIRE_FALSE(gh::from_json(json, &error).has_value());
     REQUIRE(error.find("measured_at_utc") != std::string::npos);
+}
+
+TEST_CASE("Vellum-mode doctor gpu combines the compute verdict with Vellum's status",
+          "[gpu][doctor][contract][vellum]") {
+    using gh::Verdict;
+    // Every compute verdict against every vellum diagnose-gpu status:
+    // 0 pass, 1 or 5 failed, 4 unavailable, 2 no Vellum CLI.
+    struct Case {
+        std::optional<Verdict> compute;
+        int vellum;
+        int expected;
+    };
+    const Case cases[] = {
+        {Verdict::pass, 0, 0},        {Verdict::pass, 4, 2},        {Verdict::pass, 5, 1},
+        {Verdict::pass, 1, 1},        {Verdict::pass, 2, 2},        {Verdict::fail, 0, 1},
+        {Verdict::fail, 4, 1},        {Verdict::fail, 5, 1},        {Verdict::fail, 1, 1},
+        {Verdict::fail, 2, 1},        {Verdict::unavailable, 0, 2}, {Verdict::unavailable, 4, 2},
+        {Verdict::unavailable, 5, 1}, {Verdict::unavailable, 1, 1}, {Verdict::unavailable, 2, 2},
+        {Verdict::unverified, 0, 2},  {Verdict::unverified, 4, 2},  {Verdict::unverified, 5, 1},
+        {std::nullopt, 0, 2},         {std::nullopt, 4, 2},         {std::nullopt, 5, 1},
+    };
+    for (const auto& c : cases) {
+        INFO("compute=" << (c.compute ? std::string(gh::to_string(*c.compute))
+                                      : std::string("absent"))
+                        << " vellum=" << c.vellum);
+        REQUIRE(gh::vellum_mode_doctor_exit(c.compute, c.vellum) == c.expected);
+    }
+    static_assert(gh::vellum_mode_doctor_exit(Verdict::pass, 0) == 0);
+    static_assert(gh::vellum_mode_doctor_exit(Verdict::fail, 4) == 1);
 }

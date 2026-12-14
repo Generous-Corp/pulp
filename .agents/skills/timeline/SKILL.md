@@ -76,6 +76,12 @@ suspect the missing tail before suspecting the DSP. The tail is charged against
 the same in-memory render budget as the sequence and is refused with its own
 message when it does not fit, so a tail is never silently truncated to make one.
 
+Timeline compilation and rendering resolve local asset locators and verify
+the encoded SHA-256 before decoding. Give FLAC, AIFF/AIFF-C, MP3, and Ogg
+Vorbis files their matching extensions. WAV assets can also use extensionless
+package paths. `pulp render` and `pulp_timeline_render` share this loader and
+write WAV.
+
 `command_apply` carries both halves of that sentence as optional arguments,
 and both are session-only — a stateless apply opens its own document and
 keeps no retry record, so it refuses them rather than accepting and ignoring
@@ -838,6 +844,18 @@ join that list or every document carrying it fails to deserialize with
 `item_kind_name()` / the decode parser are two hand-maintained tables that must
 gain the same spelling; the encoder's `switch` is exhaustive and will complain,
 but the decoder's `if`-chain silently returns a failure for the unknown name.
+
+### Timeline-agent test temp directories come from the shared helper
+
+The `TempDirectory` fixture in `test/test_timeline_agent.cpp` uses
+`pulp::test::make_unique_temp_dir` from `test/support/unique_temp_dir.hpp`.
+The shared allocator adds the process id and a per-process serial and skips
+existing directories, so equal clock readings cannot share a directory.
+The fixture accepts a clock callback; its regression tests supply a frozen
+reading to exercise repeated and concurrent allocations deterministically.
+This fixture no longer has an exception in
+`tools/scripts/clock_only_temp_key_guard.json`. Other timeline test fixtures
+have separate entries there.
 
 ## Editing contracts
 
@@ -2174,6 +2192,11 @@ did it say so? `pulp_assert_link_floor(<target> TIER <name>)` gates,
 `pulp_report_link_closure(<target>)` measures and writes
 `${CMAKE_BINARY_DIR}/link-floor/<target>.txt`.
 
+Debt that only exists where Pulp's view is the editor (`canvas`, `view`,
+`editor_bridge`, the 2D `render`) is appended under
+`NOT PULP_UI_FROM_VELLUM_IN_TREE`, because in that tree a plug-in's default
+editor is Vellum's and the gate otherwise reports the entries as rot.
+
 Reaching for the Python checker to answer the inbound question does not work,
 and the reasons are properties of CMake rather than of taste:
 
@@ -3023,6 +3046,10 @@ exactly against `kTicksPerQuarter`, why the vendored `choc::midi::File` reader
 cannot back this path, and the byte-stream traps (running-status cancellation,
 system-exclusive framing, FIFO note matching) a hand-rolled decoder must get
 right.
+
+For a librarian that needs the complete message bytes, call
+`pulp::smf::extract_sysex` on `Pulp::smf-interop`. It uses the same byte decoder
+and exposes track/tick provenance without constructing a Timeline project.
 
 The committed interchange capability data is the authority for both SMF and
 DAWproject admission and loss accounting. Each format JSON carries a stable,
@@ -4146,3 +4173,7 @@ failure in some unrelated suite. Register a suite that enables it (as
 `pulp-test-timeline-graph-binding` and `pulp-test-timeline-offline-renderer`
 do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 `realtime-pool-resource-locks` ctest fails a registration that leaves it out.
+
+## Timeline tests use `std::thread`, never `std::jthread`
+
+Apple libc++ ships `std::jthread` and `std::stop_token` only behind `-fexperimental-library`, so a timeline test using them compiles on Linux and Windows and then breaks every macOS build, sanitizer lanes included. Use `std::thread` with a scope guard that joins on every path (an early `REQUIRE` failure must not destroy a joinable thread) and an `std::atomic<bool>` stop flag; `test_timeline_scale.cpp` has `StoppableThread` for the reader-until-stopped shape. `cxx-library-portability` rejects the banned spellings in tracked C++ sources.

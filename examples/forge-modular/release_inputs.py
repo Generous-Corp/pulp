@@ -15,7 +15,7 @@ import sys
 from binary_identity import content_sha256
 
 
-HEX40 = re.compile(r"[0-9a-f]{40}")
+HEX40 = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 PRODUCT = "Forge Modular"

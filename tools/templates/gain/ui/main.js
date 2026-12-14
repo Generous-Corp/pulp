@@ -13,6 +13,8 @@ setFlex("root", "padding_left", 24);
 setFlex("root", "padding_right", 24);
 setFlex("root", "padding_bottom", 24);
 setFlex("root", "gap", 20);
+// Grow to the editor frame; without it the background ends below the content.
+setFlex("root", "flex_grow", 1);
 setFlex("root", "align_items", "center");
 setBackground("root", "#1a1a2e");
 
@@ -84,6 +86,9 @@ setFlex("bypass-row", "align_items", "center");
 setFlex("bypass-row", "gap", 8);
 
 createToggle("bypass", "bypass-row");
+// A toggle has no intrinsic size; unsized, it lays out at 0x0.
+setFlex("bypass", "width", 36);
+setFlex("bypass", "height", 20);
 setValue("bypass", getParam("Bypass"));
 
 createLabel("bypass-lbl", "Bypass", "bypass-row");

@@ -315,6 +315,18 @@ poison_pycache "$TMP/py-poison"
 check "--python purges and bypasses a planted stale .pyc" 0 \
     "$(run_python_under_test "$TMP/py-poison" --python)"
 
+# ctest runs a test in its build directory, which need not be inside the
+# checkout: git must run in the file's own repository, not the caller's
+# working directory, which here is in no repository at all.
+make_python_project "$TMP/py-outside" meaningful
+mkdir -p "$TMP/outside-cwd"
+OUTSIDE=$( ( cd "$TMP/outside-cwd" && "$UNDER_TEST" \
+    --file "$TMP/py-outside/value.py" \
+    --break "perl -pi -e 's/return 42/return 41/'" \
+    --python \
+    --test "python3 $TMP/py-outside/test_value.py" ) >/dev/null 2>&1; echo $?)
+check "a run from a working directory outside the file's repository is CONFIRMED" 0 "$OUTSIDE"
+
 make_python_project "$TMP/py-conflict" meaningful
 PYCONFLICT=$( ( cd "$TMP/py-conflict" && "$UNDER_TEST" \
     --file value.py --break "perl -pi -e 's/42/41/'" \
@@ -472,6 +484,71 @@ if [ -x "$TMP/driver/build/fixture_driver" ]; then
     printf '  ok   the driver binary survives a --subject run\n'
 else
     printf '  FAIL the driver binary is gone after a --subject run\n'
+    FAILURES=$((FAILURES + 1))
+fi
+
+# The compiled-binary check recognises every format a test executable comes in.
+# Sourced from a file: bash 3.2 (macOS /bin/bash) does not source a <(...).
+sed -n '/^is_compiled_binary()/,/^}/p' "$UNDER_TEST" > "$TMP/is_compiled_binary.sh"
+FORMATS_OK=1
+for magic in '\0177ELF' '\0317\0372\0355\0376' '\0312\0376\0272\0276' 'MZ\0220\0000'; do
+    printf '%b' "$magic" > "$TMP/magic.bin"
+    ( . "$TMP/is_compiled_binary.sh"; is_compiled_binary "$TMP/magic.bin" ) || FORMATS_OK=0
+done
+printf '#!/bin/sh\n' > "$TMP/magic.bin"
+( . "$TMP/is_compiled_binary.sh"; is_compiled_binary "$TMP/magic.bin" ) && FORMATS_OK=0
+check "ELF, Mach-O, universal and PE are binaries; a script is not" 1 "$FORMATS_OK"
+
+# A driver SCRIPT as --test without --subject: the build lane would delete it as
+# "the test binary", so the run is refused up front, before any edit, and the
+# script is left where it was.
+printf '#!/bin/sh\nexec ./build/fixture_subject\n' > "$TMP/driver/run_subject.sh"
+chmod +x "$TMP/driver/run_subject.sh"
+SCRIPT_ERR="$TMP/driver-script.err"
+SCRIPT_NO_SUBJECT=$( ( cd "$TMP/driver" && "$UNDER_TEST" \
+    --file value.cpp --break "perl -pi -e 's/return 42;/return 7;/'" \
+    --build-dir build --target fixture_subject \
+    --test ./run_subject.sh --jobs 2 \
+  ) >/dev/null 2>"$SCRIPT_ERR"; echo $? )
+check "a driver script as --test without --subject is refused" 2 "$SCRIPT_NO_SUBJECT"
+if grep -q -- "--subject <binary>" "$SCRIPT_ERR" && grep -q "not a compiled binary" "$SCRIPT_ERR"; then
+    printf '  ok   the refusal names the script and asks for --subject\n'
+else
+    printf '  FAIL the refusal does not explain itself: %s\n' "$(head -1 "$SCRIPT_ERR")"
+    FAILURES=$((FAILURES + 1))
+fi
+if [ -x "$TMP/driver/run_subject.sh" ] && ( cd "$TMP/driver" && git diff --quiet -- value.cpp ); then
+    printf '  ok   the driver script survives and the source is untouched\n'
+else
+    printf '  FAIL the refused run deleted the driver script or edited the source\n'
+    FAILURES=$((FAILURES + 1))
+fi
+
+# A driver script the build GENERATES only exists after the baseline build, so
+# the upfront check cannot see it; the check before each delete must, and must
+# leave the source restored when it stops after the break.
+make_shellout_project "$TMP/gendriver"
+cat >> "$TMP/gendriver/CMakeLists.txt" <<'CMAKE'
+file(WRITE ${CMAKE_BINARY_DIR}/run.sh.in "#!/bin/sh\nexec ${CMAKE_BINARY_DIR}/fixture_subject\n")
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/run.sh
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_BINARY_DIR}/run.sh.in ${CMAKE_BINARY_DIR}/run.sh
+    COMMAND chmod +x ${CMAKE_BINARY_DIR}/run.sh
+    DEPENDS fixture_subject ${CMAKE_BINARY_DIR}/run.sh.in)
+add_custom_target(fixture_run_script ALL DEPENDS ${CMAKE_BINARY_DIR}/run.sh)
+CMAKE
+( cd "$TMP/gendriver" && git add -A && git commit -qm gendriver ) >/dev/null 2>&1
+rm -rf "$TMP/gendriver/build"
+cmake -S "$TMP/gendriver" -B "$TMP/gendriver/build" -DCMAKE_BUILD_TYPE=Release >/dev/null 2>&1
+GEN=$( ( cd "$TMP/gendriver" && "$UNDER_TEST" \
+    --file value.cpp --break "perl -pi -e 's/return 42;/return 7;/'" \
+    --build-dir build --target fixture_run_script \
+    --test ./build/run.sh --jobs 2 \
+  ) >/dev/null 2>&1; echo $? )
+check "a build-generated driver script without --subject is refused" 2 "$GEN"
+if [ -f "$TMP/gendriver/build/run.sh" ] && ( cd "$TMP/gendriver" && git diff --quiet -- value.cpp ); then
+    printf '  ok   the generated script survives and the source is restored\n'
+else
+    printf '  FAIL the generated script was deleted or the source was left broken\n'
     FAILURES=$((FAILURES + 1))
 fi
 

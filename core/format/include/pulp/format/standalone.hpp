@@ -7,8 +7,10 @@
 #include <pulp/audio/rolling_audio_capture_buffer.hpp>
 #endif
 #include <pulp/format/detail/playhead_diff.hpp>
+#include <pulp/format/legacy_view.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/standalone_config.hpp>
+#include <pulp/audio/audio_stream_handoff.hpp>
 #include <pulp/format/standalone_control_host.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/format/test_signal.hpp>
@@ -32,15 +34,28 @@
 #include <string>
 #include <vector>
 
+// View-layer members are owned through ViewLayerPtr; without Pulp's view
+// layer (legacy_view.hpp) their types are opaque and the pointers stay null.
+#if PULP_FORMAT_LEGACY_VIEW
 namespace pulp::view {
 class AudioInspectorWindow;
 class CommandRegistry;
 }  // namespace pulp::view
+#else
+namespace pulp::format::view {
+class AudioInspectorWindow;
+class CommandRegistry;
+} // namespace pulp::format::view
+#endif
 
 namespace pulp::state {
 class PresetManager;
 class PresetLibrary;
 } // namespace pulp::state
+
+namespace pulp::format::detail {
+struct StandaloneTestHooks;
+}
 
 namespace pulp::format {
 
@@ -192,6 +207,10 @@ public:
     void set_config(const StandaloneConfig& config) { config_ = config; }
     const StandaloneConfig& config() const { return config_; }
 
+    /// Test-only controls for the editor-host contract window
+    /// (detail/standalone_test_hooks.hpp). An app never calls this.
+    void set_test_hooks(const detail::StandaloneTestHooks& hooks);
+
     bool start();
     void stop();
     bool is_running() const { return running_.load(); }
@@ -334,6 +353,12 @@ public:
         return state_persist_.saves;
     }
 
+    /// How many tool panels this run holds (standalone_panel.hpp). Valid from
+    /// the moment the panels are built, before audio starts, until shutdown.
+    std::size_t panel_count() const noexcept {
+        return panels_.size();
+    }
+
   private:
     // run_with_editor() for a processor with an editor factory: the editor-host
     // contract editor in its own native window (detail/standalone_contract_editor.hpp).
@@ -427,6 +452,7 @@ public:
     // explicitly links and registers a canonical control host adapter.
     std::unique_ptr<StandaloneControlHost> control_host_;
     StandaloneConfig config_;
+    std::unique_ptr<detail::StandaloneTestHooks> test_hooks_;
     bool persisted_config_loaded_ = false;  // overlay persisted settings once, not on soft restarts
 
     // Plug-in state persistence. Main thread only.
@@ -451,6 +477,10 @@ public:
 
     std::unique_ptr<audio::AudioSystem> audio_system_;
     std::unique_ptr<audio::AudioDevice> audio_device_;
+    std::unique_ptr<audio::AudioDevice> audio_input_device_;
+    audio::AudioStreamHandoff external_input_handoff_;
+    std::vector<std::vector<float>> external_input_storage_;
+    std::vector<float*> external_input_ptrs_;
     // Set by start(): this launch is a screenshot-only capture, so it created
     // no audio system and no device. Reported by audio_skipped_for_capture().
     bool audio_skipped_for_capture_ = false;

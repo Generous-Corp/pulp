@@ -684,72 +684,38 @@ CLAP wiring (the most involved of the four adapters):
    `tail_change_pending()` (non-mutating — does NOT drain the edge)
    and, if either is set, calls `host->request_callback()` to ask
    the host for a main-thread callback.
-3. `clap_on_main_thread()` then drains via
-   `consume_latency_changed_flag()` / `consume_tail_changed_flag()`.
-   Tail publishes straight away as `clap_host_tail->changed()`.
-   **Latency does not** — see below.
+3. `clap_on_main_thread()` drains the tail flag and publishes
+   `clap_host_tail->changed()`. It drains the latency flag while the
+   plug-in is active and compares the current value with the last activation.
 
-The peek-vs-consume split exists specifically for CLAP — VST3 / AU
-v3 / AU v2 drain in-line because their host APIs are safe from the
-audio callback path. Don't collapse the two helpers into one if you
-add another adapter that needs the same edge.
+#### Latency across activation
 
-#### Latency needs a RESTART, not just `changed()`
+CLAP permits a latency update during activation. Initial activation
+prepares the processor, drains pending latency changes, and snapshots
+the latency for both `clap_plugin_latency->get()` and bypass. The host
+can query this value during activation or while active. Before the first
+activation, an early query returns the processor estimate.
 
-`clap/ext/latency.h` carries two requirements, and only reading the
-first line of the comment gets you one of them:
+While active, a different processor latency causes one
+`clap_host->request_restart()` on the main thread. The outstanding
+request survives deactivation. Each activation clears the request
+before notifying the host, which lets a host restart synchronously
+and lets `changed()` reenter `get()` safely.
 
-```c
-// Tell the host that the latency changed.
-// The latency is only allowed to change during plugin->activate.
-// If the plugin is activated, call host->request_restart()
-// [main-thread & being-activated]
-void(CLAP_ABI *changed)(const clap_host_t *host);
-```
+A successful active state load runs the same restart check before
+returning to the host. The restore gate is released and processor and
+parameter state are reconciled first, so a synchronous host restart can
+prepare the restored state safely.
 
-So `changed()` is **not** a general-purpose "my latency moved" push.
-It is annotated `[main-thread & being-activated]` — legal only from
-inside `clap_activate()` — and the reported latency may only move in
-that same window. An **active** plugin that merely calls `changed()`
-is telling the host a number the host is not sanctioned to act on: a
-strict host ignores it and stays on the stale value forever, a lenient
-one re-compensates mid-session against a latency the plugin is not yet
-allowed to have. Both misalign plugin-delay compensation silently.
+When the host loads state while inactive, the next activation accounts
+for the new latency before the host resumes processing. If a subsequent
+activation changes the snapshot, `clap_host_latency->changed()` runs
+inside that activation with the new value visible to the host.
 
-The adapter therefore branches on activation state:
-
-| State | What happens |
-|---|---|
-| **Active** | `clap_host->request_restart()`, then publish `changed()` from inside the `clap_activate()` that results |
-| **Inactive** | Publish `changed()` immediately — nothing is rendering, no compensation is in force, and the next activate re-reads `get()` regardless |
-
-Three invariants that are easy to break:
-
-- **`is_active` is adapter state, not processor state.** `PulpClapPlugin::is_active`
-  is set at the end of `clap_activate()` and cleared first thing in
-  `clap_deactivate()`. There is no processor-side equivalent.
-- **`latency_restart_pending` coalesces AND defers, and must survive
-  `clap_deactivate()`** — the deactivate it lives across is the one it
-  asked for. A host may take arbitrarily long to honour a restart or
-  decline it entirely, so one outstanding request has to cover any
-  number of further edges; re-asking per edge is a request storm.
-- **Publish after `prepare()`, at the END of `clap_activate()`.** The
-  host answers `changed()` by calling `clap_plugin_latency->get()`;
-  publish before the processor is prepared and it reads the stale value
-  back, which is the original bug wearing a restart.
-
-`clap_host->request_restart` is `[thread-safe]` per `clap/host.h`, so a
-direct audio-thread call would be legal — but the edge is routed through
-the existing `request_callback` → `clap_on_main_thread()` hand-off anyway,
-because `changed()` is *not* thread-safe and keeping both halves on one
-path keeps the ordering obvious.
-
-**The other three formats have no equivalent gap.** VST3 already calls
-`restartComponent(kLatencyChanged)`, which is that API's deactivate/
-reactivate request. AU v2 (`PropertyChanged(kAudioUnitProperty_Latency)`)
-and AU v3 (KVO on `latency`) expose latency as an observable property
-with no restart precondition, so an in-line notification is complete
-there. CLAP is the only one of the four whose spec names a restart.
+The adapter keeps the host's reported latency stable between
+activations. A processor that changes its actual delay while active
+must coordinate its DSP transition with the host restart if it needs
+the output timing to stay aligned during that interval.
 
 ### Preset loading
 
@@ -1208,7 +1174,8 @@ owns the session is destroyed.
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1351,6 +1318,29 @@ otherwise the header's code is not compiled in and the id returns null. Never
 ship a plug-in with it ON. Tests: `[editor-automation]` in
 `test/test_clap_contract_editor.cpp`, built twice (`pulp-test-clap-contract-editor`
 proves it absent, `pulp-test-clap-contract-editor-automation` exercises it).
+
+`pulp.editor-automation/2` (same opt-in) adds `observe` and `inject_input`,
+each `int32_t (plugin, request, &reply, &error)`, plus `free_text`. The ABI is
+the C header `pulp/format/clap_editor_automation.h` (status codes, string and
+null contract, `[main-thread]`); the guide is
+`docs/guides/editor-host-contract.md`. The forwarders use the editor's
+`EditorAutomationRequests` form when it has one (statuses, a hit reply) and fall
+back to `EditorAutomation::observe`/`inject_input` (UNSUPPORTED or REFUSED on
+failure). `EditorAutomation` itself is not extended, because a prebuilt UI
+package would keep the old vtable. Tests: the `[editor-automation]` cases
+(both CLAP builds), `pulp-test-pulp-vellum-editor "[editor-automation]"`,
+`clap-editor-automation-c-abi` (the header compiled and run as C), and the ship
+guard's `[editor-automation]` cases.
+
+Gotchas:
+- A control that opens at an end of its range cannot move further that way, so
+  a round-trip drag must go away from the nearer end.
+- Every out-parameter is nulled on entry, so a host may free unconditionally;
+  a test that pre-sets them to null cannot see a forwarder that forgets. The
+  forwarder tests start them as a non-null sentinel.
+- `pulp ship` finds a flagged plug-in by the `pulp.editor-automation/` bytes in
+  its binary (the ids `get_extension()` compares). The option is sticky in
+  `CMakeCache.txt`, which is why the guard reads the artifact, not the cache.
 
 ## Editor resize contract (aspect-lock vs free reflow)
 
@@ -1540,6 +1530,14 @@ remembered per parameter and a non-host write inside `kWindowNs` is not
 reported unless a gesture is open on it. Do not report from a new listener
 without consulting the guard.
 
+An editor port's one-shot is the exception to "unless a gesture is open".
+`StateStoreParamPort::set` brackets a bare write in its own gesture, so a
+gesture IS open while the value lands. The port marks that bracket with
+`ScopedOneShotParameterEdit`, and `is_echo` ignores it, so a script mirroring
+automation through the port is silent like a direct store write. The gesture
+callbacks must also drop the bracket's begin and end: check
+`is_one_shot_echo(id)` there, or the host gets an empty touch with no value.
+
 The snapshot-output fallback uses audio-thread captured processor values, not a
 live store read: a concurrent suppressed main-thread mirror must not become an
 output event. Host decode is explicitly scoped separately from processor writes.
@@ -1575,3 +1573,35 @@ saved with the full store still load. An empty payload keeps the full store.
 * AUv3, headless, standalone, LV2 and WAM keep the full store; only
   `plugin_state_io::serialize(..., StoreLayout::processor_owned_when_declared)`
   callers opt in.
+
+## Runtime context
+
+`clap_init()` publishes the context before `define_parameters()`, passing
+`clap_host::name` / `clap_host::version` as the host-reported name and version
+(either may be null; a null host is tolerated). The scan-time descriptor probe in
+`clap_entry.hpp` (plug-ins without a static descriptor) builds a throwaway
+processor; it gets `Embedding::offline_tool` built inline, without host
+detection, so a scan never pays for classifying the process. A reported name that classifies
+(e.g. "Bitwig Studio", "REAPER") wins over the process-name heuristic, and the
+adapter's quirks come from that host. The WebCLAP build of the same adapter
+(`PULP_WCLAP`) reports `WrapperFormat::webclap`. Test:
+`test/test_clap_runtime_context.cpp`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+## Plug-in instance hook
+
+`clap_init()` calls `runtime::notify_plugin_instance_created(descriptor_snapshot.bundle_id)`
+before the factory constructs the Processor. The snapshot comes from the plug-in
+record, so the bundle id is known before construction. Libraries that need
+per-plug-in process setup register a hook (`pulp/runtime/plugin_instance_hooks.hpp`).
+In a Vellum-UI tree the GPU device layer's hook registers Dawn's native bootstrap with that
+bundle; a refusal is logged, never fatal. A test that drives the adapter through
+`PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
+`create_plugin()` would.

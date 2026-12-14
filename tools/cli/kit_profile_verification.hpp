@@ -8,6 +8,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef PULP_CLI_VIEW_CAPTURE
+#define PULP_CLI_VIEW_CAPTURE 1
+#endif
+
 namespace pulp::cli::kit {
 
 struct KitProfileResult {

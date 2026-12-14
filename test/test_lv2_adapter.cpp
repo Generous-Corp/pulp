@@ -2378,3 +2378,48 @@ TEST_CASE("LV2 run() reads event times as frames only in a frame-unit sequence",
     REQUIRE(run_lv2_midi_block({0, 1}, LV2_ATOM__beatTime, 64, /*use_beats=*/true).empty());
     REQUIRE(g_lv2_probe.refused_events == 2);
 }
+
+namespace {
+struct Lv2RuntimeContextSeen {
+    bool had_context = false;
+    RuntimeContext context;
+};
+Lv2RuntimeContextSeen g_lv2_runtime_seen;
+
+class Lv2RuntimeContextProbe final : public Processor {
+  public:
+    PluginDescriptor descriptor() const override {
+        PluginDescriptor d;
+        d.name = "Lv2RuntimeContextProbe";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = "com.pulp.test.lv2-runtime-context";
+        d.input_buses = {{"In", 2}};
+        d.output_buses = {{"Out", 2}};
+        return d;
+    }
+    void define_parameters(state::StateStore&) override {
+        g_lv2_runtime_seen.had_context = has_runtime_context();
+        g_lv2_runtime_seen.context = runtime_context();
+    }
+    void prepare(const PrepareContext&) override {}
+    void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const ProcessContext&) override {}
+};
+
+std::unique_ptr<Processor> make_lv2_runtime_context_probe() {
+    return std::make_unique<Lv2RuntimeContextProbe>();
+}
+} // namespace
+
+TEST_CASE("LV2 instantiate publishes the runtime context before the first callback",
+          "[format][lv2][runtime-context]") {
+    Lv2FactoryGuard factory(&make_lv2_runtime_context_probe);
+    Lv2FeatureBundle features;
+    g_lv2_runtime_seen = {};
+    Lv2HandleGuard handle{
+        lv2_generic::instantiate(&lv2_generic::g_lv2_descriptor, 48000.0, "", features.features)};
+    REQUIRE(handle.handle != nullptr);
+    REQUIRE(g_lv2_runtime_seen.had_context);
+    CHECK(g_lv2_runtime_seen.context.format == WrapperFormat::lv2);
+    CHECK(g_lv2_runtime_seen.context.embedding == Embedding::plugin);
+}

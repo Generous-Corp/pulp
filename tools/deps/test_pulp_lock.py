@@ -25,16 +25,89 @@ LOCK_FILE = Path(sys.argv[1]) if len(sys.argv) > 1 else pulp_lock.LOCK
 LOCK_READER = REPO / "tools/cmake/PulpVellumLock.cmake"
 GPU_RUNTIME_MODULE = REPO / "tools/cmake/PulpGpuRuntime.cmake"
 GPU_RUNTIME_RECORD = REPO / "tools/cmake/PulpGpuRuntimeRecord.cmake"
+MANIFEST = REPO / "tools/deps/manifest.json"
+DEPENDENCIES = REPO / "DEPENDENCIES.md"
+NOTICE = REPO / "NOTICE.md"
 
 
 class PulpLockTests(unittest.TestCase):
     def setUp(self) -> None:
         self.lock = pulp_lock.load(LOCK_FILE)
 
+    def test_repeated_keys_fail_closed(self) -> None:
+        text = LOCK_FILE.read_text(encoding="utf-8")
+        repeated = text.replace('"digest":', '"digest": "0", "digest":', 1)
+        self.assertNotEqual(repeated, text)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "pulp.lock"
+            path.write_text(repeated, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "repeated JSON key"):
+                pulp_lock.load(path)
+
+    def run_cmake_reader(self, text: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / "pulp.lock"
+            lock_path.write_text(text, encoding="utf-8")
+            return subprocess.run(["cmake", f"-DPULP_VELLUM_LOCK_FILE={lock_path}", "-P", str(LOCK_READER)],
+                                  capture_output=True, text=True, encoding="utf-8", check=False)
+
+    def test_cmake_reader_rejects_repeated_keys(self) -> None:
+        text = LOCK_FILE.read_text(encoding="utf-8")
+        control = self.run_cmake_reader(text)  # same names in sibling objects are fine
+        self.assertEqual(control.returncode, 0, control.stderr)
+        digest = self.lock["vellum"]["sdk"]["darwin-arm64"]["digest"]
+        cases = {
+            # Each repeat carries the value the first copy has, so the earlier
+            # reader accepted all of them.
+            "nested": text.replace(f'"digest": "{digest}",', f'"digest": "{digest}", "digest": "{digest}",', 1),
+            "top level": text.replace('"schema": "pulp.lock.v2",', '"schema": "pulp.lock.v2", "schema": "pulp.lock.v2",', 1),
+            "platform entry": text.replace('"darwin-arm64": {', '"darwin-arm64": {}, "darwin-arm64": {', 1),
+        }
+        for label, repeated in cases.items():
+            with self.subTest(label):
+                self.assertNotEqual(repeated, text)
+                result = self.run_cmake_reader(repeated)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("repeats the key", result.stderr)
+
     def test_missing_field_fails_closed(self) -> None:
         lock = copy.deepcopy(self.lock)
-        del lock["vellum"]["sdk_digest"]
-        self.assertTrue(any("exactly tag, sha" in e for e in pulp_lock.validate(lock)))
+        del lock["vellum"]["sdk"]["darwin-arm64"]["digest"]
+        self.assertTrue(any("exactly digest" in e for e in pulp_lock.validate(lock)))
+
+    def test_a_lock_without_the_manifest_anchor_fails_closed(self) -> None:
+        lock = copy.deepcopy(self.lock)
+        del lock["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"]
+        self.assertTrue(any("manifest_digest" in e for e in pulp_lock.validate(lock)))
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / "pulp.lock"
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+            result = subprocess.run(["cmake", f"-DPULP_VELLUM_LOCK_FILE={lock_path}", "-P", str(LOCK_READER)],
+                                    capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("vellum.sdk.darwin-arm64", result.stderr)
+            self.assertIn("manifest_digest", result.stderr)
+
+    def test_the_manifest_anchor_must_be_the_archives_staging_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "src"
+            (source / "sdk").mkdir(parents=True)
+            (source / "sdk" / "a.txt").write_text("a\n", encoding="utf-8")
+            (source / "sdk" / "share" / "doc" / "Vellum").mkdir(parents=True)
+            (source / "sdk" / "share" / "doc" / "Vellum" / "NOTICE.md").write_text("notice\n", encoding="utf-8")
+            archive = root / "sdk.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(source / "sdk", arcname="sdk")
+            lock = copy.deepcopy(self.lock)
+            lock["vellum"]["sdk"]["darwin-arm64"]["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            sys.path.append(str(pulp_lock.SCRIPTS))
+            from bundle_vellum_sdk import archive_manifest_digest
+            lock["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"] = archive_manifest_digest(archive, lock["vellum"]["sdk"]["darwin-arm64"]["digest"])
+            self.assertEqual(pulp_lock.validate(lock, sdk_archive=archive), [])  # control
+            lock["vellum"]["sdk"]["darwin-arm64"]["manifest_digest"] = "0" * 64
+            self.assertTrue(any("manifest_digest mismatch" in e
+                                for e in pulp_lock.validate(lock, sdk_archive=archive)))
 
     def test_tag_sha_disagreement_fails_closed(self) -> None:
         sha = self.lock["vellum"]["sha"]
@@ -63,7 +136,7 @@ class PulpLockTests(unittest.TestCase):
             archive = root / "sdk.tar.gz"
             archive.write_bytes(b"sdk bytes")
             lock = copy.deepcopy(self.lock)
-            lock["vellum"]["sdk_digest"] = hashlib.sha256(b"sdk bytes").hexdigest()
+            lock["vellum"]["sdk"]["darwin-arm64"]["digest"] = hashlib.sha256(b"sdk bytes").hexdigest()
             lock_path = root / "pulp.lock"
             lock_path.write_text(json.dumps(lock), encoding="utf-8")
             reader = LOCK_READER
@@ -111,7 +184,7 @@ class GpuRuntimePrefixTests(unittest.TestCase):
         (self.prefix / "gpu-runtime-artifact.json").write_bytes(record_bytes)
         (self.prefix / "lib" / "libx.a").write_bytes(payload)
         lock = copy.deepcopy(pulp_lock.load())
-        lock["vellum"]["gpu_runtime_digest"] = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        lock["vellum"]["gpu_runtime"]["darwin-arm64"]["digest"] = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         lock["vellum"]["sha"] = COMMIT
         self.lock_path = self.root / "pulp.lock"
         self.lock_path.write_text(json.dumps(lock), encoding="utf-8")
@@ -129,7 +202,7 @@ class GpuRuntimePrefixTests(unittest.TestCase):
             tar.addfile(info, io.BytesIO(record_bytes))
         (self.prefix / "gpu-runtime-artifact.json").write_bytes(record_bytes)
         lock = json.loads(self.lock_path.read_text(encoding="utf-8"))
-        lock["vellum"]["gpu_runtime_digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+        lock["vellum"]["gpu_runtime"]["darwin-arm64"]["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.lock_path.write_text(json.dumps(lock), encoding="utf-8")
         return archive
 
@@ -223,29 +296,29 @@ class GpuRuntimePrefixTests(unittest.TestCase):
 
 
 class RepositoryLockTests(unittest.TestCase):
-    def test_repository_lock_tracks_published_vellum_release(self) -> None:
+    def test_repository_lock_is_consistent_with_its_tag(self) -> None:
+        # Every field is derived from the lock itself, so a pin bump needs no
+        # edit here; the digests are proved by the updater and the strict audit.
+        vellum = pulp_lock.load(LOCK_FILE)["vellum"]
+        version = vellum["tag"].removeprefix("v")
+        self.assertEqual(
+            vellum["sdk"]["darwin-arm64"]["url"],
+            "https://github.com/Generous-Corp/vellum/releases/download/"
+            f"{vellum['tag']}/vellum-sdk-{version}-darwin-arm64.tar.gz",
+        )
+
+    def test_repository_mirrors_agree_with_the_lock(self) -> None:
         lock = pulp_lock.load(LOCK_FILE)
         vellum = lock["vellum"]
-        self.assertEqual(vellum["tag"], "v0.2.3")
-        self.assertEqual(vellum["sha"], "2191e8a3ee823ba1946b83e466c2fd20c3494e4d")
-        self.assertEqual(
-            vellum["sdk_url"],
-            "https://github.com/Generous-Corp/vellum/releases/download/"
-            "v0.2.3/vellum-sdk-0.2.3-darwin-arm64.tar.gz",
-        )
-        self.assertEqual(
-            vellum["sdk_digest"],
-            "16ccadc10cb464a573e518de7406571da9b46e5cea731dc1c8f3899dd0d47b0a",
-        )
-        self.assertEqual(
-            vellum["gpu_runtime_digest"],
-            "ee7391c267398ded016075593eb21ee4de7f2da34f49a349facb545a94441694",
-        )
-        # sha256 of gpu-runtime/renderer-lock.json at the pinned commit.
-        self.assertEqual(
-            lock["render_toolchain"]["lock_digest"],
-            "330cc21b917fc0e1cadb8f6e34117bfb9fbf13688a398c09072dce66ea436836",
-        )
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))["dependencies"]
+        by_name = {dep["name"]: dep for dep in manifest}
+        version = vellum["tag"].removeprefix("v")
+        self.assertEqual(by_name["vellum-sdk"]["version"], version)
+        self.assertEqual(by_name["vellum-gpu-runtime"]["version"], f"{version} ({vellum['sha'][:8]})")
+        self.assertEqual(by_name["vellum-gpu-runtime"]["upstream"]["commit"], vellum["sha"])
+        self.assertEqual(by_name["Skia"]["vellum_renderer_drift_check"]["commit"], vellum["sha"])
+        self.assertIn(f"| vellum-sdk | {version} |", DEPENDENCIES.read_text(encoding="utf-8"))
+        self.assertIn(vellum["sha"], NOTICE.read_text(encoding="utf-8"))
 
     def test_repository_lock_validates(self) -> None:
         # The lock the build actually reads, not a temporary copy.

@@ -30,6 +30,7 @@
 #include <memory>
 #include <thread>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 using pulp::audio::BufferView;
 using pulp::gpu_audio::GpuAudioNode;
@@ -165,7 +166,8 @@ struct Block {
 TEST_CASE("Async readback matches the blocking readback byte for byte",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBins = 1024;
     const auto pairs = constant_pairs(kBins, 3.0f, 4.0f);
@@ -193,7 +195,8 @@ TEST_CASE("Async readback matches the blocking readback byte for byte",
 TEST_CASE("Concurrent async readbacks complete in order with their own payloads",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     // Distinct (re, im) per request so a swapped staging buffer shows up as a
     // wrong magnitude, not as a coincidentally-equal one.
@@ -251,7 +254,8 @@ TEST_CASE("Concurrent async readbacks complete in order with their own payloads"
 TEST_CASE("An expired async readback routes to the miss policy and never hangs",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBins = 512;
     const auto pairs = constant_pairs(kBins, 3.0f, 4.0f);
@@ -299,7 +303,8 @@ TEST_CASE("An expired async readback routes to the miss policy and never hangs",
 TEST_CASE("Async readback on the worker keeps the audio thread allocation-free",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBlock = 64;
     constexpr uint32_t kLatency = 2;
@@ -378,7 +383,8 @@ std::vector<float> batch_input(uint32_t n, uint32_t batch, float seed) {
 TEST_CASE("convolve_batch_async matches the blocking convolve_batch",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t N = 256, B = 4;
     const auto irspec = flat_ir_spectrum(N, 0.7f, -0.2f);
@@ -425,7 +431,8 @@ TEST_CASE("convolve_batch_async matches the blocking convolve_batch",
 TEST_CASE("convolve_batch_async GPU-busy timing is additive and honest",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t N = 1024, B = 8;
     const auto irspec = flat_ir_spectrum(N, 0.6f, -0.15f);
@@ -496,7 +503,8 @@ TEST_CASE("convolve_batch_async GPU-busy timing is additive and honest",
 TEST_CASE("Two convolve_batch_async blocks in flight stay in order and uncontaminated",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t N = 256, B = 2;
     const auto irspec = flat_ir_spectrum(N, 0.7f, -0.2f);
@@ -548,7 +556,8 @@ TEST_CASE("Two convolve_batch_async blocks in flight stay in order and uncontami
 TEST_CASE("An expired convolve_batch_async leaves dest untouched and never hangs",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t N = 256, B = 2;
     const auto irspec = flat_ir_spectrum(N, 0.7f, -0.2f);
@@ -587,7 +596,7 @@ TEST_CASE("Detached expired maps retain admission capacity after completion",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
     if (!gpu)
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBins = 512;
     const auto pairs = constant_pairs(kBins, 3.0f, 4.0f);
@@ -635,7 +644,8 @@ TEST_CASE("Detached expired maps retain admission capacity after completion",
 TEST_CASE("Async admission control rejects past the in-flight cap",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t N = 256, B = 2;
     constexpr std::size_t D = 2;
@@ -692,7 +702,8 @@ TEST_CASE("Async admission control rejects past the in-flight cap",
 TEST_CASE("Async stats count submits and map resolutions where they happen",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t N = 256, B = 2;
     const auto irspec = flat_ir_spectrum(N, 0.7f, -0.2f);
@@ -726,7 +737,8 @@ TEST_CASE("Async stats count submits and map resolutions where they happen",
 TEST_CASE("A GPU device is not lost until it is",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     REQUIRE(gpu->is_initialized());
     REQUIRE_FALSE(gpu->device_lost());
@@ -766,7 +778,7 @@ TEST_CASE("Published GPU loss closes initialization admission immediately",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
     if (!gpu)
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     const auto generation = gpu->device_generation();
     REQUIRE(gpu->is_initialized());
@@ -782,7 +794,7 @@ TEST_CASE("GPU device loss notifications are generation-scoped across reinitiali
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
     if (!gpu)
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBins = 64;
     const auto pairs = constant_pairs(kBins, 3.0f, 4.0f);
@@ -836,7 +848,7 @@ TEST_CASE("Accepted async readback completes failed when its owner is destroyed"
     {
         auto gpu = make_gpu();
         if (!gpu)
-            SKIP(kNoGpu);
+            pulp::test::gpu_unavailable(kNoGpu);
 
         id = gpu->compute_magnitude_async(pairs.data(), dest.data(), kBins, std::chrono::seconds(2),
                                           [&](const GpuCompute::ReadbackResult& completion) {
@@ -858,7 +870,7 @@ TEST_CASE("GPU loss completion may reinitialize without tearing down replacement
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
     if (!gpu)
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBins = 64;
     const auto pairs = constant_pairs(kBins, 3.0f, 4.0f);
@@ -885,7 +897,7 @@ TEST_CASE("Successful readback completion may destroy its compute owner",
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
     if (!gpu)
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBins = 64;
     const auto pairs = constant_pairs(kBins, 3.0f, 4.0f);
@@ -908,7 +920,7 @@ TEST_CASE("Successful readback completion leaves replacement generation for a ne
           "[render][gpu][compute][async]") {
     auto gpu = make_gpu();
     if (!gpu)
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr uint32_t kBins = 64;
     const auto pairs = constant_pairs(kBins, 3.0f, 4.0f);

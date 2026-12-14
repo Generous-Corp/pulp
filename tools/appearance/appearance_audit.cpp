@@ -11,11 +11,26 @@
 // measured a fraction of the text on screen is not evidence of absence, and
 // the tool exits non-zero rather than let that read as a pass.
 
+// PULP_INSPECT_VELLUM_SPELLING is set by CMake only in the in-tree Vellum UI mode.
+#if !defined(PULP_INSPECT_VELLUM_SPELLING)
 #include <pulp/state/store.hpp>
 #include <pulp/view/appearance_defects.hpp>
 #include <pulp/view/screenshot.hpp>
 #include <pulp/view/scripted_ui.hpp>
 #include <pulp/view/view.hpp>
+namespace ui = ::pulp::view;
+using Store = ::pulp::state::StateStore;
+#else
+// A tree that serves its UI from Vellum has the same units as <vellum/view/...>.
+#include <vellum/state/store.hpp>
+#include <vellum/view/appearance_defects.hpp>
+#include <vellum/view/screenshot.hpp>
+#include <vellum/view/scripted_ui.hpp>
+#include <vellum/view/view.hpp>
+namespace ui = ::vellum::view;
+// The mirrored scripted UI takes the mirror's own state store.
+using Store = ::vellum::state::StateStore;
+#endif
 
 #include <cstdlib>
 #include <filesystem>
@@ -43,7 +58,7 @@ struct Args {
     std::filesystem::path screenshot;
     /// Clicks to drive before measuring, in root coordinates. A panel reached
     /// only by navigating to it cannot be audited from the initial state.
-    std::vector<pulp::view::Point> clicks;
+    std::vector<ui::Point> clicks;
 };
 
 void usage() {
@@ -116,11 +131,11 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    pulp::view::View root;
+    ui::View root;
     root.set_bounds({0.0f, 0.0f, args.width, args.height});
-    pulp::state::StateStore store;
+    Store store;
 
-    pulp::view::ScriptedUiOptions options;
+    ui::ScriptedUiOptions options;
     options.script_path = args.script;
     options.enable_hot_reload = false;
     options.enable_theme_reload = false;
@@ -129,7 +144,7 @@ int main(int argc, char** argv) {
     // would look exactly like a panel with no defects.
     options.enable_runtime_import = true;
 
-    pulp::view::ScriptedUiSession session(root, store, std::move(options));
+    ui::ScriptedUiSession session(root, store, std::move(options));
     std::string error;
     if (!session.load(&error)) {
         std::cerr << "appearance-audit: script did not load: " << error << "\n";
@@ -151,10 +166,9 @@ int main(int argc, char** argv) {
     if (!args.screenshot.empty()) {
         // capture_view refuses a blank or clear-only frame rather than writing
         // one, so a saved PNG here is a frame that actually painted.
-        auto shot = pulp::view::capture_view(
-            root, static_cast<uint32_t>(args.width),
-            static_cast<uint32_t>(args.height), 2.0f,
-            pulp::view::ScreenshotBackend::skia);
+        auto shot =
+            ui::capture_view(root, static_cast<uint32_t>(args.width),
+                             static_cast<uint32_t>(args.height), 2.0f, ui::ScreenshotBackend::skia);
         if (!shot.ok) {
             std::cerr << "appearance-audit: screenshot not trustworthy: "
                       << shot.reason << "\n";
@@ -167,9 +181,9 @@ int main(int argc, char** argv) {
         }
     }
 
-    pulp::view::AppearanceOptions detect_options;
+    ui::AppearanceOptions detect_options;
     detect_options.control_inflate_ink_px = args.control_inflate;
-    const auto report = pulp::view::detect_appearance_defects(root, detect_options);
+    const auto report = ui::detect_appearance_defects(root, detect_options);
     if (args.control_inflate > 0.0f) {
         std::cout << "POSITIVE CONTROL: ink inflated by " << args.control_inflate
                   << "px; collisions below are the control, not the panel\n";

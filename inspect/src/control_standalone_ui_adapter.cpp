@@ -1,8 +1,15 @@
 #include <pulp/inspect/control_standalone_ui_adapter.hpp>
 
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/pointer_dispatch.hpp>
+#include <vellum/view/screenshot.hpp>
+#include <vellum/view/window_host.hpp>
+#else
 #include <pulp/view/pointer_dispatch.hpp>
 #include <pulp/view/screenshot.hpp>
 #include <pulp/view/window_host.hpp>
+#endif
 
 #include <algorithm>
 #include <cmath>

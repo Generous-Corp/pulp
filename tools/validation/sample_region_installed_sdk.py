@@ -92,10 +92,10 @@ def verify_sdk_identity(sdk: Path, output: Path, source_sha: str, sdk_platform: 
     sys.path.insert(0, str(scripts))
     try:
         from sdk_capability_handoff import verify_handoff
-        from sdk_provenance import _importer_runtime_paths
+        from sdk_provenance import importer_runtime_contract
         verify_handoff(sdk, expected_sdk_source_sha=source_sha,
                        expected_platform=sdk_platform,
-                       expected_importer_runtime_paths=_importer_runtime_paths(sdk, sdk_platform))
+                       expected_importer_runtime_paths=importer_runtime_contract(sdk, sdk_platform))
     finally:
         sys.path.pop(0)
     handoff_path = sdk / "share/pulp/agent-capability-handoff.json"
@@ -345,7 +345,7 @@ def main() -> int:
                         default=Path(__file__).resolve().parents[1] / "ci/governed-build.sh")
     args = parser.parse_args()
     sdk, output = args.sdk_prefix.resolve(), args.output_dir.resolve()
-    require(len(args.source_sha) == 40 and all(c in "0123456789abcdef" for c in args.source_sha),
+    require(len(args.source_sha) in (40, 64) and all(c in "0123456789abcdef" for c in args.source_sha),
             "source-sha must be a full lowercase Git commit SHA")
     require(args.build_jobs > 0, "build-jobs must be positive")
     require(not output.exists() or not any(output.iterdir()), "output directory must be empty")

@@ -121,3 +121,34 @@ TEST_CASE("design-import template placeholders load in the bridge", "[view][brid
         CHECK(bridge.widget("title") != nullptr);
     }
 }
+
+TEST_CASE("gain template fills the editor frame and sizes its toggle",
+          "[view][bridge][templates][layout]") {
+    ScriptEngine engine;
+    // The scripted editor root a plug-in opens: a column the size of the frame.
+    View root;
+    root.set_bounds({0, 0, 400, 300});
+    root.set_theme(Theme::dark());
+    root.flex().direction = FlexDirection::column;
+    StateStore store;
+    add_gain_params(store);
+    ValueChannelSet channels;
+    REQUIRE(channels.declare_meter("output") != nullptr);
+
+    WidgetBridge bridge(engine, root, store);
+    bridge.set_value_channels(&channels);
+    bridge.load_script(template_script("gain"));
+    root.layout_children();
+
+    // The script's root carries the background, so it must cover the frame.
+    auto* panel = bridge.widget("root");
+    REQUIRE(panel != nullptr);
+    CHECK_THAT(panel->bounds().width, WithinAbs(400.0f, 0.5f));
+    CHECK_THAT(panel->bounds().height, WithinAbs(300.0f, 0.5f));
+
+    // A Toggle has no intrinsic size; laid out at 0x0 it paints as a dot.
+    auto* bypass = dynamic_cast<Toggle*>(bridge.widget("bypass"));
+    REQUIRE(bypass != nullptr);
+    CHECK(bypass->bounds().width >= 36.0f);
+    CHECK(bypass->bounds().height >= 20.0f);
+}

@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "name": "Aurora original fixture",
+  "devices": [
+    {"id": 11, "name": "Aurora", "channel": 4, "port": 2}
+  ],
+  "controls": [
+    {
+      "id": 10, "type": "fader", "name": "Shape, \"coarse\"",
+      "values": [
+        {"id": "amount", "min": 3, "max": 101, "defaultValue": 33,
+         "message": {"type": "cc7", "deviceId": 11, "parameterNumber": 27, "min": 3, "max": 101}},
+        {"id": "fine", "min": 20, "max": 9000, "defaultValue": 2050,
+         "message": {"type": "nrpn", "deviceId": 11, "parameterNumber": 659, "min": 20, "max": 9000, "bitWidth": 14}}
+      ]
+    },
+    {
+      "id": 12, "type": "fader", "name": "Blend",
+      "values": [
+        {"id": "blend", "min": 0, "max": 12000, "defaultValue": 4097,
+         "message": {"type": "cc14", "deviceId": 11, "parameterNumber": 14, "min": 0, "max": 12000}}
+      ]
+    },
+    {
+      "id": 40, "type": "fader", "name": "Curve",
+      "values": [
+        {"id": "curve", "message": {"type": "sysex", "deviceId": 11, "parameterNumber": 9,
+         "data": ["7D", "32", {"type": "value"}]}}
+      ]
+    }
+  ]
+}

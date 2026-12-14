@@ -96,7 +96,7 @@ jobs:
                 --base "origin/${BASE_REF}" --head HEAD || true
               ;;
             push)
-              if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000000000000000000000000000" ]; then
                 echo "relevant=true" >> "$GITHUB_OUTPUT"
                 echo "no previous push to diff against: compiling"
               else

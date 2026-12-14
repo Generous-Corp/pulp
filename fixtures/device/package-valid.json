@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "revision": "r1",
+  "id": "org.pulp.fixture.panel1",
+  "packageVersion": "1.0.0",
+  "minSdk": "0.0.0",
+  "model": {"manufacturer": "Pulp fixture", "name": "Panel 1"},
+  "identity": {"mode": "manual", "evidence": "synthetic-only"},
+  "parameters": [
+    {"id": "cutoff", "unit": "midi", "domain": {"kind": "integer", "min": 0, "max": 127, "step": 1}, "send": {"kind": "cc7", "number": 74}},
+    {"id": "mode", "domain": {"kind": "enum", "values": ["poly", "mono"]}, "send": {"kind": "nrpn", "number": 12, "channel": 2}}
+  ],
+  "operations": [{"id": "parameter.send", "effect": "volatile", "maxFrames": 1, "maxBytes": 3, "deadlineMs": 50, "minimumGapMs": 0}],
+  "source": {"kind": "independently-authored-fixture", "origin": "local", "license": "MIT", "importerVersion": "fixture-1"}
+}

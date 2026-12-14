@@ -1,12 +1,13 @@
 {
   "domain": "midi",
   "source": "core/midi/include/pulp/midi/note_utility_kernels.hpp",
-  "fingerprint": "sha256:6b4005421eb2f5f98b88765883154451e800a76188a8608887755201f9cc21e6",
+  "fingerprint": "sha256:7bb872a72498290cf55d7ec4273874bf3d2f8ac46641c90ed226feb96437c045",
   "include": "pulp/midi/note_utility_kernels.hpp",
   "disposition": "capability_entrypoint",
   "capability_keys": [
     "midi.monophonic-note-selection",
-    "midi.note-length-shaping"
+    "midi.note-length-shaping",
+    "midi.note-velocity-map"
   ],
   "rationale": "Public binding for a curated consumer capability."
 }

@@ -247,14 +247,14 @@ void MidiKeyboard::on_mouse_event(const ::vellum::view::MouseEvent& event) {
 void LevelMeter::set_level_fill(std::optional<::vellum::canvas::Color> background,
                                 std::vector<::vellum::canvas::Color> gradient) {
     if (background)
-        background_ = *background;
+        background_override_ = *background;
     if (!gradient.empty())
         fill_override_ = gradient.back();
     request_repaint();
 }
 
 void LevelMeter::clear_level_fill() {
-    background_ = {0.08f, 0.08f, 0.1f, 1.0f};
+    background_override_.reset();
     fill_override_.reset();
     request_repaint();
 }
@@ -308,35 +308,52 @@ void LevelMeter::sample() noexcept {
 
 void LevelMeter::paint(::vellum::canvas::Canvas& canvas) {
     const auto b = local_bounds();
-    canvas.set_fill_color(background_);
-    canvas.fill_rect(0, 0, b.width, b.height);
+    // Pulp's Meter draws the unlit track in the theme's control.track colour
+    // and marks a peak or held peak only once there is a level to mark, so a
+    // silent meter is an empty bar rather than a bar with ticks at its start.
+    if (background_override_) {
+        canvas.set_fill_color(*background_override_);
+        canvas.fill_rect(0, 0, b.width, b.height);
+    } else {
+        canvas.set_fill_color(
+            resolve_color("control.track", ::vellum::canvas::Color::rgba8(30, 30, 30)));
+        canvas.fill_rounded_rect(0, 0, b.width, b.height, 2.0f);
+    }
     const bool vertical = orientation_ == Orientation::vertical;
     const float length = vertical ? b.height : b.width;
     const float level = std::clamp(ballistics_->display_rms, 0.0f, 1.0f);
     const float fill = std::round(level * length);
-    canvas.set_fill_color(bar_color(level));
-    const float cross = vertical ? b.width * std::clamp(bar_ratio_, 0.05f, 1.0f) : b.height;
-    if (vertical)
-        canvas.fill_rect((b.width - cross) * 0.5f, b.height - fill, cross, fill);
-    else
-        canvas.fill_rect(0, (b.height - cross) * 0.5f, fill, cross);
-    canvas.set_stroke_color({1.0f, 1.0f, 1.0f, 1.0f});
-    canvas.set_line_width(1.0f);
-    const float peak_pos = std::round(std::clamp(ballistics_->display_peak, 0.0f, 1.0f) * length);
-    if (vertical)
-        canvas.stroke_line(0, b.height - peak_pos, b.width, b.height - peak_pos);
-    else
-        canvas.stroke_line(peak_pos, 0, peak_pos, b.height);
-    const float held_pos = std::round(std::clamp(ballistics_->held_peak, 0.0f, 1.0f) * length);
-    canvas.set_stroke_color(
-        ballistics_->held_peak > 0.9f
-            ? resolve_color("accent.error", ::vellum::canvas::Color::rgba8(255, 50, 50))
-            : ::vellum::canvas::Color::rgba8(255, 100, 100));
-    canvas.set_line_width(2.0f);
-    if (vertical)
-        canvas.stroke_line(0, b.height - held_pos, b.width, b.height - held_pos);
-    else
-        canvas.stroke_line(held_pos, 0, held_pos, b.height);
+    if (fill > 0.0f) {
+        canvas.set_fill_color(bar_color(level));
+        const float cross = vertical ? b.width * std::clamp(bar_ratio_, 0.05f, 1.0f) : b.height;
+        if (vertical)
+            canvas.fill_rect((b.width - cross) * 0.5f, b.height - fill, cross, fill);
+        else
+            canvas.fill_rect(0, (b.height - cross) * 0.5f, fill, cross);
+    }
+    constexpr float kMarkFloor = 0.01f;
+    const float peak = std::clamp(ballistics_->display_peak, 0.0f, 1.0f);
+    const float peak_pos = std::round(peak * length);
+    if (peak > kMarkFloor && peak_pos != fill) {
+        canvas.set_stroke_color({1.0f, 1.0f, 1.0f, 1.0f});
+        canvas.set_line_width(1.0f);
+        if (vertical)
+            canvas.stroke_line(0, b.height - peak_pos, b.width, b.height - peak_pos);
+        else
+            canvas.stroke_line(peak_pos, 0, peak_pos, b.height);
+    }
+    const float held = std::clamp(ballistics_->held_peak, 0.0f, 1.0f);
+    if (held > kMarkFloor) {
+        const float held_pos = std::round(held * length);
+        canvas.set_stroke_color(
+            held > 0.9f ? resolve_color("accent.error", ::vellum::canvas::Color::rgba8(255, 50, 50))
+                        : ::vellum::canvas::Color::rgba8(255, 100, 100));
+        canvas.set_line_width(2.0f);
+        if (vertical)
+            canvas.stroke_line(0, b.height - held_pos, b.width, b.height - held_pos);
+        else
+            canvas.stroke_line(held_pos, 0, held_pos, b.height);
+    }
 }
 
 void AnalyzerScope::set_feed(::vellum::value::ValueFeed* feed, std::size_t channel) noexcept {

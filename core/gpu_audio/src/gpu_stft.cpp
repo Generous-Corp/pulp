@@ -1,5 +1,7 @@
 #include <pulp/gpu_audio/gpu_stft.hpp>
 
+#include "detail/gpu_compute_acquisition.hpp"
+
 #include <algorithm>
 
 namespace pulp::gpu_audio {
@@ -15,15 +17,11 @@ bool GpuStft::prepare(uint32_t fft_size, signal::WindowFunction::Type window,
     window_ = signal::WindowFunction::generate(static_cast<int>(fft_size), window, window_param);
     scratch_.assign(fft_size * 2u, 0.0f);
 
-    if (shared_device) {
-        // Borrow an already-initialized device — no second device spun up.
-        owned_.reset();
-        gpu_ = shared_device;
-    } else {
-        owned_ = render::GpuCompute::create();
-        if (owned_ && owned_->initialize_standalone()) gpu_ = owned_.get();
-        else { owned_.reset(); gpu_ = nullptr; }
-    }
+    // A shared device is borrowed (no second device spun up); otherwise one
+    // is created. Either way a forced process gets none.
+    auto acquired = detail::acquire_compute(shared_device);
+    owned_ = std::move(acquired.owned);
+    gpu_ = acquired.device;
     device_generation_ = gpu_ ? gpu_->device_generation() : 0;
     return true;  // prepared even without GPU; analyze/synthesize then no-op false
 }

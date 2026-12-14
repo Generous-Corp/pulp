@@ -41,7 +41,7 @@ def resolve_ref_sha(ref: str) -> str:
         check=True,
     )
     value = result.stdout.strip()
-    if len(value) != 40 or any(character not in "0123456789abcdef" for character in value):
+    if len(value) not in (40, 64) or any(character not in "0123456789abcdef" for character in value):
         raise RuntimeError(f"could not bind remote validation to exact source SHA: {value!r}")
     return value
 

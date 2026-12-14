@@ -88,14 +88,19 @@ def labelled_tests(show_only_json: dict, label: str = LABEL) -> list[str]:
     return names
 
 
-def check_selection(names: list[str], *, min_count: int) -> list[str]:
+def check_selection(names: list[str], *, min_count: int,
+                    retired: frozenset[str] = frozenset()) -> list[str]:
+    """``retired`` names a configuration's deliberately unregistered tests (the
+    in-tree Vellum UI mode's retired list); a required member there is excused,
+    since that configure reported it by name instead of registering it."""
     errors = []
     if len(names) < min_count:
         errors.append(
             f"the {LABEL} label selects {len(names)} test(s); expected at least "
             f"{min_count}"
         )
-    missing = [name for name in REQUIRED_MEMBERS if name not in names]
+    missing = [name for name in REQUIRED_MEMBERS
+               if name not in names and name not in retired]
     if missing:
         errors.append(f"required {LABEL} members are missing: {', '.join(missing)}")
     misplaced = [name for name in NON_FAST_MEMBERS if name in names]
@@ -105,7 +110,8 @@ def check_selection(names: list[str], *, min_count: int) -> list[str]:
 
 
 def check_configure_selection(fast: list[str], configure: list[str],
-                              needs_build: list[str]) -> list[str]:
+                              needs_build: list[str],
+                              retired: frozenset[str] = frozenset()) -> list[str]:
     """The pre-build members: each is a pr-fast member (the post-build tier
     drops the label, so one outside pr-fast would run nowhere on a pull
     request head), none needs the build, and the drift checks are there."""
@@ -119,7 +125,8 @@ def check_configure_selection(fast: list[str], configure: list[str],
             f"{CONFIGURE_LABEL} members also carry {NEEDS_BUILD_LABEL} and cannot run "
             f"before the build: {', '.join(built)}"
         )
-    missing = [name for name in REQUIRED_CONFIGURE_MEMBERS if name not in configure]
+    missing = [name for name in REQUIRED_CONFIGURE_MEMBERS
+               if name not in configure and name not in retired]
     if missing:
         errors.append(f"required {CONFIGURE_LABEL} members are missing: {', '.join(missing)}")
     return errors
@@ -228,7 +235,18 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--ctest", default="ctest")
     parser.add_argument("--workflow", default=str(DEFAULT_WORKFLOW))
     parser.add_argument("--min-count", type=int, default=DEFAULT_MIN_COUNT)
+    parser.add_argument("--retired-file", default=None,
+                        help="one test name per line that this configure retired "
+                             "instead of registering (the in-tree Vellum UI mode)")
     args = parser.parse_args(argv)
+    retired: frozenset[str] = frozenset()
+    if args.retired_file:
+        try:
+            with open(args.retired_file, encoding="utf-8") as handle:
+                retired = frozenset(line.strip() for line in handle if line.strip())
+        except OSError as exc:
+            print(f"ERROR: cannot read the retired-test list: {exc}")
+            return 1
 
     proc = subprocess.run(
         [args.ctest, "--test-dir", args.build_dir, "-N", "--show-only=json-v1"],
@@ -252,11 +270,12 @@ def main(argv: list[str]) -> int:
         return 1
 
     names = labelled_tests(document)
-    errors = check_selection(names, min_count=args.min_count)
+    errors = check_selection(names, min_count=args.min_count, retired=retired)
     errors += check_configure_selection(
         names,
         labelled_tests(document, CONFIGURE_LABEL),
         labelled_tests(document, NEEDS_BUILD_LABEL),
+        retired,
     )
     errors += check_workflow(Path(args.workflow).read_text(encoding="utf-8"))
     if errors:

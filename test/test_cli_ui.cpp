@@ -25,6 +25,7 @@ std::string forwarded_vellum_command;
 std::vector<std::string> forwarded_args;
 int forwarded_result = 0;
 bool forwarded = false;
+bool forwarded_stdout_to_stderr = false;
 std::atomic<unsigned> scratch_counter{0};
 
 struct ScratchRoot {
@@ -66,6 +67,7 @@ void reset_delegate(int result) {
     forwarded_vellum_command.clear();
     forwarded_args.clear();
     forwarded_result = result;
+    forwarded_stdout_to_stderr = false;
 }
 
 } // namespace
@@ -75,11 +77,12 @@ fs::path find_project_root() {
 }
 
 int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
-                      const std::vector<std::string>& args) {
+                      const std::vector<std::string>& args, bool stdout_to_stderr) {
     forwarded = true;
     forwarded_pulp_command = pulp_command;
     forwarded_vellum_command = vellum_command;
     forwarded_args = args;
+    forwarded_stdout_to_stderr = stdout_to_stderr;
     return forwarded_result;
 }
 
@@ -135,5 +138,6 @@ TEST_CASE("pulp ui forwards to vellum ui outside a checkout that carries the too
     CHECK(forwarded_pulp_command == "ui");
     CHECK(forwarded_vellum_command == "ui");
     CHECK(forwarded_args == args);
+    CHECK_FALSE(forwarded_stdout_to_stderr);
     CHECK(delegated_script.empty());
 }

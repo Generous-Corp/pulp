@@ -84,6 +84,12 @@ class AudioInspectorWindow : private CommandHandler {
     /// TripleBuffer contract).
     void poll();
 
+    /// poll() while the window is on screen, nothing while it is hidden. The
+    /// probe's capture ring has a single reader: a host that also drains it
+    /// (a capture-to-WAV or scope dump) calls this from its idle loop so a
+    /// hidden inspector never takes frames from that reader.
+    void poll_when_visible();
+
     void show();
     void hide();
     void toggle();

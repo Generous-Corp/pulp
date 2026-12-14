@@ -12,6 +12,7 @@ Run:
 """
 from __future__ import annotations
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -446,6 +447,21 @@ class LiveTreeContractTests(unittest.TestCase):
         self.assertEqual(doc["schema"], "pulp-wide-non-native-reviewed-scanners/v1")
         self.assertGreater(len(REVIEWED_SCANNERS), 30)  # the file was read, not empty
         self.assertEqual([p for p in REVIEWED_SCANNERS if not (REPO / p).is_file()], [])
+
+    def test_portability_scanner_entry_lists_exactly_its_scan_dirs(self) -> None:
+        script = "tools/scripts/stdlib_portability_check.py"
+        tree = ast.parse((REPO / script).read_text(encoding="utf-8"))
+        scan_dirs = [
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "SCAN_DIRS" for t in node.targets)
+        ]
+        self.assertEqual(len(scan_dirs), 1, "SCAN_DIRS must be one literal assignment")
+        found = re.search(r"C\+\+ sources under ([^;]+?) for ", REVIEWED_SCANNERS[script])
+        self.assertIsNotNone(found, "entry must read 'sources under <dirs> for ...'")
+        self.assertEqual(
+            sorted(d.strip() for d in found.group(1).split(",")), sorted(scan_dirs[0]))
 
     def test_every_tools_walking_gate_scanner_is_accounted_for(self) -> None:
         lane = {

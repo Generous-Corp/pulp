@@ -22,6 +22,29 @@ pulp_add_plugin(PulpTone
     MANUFACTURER_CODE "Pulp"
 )
 
+option(PULP_BUILD_VELLUM_PRODUCT_SMOKE "Enable the hosted Vellum PulpTone smoke targets" OFF)
+if(PULP_BUILD_VELLUM_PRODUCT_SMOKE)
+    if(NOT (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+       OR NOT (PULP_UI_FROM_VELLUM_IN_TREE AND PULP_EDITOR_AUTOMATION_EXTENSION
+               AND PULP_BUILD_TESTS AND PULP_ENABLE_GPU))
+        message(FATAL_ERROR
+            "The Vellum product smoke requires Windows, Linux or Apple, Vellum UI, editor automation, tests and GPU")
+    endif()
+    if(NOT TARGET PulpTone_CLAP OR NOT TARGET pulp-cli)
+        message(FATAL_ERROR "The Vellum product smoke requires PulpTone_CLAP and pulp-cli")
+    endif()
+    add_executable(pulp-tone-editor-probe EXCLUDE_FROM_ALL
+        "${CMAKE_SOURCE_DIR}/test/fixtures/create_templates_in_tree/clap_editor_probe.cpp")
+    target_include_directories(pulp-tone-editor-probe PRIVATE
+        "${CMAKE_SOURCE_DIR}/core/format/include")
+    target_link_libraries(pulp-tone-editor-probe PRIVATE clap ${CMAKE_DL_LIBS})
+    add_executable(pulp-tone-clap-render-probe EXCLUDE_FROM_ALL clap_render_probe.cpp)
+    target_link_libraries(pulp-tone-clap-render-probe PRIVATE
+        pulp::format-core pulp::host pulp::audio-analysis)
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/pulp-tone-smoke-$<CONFIG>.txt"
+        CONTENT "$<TARGET_FILE:PulpTone_CLAP>\n$<TARGET_FILE:pulp-tone-editor-probe>\n$<TARGET_FILE:pulp-tone-clap-render-probe>\n$<TARGET_FILE:pulp-cli>\n")
+endif()
+
 # ── Validation Tests ──────────────────────────────────────────────────────
 
 if(PULP_HAS_CLAP AND APPLE)

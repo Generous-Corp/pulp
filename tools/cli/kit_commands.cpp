@@ -1448,7 +1448,7 @@ int cmd_verify(const std::vector<std::string>& args) {
         return 2;
     }
     if (project_root.empty()) project_root = find_project_root_local();
-    if (options.execute_screenshots && project_root.empty()) {
+    if (PULP_CLI_VIEW_CAPTURE && options.execute_screenshots && project_root.empty()) {
         print_fail_local("pulp kit verify --execute-screenshots requires --project or a Pulp project working directory");
         return 2;
     }

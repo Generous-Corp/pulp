@@ -4,6 +4,7 @@
 
 #include <pulp/state/midi_feedback.hpp>
 #include <pulp/state/midi_learn_engine.hpp>
+#include <pulp/state/midi_source.hpp>
 #include <pulp/state/store.hpp>
 
 #include "harness/rt_allocation_probe.hpp"
@@ -270,6 +271,9 @@ TEST_CASE("learn: bind after the controller settles", "[state][midi-learn][engin
     REQUIRE(out.has_value());
     CHECK(out->bound);
     CHECK(out->mapping.source == MidiSource{MidiSourceKind::cc7, 3, 74});
+    // The source keeps the zero-based channel it was learned on; its label is
+    // one-based, as a hardware controller shows it.
+    CHECK(label(out->mapping.source) == "CC 74 ch 4");
     CHECK(out->mapping.id == kMix);
     CHECK(out->replaced.empty());
     CHECK(e.learn_state().phase == MidiLearnState::Phase::bound);

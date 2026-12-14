@@ -14,7 +14,9 @@
         {"name": "Build + prove + (owner-gated) deploy", "status": "completed", "conclusion": "success"},
         {"name": "Enforce version & skill sync", "status": "completed", "conclusion": "success"},
         {"name": "Vellum freeze", "status": "completed", "conclusion": "success"},
-        {"name": "drift-fast", "status": "completed", "conclusion": "success"}
+        {"name": "drift-fast", "status": "completed", "conclusion": "success"},
+        {"name": "workflow-lint", "status": "completed", "conclusion": "success"},
+        {"name": "review-verdict", "status": "completed", "conclusion": "success"}
       ],
       "statuses": [
         {"context": "Vellum trusted freeze", "state": "success", "created_at": "REPLACE_OLD"}
@@ -36,7 +38,9 @@
         {"name": "Build + prove + (owner-gated) deploy", "status": "completed", "conclusion": "success"},
         {"name": "Enforce version & skill sync", "status": "completed", "conclusion": "success"},
         {"name": "Vellum freeze", "status": "completed", "conclusion": "success"},
-        {"name": "drift-fast", "status": "completed", "conclusion": "success"}
+        {"name": "drift-fast", "status": "completed", "conclusion": "success"},
+        {"name": "workflow-lint", "status": "completed", "conclusion": "success"},
+        {"name": "review-verdict", "status": "completed", "conclusion": "success"}
       ],
       "statuses": [
         {"context": "Vellum trusted freeze", "state": "success", "created_at": "REPLACE_OLD"}
@@ -56,7 +60,9 @@
         {"name": "Build + prove + (owner-gated) deploy", "status": "completed", "conclusion": "success"},
         {"name": "Enforce version & skill sync", "status": "completed", "conclusion": "success"},
         {"name": "Vellum freeze", "status": "completed", "conclusion": "success"},
-        {"name": "drift-fast", "status": "completed", "conclusion": "success"}
+        {"name": "drift-fast", "status": "completed", "conclusion": "success"},
+        {"name": "workflow-lint", "status": "completed", "conclusion": "success"},
+        {"name": "review-verdict", "status": "completed", "conclusion": "success"}
       ],
       "statuses": [
         {"context": "Vellum trusted freeze", "state": "success", "created_at": "REPLACE_OLD"}

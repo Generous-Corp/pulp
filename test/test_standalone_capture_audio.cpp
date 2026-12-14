@@ -11,6 +11,7 @@
 // directions run on a machine (and in CI) with no audio hardware and, more to
 // the point, without opening one.
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/audio/device.hpp>
@@ -48,11 +49,12 @@ struct DeviceCalls {
     int started = 0;
     int stopped = 0;
     int closed = 0;
+    bool fail_output_start = false;
 };
 
 class FakeAudioDevice : public audio::AudioDevice {
-public:
-    explicit FakeAudioDevice(DeviceCalls& calls) : calls_(calls) {}
+  public:
+    FakeAudioDevice(DeviceCalls& calls, std::string id) : calls_(calls), id_(std::move(id)) {}
 
     bool open(const audio::DeviceConfig& config) override {
         ++calls_.opened;
@@ -63,19 +65,37 @@ public:
     void close() override { ++calls_.closed; open_ = false; }
     bool start(audio::AudioCallback callback) override {
         ++calls_.started;
+        if (calls_.fail_output_start && id_ == "output-device")
+            return false;
         callback_ = std::move(callback);
         running_ = true;
         return true;
     }
     void stop() override { ++calls_.stopped; running_ = false; }
 
+    void invoke(const std::vector<float>& input_samples, int frames) {
+        std::vector<const float*> in_ptrs{input_samples.data()};
+        std::vector<float> output(static_cast<std::size_t>(frames) * 2, 0.0f);
+        std::vector<float*> out_ptrs{output.data(), output.data() + frames};
+        audio::BufferView<const float> input(in_ptrs.data(), 1, static_cast<std::size_t>(frames));
+        audio::BufferView<float> output_view(out_ptrs.data(), 2, static_cast<std::size_t>(frames));
+        audio::CallbackContext context{config_.sample_rate, frames, 0};
+        if (callback_)
+            callback_(input, output_view, context);
+        last_output_ = std::move(output);
+    }
+    const std::vector<float>& last_output() const {
+        return last_output_;
+    }
+
     bool is_open() const override { return open_; }
     bool is_running() const override { return running_; }
     audio::DeviceInfo info() const override {
         audio::DeviceInfo i;
-        i.id = "fake-device";
+        i.id = id_;
         i.name = "Fake Device";
         i.max_output_channels = 2;
+        i.max_input_channels = 2;
         i.is_default_output = true;
         return i;
     }
@@ -84,10 +104,12 @@ public:
 
 private:
     DeviceCalls& calls_;
+    std::string id_;
     audio::DeviceConfig config_{};
     audio::AudioCallback callback_;
     bool open_ = false;
     bool running_ = false;
+    std::vector<float> last_output_;
 };
 
 class FakeAudioSystem : public audio::AudioSystem {
@@ -97,9 +119,9 @@ public:
     std::vector<audio::DeviceInfo> enumerate_devices() override {
         return {default_output_device()};
     }
-    std::unique_ptr<audio::AudioDevice> create_device(const std::string&) override {
+    std::unique_ptr<audio::AudioDevice> create_device(const std::string& id) override {
         ++calls_.devices_created;
-        return std::make_unique<FakeAudioDevice>(calls_);
+        return std::make_unique<FakeAudioDevice>(calls_, id.empty() ? "fake-device" : id);
     }
     audio::DeviceInfo default_output_device() override {
         audio::DeviceInfo i;
@@ -115,6 +137,13 @@ private:
     DeviceCalls& calls_;
 };
 
+// What the probe saw at its first callback.
+struct ProbeFirstCallback {
+    bool had_context = false;
+    RuntimeContext context;
+};
+ProbeFirstCallback g_probe_first_callback;
+
 class CaptureProbeProcessor : public Processor {
 public:
     PluginDescriptor descriptor() const override {
@@ -127,13 +156,24 @@ public:
         d.accepts_midi = false;  // no CoreMIDI client from a unit test
         return d;
     }
-    void define_parameters(state::StateStore&) override {}
+    void define_parameters(state::StateStore&) override {
+        g_probe_first_callback.had_context = has_runtime_context();
+        g_probe_first_callback.context = runtime_context();
+    }
     void prepare(const PrepareContext&) override {}
-    void process(audio::BufferView<float>&,
-                 const audio::BufferView<const float>&,
-                 midi::MidiBuffer&,
-                 midi::MidiBuffer&,
-                 const ProcessContext&) override {}
+    void process(audio::BufferView<float>& output, const audio::BufferView<const float>& input,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const ProcessContext& context) override {
+        const auto frames = static_cast<std::size_t>(context.num_samples);
+        for (std::size_t channel = 0; channel < output.num_channels(); ++channel) {
+            auto* destination = output.channel_ptr(channel);
+            const auto* source =
+                input.num_channels() == 0
+                    ? nullptr
+                    : input.channel_ptr(std::min(channel, input.num_channels() - 1));
+            for (std::size_t frame = 0; frame < frames; ++frame)
+                destination[frame] = source ? source[frame] : 0.0f;
+        }
+    }
 };
 
 std::unique_ptr<Processor> make_capture_probe() {
@@ -193,6 +233,9 @@ struct StandaloneAudioDeviceTestAccess {
     }
     static audio::AudioDevice* device(StandaloneApp& app) {
         return app.audio_device_.get();
+    }
+    static audio::AudioDevice* input_device(StandaloneApp& app) {
+        return app.audio_input_device_.get();
     }
 };
 }  // namespace pulp::format
@@ -272,6 +315,63 @@ TEST_CASE("Standalone without a screenshot still opens the audio device",
     app.stop();
     CHECK(calls.stopped == 1);
     CHECK(calls.closed == 1);
+}
+
+TEST_CASE("Standalone dual-device input owns a separate lifecycle",
+          "[format][standalone][audio-device][external-input]") {
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+
+    auto cfg = base_config();
+    cfg.audio_device_id = "output-device";
+    cfg.audio_input_device_id = "input-device";
+    cfg.input_channels = 1;
+    app.set_config(cfg);
+
+    REQUIRE(app.start());
+    CHECK(calls.devices_created == 2);
+    CHECK(calls.opened == 2);
+    CHECK(calls.started == 2);
+
+    auto* input_device =
+        dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::input_device(app));
+    auto* output_device =
+        dynamic_cast<FakeAudioDevice*>(StandaloneAudioDeviceTestAccess::device(app));
+    REQUIRE(input_device != nullptr);
+    REQUIRE(output_device != nullptr);
+    std::vector<float> source(4096, 0.25f);
+    input_device->invoke(source, 4096);
+    output_device->invoke({}, 4096);
+    REQUIRE(output_device->last_output().size() == 8192);
+    CHECK(output_device->last_output()[0] == Catch::Approx(0.25f));
+    CHECK(output_device->last_output()[4096] == Catch::Approx(0.25f));
+    output_device->invoke({}, 4097);
+    REQUIRE(output_device->last_output().size() == 8194);
+    CHECK(output_device->last_output()[0] == 0.0f);
+    CHECK(output_device->last_output()[4096] == 0.0f);
+
+    app.stop();
+    CHECK(calls.stopped == 2);
+    CHECK(calls.closed == 2);
+}
+
+TEST_CASE("Standalone dual-device start failure tears down input",
+          "[format][standalone][audio-device][external-input]") {
+    DeviceCalls calls;
+    calls.fail_output_start = true;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+    auto cfg = base_config();
+    cfg.audio_device_id = "output-device";
+    cfg.audio_input_device_id = "input-device";
+    cfg.input_channels = 1;
+    app.set_config(cfg);
+
+    CHECK_FALSE(app.start());
+    CHECK(calls.started == 2);
+    CHECK(calls.stopped == 1);
+    CHECK(calls.closed == 2);
 }
 
 TEST_CASE("Standalone capture keeps audio when a live readout is requested",
@@ -461,6 +561,45 @@ TEST_CASE("PULP_AUDIO_DEVICE selects the null device only for 'null'",
     CHECK_FALSE(detail::null_audio_device_requested("default"));
 }
 
+TEST_CASE("a test run selects the null device unless a device is named or configured",
+          "[format][standalone][audio-device][null-device]") {
+    // No device named anywhere: the test switch decides.
+    CHECK(detail::null_audio_device_selected(nullptr, "", "1"));
+    CHECK(detail::null_audio_device_selected("", "", "1"));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", nullptr));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", ""));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", "0"));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", "off"));
+    // PULP_AUDIO_DEVICE wins in both directions.
+    CHECK(detail::null_audio_device_selected("null", "", nullptr));
+    CHECK(detail::null_audio_device_selected("null", "BuiltInSpeakerDevice", "1"));
+    CHECK_FALSE(detail::null_audio_device_selected("default", "", "1"));
+    // A device pinned in StandaloneConfig opens even in a test run.
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "BuiltInSpeakerDevice", "1"));
+    CHECK_FALSE(detail::null_audio_device_selected("", "BuiltInSpeakerDevice", "1"));
+}
+
+TEST_CASE("a standalone under PULP_TEST_OFFSCREEN opens the null device",
+          "[format][standalone][audio-device][null-device]") {
+    ScopedEnv test_env("PULP_TEST_OFFSCREEN", "1");
+    ScopedEnv device_env("PULP_AUDIO_DEVICE", ""); // no device named
+
+    StandaloneApp app(&make_counting_probe);
+    StandaloneConfig cfg = base_config();
+    cfg.input_channels = 2; // an effect: the platform path would open an input
+    cfg.headless = true;
+    app.set_config(cfg);
+    const bool started = app.start();
+    auto* device = StandaloneAudioDeviceTestAccess::device(app);
+    const bool is_null = dynamic_cast<detail::NullAudioDevice*>(device) != nullptr;
+    app.stop();
+
+    REQUIRE(started);
+    // The platform device would mean a CoreAudio HAL query, and with it a
+    // Microphone permission check against the test process.
+    CHECK(is_null);
+}
+
 TEST_CASE("NullAudioDevice delivers blocks at the real-time rate",
           "[audio][null-device]") {
     detail::NullAudioDevice device;
@@ -580,4 +719,28 @@ TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null runs audio without a device",
     CHECK(blocks <= static_cast<int>(expected * 1.15) + 4);
     // The test signal still feeds the input.
     CHECK(CountingProcessor::peak_input.load() > 0.01f);
+}
+
+TEST_CASE("StandaloneApp publishes a standalone-app context before the first callback",
+          "[format][standalone][runtime-context]") {
+    g_probe_first_callback = {};
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+
+    StandaloneConfig cfg = base_config();
+    cfg.headless = true;
+    cfg.screenshot_path = "/tmp/pulp-standalone-runtime-context-test.png";
+    app.set_config(cfg);
+    REQUIRE(app.start());
+
+    REQUIRE(g_probe_first_callback.had_context);
+    CHECK(g_probe_first_callback.context.format == WrapperFormat::standalone);
+    CHECK(g_probe_first_callback.context.embedding == Embedding::standalone_app);
+    // Derived from the embedding, not from this test binary's process name.
+    CHECK(g_probe_first_callback.context.host.type == HostType::Standalone);
+    REQUIRE(app.processor() != nullptr);
+    CHECK(app.processor()->editor_host_kind() == EditorHostKind::standalone);
+
+    app.stop();
 }

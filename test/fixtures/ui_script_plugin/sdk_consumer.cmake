@@ -1,11 +1,12 @@
-# Installed-SDK consumer: a plug-in declared with pulp_add_plugin(UI_SCRIPT),
-# configured against `cmake --install` output through find_package(Pulp),
-# opens its scripted editor. This is the path every product outside the Pulp
+# Installed-SDK consumer: a plug-in declared with pulp_add_plugin(UI_SCRIPT
+# UI_ENGINE vellum), configured against `cmake --install` output through
+# find_package(Pulp), opens its scripted Vellum editor. This is the path every product outside the Pulp
 # tree takes, so the per-target editor-asset registration must ship with the
 # installed CMake helpers and headers.
 #
 #   cmake -DPULP_BUILD_DIR=<build> -DFIXTURE_DIR=<this dir> -DPROBE=<exe>
 #         -DEXPECT_GPU=<bool> -DCONFIG=<Release|Debug>
+#         [-DPULP_PARENT_VELLUM_DIR=<the producer's Vellum_DIR>]
 #         [-DPULP_PARENT_SANITIZER=<kind>] [-DPULP_PARENT_CXX_FLAGS=<flags>]
 #         [-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=<flags>]
 #         [-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=<flags>] -P sdk_consumer.cmake
@@ -56,12 +57,18 @@ pulp_add_plugin(UiScriptSdkConsumer
     SOURCES           ui_script_gain.hpp
     PROCESSOR_FACTORY pulp::test_fixtures::create_ui_script_gain
     UI_SCRIPT         ui/main.js
+    UI_ENGINE         vellum
 )
 ]=])
 
 set(_configure_args -S "${_source}" -B "${_build}"
     "-DCMAKE_PREFIX_PATH=${_prefix}" "-DPulp_DIR=${_prefix}/lib/cmake/Pulp"
     "-DCMAKE_BUILD_TYPE=${CONFIG}")
+# The consumer finds the Vellum the producer was built against; an SDK that
+# stages its Vellum under share/pulp/vellum-sdk finds it there first.
+if(PULP_PARENT_VELLUM_DIR)
+    list(APPEND _configure_args "-DVellum_DIR=${PULP_PARENT_VELLUM_DIR}")
+endif()
 string(TOLOWER "${CONFIG}" _config_lower)
 if(_config_lower STREQUAL "debug")
     list(APPEND _configure_args -DPULP_ALLOW_DEBUG_SDK=ON)

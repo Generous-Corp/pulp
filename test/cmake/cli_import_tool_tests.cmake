@@ -156,6 +156,8 @@ target_include_directories(pulp-test-cli-project-command PRIVATE
     ${CMAKE_BINARY_DIR}/tools/cli)
 target_compile_definitions(pulp-test-cli-project-command PRIVATE
     PULP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+include("${CMAKE_SOURCE_DIR}/tools/cli/cmake/PulpCliVellumPin.cmake")
+pulp_cli_vellum_pin(pulp-test-cli-project-command _pulp_test_cli_vellum_version)
 target_link_libraries(pulp-test-cli-project-command PRIVATE
     pulp::runtime
     pulp::tool-audio

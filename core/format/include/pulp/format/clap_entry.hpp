@@ -116,6 +116,17 @@ inline void init_record(ClapPluginRecord& rec) {
         auto proc = rec.factory();
         if (!proc)
             return;
+        // A throwaway processor built only to read its descriptor during a
+        // scan. It is never hosted, so it gets an offline-tool context without
+        // host detection.
+        RuntimeContext probe;
+#if defined(PULP_WCLAP) && PULP_WCLAP
+        probe.format = WrapperFormat::webclap;
+#else
+        probe.format = WrapperFormat::clap;
+#endif
+        probe.embedding = Embedding::offline_tool;
+        proc->set_runtime_context(std::move(probe));
         rec.desc = proc->descriptor();
     }
 
@@ -375,6 +386,9 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     if (ok && self->host && self->host_params && self->host_params->rescan) {
         self->host_params->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
     }
+    // A host may begin rendering as soon as this call returns.
+    if (ok && self->host)
+        clap_adapter::request_latency_restart(*self);
     return ok;
 }
 
@@ -534,13 +548,13 @@ inline const clap_plugin_voice_info_t voice_info_ext = {.get = voice_info_get};
 // ── Latency extension ───────────────────────────────────────────────────
 inline uint32_t latency_get(const clap_plugin_t* plugin) {
     auto* self = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
-    if (!self->processor) return 0;
-    // CLAP reports latency as unsigned; clamp a negative
-    // latency_samples() to 0 unless the quirk is filtered out
-    // (PULP_HOST_QUIRKS=off).
-    return static_cast<uint32_t>(
-        reported_latency_samples(self->processor->latency_samples(),
-                                 self->host_quirks));
+    if (self->activated_latency)
+        return static_cast<uint32_t>(*self->activated_latency);
+    // Some hosts query before activation even though CLAP specifies a later
+    // window. Keep the pre-activation estimate until the first snapshot.
+    return self->processor ? static_cast<uint32_t>(reported_latency_samples(
+                                 self->processor->latency_samples(), self->host_quirks))
+                           : 0;
 }
 
 inline const clap_plugin_latency_t latency_ext = { .get = latency_get };
@@ -577,6 +591,8 @@ inline const void* get_static_extension(const clap_plugin_t* plugin, const char*
     // Test-automation seam, compiled in only when the plug-in opts in.
     if (strcmp(id, PULP_CLAP_EXT_EDITOR_AUTOMATION) == 0)
         return clap_adapter::editor_automation_extension();
+    if (strcmp(id, PULP_CLAP_EXT_EDITOR_AUTOMATION_2) == 0)
+        return clap_adapter::editor_automation_extension_2();
 #endif
 #if defined(PULP_CLAP_CONTRACT_GUI)
     if (strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0)

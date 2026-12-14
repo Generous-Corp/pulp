@@ -164,6 +164,11 @@ ScenarioResult RenderScenario::render() const {
         cost.ops = pulp::signal::rt::work_counts() - ops_before;
         result.block_costs.push_back(cost);
 
+        if (capture_short_midi_output_) {
+            for (const auto& event : midi_out)
+                result.short_midi_output.push_back({pos + event.sample_offset, event});
+        }
+
         // Watch the report at every block boundary. Either signal — a moved
         // value or a raised flag — means the latency is not fixed. The flag
         // matters on its own: a processor that changes its latency and changes

@@ -328,8 +328,8 @@ MUTATIONS: list[tuple[str, str, str]] = [
     ),
     (
         "treats a compile-only usage requirement as a link",
-        'if(_entry MATCHES "COMPILE_ONLY")',
-        "if(FALSE)",
+        r'string(REGEX REPLACE "\\$<COMPILE_ONLY:([^<>]|\\$<[^<>]*>)*>" "" _entry "${_entry}")',
+        r'string(REGEX REPLACE "\\$<COMPILE_ONLY:" "$<BOOL:1>" _entry "${_entry}")',
     ),
     (
         "reports the module without the edge that brought it in",

@@ -29,7 +29,10 @@
 #import <Cocoa/Cocoa.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -437,6 +440,17 @@ void detach_and_close_window(NSWindow* window) {
     [window close];
 }
 
+void release_closed_host_window(NSWindow* window, NSView* content_view, id delegate) {
+    @autoreleasepool {
+        [window setContentView:nil];
+    }
+#if !__has_feature(objc_arc)
+    [content_view release];
+    [window release];
+    [delegate release];
+#endif
+}
+
 NSRect child_view_frame_in_host(NSView* container,
                                 float x,
                                 float y,
@@ -575,5 +589,110 @@ bool clip_child_view_in_host(NSView* container,
 }
 
 }  // namespace pulp::view::mac_geometry
+
+// ── PULP_TEST_POINTER_DRAG parsing ───────────────────────────────────────────
+//
+// Syntax, accepted spellings, and the normalized-coordinate convention are
+// documented on the declaration in window_host_mac_internal.hpp. Kept a free
+// function so it is reachable from a plain Catch2 test: nothing about parsing
+// an env var needs an NSWindow, and the drive it feeds cannot be unit-tested.
+
+namespace pulp::view::mac_test_drag {
+namespace {
+
+// Read one comma-separated field. Advances `cursor` past the delimiter.
+// Returns false on a malformed/absent field or trailing garbage inside it.
+bool take_field(const char*& cursor, double& out, bool& more) {
+    if (*cursor == '\0')
+        return false;
+    char* end = nullptr;
+    errno = 0;
+    const double value = std::strtod(cursor, &end);
+    if (end == cursor || errno == ERANGE || !std::isfinite(value))
+        return false;
+    if (*end == ',') {
+        more = true;
+        cursor = end + 1;
+    } else if (*end == '\0') {
+        more = false;
+        cursor = end;
+    } else {
+        return false; // e.g. "0.5x": refuse rather than accept a prefix
+    }
+    out = value;
+    return true;
+}
+
+bool is_unit(double v) {
+    return v >= 0.0 && v <= 1.0;
+}
+
+// Whole positive integers only: "180" yes, "180.5" / "0" / "-3" no.
+bool as_count(double v, int max, int& out) {
+    if (!(v >= 1.0 && v <= static_cast<double>(max)))
+        return false;
+    if (v != std::floor(v))
+        return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+} // namespace
+
+Spec parse_test_pointer_drag(const char* env) {
+    Spec spec{};
+    if (env == nullptr)
+        return spec;
+
+    // The two legacy spellings keep their exact historical matching rules:
+    // they anchor every measurement taken before the rect form existed, so
+    // neither the accepted strings nor the sample paths may move.
+    if (std::strcmp(env, "minimap") == 0) {
+        spec.mode = Mode::minimap;
+        return spec;
+    }
+    constexpr char kRectPrefix[] = "rect:";
+    constexpr size_t kRectPrefixLen = sizeof(kRectPrefix) - 1;
+    if (std::strncmp(env, kRectPrefix, kRectPrefixLen) == 0) {
+        const char* cursor = env + kRectPrefixLen;
+        double field[6] = {};
+        bool more = false;
+        size_t count = 0;
+        for (; count < 6; ++count) {
+            if (!take_field(cursor, field[count], more))
+                return Spec{};
+            if (!more) {
+                ++count;
+                break;
+            }
+        }
+        if (more)
+            return Spec{}; // more than six fields
+        if (count != 5 && count != 6)
+            return Spec{};
+        for (size_t i = 0; i < 4; ++i)
+            if (!is_unit(field[i]))
+                return Spec{};
+        int samples = 0;
+        if (!as_count(field[4], 100000, samples))
+            return Spec{};
+        int repeats = 1;
+        if (count == 6 && !as_count(field[5], 1000, repeats))
+            return Spec{};
+        spec.mode = Mode::rect;
+        spec.x0 = field[0];
+        spec.y0 = field[1];
+        spec.x1 = field[2];
+        spec.y1 = field[3];
+        spec.samples = samples;
+        spec.repeats = repeats;
+        return spec;
+    }
+    if (env[0] == '1')
+        spec.mode = Mode::bands;
+    return spec;
+}
+
+} // namespace pulp::view::mac_test_drag
 
 #endif  // TARGET_OS_OSX

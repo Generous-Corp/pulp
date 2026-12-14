@@ -364,6 +364,30 @@ class VersionBumpSurfacesTests(GateFixtureTestCase):
             cfg["surfaces"]["sdk"]["trigger_paths"],
         )
 
+    def test_the_release_bootstrap_is_an_sdk_release_surface(self) -> None:
+        # release-cli.yml runs the TAG's setup.sh, and setup.sh runs these
+        # fetchers, to build every SDK leg. A fix to them can only reach a
+        # release through a new tag, so it must score at least patch for sdk;
+        # otherwise the fix lands and nothing republishes (v1.288.4 to v1.290.0
+        # sat unpublished behind a setup.sh-only Windows bootstrap fix).
+        vbc = self._import_gate_module("version_bump_check")
+        cfg_path = VBC.parents[2] / "tools/scripts/versioning.json"
+        surface = next(s for s in vbc.load_config(cfg_path).surfaces
+                       if s.name == "sdk")
+        with mock.patch.object(
+            vbc, "git_diff_ignore_whitespace_nonempty", return_value=True
+        ):
+            for path in (
+                "setup.sh",
+                "tools/scripts/fetch_skia_for_release.py",
+                "tools/scripts/bundle_vellum_sdk.py",
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        vbc.heuristic_for_surface(surface, [path], "base", "head"),
+                        "patch",
+                    )
+
     def test_sdk_provenance_contract_is_an_sdk_release_surface(self) -> None:
         # The CMake guard is installed in every SDK, while the Python helper
         # authors the release provenance marker. Changes to either must be
@@ -544,6 +568,7 @@ COMPILED_SDK_MODULES = {
     "tools/cmake/PulpV8ConsumerDefines.cmake": "applies the V8 consumer defines the V8 engine compiles with",
     "tools/cmake/PulpV8Windows.cmake": "applies the Windows V8 consumer ABI contract",
     "tools/cmake/PulpVellumLock.cmake": "validates pulp.lock, whose Vellum commit pins the gpu-runtime pulp-render links",
+    "tools/cmake/PulpVellumResolve.cmake": "selects and fetches the Vellum SDK the pulp-vellum integrations link",
     "tools/cmake/PulpWgpuNative.cmake": "pins the wgpu-native archives by digest",
     "tools/cmake/PulpWgpuUniversal.cmake": "builds the universal libwgpu_native the macOS SDK ships",
     "tools/cmake/PulpWindowsSkiaProvider.cmake": "selects the Windows ARM64EC/ARM64X Skia and Dawn provider",
@@ -557,6 +582,7 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpCatchAddTests.cmake": "Catch2 test discovery",
     "tools/cmake/PulpCheckForgeCatalog.cmake": "packaging guard comparing the installed Forge catalog",
     "tools/cmake/PulpCheckoutLocation.cmake": "refuses checkouts under a temporary directory",
+    "tools/cmake/PulpTestsAllBuilt.cmake": "registers a test-tree check that every registered test has an executable",
     "tools/cmake/PulpCollectTargets.cmake": "lists configured targets for build tooling",
     "tools/cmake/PulpConfigureCheckCache.cmake": "caches configure-check results",
     "tools/cmake/PulpCppStringChunks.cmake": "string chunking for tools/mcp, which is not on the sdk surface",
@@ -579,6 +605,7 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpToolchainCheck.cmake": "reports host tool version drift",
     "tools/cmake/PulpWam.cmake": "WAM WebAssembly helper, outside the native SDK",
     "tools/cmake/PulpWclap.cmake": "WebCLAP WebAssembly helper, outside the native SDK",
+    "tools/cmake/PulpWebGpuLinkGuard.cmake": "configure-time check of native link closures, not shipped",
     "tools/cmake/PulpWebUi.cmake": "browser UI WebAssembly helper, outside the native SDK",
 }
 

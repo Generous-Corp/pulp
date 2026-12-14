@@ -17,8 +17,8 @@ std::atomic<RootKeyDispatcher>& root_key_dispatcher_slot() {
 
 }  // namespace
 
-void set_global_key_dispatcher(GlobalKeyDispatcher dispatcher) noexcept {
-    global_key_dispatcher_slot().store(dispatcher, std::memory_order_release);
+GlobalKeyDispatcher set_global_key_dispatcher(GlobalKeyDispatcher dispatcher) noexcept {
+    return global_key_dispatcher_slot().exchange(dispatcher, std::memory_order_acq_rel);
 }
 
 void dispatch_global_key(int key_code, uint16_t modifiers, bool is_down) {

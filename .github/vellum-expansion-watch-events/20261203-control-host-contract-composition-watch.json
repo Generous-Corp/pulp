@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261203-control-host-contract-composition-watch",
+  "created_at": "2026-12-03T07:39:15Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "visual-proof-harness"
+  ],
+  "rationale": "test/cmake/view_widget_bridge_tests.cmake gains one compile definition, PULP_TEST_INSTALLED_CONTROL_CONTRACT, derived from the existing PULP_CONTROL_STANDALONE_COMPOSITION property, so the installed-broker test expects the contract composition's four declared capabilities (the two reads plus session control and a parameter gesture) where Pulp's UI comes from Vellum. The full and default expectations are unchanged. visual-proof-harness is crossed only because that manifest is one of its selectors; no screenshot, capture, golden, fixture, baseline, threshold or harness behaviour changes, and no existing registration is altered. No authority moves and no Vellum artifact changes.",
+  "tests": [
+    "ctest --test-dir build -R 'installed broker launches only its named ordinary Standalone host'",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

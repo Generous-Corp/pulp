@@ -819,6 +819,9 @@ struct DesignIrAssetOptions {
     std::filesystem::path base_directory;
     std::string base_url;
     std::unordered_map<std::string, std::string> expected_hash_by_uri;
+    /// Further directories a local asset may be read from besides
+    /// base_directory (judged after resolving symlinks); empty by default.
+    std::vector<std::filesystem::path> extra_asset_roots;
 };
 
 } // namespace pulp::view

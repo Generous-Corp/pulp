@@ -19,7 +19,9 @@ component_sets:
     - content
     - dataplane
     - dawproject
+    - device
     - dsl
+    - editor_bridge
     - events
     - format
     - gpu_audio

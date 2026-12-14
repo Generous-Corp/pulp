@@ -44,8 +44,11 @@
    "tools/cli/tartci_lease.cpp",
    "tools/cli/update_check.cpp"
   ],
-  "spawns": "declared",
-  "undeclared_sources": []
+  "spawns": "undeclared",
+  "undeclared_sources": [],
+  "unmatched_programs": [
+   "pulp-import-design"
+  ]
  },
  "scanned": true
 }

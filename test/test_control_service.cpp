@@ -4,6 +4,7 @@
 #include <pulp/inspect/control_client.hpp>
 #include <pulp/inspect/control_host_observability_bundle.hpp>
 #include <pulp/inspect/control_service.hpp>
+#include <pulp/inspect/control_telemetry_tap.hpp>
 #include <pulp/runtime/crypto.hpp>
 
 #include <array>

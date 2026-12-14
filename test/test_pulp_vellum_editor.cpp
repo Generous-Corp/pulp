@@ -3,16 +3,25 @@
 #include <pulp/runtime/interaction_event.hpp>
 #include <pulp/runtime/interaction_router.hpp>
 #include <pulp/vellum/auto_ui.hpp>
+#include <pulp/vellum/detail/view_automation.hpp>
 #include <pulp/vellum/editor.hpp>
 #include <pulp/vellum/interaction_adapter.hpp>
 #include <pulp/vellum/view_editor.hpp>
+#include "tpl_effect_view.hpp"
+#include "tpl_instrument_view.hpp"
 
 #include <catch2/catch_approx.hpp>
+#include <choc/text/choc_JSON.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/dataplane/value_channel_set.hpp>
+#include <pulp/dataplane/value_source.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log_sink.hpp>
+#include <pulp/runtime/trace.hpp>
+#include <pulp/runtime/trace_session.hpp>
 #include <pulp/state/store.hpp>
 
 #include <vellum/graphics/dawn_bootstrap.hpp>
@@ -22,6 +31,7 @@
 #include <vellum/view/view.hpp>
 #include <vellum/view/widgets.hpp>
 #if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
+#include <vellum/view/pointer_dispatch.hpp>
 #include <vellum/view/scripted_ui.hpp>
 #include <vellum/view/widgets.hpp>
 #endif
@@ -41,8 +51,16 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <span>
+#include <iterator>
+#include <filesystem>
+#include <fstream>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -69,10 +87,17 @@ class Context final : public pulp::format::EditorContext {
     pulp::format::EditorHostKind host_kind() const override {
         return pulp::format::EditorHostKind::plugin;
     }
+    void* query_extension(std::string_view id) override {
+        if (offscreen && id == pulp::format::editor_offscreen_extension_id)
+            return this;
+        return nullptr;
+    }
 
     int resize_requests = 0;
     pulp::format::EditorSize requested_size;
     bool accept_resize = false;
+    /// Answer the offscreen extension, as a host that never shows the window.
+    bool offscreen = false;
 
   private:
     pulp::format::ParamPort& params_;
@@ -238,6 +263,15 @@ class EmptyView final : public ::vellum::view::View {
     explicit EmptyView(pulp::vellum::EditorEnv&) {}
 };
 
+// A root drawn only in 2D, which asks to be painted on the CPU.
+class CpuPaintView final : public ::vellum::view::View {
+  public:
+    explicit CpuPaintView(pulp::vellum::EditorEnv&) {}
+    static bool editor_paints_on_cpu() {
+        return true;
+    }
+};
+
 // Counts the editor's idle ticks and records the bounds it was laid out to.
 int g_idle_ticks = 0;
 float g_idle_width = 0.0f;
@@ -266,6 +300,7 @@ struct LifecycleProbe {
     int ticks = 0;
     bool host_attached_at_open = false;
     bool host_attached_at_close = false;
+    int presents_at_open = -1;
 };
 
 class HookView : public ::vellum::view::View {
@@ -281,6 +316,8 @@ class HookView : public ::vellum::view::View {
     void editor_opened() {
         ++lifecycle->opens;
         lifecycle->host_attached_at_open = plugin_view_host()->is_attached();
+        if (auto* stub = dynamic_cast<StubHost*>(plugin_view_host()))
+            lifecycle->presents_at_open = stub->present_first_frame_calls;
     }
     void editor_closing() {
         ++lifecycle->closes;
@@ -390,6 +427,45 @@ TEST_CASE("Vellum editor reports a Dawn bootstrap failure on attach",
     const auto errors = capture.records_at_least(pulp::runtime::LogLevel::Error);
     REQUIRE(errors.size() == 1);
     CHECK(errors.front().message.find(reason) != std::string::npos);
+
+    // A root painted on the CPU needs no Dawn proc table, so the same refused
+    // bootstrap does not stop it from opening.
+    pulp::vellum::EditorFactory<CpuPaintView> cpu_factory;
+    auto cpu_editor = cpu_factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(cpu_editor);
+    CHECK(hosts_created == 1);
+}
+
+TEST_CASE("A Vellum root that paints on the CPU gets a host with no GPU", "[pulp-vellum][editor]") {
+    FactoryReset reset;
+    std::optional<bool> use_gpu;
+    std::optional<bool> root_requires_gpu;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View& root, const ::vellum::view::PluginViewHost::Options& options) {
+            use_gpu = options.use_gpu;
+            root_requires_gpu = root.requires_gpu_host();
+            return std::make_unique<StubHost>();
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+
+    SECTION("the CPU root") {
+        pulp::vellum::EditorFactory<CpuPaintView> factory;
+        auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+        REQUIRE(editor);
+        REQUIRE(use_gpu.has_value());
+        CHECK_FALSE(*use_gpu);
+        CHECK_FALSE(*root_requires_gpu);
+    }
+    SECTION("a root without the opt-in keeps the GPU host") {
+        pulp::vellum::EditorFactory<EmptyView> factory;
+        auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+        REQUIRE(editor);
+        REQUIRE(use_gpu.has_value());
+        CHECK(*use_gpu);
+        CHECK(*root_requires_gpu);
+    }
 }
 
 TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-vellum][editor]") {
@@ -667,6 +743,71 @@ TEST_CASE("Vellum lays out the root at its design size through host resizes",
     CHECK(f.root->bounds().height == 860.0f);
 }
 
+// A sized root with a child, counting the layout passes run over it.
+template <bool HasDesign> class LayoutCountingView final : public HookView {
+  public:
+    explicit LayoutCountingView(pulp::vellum::EditorEnv& env) : HookView(env) {
+        auto child = std::make_unique<::vellum::view::View>();
+        child->flex().flex_grow = 1;
+        add_child(std::move(child));
+    }
+
+    pulp::format::ViewSize editor_view_size() const {
+        return {.preferred_width = 990,
+                .preferred_height = 645,
+                .min_width = 792,
+                .min_height = 516,
+                .max_width = 2640,
+                .max_height = 1720,
+                .aspect_ratio = 1320.0 / 860,
+                .design_width = HasDesign ? 1320u : 0u,
+                .design_height = HasDesign ? 860u : 0u};
+    }
+
+    void layout_children() override {
+        ++passes;
+        HookView::layout_children();
+    }
+
+    int passes = 0;
+};
+
+TEST_CASE("A live resize under a design viewport lays the root out only when it changed",
+          "[pulp-vellum][editor][design-layout]") {
+    HookFixture<LayoutCountingView<true>> f;
+    // The open laid the root out at its design size.
+    CHECK(f.root->passes >= 1);
+    CHECK(f.root->child_at(0)->bounds().width == 1320.0f);
+
+    // Thirty host sizes, as a DAW dragging the editor's edge: the root keeps
+    // its authored box, so no step lays it out again.
+    const int opened = f.root->passes;
+    for (uint32_t step = 1; step <= 30; ++step)
+        REQUIRE(f.editor->set_size({990 + step * 10, 645 + step * 6, 1.0}));
+    // Control: the steps reached the host.
+    CHECK(f.host->get_size().width > 1200);
+    CHECK(f.root->passes == opened);
+    CHECK(f.root->bounds().width == 1320.0f);
+
+    // A layout change since the last pass still gets one at the next step.
+    f.root->child_at(0)->invalidate_layout();
+    REQUIRE(f.editor->set_size({1300, 846, 1.0}));
+    CHECK(f.root->passes == opened + 1);
+}
+
+TEST_CASE("A live resize without a design viewport lays the root out at every new size",
+          "[pulp-vellum][editor][responsive-layout]") {
+    HookFixture<LayoutCountingView<false>> f;
+    const int opened = f.root->passes;
+    REQUIRE(f.editor->set_size({1000, 700, 1.0}));
+    REQUIRE(f.editor->set_size({1100, 760, 1.0}));
+    CHECK(f.root->passes == opened + 2);
+    CHECK(f.root->child_at(0)->bounds().width == 1100.0f);
+    // The same size again changes nothing.
+    REQUIRE(f.editor->set_size({1100, 760, 1.0}));
+    CHECK(f.root->passes == opened + 2);
+}
+
 TEST_CASE("Vellum constrains host resizes to the root's size hints",
           "[pulp-vellum][editor][host-constraints]") {
     HookFixture<SizedHookView<>> f;
@@ -769,6 +910,18 @@ TEST_CASE("A Vellum root receives lifecycle callbacks at native attachment edges
     CHECK(f.lifecycle.closes == 2);
 }
 
+// The host painted the tree it had when it parented the view; a root's open
+// callback can change that tree, so the editor presents again before attach
+// returns, and the host shows the opened tree first.
+TEST_CASE("A Vellum editor presents the opened tree before attach returns",
+          "[pulp-vellum][editor][lifecycle-hook][first-frame]") {
+    HookFixture f;
+    REQUIRE(f.editor->attach(f.parent()));
+    CHECK(f.lifecycle.opens == 1);
+    CHECK(f.lifecycle.presents_at_open == 0);
+    CHECK(f.host->present_first_frame_calls == 1);
+}
+
 #if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
 TEST_CASE("Vellum native messages are scoped to the editor attachment that registered them",
           "[pulp-vellum][editor][message-hook]") {
@@ -817,6 +970,56 @@ TEST_CASE("Vellum native messages are scoped to the editor attachment that regis
     CHECK_FALSE(retained_env.request_resize({600, 400, 1.0}));
     CHECK(f.context.resize_requests == 0);
     session.detach_native_message_handler("editorMessage");
+}
+#endif
+
+#if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
+// A scripted control that sets a parameter on every pointer move and opens no
+// gesture of its own. The host must still hear one gesture for the whole drag,
+// not one per value: a DAW in Touch or Latch mode records each begin/end pair
+// as a separate automation pass.
+TEST_CASE("A bare scripted drag in a Vellum editor reaches the host as one gesture",
+          "[pulp-vellum][editor][scripted][gesture]") {
+    Fixture fixture;
+    std::vector<std::string> edges;
+    fixture.store.set_gesture_callbacks(
+        [&](pulp::state::ParamID id) { edges.push_back("B" + std::to_string(id)); },
+        [&](pulp::state::ParamID id) { edges.push_back("E" + std::to_string(id)); });
+    ::vellum::view::View root;
+    root.set_bounds({0, 0, 200, 200});
+    ::vellum::view::ScriptedUiSession session(root, *fixture.model, {.script_source = R"JS(
+            createPanel('pad', '');
+            globalThis.moves = 0;
+            on('pad', 'pointerdown', function () {});
+            on('pad', 'pointermove', function () { moves += 1; setParam('Gain', moves / 10); });
+        )JS"});
+    std::string error;
+    const bool loaded = session.load(&error);
+    INFO(error);
+    REQUIRE(loaded);
+    REQUIRE(session.bridge() != nullptr);
+    auto* pad = session.bridge()->widget("pad");
+    REQUIRE(pad != nullptr);
+    pad->set_bounds({0, 0, 200, 200});
+
+    using ::vellum::view::MouseButton;
+    ::vellum::view::PointerAttributes pointer;
+    ::vellum::view::deliver_mouse_down(root, pad, {20, 20}, 0, 1, true, MouseButton::left, {},
+                                       pointer);
+    for (int i = 1; i <= 8; ++i)
+        ::vellum::view::deliver_mouse_drag(root, pad, {20.0f + i, 20.0f}, 0, 1, MouseButton::left,
+                                           pointer);
+    // Every move wrote the parameter (control: the drag reached the script).
+    CHECK(fixture.store.get_value(1) == Catch::Approx(0.8f));
+    CHECK(edges == std::vector<std::string>{"B1"});
+    ::vellum::view::deliver_mouse_up(root, pad, {28, 20}, 0, 1, {}, MouseButton::left);
+    CHECK(edges == std::vector<std::string>{"B1", "E1"});
+
+    // With no pointer down, a script write is still a bracketed one-shot edit.
+    edges.clear();
+    session.bridge()->load_script("setParam('Gain', 0.25);");
+    CHECK(fixture.store.get_value(1) == Catch::Approx(0.25f));
+    CHECK(edges == std::vector<std::string>{"B1", "E1"});
 }
 #endif
 
@@ -994,6 +1197,66 @@ TEST_CASE("Vellum editor idle repaints for visual publishes and preserves view d
     CHECK(fixture.host->pending_dirty_bounds().width == 3.0f);
 }
 
+TEST_CASE("Vellum editor in a host session asks for a frame when the processor publishes",
+          "[pulp-vellum][editor][idle-damage]") {
+    // The whole host path: the format adapters' shared session gives the
+    // editor a visual port over the processor's channels, and the editor's
+    // idle tick turns a publish into exactly one frame request.
+    class MeteredProcessor final : public pulp::format::Processor {
+      public:
+        MeteredProcessor() {
+            meter = channels.declare_meter("level");
+        }
+        pulp::format::PluginDescriptor descriptor() const override {
+            return {};
+        }
+        void define_parameters(pulp::state::StateStore&) override {}
+        void prepare(const pulp::format::PrepareContext&) override {}
+        void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                     pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                     const pulp::format::ProcessContext&) override {}
+        pulp::dataplane::ValueChannelSet* value_channels() override {
+            return &channels;
+        }
+        pulp::dataplane::ValueChannelSet channels;
+        pulp::dataplane::MeterSource* meter = nullptr;
+    };
+
+    using ::vellum::view::PluginViewHost;
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    PluginViewHost::set_factory([&](::vellum::view::View&, const PluginViewHost::Options& options) {
+        auto stub = std::make_unique<StubHost>(options.size);
+        host = stub.get();
+        return stub;
+    });
+    Fixture fixture;
+    MeteredProcessor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto session = pulp::format::ContractEditorSession::create(
+        processor, fixture.store, factory, {},
+        pulp::format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(host != nullptr);
+    REQUIRE(session->attach({.kind = pulp::format::NativeParentKind::cocoa_view, .handle = host}));
+    host->clear_pending_dirty();
+    host->repaint_calls = 0;
+
+    for (int i = 0; i < 30; ++i)
+        session->tick();
+    CHECK(host->repaint_calls == 0);
+
+    pulp::dataplane::MeterFrame frame;
+    frame.channels = 1;
+    frame.peak[0] = 0.5f;
+    processor.meter->publish(frame);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->close_for_owner();
+}
+
 #if defined(PULP_TEST_VELLUM_SCRIPTED_AUDIO)
 TEST_CASE("Vellum scripted editor samples its own visual feed on idle",
           "[pulp-vellum][editor][scripted-editor]") {
@@ -1088,6 +1351,86 @@ TEST_CASE("Vellum editor host opens on the plug-in's declared editor colour",
         REQUIRE(editor);
         REQUIRE(seen.has_value());
         CHECK(*seen == ::vellum::view::kEditorHostClearRgb);
+    }
+}
+
+namespace {
+template <typename Options>
+constexpr bool kHostTakesOffscreen = requires(Options& o) { o.offscreen = true; };
+
+// The installed SDK's answer, read through a template so a host without the
+// option still compiles.
+template <typename Options> bool requested_offscreen(const Options& options) {
+    if constexpr (kHostTakesOffscreen<Options>)
+        return options.offscreen;
+    else
+        return false;
+}
+
+struct OptionsWithOffscreen {
+    bool offscreen = false;
+};
+struct OptionsWithoutOffscreen {};
+} // namespace
+
+TEST_CASE("Vellum asks a host that has the option for an offscreen surface",
+          "[pulp-vellum][editor][host][offscreen]") {
+    OptionsWithOffscreen with;
+    CHECK(pulp::vellum::detail::request_offscreen_host(with));
+    CHECK(with.offscreen);
+    OptionsWithoutOffscreen without;
+    CHECK_FALSE(pulp::vellum::detail::request_offscreen_host(without));
+}
+
+namespace {
+struct OptionsWithCallerPresents {
+    bool caller_presents_first_frame = false;
+};
+} // namespace
+
+TEST_CASE("Vellum asks a host that has the option to leave the open frame to attach",
+          "[pulp-vellum][editor][host][first-frame]") {
+    OptionsWithCallerPresents with;
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, true));
+    CHECK(with.caller_presents_first_frame);
+    // A deferred root keeps the host's own deferral and paints nothing early.
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, false));
+    CHECK_FALSE(with.caller_presents_first_frame);
+    OptionsWithoutOffscreen without;
+    CHECK_FALSE(pulp::vellum::detail::request_caller_presents_first_frame(without, true));
+}
+
+TEST_CASE("Vellum editor host renders offscreen when its window is never shown",
+          "[pulp-vellum][editor][host][offscreen]") {
+    using ::vellum::view::PluginViewHost;
+    if (!kHostTakesOffscreen<PluginViewHost::Options>) {
+        SKIP("this Vellum SDK's PluginViewHost has no offscreen option");
+    } else {
+        FactoryReset reset;
+        std::optional<bool> seen;
+        PluginViewHost::set_factory(
+            [&seen](::vellum::view::View&, const PluginViewHost::Options& options) {
+                seen = requested_offscreen(options);
+                return std::unique_ptr<PluginViewHost>(std::make_unique<StubHost>(options.size));
+            });
+        Fixture fixture;
+        Context context(*fixture.port);
+        pulp::vellum::EditorFactory<TestView> factory;
+        Processor processor;
+
+        SECTION("a host that never shows the window gets an offscreen surface") {
+            context.offscreen = true;
+            auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+            REQUIRE(editor);
+            REQUIRE(seen.has_value());
+            CHECK(*seen);
+        }
+        SECTION("a host that may show the window keeps a presentable surface") {
+            auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+            REQUIRE(editor);
+            REQUIRE(seen.has_value());
+            CHECK_FALSE(*seen);
+        }
     }
 }
 
@@ -1305,9 +1648,12 @@ TEST_CASE("runtime interaction coordinates scale to Vellum backing pixels",
 #if defined(PULP_TEST_VELLUM_CLAP)
 
 #include <pulp/format/clap_adapter.hpp>
+#include <pulp/format/clap_contract_gui.hpp>
+#include <pulp/format/editor_automation_requests.hpp>
 
 #include <clap/clap.h>
 #include <clap/ext/gui.h>
+#include <vellum/view/parameter_binding.hpp>
 #include <clap/ext/params.h>
 #include <clap/ext/timer-support.h>
 
@@ -1324,14 +1670,29 @@ struct ClapRootLog {
     int opens = 0;
     int closes = 0;
     ::vellum::view::View* root = nullptr;
+    /// Set before create(): the root holds a "gain" knob bound to parameter 1.
+    bool gain_knob = false;
 };
 ClapRootLog g_clap_root;
 
 /// An aspect-locked root that counts its attachment edges.
 class ClapRootView final : public ::vellum::view::View {
   public:
-    explicit ClapRootView(pulp::vellum::EditorEnv&) {
+    explicit ClapRootView(pulp::vellum::EditorEnv& env) {
         g_clap_root.root = this;
+        if (g_clap_root.gain_knob) {
+            auto knob = std::make_unique<::vellum::view::Knob>();
+            knob->set_id("gain");
+            // The editor lays the root out, so the knob is placed by its style.
+            knob->set_position(::vellum::view::View::Position::absolute);
+            knob->set_left(160);
+            knob->set_top(110);
+            knob->flex().preferred_width = 80;
+            knob->flex().preferred_height = 80;
+            bindings_.push_back(
+                ::vellum::view::bind_parameter(*knob, env.params, env.params.resolve("1")));
+            add_child(std::move(knob));
+        }
     }
     ~ClapRootView() override {
         g_clap_root.root = nullptr;
@@ -1352,6 +1713,9 @@ class ClapRootView final : public ::vellum::view::View {
     void editor_closing() {
         ++g_clap_root.closes;
     }
+
+  private:
+    std::vector<::vellum::view::ParameterBinding> bindings_;
 };
 
 class ClapRootProcessor final : public pulp::format::Processor {
@@ -1608,6 +1972,105 @@ TEST_CASE("A CLAP host opens, sizes and closes a Vellum editor",
     CHECK(g_clap_root.root == nullptr);
 }
 
+namespace clap_cases {
+
+// The order of the parameter gesture and value events a flush hands the host.
+std::string flushed_param_events(const clap_plugin_t* plugin) {
+    struct Out {
+        std::string stream;
+        clap_output_events_t api{};
+    } out;
+    out.api.ctx = &out;
+    out.api.try_push = [](const clap_output_events_t* list, const clap_event_header_t* event) {
+        auto& stream = static_cast<Out*>(list->ctx)->stream;
+        if (event->type == CLAP_EVENT_PARAM_GESTURE_BEGIN)
+            stream += "B ";
+        else if (event->type == CLAP_EVENT_PARAM_GESTURE_END)
+            stream += "E ";
+        else if (event->type == CLAP_EVENT_PARAM_VALUE)
+            stream += "V ";
+        return true;
+    };
+    const auto* params =
+        static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->flush(plugin, nullptr, &out.api);
+    return out.stream;
+}
+
+double clap_param_value(const clap_plugin_t* plugin, clap_id id) {
+    const auto* params =
+        static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    double value = -1.0;
+    REQUIRE(params->get_value(plugin, id, &value));
+    return value;
+}
+
+} // namespace clap_cases
+
+TEST_CASE("Automation drags a CLAP Vellum editor's knob through one parameter gesture",
+          "[pulp-vellum][clap][editor-automation]") {
+#if !defined(__APPLE__)
+    SKIP("Vellum's SDK ships its GPU plug-in view host on macOS only");
+#endif
+    ClapFixture fx;
+    g_clap_root.gain_knob = true;
+    REQUIRE(fx.gui->create(fx.plugin, CLAP_WINDOW_API_COCOA, false));
+    const auto window = fx.window();
+    REQUIRE(fx.gui->set_parent(fx.plugin, &window));
+    auto* session = pulp::format::clap_adapter::contract_gui_session(fx.plugin);
+    REQUIRE(session != nullptr);
+    REQUIRE(session->editor() != nullptr);
+    auto* requests = pulp::format::automation_requests_of(session->editor()->automation());
+    REQUIRE(requests != nullptr);
+
+    // The tree names the knob and where a pointer reaches it.
+    const auto tree = requests->observe_request("{\"what\":\"tree\"}");
+    REQUIRE(tree.status == pulp::format::AutomationStatus::ok);
+    const auto reply = choc::json::parse(tree.reply_json);
+    CHECK(reply["schema"].getWithDefault<std::string>("") == "pulp.editor-automation.tree/1");
+    std::optional<choc::value::Value> gain;
+    for (uint32_t i = 0; i < reply["nodes"].size(); ++i)
+        if (reply["nodes"][i]["id"].getWithDefault<std::string>("") == "gain")
+            gain = choc::value::Value(reply["nodes"][i]);
+    REQUIRE(gain.has_value());
+    CHECK((*gain)["kind"].getWithDefault<std::string>("") == "knob");
+    CHECK((*gain)["hittable"].getWithDefault<bool>(false));
+    const double cx =
+        (*gain)["x"].getWithDefault<double>(0) + (*gain)["width"].getWithDefault<double>(0) / 2;
+    const double cy =
+        (*gain)["y"].getWithDefault<double>(0) + (*gain)["height"].getWithDefault<double>(0) / 2;
+
+    // A drag up from its centre turns the parameter, inside one host gesture.
+    const double before = clap_param_value(fx.plugin, 1);
+    CHECK(flushed_param_events(fx.plugin).empty());
+    const auto drag = requests->input_request(
+        "{\"type\":\"drag\",\"from\":[" + std::to_string(cx) + "," + std::to_string(cy) +
+        "],\"to\":[" + std::to_string(cx) + "," + std::to_string(cy - 60) + "],\"steps\":12}");
+    REQUIRE(drag.status == pulp::format::AutomationStatus::ok);
+    const auto hit = choc::json::parse(drag.reply_json);
+    CHECK(hit["schema"].getWithDefault<std::string>("") == "pulp.editor-automation.input/1");
+    CHECK(hit["hit"]["id"].getWithDefault<std::string>("") == "gain");
+    CHECK(hit["hit"]["kind"].getWithDefault<std::string>("") == "knob");
+    CHECK(clap_param_value(fx.plugin, 1) > before + 0.05);
+    const auto events = flushed_param_events(fx.plugin);
+    INFO(events);
+    CHECK(events.rfind("B V ", 0) == 0);
+    CHECK(events.size() >= 6);
+    CHECK(events.compare(events.size() - 2, 2, "E ") == 0);
+
+    // A drag that starts outside the editor reaches nothing and changes nothing.
+    const double settled = clap_param_value(fx.plugin, 1);
+    const auto miss =
+        requests->input_request("{\"type\":\"drag\",\"from\":[900,900],\"to\":[900,800]}");
+    CHECK(miss.status == pulp::format::AutomationStatus::missed);
+    CHECK(clap_param_value(fx.plugin, 1) == settled);
+    CHECK(flushed_param_events(fx.plugin).empty());
+
+    fx.gui->destroy(fx.plugin);
+    CHECK(pulp::format::clap_adapter::contract_gui_session(fx.plugin) == nullptr);
+}
+
 TEST_CASE("A CLAP Vellum editor uses the host's timer only when the host offers one",
           "[pulp-vellum][clap][editor-host][timer]") {
 #if !defined(__APPLE__)
@@ -1701,6 +2164,21 @@ class DeferredNativeView final : public ::vellum::view::View {
     }
 };
 
+class EditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit EditorOpenedView(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {}
+};
+
+class DeferredEditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit DeferredEditorOpenedView(pulp::vellum::EditorEnv&) {}
+    static bool editor_defers_presentation() {
+        return true;
+    }
+    void editor_opened() {}
+};
+
 template <typename Root> struct PresentationFixture {
     using PluginViewHost = ::vellum::view::PluginViewHost;
 
@@ -1710,7 +2188,16 @@ template <typename Root> struct PresentationFixture {
     Processor processor;
     StubHost* host = nullptr;
     std::optional<bool> deferred;
+    std::optional<bool> caller_presents_first_frame;
     std::unique_ptr<pulp::format::Editor> editor;
+
+    template <typename Options>
+    static std::optional<bool> requested_caller_presents_first_frame(const Options& options) {
+        if constexpr (requires(const Options& o) { o.caller_presents_first_frame; })
+            return options.caller_presents_first_frame;
+        else
+            return std::nullopt;
+    }
 
     PresentationFixture() {
         PluginViewHost::set_factory(
@@ -1719,6 +2206,7 @@ template <typename Root> struct PresentationFixture {
                     deferred = options.defer_presentation;
                 else
                     deferred = false;
+                caller_presents_first_frame = requested_caller_presents_first_frame(options);
                 auto stub = std::make_unique<StubHost>(options.size);
                 host = stub.get();
                 return stub;
@@ -1833,6 +2321,118 @@ TEST_CASE("A Vellum root that does not opt in keeps immediate presentation",
     f.editor->idle();
     CHECK(f.host->resume_presentation_calls == 0);
     CHECK(f.host->presentation_allowed());
+}
+
+TEST_CASE("A Vellum editor sets caller-first presentation for editor_opened roots",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    PresentationFixture<EditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    CHECK(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
+}
+
+TEST_CASE("A deferred editor_opened root leaves first presentation to the host",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    if constexpr (!has_presentation_api())
+        SKIP("installed Vellum SDK has no deferred-presentation host API");
+    PresentationFixture<DeferredEditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    REQUIRE(f.deferred == std::optional<bool>{true});
+    CHECK_FALSE(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
+}
+
+namespace {
+// The bytes of a trace recorded around @p open, or nullopt when tracing is
+// compiled out (the macros are then no-ops and no session starts).
+template <typename Open>
+std::optional<std::string> trace_bytes_around(const char* file_name, Open&& open) {
+    const auto out = std::filesystem::temp_directory_path() / file_name;
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    const bool started = pulp::runtime::Tracing::start({}, out.string());
+    open();
+    const auto stopped = pulp::runtime::Tracing::stop();
+    if (!pulp::runtime::kTracingEnabled) {
+        REQUIRE_FALSE(started);
+        return std::nullopt;
+    }
+    REQUIRE(started);
+    REQUIRE(stopped.ok);
+    std::ifstream in(stopped.path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+} // namespace
+
+// A trace comparing editor stacks measures an open from `editor_attach_begin`
+// to the host's `editor_first_present`; the Vellum editor marks the start.
+TEST_CASE("A Vellum editor's attach marks editor_attach_begin in a trace",
+          "[pulp-vellum][editor][trace]") {
+    PresentationFixture<DeferredNativeView> f;
+    const auto bytes =
+        trace_bytes_around("pulp-vellum-attach-begin.pftrace", [&] { REQUIRE(f.attach()); });
+    if (!bytes) {
+        SUCCEED("tracing is compiled out: the mark is a no-op");
+        return;
+    }
+    CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+    // editor_first_frame times Pulp-UI's synchronous content-first open, which
+    // the Vellum editor does not do, so its attach must not claim it.
+    CHECK(bytes->find("editor_first_frame") == std::string::npos);
+    // Control: a session with the editor already open carries no new mark.
+    const auto idle = trace_bytes_around("pulp-vellum-attach-idle.pftrace",
+                                         [] { PULP_TRACE_INSTANT("render", "control_instant"); });
+    REQUIRE(idle);
+    CHECK(idle->find("control_instant") != std::string::npos);
+    CHECK(idle->find("editor_attach_begin") == std::string::npos);
+}
+
+namespace {
+// A root whose open callback lets the editor present the opened tree before
+// attach returns, as a plug-in editor's does.
+class OpenedView final : public ::vellum::view::View {
+  public:
+    explicit OpenedView(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {}
+};
+} // namespace
+
+// One trace holds an editor open end to end: the Vellum editor's attach marks
+// `editor_attach_begin` from this image, and the Vellum host marks
+// `editor_first_present` from the Vellum libraries. Both reach the one session
+// only when Pulp traces through the Vellum foundation's Perfetto; a Perfetto of
+// this image's own would take the attach mark into a runtime nobody started.
+TEST_CASE("One trace holds a Vellum editor's attach and its first present",
+          "[pulp-vellum][editor][trace]") {
+#if !defined(PULP_TRACING_EXTERNAL_RUNTIME) || !PULP_TRACING_EXTERNAL_RUNTIME || !defined(__APPLE__)
+    SKIP("needs a macOS tracing build that traces through a tracing Vellum SDK");
+#else
+    REQUIRE(pulp::vellum::register_editor_dawn_bootstrap("com.pulp.test-vellum"));
+    Fixture fixture;
+    Context context(*fixture.port);
+    context.offscreen = true;
+    Processor processor;
+    pulp::vellum::EditorFactory<OpenedView> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    ::vellum::view::View parent_root;
+    auto parent = ::vellum::view::PluginViewHost::create(
+        parent_root, ::vellum::view::PluginViewHost::Size{400, 300});
+    REQUIRE(parent != nullptr);
+
+    const auto bytes = trace_bytes_around("pulp-vellum-open-end-to-end.pftrace", [&] {
+        REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::cocoa_view,
+                                .handle = parent->native_handle()}));
+        editor->idle();
+    });
+    REQUIRE(bytes);
+    CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+    CHECK(bytes->find("editor_first_present") != std::string::npos);
+    editor->detach();
+    editor->invalidate();
+#endif
 }
 
 // ── A VST3 host opening a Vellum editor ─────────────────────────────────────
@@ -2884,3 +3484,478 @@ TEST_CASE("A view editor ticks every idle target in the hosted tree while attach
 }
 
 } // namespace view_editor_test
+
+namespace automation_cases {
+
+using pulp::format::AutomationStatus;
+using pulp::vellum::detail::inject_view_input;
+using pulp::vellum::detail::observe_view_tree;
+
+// The tree node whose id is `id`; fails the case when there is none.
+choc::value::Value node_with_id(::vellum::view::View& root, std::string_view id) {
+    const auto result = observe_view_tree(root, "");
+    REQUIRE(result.status == AutomationStatus::ok);
+    const auto reply = choc::json::parse(result.reply_json);
+    for (uint32_t i = 0; i < reply["nodes"].size(); ++i)
+        if (reply["nodes"][i]["id"].getWithDefault<std::string>("") == id)
+            return choc::value::Value(reply["nodes"][i]);
+    FAIL("no node " << id);
+    return {};
+}
+
+std::string point(double x, double y) {
+    return "[" + std::to_string(x) + "," + std::to_string(y) + "]";
+}
+
+// Drags up 60 points from the centre the tree reports for `id`, and returns
+// the status and the id the input reached.
+std::pair<AutomationStatus, std::string> drag_centre_up(::vellum::view::View& root,
+                                                        std::string_view id) {
+    const auto node = node_with_id(root, id);
+    const double cx =
+        node["x"].getWithDefault<double>(0) + node["width"].getWithDefault<double>(0) / 2;
+    const double cy =
+        node["y"].getWithDefault<double>(0) + node["height"].getWithDefault<double>(0) / 2;
+    const auto result =
+        inject_view_input(root, "{\"type\":\"drag\",\"from\":" + point(cx, cy) +
+                                    ",\"to\":" + point(cx, cy - 60) + ",\"steps\":12}");
+    if (result.status != AutomationStatus::ok)
+        return {result.status, result.error};
+    const auto reply = choc::json::parse(result.reply_json);
+    return {result.status, reply["hit"]["id"].getWithDefault<std::string>("")};
+}
+
+std::unique_ptr<::vellum::view::Knob> make_knob(std::string id, ::vellum::view::Rect bounds) {
+    auto knob = std::make_unique<::vellum::view::Knob>();
+    knob->set_id(std::move(id));
+    knob->set_bounds(bounds);
+    return knob;
+}
+
+} // namespace automation_cases
+
+TEST_CASE("Vellum editor automation reports the element tree and drags a control",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    auto knob = make_knob("gain", {100, 50, 80, 80});
+    knob->set_label("Gain");
+    auto* gain = knob.get();
+    root.add_child(std::move(knob));
+    auto label = std::make_unique<Label>("Title");
+    label->set_id("title");
+    label->set_bounds({10, 10, 120, 20});
+    root.add_child(std::move(label));
+
+    const auto tree = observe_view_tree(root, "{\"what\":\"tree\"}");
+    REQUIRE(tree.status == AutomationStatus::ok);
+    const auto reply = choc::json::parse(tree.reply_json);
+    CHECK(reply["schema"].getWithDefault<std::string>("") == "pulp.editor-automation.tree/1");
+    const auto node = node_with_id(root, "gain");
+    CHECK(node["kind"].getWithDefault<std::string>("") == "knob");
+    CHECK(node["label"].getWithDefault<std::string>("") == "Gain");
+    CHECK(node["x"].getWithDefault<double>(-1) == Catch::Approx(100));
+    CHECK(node["y"].getWithDefault<double>(-1) == Catch::Approx(50));
+    CHECK(node["width"].getWithDefault<double>(-1) == Catch::Approx(80));
+    CHECK(node["visible"].getWithDefault<bool>(false));
+    CHECK(node["enabled"].getWithDefault<bool>(false));
+    CHECK(node["hittable"].getWithDefault<bool>(false));
+    CHECK(node_with_id(root, "title")["text"].getWithDefault<std::string>("") == "Title");
+    // The empty query is the tree too.
+    const auto again = observe_view_tree(root, "");
+    CHECK(again.reply_json == tree.reply_json);
+
+    const float before = gain->value();
+    const auto [status, hit] = drag_centre_up(root, "gain");
+    CHECK(status == AutomationStatus::ok);
+    CHECK(hit == "gain");
+    CHECK(gain->value() > before);
+}
+
+TEST_CASE("Vellum editor automation refuses malformed and out-of-range requests and applies "
+          "nothing",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    auto knob = make_knob("gain", {100, 50, 80, 80});
+    auto* gain = knob.get();
+    root.add_child(std::move(knob));
+    const float before = gain->value();
+
+    struct Case {
+        const char* request;
+        AutomationStatus status;
+        const char* says;
+    };
+    const Case cases[] = {
+        {"not json", AutomationStatus::bad_request, "not JSON"},
+        {"[1,2]", AutomationStatus::bad_request, "has no type"},
+        {"{\"type\":3}", AutomationStatus::bad_request, "not a string"},
+        {"{\"type\":\"zoom\"}", AutomationStatus::unknown_request, "unknown input type 'zoom'"},
+        {"{\"type\":\"drag\"}", AutomationStatus::bad_request, "missing \"from\""},
+        {"{\"type\":\"click\",\"at\":[\"a\",null]}", AutomationStatus::bad_request,
+         "two finite numbers"},
+        {"{\"type\":\"click\",\"at\":[140]}", AutomationStatus::bad_request, "two finite numbers"},
+        {"{\"type\":\"click\",\"at\":[1e9,90]}", AutomationStatus::bad_request, "out of range"},
+        {"{\"type\":\"click\",\"at\":[140,90],\"modifiers\":\"shift\"}",
+         AutomationStatus::bad_request, "no member \"modifiers\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":0}",
+         AutomationStatus::bad_request, "\"steps\" must be an integer from 1 to 1000"},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":-4}",
+         AutomationStatus::bad_request, "\"steps\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":2000000000}",
+         AutomationStatus::bad_request, "\"steps\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":2.5}",
+         AutomationStatus::bad_request, "\"steps\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":\"9\"}",
+         AutomationStatus::bad_request, "\"steps\""},
+        // Outside the root: nothing takes it.
+        {"{\"type\":\"drag\",\"from\":[900,90],\"to\":[900,20]}", AutomationStatus::missed,
+         "nothing that takes input"},
+    };
+    for (const auto& c : cases) {
+        INFO(c.request);
+        const auto result = inject_view_input(root, c.request);
+        CHECK(result.status == c.status);
+        CHECK(result.error.find(c.says) != std::string::npos);
+        CHECK(result.reply_json.empty());
+        CHECK(gain->value() == before);
+    }
+
+    // The largest step count is accepted.
+    const auto longest = inject_view_input(
+        root, "{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":1000}");
+    CHECK(longest.status == AutomationStatus::ok);
+    CHECK(gain->value() > before);
+
+    // Queries: only the tree, only `what`.
+    CHECK(observe_view_tree(root, "{\"what\":\"focus\"}").status ==
+          AutomationStatus::unknown_request);
+    CHECK(observe_view_tree(root, "{\"what\":\"tree\",\"depth\":2}").status ==
+          AutomationStatus::bad_request);
+    CHECK(observe_view_tree(root, "{\"what\":7}").status == AutomationStatus::bad_request);
+    CHECK(observe_view_tree(root, "nope").status == AutomationStatus::bad_request);
+}
+
+TEST_CASE("Vellum editor automation skips hidden and disabled controls",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    root.set_pointer_events(View::PointerEvents::box_none); // empty space takes no input
+    auto hidden = make_knob("hidden", {10, 10, 80, 80});
+    hidden->set_visible(false);
+    auto* hidden_knob = hidden.get();
+    root.add_child(std::move(hidden));
+    auto disabled = make_knob("disabled", {120, 10, 80, 80});
+    disabled->set_enabled(false);
+    auto* disabled_knob = disabled.get();
+    root.add_child(std::move(disabled));
+
+    auto node = node_with_id(root, "hidden");
+    CHECK_FALSE(node["visible"].getWithDefault<bool>(true));
+    CHECK_FALSE(node["hittable"].getWithDefault<bool>(true));
+    node = node_with_id(root, "disabled");
+    CHECK_FALSE(node["enabled"].getWithDefault<bool>(true));
+    CHECK_FALSE(node["hittable"].getWithDefault<bool>(true));
+
+    const float hidden_before = hidden_knob->value();
+    const float disabled_before = disabled_knob->value();
+    CHECK(drag_centre_up(root, "hidden").first == AutomationStatus::missed);
+    CHECK(drag_centre_up(root, "disabled").first == AutomationStatus::missed);
+    CHECK(hidden_knob->value() == hidden_before);
+    CHECK(disabled_knob->value() == disabled_before);
+}
+
+TEST_CASE("Vellum editor automation reports a scaled or scrolled control where a pointer "
+          "reaches it",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+
+    SECTION("under a scaled container") {
+        View root;
+        root.set_bounds({0, 0, 400, 400});
+        auto panel = std::make_unique<View>();
+        panel->set_bounds({50, 50, 200, 200});
+        panel->set_transform_origin(0.0f, 0.0f);
+        panel->set_scale(1.5f);
+        auto knob = make_knob("gain", {100, 100, 60, 60});
+        auto* gain = knob.get();
+        panel->add_child(std::move(knob));
+        root.add_child(std::move(panel));
+
+        // Painted at 50 + 1.5 * 100 = 200, 1.5 * 60 = 90 wide.
+        const auto node = node_with_id(root, "gain");
+        CHECK(node["x"].getWithDefault<double>(-1) == Catch::Approx(200));
+        CHECK(node["y"].getWithDefault<double>(-1) == Catch::Approx(200));
+        CHECK(node["width"].getWithDefault<double>(-1) == Catch::Approx(90));
+        CHECK(node["hittable"].getWithDefault<bool>(false));
+        const float before = gain->value();
+        const auto [status, hit] = drag_centre_up(root, "gain");
+        CHECK(status == AutomationStatus::ok);
+        CHECK(hit == "gain");
+        CHECK(gain->value() > before);
+    }
+
+    SECTION("inside a scrolled container") {
+        View root;
+        root.set_bounds({0, 0, 400, 400});
+        auto scroller = std::make_unique<View>();
+        scroller->set_bounds({0, 0, 400, 200});
+        scroller->set_overflow(View::Overflow::scroll);
+        auto content = std::make_unique<View>();
+        content->set_bounds({0, 0, 400, 1000});
+        auto knob = make_knob("gain", {100, 300, 60, 60});
+        auto* gain = knob.get();
+        content->add_child(std::move(knob));
+        auto* content_view = content.get();
+        scroller->add_child(std::move(content));
+        auto* scroll = scroller.get();
+        root.add_child(std::move(scroller));
+        (void)content_view;
+        REQUIRE(scroll->set_scroll_offset(0.0f, 200.0f));
+
+        // Scrolled up by 200: drawn at y = 100.
+        const auto node = node_with_id(root, "gain");
+        CHECK(node["y"].getWithDefault<double>(-1) == Catch::Approx(100));
+        CHECK(node["hittable"].getWithDefault<bool>(false));
+        const float before = gain->value();
+        const auto [status, hit] = drag_centre_up(root, "gain");
+        CHECK(status == AutomationStatus::ok);
+        CHECK(hit == "gain");
+        CHECK(gain->value() > before);
+    }
+}
+
+#if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
+// An editor package built on editor_factory<> has its processor's editor prewarm
+// serviced by Vellum's worker with no scripted-editor package linked in: the
+// scheduler is installed by editor.hpp, in this image, and the worker and its
+// counters live in the Vellum view library.
+#include <vellum/view/scripted_ui_prewarm.hpp>
+#include "support/portable_env.hpp"
+namespace {
+
+// Larger than the bytecode cache's size floor, and unique to this test.
+std::string prewarmed_script() {
+    std::string source = "var prewarmedByEditorFactory = 1;\n";
+    for (int i = 0; i < 400; ++i)
+        source += "function editorFactoryPrewarm" + std::to_string(i) + "(a, b) { return a + b + " +
+                  std::to_string(i) + "; }\n";
+    return source;
+}
+
+class PrewarmProcessor final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor descriptor;
+        descriptor.bundle_id = "test.vellum.editor-factory-prewarm";
+        descriptor.name = "Editor factory prewarm";
+        return descriptor;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+    EditorPrewarm editor_prewarm() const override {
+        return {{script}, {}};
+    }
+    std::string script = prewarmed_script();
+};
+
+} // namespace
+
+TEST_CASE("An editor-factory package has its editor prewarm serviced off the main thread",
+          "[pulp-vellum][editor-prewarm]") {
+    // Format-core declines a prewarm in CI, headless and test environments.
+    for (const char* name : {"CI", "PULP_HEADLESS", "PULP_TEST_MODE", "PULP_DISABLE_PLUGIN_EDITOR"})
+        pulp::test::set_env_var(name, "0");
+    pulp::test::set_env_var("PULP_EDITOR_PREWARM", "1");
+    pulp::test::set_env_var("DISPLAY", ":0");
+    pulp::format::detail::reset_editor_prewarm_requests_for_tests();
+    PrewarmProcessor processor;
+    const auto before = ::vellum::view::scripted_ui_prewarm_stats();
+
+    // The request a CLAP/VST3/AU adapter makes at instantiation. Nothing in
+    // this executable links the scripted editor package or creates a factory.
+    REQUIRE(pulp::format::request_editor_prewarm(processor));
+
+    REQUIRE(::vellum::view::wait_for_scripted_ui_prewarm(std::chrono::seconds(20)));
+    const auto after = ::vellum::view::scripted_ui_prewarm_stats();
+    CHECK(after.requests == before.requests + 1);
+    CHECK(after.scripts_compiled == before.scripts_compiled + 1);
+}
+#endif
+
+// ── `pulp create --ui vellum` editor views ──────────────────────────────────
+//
+// The generated editor views, expanded from their templates
+// (integrations/pulp-vellum/tests/CMakeLists.txt) and driven through the
+// editor's idle tick with a meter feed: the output bar moves with sound, asks
+// for no repaint while the reading is unchanged, and clears on the final quiet
+// reading.
+
+namespace create_template_view {
+
+class TemplateContext final : public pulp::format::EditorContext {
+  public:
+    explicit TemplateContext(pulp::format::ParamPort& params) : params_(params) {}
+    pulp::format::ParamPort& params() override {
+        return params_;
+    }
+    pulp::format::VisualPort* visuals() override {
+        return nullptr;
+    }
+    bool request_resize(const pulp::format::EditorSize&) override {
+        return false;
+    }
+    bool host_action(const pulp::format::HostActionRequest&) override {
+        return false;
+    }
+    pulp::format::EditorHostKind host_kind() const override {
+        return pulp::format::EditorHostKind::plugin;
+    }
+
+  private:
+    pulp::format::ParamPort& params_;
+};
+
+// One stereo meter channel called "output", published by hand.
+class MeterFeed final : public ::vellum::value::ValueFeed {
+  public:
+    void publish(float peak) {
+        peak_ = peak;
+        ++count_;
+    }
+
+    std::size_t channel_count() const noexcept override {
+        return 1;
+    }
+    ::vellum::value::ChannelInfo channel(std::size_t) const noexcept override {
+        return {"output", "", ::vellum::value::ChannelShape::meter, 0.0f};
+    }
+    bool read_scalar(std::size_t, float&) noexcept override {
+        return false;
+    }
+    std::size_t read_meter(std::size_t index, std::span<float> rms,
+                           std::span<float> peak) noexcept override {
+        if (index != 0 || count_ == 0)
+            return 0;
+        for (std::size_t ch = 0; ch < 2; ++ch) {
+            if (ch < rms.size())
+                rms[ch] = peak_ * 0.7f;
+            if (ch < peak.size())
+                peak[ch] = peak_;
+        }
+        return 2;
+    }
+    std::size_t read_vector(std::size_t, std::span<float>) noexcept override {
+        return 0;
+    }
+    std::size_t read_events(std::size_t,
+                            std::span<::vellum::value::ChannelEvent>) noexcept override {
+        return 0;
+    }
+    std::uint32_t publish_count(std::size_t index) const noexcept override {
+        return index == 0 ? count_ : 0;
+    }
+
+  private:
+    float peak_ = 0.0f;
+    std::uint32_t count_ = 0;
+};
+
+struct Params {
+    pulp::state::StateStore store;
+    std::unique_ptr<pulp::format::StateStoreParamPort> port;
+    std::unique_ptr<pulp::vellum::ParamPortModel> model;
+
+    explicit Params(const char* name) {
+        pulp::state::ParamInfo info;
+        info.id = 1;
+        info.name = name;
+        info.range = {0.0f, 100.0f, 100.0f};
+        store.add_parameter(info);
+        port = std::make_unique<pulp::format::StateStoreParamPort>(store);
+        model = std::make_unique<pulp::vellum::ParamPortModel>(*port);
+    }
+};
+
+std::uint64_t repaint_requests() {
+    return ::vellum::view::View::damage_request_count();
+}
+
+template <typename RootView> void check_meter_idle(const char* param) {
+    Params params(param);
+    TemplateContext context(*params.port);
+    MeterFeed feed;
+    pulp::vellum::EditorEnv env{context, *params.model, &feed};
+    RootView view(env);
+    auto& meter = view.output_meter();
+
+    // Nothing published yet: idle draws nothing.
+    auto before = repaint_requests();
+    view.editor_idle();
+    CHECK(meter.level() == 0.0f);
+    CHECK(repaint_requests() == before);
+
+    // Sound moves the bar and asks for a repaint.
+    feed.publish(0.5f);
+    before = repaint_requests();
+    view.editor_idle();
+    const float level = meter.level();
+    CHECK(level > 0.0f);
+    CHECK(repaint_requests() > before);
+
+    // The same reading, republished, stays clean. (The processor's deadband,
+    // not the view, drops readings too close to move the bar.)
+    before = repaint_requests();
+    view.editor_idle();
+    feed.publish(0.5f);
+    view.editor_idle();
+    CHECK(meter.level() == level);
+    CHECK(repaint_requests() == before);
+
+    // The final quiet reading clears the bar, once.
+    feed.publish(0.0f);
+    before = repaint_requests();
+    view.editor_idle();
+    CHECK(meter.level() == 0.0f);
+    CHECK(repaint_requests() > before);
+    before = repaint_requests();
+    view.editor_idle();
+    CHECK(repaint_requests() == before);
+}
+
+template <typename RootView> void check_no_visuals(const char* param) {
+    // A host may open the editor without a visual feed.
+    Params params(param);
+    TemplateContext context(*params.port);
+    pulp::vellum::EditorEnv env{context, *params.model};
+    RootView view(env);
+    const auto before = repaint_requests();
+    view.editor_idle();
+    CHECK(view.output_meter().level() == 0.0f);
+    CHECK(repaint_requests() == before);
+}
+
+} // namespace create_template_view
+
+TEST_CASE("create effect --ui vellum: the output meter repaints only when it moves",
+          "[create-template][pulp-vellum][editor]") {
+    create_template_view::check_meter_idle<tpl_effect::Tpl_effectView>("Mix");
+    create_template_view::check_no_visuals<tpl_effect::Tpl_effectView>("Mix");
+}
+
+TEST_CASE("create instrument --ui vellum: the output meter repaints only when it moves",
+          "[create-template][pulp-vellum][editor]") {
+    create_template_view::check_meter_idle<tpl_instrument::Tpl_instrumentView>("Gain");
+    create_template_view::check_no_visuals<tpl_instrument::Tpl_instrumentView>("Gain");
+}

@@ -15,12 +15,14 @@
    "core/platform/src/file_dialog_stub.cpp",
    "core/view/cmake/PulpDesignUnits.cmake",
    "core/view/src/pointer_dispatch.cpp",
+   "test/test_browser_import_cli.cpp",
    "tools/scripts",
    "tools/scripts/gates.sh",
    "tools/scripts/generate_vellum_ownership_projection.py",
    "tools/scripts/pulp_tooling_disposition.py",
    "tools/scripts/test_vellum_watch_preflight.py",
-   "tools/scripts/vellum_freeze_check.py"
+   "tools/scripts/vellum_freeze_check.py",
+   "tools/scripts/vellum_receipt_drift.py"
   ],
   "kind": "python"
  }

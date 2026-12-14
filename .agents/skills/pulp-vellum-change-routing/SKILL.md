@@ -152,8 +152,11 @@ can tell a manifest registration apart from a real harness change.
 verifiers. A verifier that exits 3 could not run at all (for example,
 `pulp_tooling_disposition.py` under a python3 without PyYAML). The preflight
 reports it as "could not be verified" with exit 13, and never prints a
-regenerate command for it. Fix the interpreter and push again; do not
-regenerate the inventory.
+regenerate command for it. `gates.sh` and the pre-push hook list that exit
+NOT CHECKED rather than failing, because CI runs the verifier with PyYAML. The
+exit ranks below an owed export event (14) and wrong unit headers (15), so
+those still block. To get the real verdict locally, put a python3 with PyYAML
+first on PATH; do not regenerate the inventory.
 
 ## GPU doctor boundary
 
@@ -282,6 +285,12 @@ python3 tools/scripts/gpu_handoff_provenance.py write --receipt             # re
 Pass `--receipt`. The published receipt is asserted against the ledger's bytes,
 so regenerating without it leaves a second gate red for the next reader.
 
+Renaming a pinned path has two more traps. The validator wants each entry's
+`pulp_paths` rows and its `retained_paths` bytewise sorted, so a moved path
+usually changes position and `write` refuses until you re-sort it. And
+`test_gpu_handoff_provenance.py` keeps a floor baseline that names every pinned
+path, so rename the path there in the same commit as the ledger edit.
+
 When a stale identity *does* surface, it surfaces through
 `gpu-recipe-catalog-selftest`, far from the file you edited:
 
@@ -386,6 +395,14 @@ pinned path, so a bare `write` alongside an inventory change turns it green, and
 ```bash
 python3 -B tools/scripts/test_gpu_handoff_provenance.py -k published_receipt
 ```
+
+That selftest takes about 20 s, down from about 47 s: the generator and the
+catalog validator resolve their per-path Git queries side by side
+(`resolve_inventory_identities`, and the prewarm in
+`validate_handoff_routing`) instead of one subprocess at a time. The pre-push
+fixture step caps itself at 60 s, so a test over the cap is reported NOT
+CHECKED; if this one creeps back up, look for a Git query that was moved back
+inside a per-row loop before touching the cap.
 
 **A capability-registry change stales a handoff pin without touching any GPU or
 Vellum file.** `tools/scripts/test_release_artifact_contents.py` is a pinned
@@ -549,6 +566,34 @@ Traps:
   `false` (a Pulp-only edit) and make a change Vellum needs first in Vellum's
   `framework/`. Frozen paths still need `framework-backport` or
   `emergency-exception`.
+- After the transfer, `false` is a claim about Vellum and must be answerable.
+  The claim is the structured `vellum_needs_basis` field: `"vellum_ref"` with
+  a `vellum_ref` (`Generous-Corp/vellum#<issue>` tracking the port, or
+  `Generous-Corp/vellum@<sha>` already holding it), or `"not_applicable"` with
+  a `vellum_needs_reason` and no `vellum_ref` key. A rationale such as "Vellum
+  carries the same behaviour in its own copy" is not evidence: written
+  unchecked, it let a combo-box visibility fix stay Pulp-only, and Pulp's copy
+  is deleted at the flip. The reason text is never parsed for a claim, because
+  a classifier cannot tell "Vellum is unaffected" from "Vellum will ship it";
+  if Vellum has or will make the change, use the `vellum_ref` basis and cite
+  it. A ref is checked for existence, not relevance, so read the Vellum code.
+- The event binds to commits, not just paths. Every non-merge commit in the
+  change that touches a decided path must be the commit adding the event or be
+  listed in its `covers_commits`. The trap it closes: an event written for the
+  first fix silently covered a second, different fix to the same file later in
+  the same PR. A fix committed before its event needs listing too. Merge
+  commits are skipped, so merging main is free; if you rewrite history, the
+  listed SHAs go stale and the check names them.
+- After the transfer, a change or watch event's `false` decides nothing, so
+  the path reads as missing until an export event decides it.
+- `vellum_watch_preflight.py --fix-export-event --inherits false` takes
+  `--vellum-ref` (written as the `vellum_ref` basis) or
+  `--vellum-needs-none "<reason>"` (the `not_applicable` basis), refuses both,
+  and refuses neither only after the transfer. It uses the receipt checker's
+  own claim rule and commit enumeration, so what it writes is what the gate
+  accepts. It lists the branch's existing commits to the paths in
+  `covers_commits`, since writing the event is the look at them; later commits
+  are left for the author.
 - The local preflight propagates an explicit receipt-mode `status: fail`,
   including `inherited_after_transfer` when every path already has a decision.
   An export event's presence is not a passing receipt. A missing diagnostic
@@ -960,3 +1005,11 @@ If a change's commits also sit in another open, unstacked PR, review HOLDs it as
 a carried commit. Stack the dependent PR on the other's branch so each diff
 shows only its own change, or close it as superseded. Routing events and
 ledgers for the shared commits belong to the PR that owns them.
+
+## Commit IDs are 40 or 64 hex
+
+`routing_evidence.py`, `generate_vellum_ownership_projection.py`, `vellum_freeze_check.py` and `vellum_watch_preflight.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Suggested test selectors
+
+`vellum_watch_preflight.py` derives the ctest pattern it suggests from the test source filename. Catch2 registers each case as its own CTest test, so a suite whose cases do not carry the file-derived name needs an entry in `TEST_SOURCE_SELECTORS`; the suggestion must list at least one test under `ctest -N`.

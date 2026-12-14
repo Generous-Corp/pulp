@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/audio/buffer.hpp>
 #include <pulp/audio/buffer_ops.hpp>
+#include <pulp/audio/output_guard.hpp>
 
 #include "../core/audio/src/peak_rms_kernels.hpp"
 
@@ -544,4 +545,56 @@ TEST_CASE("buffer_ops::with_channel_count passes any other count at run time",
     REQUIRE(none_listed.calls == 1);
     REQUIRE_FALSE(none_listed.constant);
     REQUIRE(none_listed.value == 2);
+}
+
+TEST_CASE("output guard cleans invalid samples and bounds finite peaks", "[audio][output-guard]") {
+    OutputGuard guard;
+    REQUIRE(guard.prepare(48000));
+    REQUIRE(guard.set_ceiling(1));
+    REQUIRE_FALSE(guard.set_ceiling(std::numeric_limits<float>::quiet_NaN()));
+    std::array samples{0.25f,
+                       -0.0f,
+                       2.0f,
+                       -5.0f,
+                       std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::infinity()};
+    float* channel = samples.data();
+    guard.process({&channel, 1, static_cast<std::uint32_t>(samples.size())});
+    CHECK(samples == std::array{0.25f, -0.0f, 1.0f, -1.0f, 0.0f, 0.0f});
+    CHECK(std::signbit(samples[1]));
+    CHECK(guard.stats().clipped_samples == 2);
+    CHECK(guard.stats().nonfinite_samples == 2);
+    CHECK(guard.stats().peak == 5);
+    CHECK_FALSE(guard.stats().ducking);
+}
+
+TEST_CASE("output guard duck and recovery are independent of block splits",
+          "[audio][output-guard]") {
+    const OutputGuardSettings settings{.ceiling = 1,
+                                       .runaway_level = 4,
+                                       .runaway_hold_seconds = 0.25,
+                                       .pinned_hold_seconds = 1,
+                                       .clean_hold_seconds = 0.25,
+                                       .duck_seconds = 0.25,
+                                       .recovery_seconds = 0.25};
+    auto run = [&](std::span<const std::uint32_t> blocks) {
+        OutputGuard guard;
+        REQUIRE(guard.prepare(8, settings));
+        REQUIRE_FALSE(guard.prepare(0, settings));
+        std::array left{5.0f, 5.0f, 5.0f, 0.5f, 0.5f, 0.5f};
+        std::array right{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+        std::size_t at = 0;
+        for (const auto frames : blocks) {
+            float* channels[]{left.data() + at, right.data() + at};
+            guard.process({channels, 2, frames});
+            at += frames;
+        }
+        CHECK(guard.stats().duck_engagements == 1);
+        CHECK_FALSE(guard.stats().ducking);
+        CHECK(right == std::array{0.5f, 0.25f, 0.0f, 0.0f, 0.25f, 0.5f});
+        return left;
+    };
+    const auto whole = run(std::array<std::uint32_t, 1>{6});
+    CHECK(whole == std::array{1.0f, 0.5f, 0.0f, 0.0f, 0.25f, 0.5f});
+    CHECK(run(std::array<std::uint32_t, 3>{1, 2, 3}) == whole);
 }

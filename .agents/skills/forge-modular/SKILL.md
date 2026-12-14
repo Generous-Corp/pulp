@@ -314,6 +314,15 @@ add that module's ports and panel there, or the test fails on the example. The
 round trip over the installed example patches still runs against the live
 inventory where they exist and is a printed SKIP elsewhere.
 
+## A port name can end in `#N` and still be a whole name
+
+The patch language reads a trailing `#N` as an occurrence selector for a
+repeated port name (`TRIG#2`). Some modules declare the number as part of the
+name itself (`Channel 1 #1`). `_port_index` therefore tries an exact,
+case-insensitive match on the whole name first and only then falls back to the
+occurrence reading. The comment stripper also treats single quotes like double
+quotes, so a `#` inside either is not a comment.
+
 ## Reading the patch gate's trace
 
 - `out0=...` is the **instantaneous** voltage at the end of the run. The
@@ -2288,3 +2297,7 @@ an unconditional `import fcntl` made every rack tool that imports `generate`
 fail to load on Windows. `GenerationLockSafety` in `test_generate_safety.py`
 pins that a second claim exits with "already running" and that closing the
 holder frees it.
+
+## Commit IDs are 40 or 64 hex
+
+`release-package.sh`, `release_inputs.py` and `qualify_scenes.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a Pulp ref.

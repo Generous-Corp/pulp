@@ -73,7 +73,7 @@ class CutManifestTests(unittest.TestCase):
         )
         self.assertEqual(entries[0]["classification"], "framework-core")
         self.assertEqual(entries[2]["classification"], "platform-adapter")
-        self.assertRegex(entries[0]["git_blob_sha"], r"^[0-9a-f]{40}$")
+        self.assertRegex(entries[0]["git_blob_sha"], r"^([0-9a-f]{64}|[0-9a-f]{40})$")
         self.assertEqual(entries[0]["git_mode"], "100644")
 
     def test_overlapping_selections_are_deduplicated_with_provenance(self) -> None:

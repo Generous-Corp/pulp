@@ -33,6 +33,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import build_dir_lock
 import changed_surface_inventory as inventory
 import lane_reuse_record
+# Inline on purpose: this entry point must not import an unbound helper
+# module, so the object-ID predicate lives in the file the proof binds.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def is_object_id(value: object) -> bool:
+    """Accept one full lowercase SHA-1 (40) or SHA-256 (64) Git object ID."""
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
+
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -150,9 +159,7 @@ def decode_selection_receipt(
         if not isinstance(receipt[key], str) or not receipt[key]:
             raise SelectionExecutionError(f"selection receipt {key} is invalid")
     for key in ("base_sha", "head_sha", "tree_sha"):
-        if not isinstance(receipt[key], str) or not re.fullmatch(
-            r"[0-9a-fA-F]{40}", receipt[key]
-        ):
+        if not isinstance(receipt[key], str) or not is_object_id(receipt[key]):
             raise SelectionExecutionError(f"selection receipt {key} is invalid")
     for key in (
         "policy_digest",
@@ -285,31 +292,52 @@ def load_policy(config_path: Path, target: str) -> dict[str, Any]:
 
 
 def merge_families_file(policy: dict[str, Any], repo_root: Path) -> dict[str, Any]:
-    """Apply a `families_file` the way Shipyard's planner does: its
-    `[[families]]` tables follow the inline families, and its path joins
-    `policy_paths`. The file must be a relative `.toml` path under `.shipyard/`
-    and hold only `families`."""
-
+    """Append families read from the same checkout as the selector policy."""
     policy = dict(policy)
     path = policy.pop("families_file", None)
-    if path is None:
+    directory = policy.pop("families_dir", None)
+    legacy = repo_root / inventory.LEGACY_FAMILIES_FILE
+    shard_root = repo_root / inventory.FAMILIES_DIR
+    if ((path is not None and directory is not None)
+            or (legacy.exists() and (directory is not None or shard_root.exists()))):
+        raise SelectionExecutionError("families_file conflicts with families_dir")
+    if path is None and directory is None:
         return policy
-    parts = str(path).split("/")
-    if (not isinstance(path, str) or not path.startswith(".shipyard/")
-            or not path.endswith(".toml") or any(p in {"", ".", ".."} for p in parts)):
-        raise SelectionExecutionError(f"families_file {path!r} must be a .toml path under .shipyard/")
-    try:
-        with (repo_root / path).open("rb") as handle:
-            extra = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as error:
-        raise SelectionExecutionError(f"families_file {path!r} is unreadable: {error}") from error
-    if set(extra) != {"families"} or not isinstance(extra["families"], list) or not extra["families"]:
-        raise SelectionExecutionError(f"families_file {path!r} must hold only a nonempty [[families]] list")
-    policy["families"] = [*policy.get("families", []), *extra["families"]]
-    paths = list(policy.get("policy_paths", []))
-    if path not in paths:
-        paths.append(path)
-    policy["policy_paths"] = paths
+    if directory is not None:
+        if directory != inventory.FAMILIES_DIR:
+            raise SelectionExecutionError(f"families_dir must be {inventory.FAMILIES_DIR!r}")
+        try:
+            if shard_root.is_symlink():
+                raise OSError("expected a regular directory")
+            files = sorted(shard_root.iterdir())
+            if not files or any(p.suffix != ".toml" or p.is_symlink() or not p.is_file() for p in files):
+                raise OSError("expected a nonempty directory of regular TOML files")
+        except OSError as error:
+            raise SelectionExecutionError(f"families_dir {directory!r} is unreadable: {error}") from error
+        policy_path = directory + "/**"
+    else:
+        parts = str(path).split("/")
+        if (not isinstance(path, str) or not path.startswith(".shipyard/")
+                or not path.endswith(".toml") or "\\" in path
+                or any(p in {"", ".", ".."} for p in parts)):
+            raise SelectionExecutionError(f"families_file {path!r} must be a .toml path under .shipyard/")
+        files = [repo_root / path]
+        policy_path = path
+
+    families = list(policy.get("families", []))
+    for file in files:
+        rel = file.relative_to(repo_root)
+        try:
+            with file.open("rb") as handle:
+                extra = tomllib.load(handle)
+        except (OSError, ValueError) as error:
+            raise SelectionExecutionError(f"families source {rel} is unreadable: {error}") from error
+        if set(extra) != {"families"} or not isinstance(extra["families"], list) or not extra["families"]:
+            raise SelectionExecutionError(f"families source {rel} must hold only a nonempty [[families]] list")
+        families.extend(extra["families"])
+
+    policy["families"] = families
+    policy["policy_paths"] = list(dict.fromkeys([*policy.get("policy_paths", []), policy_path]))
     return policy
 
 
@@ -414,7 +442,7 @@ def validate_audit_binding(audit: Any) -> None:
     if audit.get("status") != "staged" or set(audit) != set(AUDIT_STAGED) or any(
             not isinstance(audit[k], t) or isinstance(audit[k], bool) for k, t in AUDIT_STAGED.items()) \
             or not audit["run_id"] or audit["commits_behind"] < 0 \
-            or not re.fullmatch(r"[0-9a-fA-F]{40}", audit["audit_commit"]) \
+            or not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", audit["audit_commit"]) \
             or not re.fullmatch(r"[0-9a-f]{64}", audit["report_sha256"]):
         raise SelectionExecutionError("selection receipt executable_reuse.audit is invalid")
 
@@ -438,7 +466,7 @@ def validate_executable_reuse_binding(binding: Any) -> None:
         if not isinstance(candidate, dict) or set(candidate) != set(EXECUTABLE_REUSE_CANDIDATE) or any(
                 not isinstance(candidate[k], t) or not candidate[k] for k, t in EXECUTABLE_REUSE_CANDIDATE.items()) \
                 or not re.fullmatch(r"[0-9a-f]{64}", candidate["record_sha256"]) \
-                or not re.fullmatch(r"[0-9a-fA-F]{40}", candidate["commit"]):
+                or not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", candidate["commit"]):
             raise SelectionExecutionError("selection receipt executable_reuse.candidates is invalid")
     if not 1 <= binding["sample_percent"] <= 100:
         raise SelectionExecutionError("selection receipt executable_reuse.sample_percent is invalid")
@@ -754,7 +782,7 @@ def base_projection(
     is all a registration-level comparison needs. Any failure raises; the
     caller falls back to the full suite ("inventory: base not recorded")."""
 
-    if not re.fullmatch(r"[0-9a-f]{40}", base_sha or ""):
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", base_sha or ""):
         raise SelectionExecutionError(f"inventory: base not recorded: invalid base {base_sha!r}")
     flags = [str(flag) for flag in policy.get("build_flags", [])]
     cache_entries = _cache_entries(build_dir)

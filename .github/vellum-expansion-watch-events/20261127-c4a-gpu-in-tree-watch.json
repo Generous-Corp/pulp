@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261127-c4a-gpu-in-tree-watch",
+  "created_at": "2026-11-27T05:30:00Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "In the in-tree Vellum UI mode core/render now skips only the 2D renderer target and keeps the GPU device layer, the compute consumption target and the diagnostics. The GPU-on mode is refused while any consumer still links a skipped UI target and is allowed once none is. The CLI force-load loads only the archives that stay Pulp's own and refuses only when a Pulp UI archive is still defined. The GPU test manifests leave out the suites that drive the 2D renderer or the view layer, the DPR calibration proof and the comparator's render load, while the device link-closure check keeps every rule but the renderer-side ones; the native GPU health and probe tools are not defined, and the probe model reports their recipes unavailable. Targets that stay defined but do not build in the mode, and their dependents, are left out of all. With the mode off, the only change is that a PULP_GPU_RUNTIME_PREFIX configure makes the prefix package's imported targets global, so it generates. No design-import, Chromium, rendering or packaging authority moves.",
+  "tests": [
+    "cmake-vellum-ui-in-tree-real",
+    "cmake-vellum-ui-in-tree-cli-force-load",
+    "cmake-vellum-ui-in-tree-test-guards",
+    "gpu-runtime-imported-global",
+    "gpu-probe-capabilities",
+    "gpu-probe-capabilities-configured",
+    "gpu-device-link-closure-rules",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

@@ -1,3 +1,4 @@
+#include <pulp/gpu_audio/gpu_audio_availability.hpp>
 #include <pulp/gpu_audio/gpu_convolver.hpp>
 #include <pulp/gpu_audio/gpu_multi_convolver.hpp>
 
@@ -19,6 +20,7 @@ struct GpuConvolver::SharedIoState {};
 struct GpuConvolver::StagedReadbackState {
     GpuConvolverStagedBreaker breaker{};
     std::atomic<std::uint8_t> reason{0};
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::NotPrepared;
 };
 
 GpuConvolver::GpuConvolver(uint32_t channels, uint32_t block_size, uint32_t sample_rate,
@@ -143,8 +145,17 @@ bool GpuConvolver::prepare() {
     init_fallback();
 
     gpu_.reset();
+    // No device layer in this build, unless a force names itself.
+    const auto forced = forced_unavailable_reason();
+    staged_readback_->unavailable_reason = forced != GpuAudioUnavailableReason::None
+                                               ? forced
+                                               : GpuAudioUnavailableReason::NoDeviceLayer;
     prepared_ = true;
     return true;
+}
+
+GpuAudioUnavailableReason GpuConvolver::gpu_unavailable_reason() const noexcept {
+    return staged_readback_->unavailable_reason;
 }
 
 void GpuConvolver::process_block(const audio::BufferView<const float>& input,

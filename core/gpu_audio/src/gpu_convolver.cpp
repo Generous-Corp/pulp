@@ -5,6 +5,7 @@
 #include <pulp/gpu_audio/detail/gpu_ola.hpp>
 #include <pulp/gpu_audio/gpu_audio_program.hpp>
 
+#include "detail/gpu_compute_acquisition.hpp"
 #include "detail/gpu_convolver_test_access.hpp"
 #include "detail/gpu_convolver_trial_config.hpp"
 #include "detail/neural_input_sanitizer.hpp"
@@ -135,6 +136,9 @@ struct GpuConvolver::StagedReadbackState {
     // Lives here because this state is replaced on every prepare() and exists
     // on both paths.
     std::atomic<std::uint64_t> sanitized_samples{0};
+
+    // Why the last prepare() acquired no GPU provider; host-written there.
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::NotPrepared;
 };
 
 struct GpuConvolver::SharedIoState {
@@ -655,9 +659,12 @@ bool GpuConvolver::prepare() {
     // Shared-I/O owns the live Dawn provider path. Do not also create the legacy
     // standalone GpuCompute device in that mode; offline/staged processing can
     // use the exact CPU worker fallback while realtime uses the shared provider.
+    auto unavailable = GpuAudioUnavailableReason::None;
     if (!shared_io_) {
-        gpu_ = render::GpuCompute::create();
-        if (gpu_ && gpu_->initialize_standalone()) {
+        auto acquired = detail::acquire_compute();
+        gpu_ = std::move(acquired.owned);
+        unavailable = acquired.reason;
+        if (gpu_) {
             std::fill(in_pad_.begin(), in_pad_.end(), 0.0f);
             for (uint32_t i = 0; i < ir_.size() && i < fft_size_; ++i) {
                 in_pad_[2u * i] = ir_[i]; // real; imag stays 0
@@ -667,13 +674,18 @@ bool GpuConvolver::prepare() {
             if (!gpu_->fft_forward(in_pad_.data(), ir_spec_.data(), fft_size_) ||
                 !gpu_->prepare_convolution_batch(fft_size_, ir_spec_.data(), channels_)) {
                 gpu_.reset();
+                unavailable = GpuAudioUnavailableReason::DeviceInitFailed;
             }
-        } else {
-            gpu_.reset();
         }
     } else {
         gpu_.reset();
     }
+    bool shared_ready = false;
+#if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    shared_ready = shared_io_ && shared_io_->session && shared_io_->session->prepared();
+#endif
+    staged_readback_->unavailable_reason = detail::resolve_provider_unavailable_reason(
+        shared_io_ != nullptr, shared_ready, gpu_ != nullptr, unavailable);
 
 #if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
     if (trial_configured_ && requested_path == detail::SharedIoRequest::RequireStaged && gpu_ &&
@@ -908,6 +920,10 @@ GpuAudioRecoveryReason GpuConvolver::staged_recovery_reason() const noexcept {
     if (gpu_ != nullptr && gpu_->device_lost())
         return GpuAudioRecoveryReason::ProviderLost;
     return latched;
+}
+
+GpuAudioUnavailableReason GpuConvolver::gpu_unavailable_reason() const noexcept {
+    return staged_readback_->unavailable_reason;
 }
 
 GpuAudioStatus GpuConvolver::status_snapshot() const noexcept {

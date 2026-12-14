@@ -1,6 +1,12 @@
 # Pulp example projects
 # Each example exercises a framework path or integration surface.
 
+# Every example below is added through pulp_example_subdirectory(), which in a
+# tree with the UI from Vellum (PULP_UI_FROM_VELLUM_IN_TREE) adds only the
+# examples docs/status/examples-manifest.json classes audio-only and names the
+# rest in one warning (vellum_mode.cmake).
+include("${CMAKE_CURRENT_SOURCE_DIR}/vellum_mode.cmake")
+
 if(TARGET pulp-rmlui-native-metal)
     add_subdirectory(${PROJECT_SOURCE_DIR}/integrations/rmlui-native/examples/rmlui-metal-demo
                      ${CMAKE_CURRENT_BINARY_DIR}/rmlui-metal-demo)
@@ -23,34 +29,34 @@ endif()
 # Local-only dev: chainer-synth lives in this dir gitignored when present,
 # used for AU v3 / GPU editor validation. Not shipped on main.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/chainer-synth/CMakeLists.txt")
-    add_subdirectory(chainer-synth)
+    pulp_example_subdirectory(chainer-synth)
 endif()
 
 # PulpGain: minimal gain effect plugin
-add_subdirectory(pulp-gain)
-add_subdirectory(midi-learn-demo)
-add_subdirectory(design-panel-plugin)
-add_subdirectory(design-panel-instrument)
-add_subdirectory(design-panel-midi-effect)
-add_subdirectory(eq-curve-demo)
+pulp_example_subdirectory(pulp-gain)
+pulp_example_subdirectory(midi-learn-demo)
+pulp_example_subdirectory(design-panel-plugin)
+pulp_example_subdirectory(design-panel-instrument)
+pulp_example_subdirectory(design-panel-midi-effect)
+pulp_example_subdirectory(eq-curve-demo)
 
 # PulpRustGain — a Rust DSP core packaged as a CLAP plugin (native-components
 # capstone). Opt-in: needs a Rust toolchain and the Cargo staticlib lane.
 if(PULP_BUILD_NATIVE_COMPONENT_RUST_TESTS AND NOT WIN32)
-    add_subdirectory(rust-gain)
+    pulp_example_subdirectory(rust-gain)
 endif()
 
 # DAW bench harness — load in real DAWs to graduate host-quirk rows from
 # Speculative → Validated. See docs/validation/daw-bench/.
-add_subdirectory(host-bench-plugin)
+pulp_example_subdirectory(host-bench-plugin)
 
 # PulpTone: oscillator synth with musical typing
-add_subdirectory(pulp-tone)
+pulp_example_subdirectory(pulp-tone)
 # Minimal provider-neutral CV vertical slice (optional OSC/native provider).
-add_subdirectory(cv-control)
+pulp_example_subdirectory(cv-control)
 
 # PulpEffect: filter with parameters and state
-add_subdirectory(pulp-effect)
+pulp_example_subdirectory(pulp-effect)
 
 # Two shipped plug-ins in one process must register DISTINCT macOS view ObjC
 # classes: _pulp_apply_view_mac_objc_suffix() (tools/cmake/PulpUtils.cmake)
@@ -79,7 +85,7 @@ if(APPLE AND PULP_HAS_CLAP AND TARGET PulpGain_CLAP AND TARGET PulpEffect_CLAP)
         TIMEOUT 60)
 endif()
 if(TARGET pulp::host AND NOT TARGET sample-region-allpass-core)
-    add_subdirectory(sample-region-allpass)
+    pulp_example_subdirectory(sample-region-allpass)
 endif()
 # Agent tool kit synth: vendor operations need the full macOS Standalone adapter.
 # The test tree adds this directory first, so the guard names a target the
@@ -88,24 +94,24 @@ endif()
 # second add_subdirectory re-created every target.
 if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS AND
    TARGET pulp::inspect-agent-toolkit AND NOT TARGET AgentToolkitSynth_Core)
-    add_subdirectory(agent-toolkit-synth)
+    pulp_example_subdirectory(agent-toolkit-synth)
 endif()
 # Pulp Delay: stereo character delay with tempo and in-loop tone controls
-add_subdirectory(pulp-delay)
+pulp_example_subdirectory(pulp-delay)
 # Combined-bundle demo: ONE binary per format exposing TWO plugins via
 # pulp_add_plugin_bundle() (multi-plugin packaging surface).
-add_subdirectory(combined-bundle-demo)
+pulp_example_subdirectory(combined-bundle-demo)
 # Bitches Brew (Silent Way-inspired control-voltage plug-in suite) lives in its
 # own repo and consumes Pulp as an SDK:
 # https://github.com/danielraffel/pulp-bitches-brew
-add_subdirectory(super-convolver)
+pulp_example_subdirectory(super-convolver)
 # GPU fault-continuity test plug-in for the REAPER gpu-fault smoke (WP-h1).
 # Test-only: it can fire GPU faults on request, so it is never built by default.
 option(PULP_GPU_AUDIO_FAULT_HOOKS "Build GPU-audio fault-injection test hooks and plug-ins" OFF)
 if(PULP_GPU_AUDIO_FAULT_HOOKS)
-    add_subdirectory(gpu-fault-continuity)
+    pulp_example_subdirectory(gpu-fault-continuity)
 endif()
-add_subdirectory(spectral-lab)
+pulp_example_subdirectory(spectral-lab)
 # The GPU view classes, on two full-stack plug-ins (see the co-load probe above).
 if(APPLE AND PULP_HAS_CLAP AND PULP_HAS_SKIA AND TARGET pulp-mac-objc-coload-probe
    AND TARGET SpectralLab_CLAP)
@@ -125,114 +131,114 @@ endif()
 # https://github.com/danielraffel/pulp-bendr
 
 # PulpCompressor: sidechain compressor validating multi-bus
-add_subdirectory(pulp-compressor)
+pulp_example_subdirectory(pulp-compressor)
 
 # Hot-Reload Demo: a reloadable shell plugin whose DSP lives in a separate
 # .dylib that hot-swaps live in a DAW (the Phase 1b DAW-integration example).
-add_subdirectory(hot-reload-demo)
+pulp_example_subdirectory(hot-reload-demo)
 # Hot-Reload Synth: the INSTRUMENT (aumu) variant — hot-swap the synth oscillator
 # live while holding notes (M2 UI+DSP demo companion).
-add_subdirectory(hot-reload-synth)
+pulp_example_subdirectory(hot-reload-synth)
 
 # Hot-Reload Morph: one reload swaps BOTH the DSP and the editor (sine/blue
 # "WARM" <-> square/red "HARSH") — the create_view-forwarding showcase.
-add_subdirectory(hot-reload-morph)
+pulp_example_subdirectory(hot-reload-morph)
 
 # UI Preview and Ink & Signal examples exercise the rendering pipeline and
 # design-system imports. These depend on the design-import authoring cluster,
 # so they are skipped in stripped (PULP_ENABLE_DESIGN_IMPORT=OFF) builds.
 if(PULP_ENABLE_DESIGN_IMPORT)
-    add_subdirectory(ui-preview)
-    add_subdirectory(widget-gallery)
-    add_subdirectory(ink-signal-sampler)
-    add_subdirectory(component-shots)
-    add_subdirectory(ink-signal-showcase)
-    add_subdirectory(mtk-demo)
+    pulp_example_subdirectory(ui-preview)
+    pulp_example_subdirectory(widget-gallery)
+    pulp_example_subdirectory(ink-signal-sampler)
+    pulp_example_subdirectory(component-shots)
+    pulp_example_subdirectory(ink-signal-showcase)
+    pulp_example_subdirectory(mtk-demo)
 endif()
 
 # PulpDrums: generative drum sequencer MIDI effect
-add_subdirectory(PulpDrums)
+pulp_example_subdirectory(PulpDrums)
 
 # StepSequencer: synth-class step sequencer (UI <-> channel <-> Processor proof)
-add_subdirectory(StepSequencer)
+pulp_example_subdirectory(StepSequencer)
 
 # TimelinePluginProof: DocumentSession <-> editor host <-> plugin-state proof
-add_subdirectory(timeline-plugin-proof)
+pulp_example_subdirectory(timeline-plugin-proof)
 
 # Phase-1 Creative Timeline Engine proofs. These are desktop/headless adapters
 # over pulp::host, which is intentionally unavailable in the iOS build.
 if(NOT IOS)
-    add_subdirectory(timeline-phase1)
+    pulp_example_subdirectory(timeline-phase1)
 endif()
 
 # Phase-3 non-linear proofs: the clip-launching session and the full DAW-style
 # project. Unlike timeline-phase1 these are engine-only (no pulp::host), so they
 # build everywhere the document model does.
-add_subdirectory(timeline-session)
+pulp_example_subdirectory(timeline-session)
 
 # Host-slaved embedded timeline sequence. This is a real format plugin over
 # pulp::sequence (no pulp::host dependency) and is the REAPER loop/seek proof
 # target for the Creative Timeline Engine.
-add_subdirectory(PulpSequence)
+pulp_example_subdirectory(PulpSequence)
 
 # PulpSynth: macro oscillator with DSP library
-add_subdirectory(PulpSynth)
+pulp_example_subdirectory(PulpSynth)
 
 # MPE demo: MPE-aware sine synth validating the per-note expression path
-add_subdirectory(mpe-synth)
+pulp_example_subdirectory(mpe-synth)
 
 # Multi-out demo: 8-voice instrument, one stereo output bus per voice
 # (1 main + 7 aux). Exercises the AU v2 aumu multi-output-element path.
-add_subdirectory(pulp-multi-out)
+pulp_example_subdirectory(pulp-multi-out)
 
 # MIDI-effect demo: transposes notes, no audio path. Exercises the AU v2 aumi
 # (MIDI-processor) path and the CLAP note-effect path.
-add_subdirectory(pulp-transpose)
+pulp_example_subdirectory(pulp-transpose)
 
 # PulpSampler: sample-buffer sampler with MIDI + ADSR
-add_subdirectory(PulpSampler)
-add_subdirectory(virtual-list-sample-manager)
+pulp_example_subdirectory(PulpSampler)
+pulp_example_subdirectory(virtual-list-sample-manager)
 
 # OfflineStretch dev harness: stretchcli (file in -> render -> file out, --analyze)
-add_subdirectory(offline-stretch)
+pulp_example_subdirectory(offline-stretch)
 
 # PulpTempoSampler — tempo-matching sampler built on the offline stretch engine
-add_subdirectory(PulpTempoSampler)
+pulp_example_subdirectory(PulpTempoSampler)
 
 # PulpPluck: Karplus-Strong synth reused by the WAM web demo
-add_subdirectory(pulp-pluck)
+pulp_example_subdirectory(pulp-pluck)
 
 # FAUST DSL examples: offline codegen to Processor
-add_subdirectory(faust-gain)
-add_subdirectory(faust-filter)
-add_subdirectory(faust-tremolo)
+pulp_example_subdirectory(faust-gain)
+pulp_example_subdirectory(faust-filter)
+pulp_example_subdirectory(faust-tremolo)
 
 # Dense AudioRate ProcessorNode: a public, headless example of a native
 # Processor consuming a per-sample parameter lane produced by the graph.
-add_subdirectory(audio-rate-processor-node)
-add_subdirectory(graph-control-event-probe)
+pulp_example_subdirectory(audio-rate-processor-node)
+pulp_example_subdirectory(graph-control-event-probe)
 
 # ViewBridge demo: custom create_view() + secondary-view attach
-add_subdirectory(view-bridge-demo)
+pulp_example_subdirectory(view-bridge-demo)
 
 # Touch gesture recognizer proof: arbiter-first pan, pinch, and nested scroll.
-add_subdirectory(gesture-touch-demo)
+pulp_example_subdirectory(gesture-touch-demo)
 
 # Live Audio Inspector harness: run_with_editor plus steady output tone.
 if(NOT IOS)
-    add_subdirectory(audio-inspector-demo)
+    pulp_example_subdirectory(audio-inspector-demo)
 endif()
 
 # Experimental native import preview: generated C++ view tree, no scripted UI.
 if(PULP_ENABLE_DESIGN_IMPORT AND APPLE AND NOT PULP_IOS AND EXISTS "${CMAKE_SOURCE_DIR}/planning/artifacts/native-ui/nv0/reports/generated/chainer-phase-f-hybrid.cpp")
-    add_subdirectory(native-ui-phase-f-preview)
+    pulp_example_subdirectory(native-ui-phase-f-preview)
 endif()
 
 # GPU Validation Demo: Modulation Matrix with animated cables
-add_subdirectory(gpu-demo)
+pulp_example_subdirectory(gpu-demo)
 
 # SDF Text Demo: Resolution-independent text with bloom post-effect
-add_subdirectory(sdf-text-demo)
+pulp_example_subdirectory(sdf-text-demo)
 
 # Plugin hosting validation: loads a real CLAP plugin.
 # iOS App Store policy disallows dlopen of arbitrary third-party plugins,
@@ -241,85 +247,85 @@ add_subdirectory(sdf-text-demo)
 # Mirror that gate here so iOS Simulator / device configures don't
 # fail Generate on a missing `pulp::host` target.
 if(NOT IOS)
-    add_subdirectory(plugin-host-demo)
+    pulp_example_subdirectory(plugin-host-demo)
 endif()
 
 # AI Style Designer: JS-defined design tool with hot reload (design-import only)
 if(PULP_ENABLE_DESIGN_IMPORT AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/design-tool/CMakeLists.txt)
-    add_subdirectory(design-tool)
+    pulp_example_subdirectory(design-tool)
 endif()
 
 # Design-import standalone: imports a figma-plugin .pulp.zip natively
 # (sprite-knob hoist) and renders it in a GPU window — launchable demo. The
 # default fixture is a private dev-only test design (not shipped).
 if(PULP_ENABLE_DESIGN_IMPORT)
-    add_subdirectory(design-import-standalone)
+    pulp_example_subdirectory(design-import-standalone)
 endif()
 
 # TextEditor keyboard input test
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/text-input-test/CMakeLists.txt)
-    add_subdirectory(text-input-test)
+    pulp_example_subdirectory(text-input-test)
 endif()
 
 # Simple floating WebView palette proof
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/webview-palette/CMakeLists.txt)
-    add_subdirectory(webview-palette)
+    pulp_example_subdirectory(webview-palette)
 endif()
 
 # Plugin-editor WebView proof (macOS hosts only)
 if(APPLE AND NOT PULP_IOS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/webview-plugin/CMakeLists.txt)
-    add_subdirectory(webview-plugin)
+    pulp_example_subdirectory(webview-plugin)
 endif()
 
 # Optional Monaco WebView proof (requires prebundled Monaco assets)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/webview-monaco/CMakeLists.txt)
-    add_subdirectory(webview-monaco)
+    pulp_example_subdirectory(webview-monaco)
 endif()
 
 # Three.js native GPU demo (requires GPU + three.js)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/threejs-native-demo/CMakeLists.txt)
-    add_subdirectory(threejs-native-demo)
+    pulp_example_subdirectory(threejs-native-demo)
 endif()
 
 # Advanced SDF vs MSDF text: console atlas dumper for side-by-side quality comparison
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sdf-vs-msdf-demo/CMakeLists.txt)
-    add_subdirectory(sdf-vs-msdf-demo)
+    pulp_example_subdirectory(sdf-vs-msdf-demo)
 endif()
 
 # SDF effects showcase (outline, glow, shadow, bevel)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sdf-effects-demo/CMakeLists.txt)
-    add_subdirectory(sdf-effects-demo)
+    pulp_example_subdirectory(sdf-effects-demo)
 endif()
 
 # Streams feature demo (unified Stream / AsyncStream / HttpStream)
-add_subdirectory(stream-demo)
+pulp_example_subdirectory(stream-demo)
 
 # trace-demo: offline DSP tracing show-off (the "load meter said 40%, the trace
 # said WHY" reveal). Perfetto-only, so gated on the dev-only PULP_TRACING option.
 if(PULP_TRACING)
-    add_subdirectory(trace-demo)
-    add_subdirectory(trace-plugin-chain)
+    pulp_example_subdirectory(trace-demo)
+    pulp_example_subdirectory(trace-plugin-chain)
 endif()
 
 # iOS AUv3 examples — gated on CMAKE_SYSTEM_NAME=iOS
 if(IOS)
-    add_subdirectory(ios-auv3-synth)
+    pulp_example_subdirectory(ios-auv3-synth)
     # Minimal 2D GPU AUv3 proof.
-    add_subdirectory(ios-auv3-gpu-smoke)
+    pulp_example_subdirectory(ios-auv3-gpu-smoke)
     # Chainer-style JS-UI shape (title + Knob + Meter) rendered through
     # the same iPad GPU path, with the AUv3 editor
     # mounted inside the SwiftUI HostApp via UIViewControllerRepresentable.
-    add_subdirectory(ios-auv3-chainer)
+    pulp_example_subdirectory(ios-auv3-chainer)
     # Three.js rotating-cube AUv3 demo. Uses the iOS GPU editor path
     # (GpuSurface attach, three.iife.js bundler, presentable swapchain
     # flag, queue.submit marker) to paint a real three.webgpu.js scene
     # inside the editor pane.
-    add_subdirectory(ios-auv3-jsc-threejs)
+    pulp_example_subdirectory(ios-auv3-jsc-threejs)
 endif()
 
 # ARA pitch tracker example
 if(NOT ANDROID AND NOT IOS)
-    add_subdirectory(ara-pitch-tracker)
+    pulp_example_subdirectory(ara-pitch-tracker)
 endif()
 
 # Moonbase licensing: optional copy-protection reference. Builds a loadable
@@ -331,14 +337,14 @@ endif()
 option(PULP_BUILD_MOONBASE_EXAMPLE
        "Build the optional Moonbase licensing example" OFF)
 if(PULP_BUILD_MOONBASE_EXAMPLE)
-    add_subdirectory(moonbase-activation)
+    pulp_example_subdirectory(moonbase-activation)
 endif()
 
 # Forge Modular — Eurorack modules and patches for VCV Rack, plus the app and
 # plugins that generate them. Opt-in: needs -DPULP_ENABLE_RACK=ON and a
 # developer-supplied Rack SDK, which is GPLv3 and never vendored here.
 if(PULP_HAS_RACK)
-    add_subdirectory(forge-modular)
+    pulp_example_subdirectory(forge-modular)
 endif()
 
 # A named aggregate lets CI compile every example-owned artifact without also
@@ -365,3 +371,5 @@ add_custom_target(pulp-examples-all)
 if(pulp_example_targets)
     add_dependencies(pulp-examples-all ${pulp_example_targets})
 endif()
+
+pulp_examples_report_vellum_mode()

@@ -282,6 +282,16 @@ Expected side effects a revert does not undo: Logic's launch rewrites its
 library databases under `~/Music/Audio Music Apps/Databases`, and the AU
 component cache learns the test plug-in. Neither touches a user project.
 
+### Performance capture — `reaper_perf_capture.py`
+
+Not a mode of `reaper_smoke.py`: a separate CLI over the same `ReaperSession`
+that measures startup and editor cost (trace slices from a `PULP_TRACING=ON`
+bundle, OS CPU/RSS/size from the shipping bundle of the same SDK ref) and
+compares builds against an A/A noise floor. `perf_metrics.py` holds the pure
+extraction and comparison logic, `perf_capture.lua` the cold/warm scenario,
+`test_reaper_perf_capture.py` the selftest. See `docs/guides/daw-smoke.md` and
+the `daw-smoke` skill.
+
 ## Scan-path note (2026-10-22)
 
 The pre-warm launch now waits for a scanned plug-in entry in REAPER's cache, not

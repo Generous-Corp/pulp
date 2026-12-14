@@ -5,7 +5,11 @@
 # on whichever copy loaded first. The plug-in images are the always-built
 # bundle-name-quoting fixture's formats, which reach Dawn through the format
 # and view layers.
-if(NOT APPLE OR PULP_IOS OR NOT PULP_SKIA_PROVIDES_DAWN)
+# In the in-tree Vellum UI mode the images carry Vellum's editor, not Pulp's
+# 2D renderer, so the floor this checks is Pulp's renderer's and the mode
+# retires it.
+pulp_test_retired_in_vellum_mode(render-provider-floor-plugin-images _pulp_retired)
+if(NOT APPLE OR PULP_IOS OR NOT PULP_SKIA_PROVIDES_DAWN OR _pulp_retired)
     return()
 endif()
 

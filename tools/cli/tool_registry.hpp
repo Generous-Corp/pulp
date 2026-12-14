@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -194,8 +195,41 @@ bool uninstall_tool(const std::string& tool_id);
 
 // ── Archive Extraction ──
 
-bool extract_archive(const fs::path& archive, const fs::path& dest,
-                     const std::string& format);
+/// Extract <archive> into <dest>. Refuses (false, with the reason in *error)
+/// an archive holding anything but regular files and directories, or a member
+/// name that is absolute or climbs out with `..`: a later read of a path inside
+/// the tree must not reach a file outside it. The member list is checked before
+/// anything is written, and the extracted tree is walked again before it is
+/// moved into place. A refused archive leaves nothing in <dest> and no staging
+/// directory beside it.
+/// When <expected_sha256> is not empty, the private copy the archive is read
+/// from must match it, so a file that changes after the caller verified it
+/// cannot be the one extracted. An absent <dest> is created; an existing one
+/// must be a real directory (not a link) and is written into like tar does:
+/// its mode and any file the archive does not name are kept.
+bool extract_archive(const fs::path& archive, const fs::path& dest, const std::string& format,
+                     std::string* error = nullptr, const std::string& expected_sha256 = {});
+
+/// The first entry under <root> that is a symbolic link, a hard-linked regular
+/// file, or neither a regular file nor a directory, as "<relative path> is
+/// ...", or empty. "unreadable: ..." when <root> cannot be walked.
+std::string archive_link_entry(const fs::path& root);
+
+/// Reads <root>/<rel> into `out` only when it is a regular file with one link
+/// reached without following any link: on POSIX every component is opened
+/// relative to the one before it with O_NOFOLLOW, the type and link count are
+/// checked on the opened file, and the bytes come from that same descriptor.
+/// `rel` must be relative with no `..`. On Windows the check is by path and
+/// best-effort against a concurrent writer.
+bool read_regular_file_beneath(const fs::path& root, const fs::path& rel, std::string& out,
+                               std::string& error);
+
+/// Test seams. Not thread-safe; tests only. The merge hook runs as the merge
+/// enters each destination directory (with that directory's path); the read
+/// hook runs after read_regular_file_beneath checked the file and before it
+/// reads it.
+void set_extract_merge_hook_for_testing(std::function<void(const fs::path&)> hook);
+void set_read_beneath_hook_for_testing(std::function<void()> hook);
 
 // ── CLI Command ──
 

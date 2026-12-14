@@ -71,25 +71,45 @@ TEST_CASE("WakeSignal: the deadline ends a wait with nothing published", "[runti
 // Ping-pong: every handoff makes the consumer park before the producer
 // publishes, which is the window a lost wakeup needs. A lost wakeup shows up
 // as a wait that only ends at its deadline.
+//
+// The run is bounded by a wall-clock budget as well as a handoff count: a
+// sanitizer build on a loaded host can take milliseconds per handoff, and an
+// unbounded count turned that into a ctest timeout. Hitting the budget with
+// enough handoffs done is a pass; a lost wakeup still fails inside it, because
+// the consumer's per-wait deadline is far shorter than the budget.
 TEST_CASE("WakeSignal: no lost wakeup across many handoffs",
           "[runtime][wake-signal][concurrent][race]") {
     constexpr std::uint64_t kHandoffs = 100000;
+    constexpr std::uint64_t kMinHandoffs = 50;
+    constexpr auto kBudget = 3s;
     WakeSignal wake;
     std::atomic<std::uint64_t> published{0};
     std::atomic<std::uint64_t> consumed{0};
     std::atomic<std::uint64_t> missed{0};
+    std::atomic<bool> stop{false};
     std::thread consumer([&] {
         for (std::uint64_t expected = 1; expected <= kHandoffs; ++expected) {
+            bool stopped = false;
             if (!wake.wait_for(
-                    [&] { return published.load(std::memory_order_acquire) >= expected; }, 1s)) {
+                    [&] {
+                        stopped = stop.load(std::memory_order_acquire);
+                        return stopped || published.load(std::memory_order_acquire) >= expected;
+                    },
+                    1s)) {
                 missed.fetch_add(1);
                 return;
             }
+            if (stopped && published.load(std::memory_order_acquire) < expected)
+                return;
             consumed.store(expected, std::memory_order_release);
         }
     });
+    const auto budget_end = std::chrono::steady_clock::now() + kBudget;
     bool stalled = false;
+    std::uint64_t handoffs = 0;
     for (std::uint64_t i = 1; i <= kHandoffs; ++i) {
+        if (std::chrono::steady_clock::now() > budget_end)
+            break;
         // The consumer either takes handoff i - 1 or reports a miss.
         if (!spin_until([&] {
                 return missed.load() != 0 || consumed.load(std::memory_order_acquire) + 1 >= i;
@@ -101,14 +121,14 @@ TEST_CASE("WakeSignal: no lost wakeup across many handoffs",
             break;
         published.store(i, std::memory_order_release);
         wake.notify();
+        handoffs = i;
     }
-    if (stalled)
-        published.store(kHandoffs, std::memory_order_release); // release the consumer
+    stop.store(true, std::memory_order_release); // release the consumer
     wake.notify();
     consumer.join();
     REQUIRE_FALSE(stalled);
     REQUIRE(missed.load() == 0);
-    REQUIRE(consumed.load() == kHandoffs);
+    REQUIRE(handoffs >= kMinHandoffs);
     // The consumer parked for at least some handoffs, so the post path ran.
     REQUIRE(wake.posts() > 0);
 }

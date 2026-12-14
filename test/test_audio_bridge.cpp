@@ -1,11 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <pulp/view/audio_bridge.hpp>
+#include <pulp/dataplane/audio_bridge.hpp>
 #include <cmath>
 #include <limits>
 #include <vector>
 
-using namespace pulp::view;
+using namespace pulp::dataplane;
 using Catch::Matchers::WithinAbs;
 
 TEST_CASE("AudioBridge push and pop meter", "[view][bridge]") {
@@ -188,7 +188,7 @@ TEST_CASE("MeterBallistics releases tiny values to exact zero",
 
 TEST_CASE("MeterBallistics reports movement and then goes quiet",
           "[view][bridge][idle-gate]") {
-    pulp::view::MeterBallistics b;
+    pulp::dataplane::MeterBallistics b;
     constexpr float dt = 1.0f / 60.0f;
 
     // Control: the report must be capable of saying yes, or "no movement"
@@ -220,7 +220,7 @@ TEST_CASE("MeterBallistics reports movement and then goes quiet",
 // bad sample. That is the infinite-repaint bug, made permanent.
 TEST_CASE("MeterBallistics survives a non-finite sample",
           "[view][bridge][idle-gate]") {
-    pulp::view::MeterBallistics b;
+    pulp::dataplane::MeterBallistics b;
     constexpr float dt = 1.0f / 60.0f;
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();

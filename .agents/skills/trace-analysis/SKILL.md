@@ -297,8 +297,13 @@ tools/scripts/trace_frame_cost.py --trace cap.pftrace --frame modctl_frame \
 ```
 
 It prints frame p50/p95/max, each stage's p95 by SELF time (so a js span
-wrapping canvas work is not counted twice), whole-surface repaint requests per
-frame and the frames that ran a layout pass; `--json` for a machine. It exits 2
+wrapping canvas work is not counted twice), the `gpu` stage, and `raf`: the
+scripted UI's rAF pump (`frame_callback_pump`), which runs on the UI thread
+BEFORE the host's `frame` span opens. Without `raf` a JS-drawn editor reads
+js p95 = 0 while its draw costs milliseconds a frame; read
+`frame_plus_raf_ms` for what a frame really costs; that combined metric is in
+the JSON summary, while the table's p95 budget uses the host frame span alone.
+The table also shows whole-surface repaint requests per frame and the frames that ran a layout pass; `--json` for a machine. It exits 2
 when the frame span never fired or the ring wrapped, never reporting an empty
 table as a pass. The SQL is `pulp_frame_stage_cost` in the trace-sql stdlib.
 
@@ -405,6 +410,7 @@ grounds the analysis in Pulp's real seams and names the specific traps:
 | Dawn submit/present stalls, Graphite record cost, per-pass GPU time | `references/hints_gpu.md` |
 | Shared-I/O GPU audio admission, terminal/delivery correlation, and quiescent recovery | `references/hints_gpu_audio.md` |
 | a drag/scroll/hover that feels sluggish while frame medians look fine; frames stall only while the mouse moves; huge bridge-call counts over one interaction | `docs/guides/interaction-cost.md` |
+| a Vellum editor slower than its Pulp-UI build: frames per drag, idle frames, open-to-content, first-click RSS; an idle "win" that may be a frozen animation | the `vellum-editor-performance` skill |
 | a live editor (meters, analyzer, modulation) that feels sluggish mid-stroke, after release, or during zoom; classifying the worst frame gaps | `references/ui_jank_playbook.md` (+ `references/ui_jank.sql`) |
 | standalone vs plugin-in-DAW vs iOS/iPadOS AUv3 vs Android/Oboe vs Simulator; sample-position args, thread naming, atrace interleave | `references/hints_crossplatform.md` |
 
@@ -486,6 +492,11 @@ initializer, outside every span. And the text stack's one-time cost (building
 the platform font manager, about 15-18 ms for CoreText) lands in the first
 layout after `vst3_editor_attached` returns, so it does not show up as part of
 attach.
+
+To compare these spans between two builds in REAPER, with an A/A noise floor
+instead of a single capture, use `tools/testing/daw-smoke/reaper_perf_capture.py`
+(see the `daw-smoke` skill). It splits them into a cold instance and a warm
+second instance and fails a run whose expected lifecycle spans are absent.
 
 ### Editor-open recipe for a scripted / imported plug-in editor
 
@@ -606,6 +617,18 @@ the `perfetto::Category(...)` block in `pulp/runtime/trace.hpp`) compiles in a
 release build and fails only here, with
 `kCatIndex_ADD_TO_PERFETTO_DEFINE_CATEGORIES_IF_FAILS_<line>`; lint category
 literals against that header in the plug-in's own tests.
+
+With a Vellum UI, the Perfetto check above reads differently. Built against a
+Vellum SDK that has tracing (`Vellum_TRACING` in its package config), Pulp
+traces through the Vellum foundation library: there is no
+`libpulp-perfetto.a`, the plug-in references the runtime (`nm -u` shows
+`kCategoryRegistry`), and the foundation dylib defines it. Measure an editor
+open as `editor_attach_begin` → `editor_first_present` only in such a build.
+Against a released SDK (no tracing), Pulp keeps its own Perfetto and the
+Vellum host's `editor_first_present` is never recorded.
+`tools/scripts/check_perfetto_consumer.py <image>` checks that an image carries
+no Perfetto runtime of its own; `docs/guides/tracing.md` ("With a Vellum UI")
+has the configure rules.
 
 ### Editor open out of process (AUHostingService), with spans
 
@@ -1445,3 +1468,7 @@ SECONDS and RING_KB, launch, and delete the file afterwards; the plug-in logs
 start/stop path cannot reach a hosted instance. Give the window the whole
 interaction (600 s, 256 MB served a 450 s Pro Tools pass with 5.7 M slices
 and no data loss).
+
+## Commit IDs are 40 or 64 hex
+
+The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

@@ -15,7 +15,12 @@
 
 #pragma once
 
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/canvas/canvas.hpp>
+#else
 #include <pulp/canvas/canvas.hpp>
+#endif
 
 #include <iomanip>
 #include <sstream>
@@ -23,7 +28,7 @@
 
 namespace pulp::inspect {
 
-using pulp::canvas::Color;
+using canvas::Color;
 
 // Format a Color as a CSS hex string (#rrggbb or #rrggbbaa). Shared across the
 // inspector-overlay TUs (used by the eyedropper pick path + the paint TU);

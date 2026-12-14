@@ -309,6 +309,9 @@ if outcome == "pass":
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
+            if os.environ.get("PULP_A3_TEST_HOST_PID_LOG"):
+                with open(os.environ["PULP_A3_TEST_HOST_PID_LOG"], "a", encoding="utf-8") as log:
+                    log.write(f"{hosts[row['process_id']].pid}\n")
     try:
         for index, row in enumerate(cold + warm):
             warm_row = index >= 10
@@ -554,9 +557,20 @@ def write_smoke(path: Path) -> None:
 
 def write_host_template(path: Path) -> None:
     source = path.with_suffix(".c")
+    # The fake host idles until the test that started it is gone. Hosts run in
+    # their own sessions, so a test killed by its ctest timeout cannot reach
+    # them through a process group; without this they outlive it for days.
     source.write_text(
-        "#include <signal.h>\n#include <unistd.h>\n"
-        "int main(void) { for (;;) pause(); }\n",
+        "#include <errno.h>\n#include <signal.h>\n#include <stdlib.h>\n"
+        "#include <unistd.h>\n"
+        "int main(void) {\n"
+        "    const char* owner = getenv(\"PULP_A3_TEST_OWNER_PID\");\n"
+        "    const pid_t pid = owner ? (pid_t)atol(owner) : 0;\n"
+        "    for (;;) {\n"
+        "        if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) return 0;\n"
+        "        sleep(1);\n"
+        "    }\n"
+        "}\n",
         encoding="utf-8",
     )
     compiler = shutil.which("cc")
@@ -835,6 +849,127 @@ def assert_success_cleanup(root: Path) -> None:
     assert not any(process_is_live(pid) for pid in child_pids), child_pids
 
 
+def live_hosts(pids: list[int], root: Path) -> list[int]:
+    """The pids from `pids` still running a fake host under this test's `root`."""
+    root_paths = tuple({str(root), str(root.resolve())})
+    alive = []
+    for pid in pids:
+        executable = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(pid)],
+            capture_output=True, text=True, encoding="utf-8", check=False,
+        ).stdout.strip()
+        # A recycled pid runs some other program; only our own hosts count.
+        if any(
+            executable == path or executable.startswith(path + os.sep)
+            for path in root_paths
+        ):
+            alive.append(pid)
+    return alive
+
+
+def assert_no_host_survives(pid_log: Path, root: Path, label: str) -> None:
+    """Every fake host a run started is gone once its producer returns.
+
+    Leaked hosts are killed before failing, so a failure never leaves them behind.
+    """
+    if not pid_log.is_file():
+        return
+    pids = [int(line) for line in pid_log.read_text(encoding="utf-8").split()]
+    deadline = time.monotonic() + 3
+    alive = live_hosts(pids, root)
+    while alive and time.monotonic() < deadline:
+        time.sleep(0.05)
+        alive = live_hosts(pids, root)
+    for pid in alive:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    assert not alive, f"{label}: fake hosts outlived their run: {alive}"
+
+
+def stop_fake_host(host: subprocess.Popen[bytes]) -> None:
+    """Kill and reap a fake host this test started, however far it already got.
+
+    A host that was just SIGKILLed is a zombie until reaped, and killpg on a
+    group whose only member is a zombie fails with EPERM on macOS, so both
+    "already gone" errors end the kill and the wait reaps it.
+    """
+    if host.poll() is None:
+        try:
+            os.killpg(host.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    host.wait(timeout=5)
+
+
+def assert_stop_fake_host_tolerates_a_zombie(root: Path) -> None:
+    """stop_fake_host succeeds on a host already killed but not yet reaped."""
+    host = subprocess.Popen(
+        [str(root / "host-template")], start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    os.killpg(host.pid, signal.SIGKILL)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(host.pid)],
+            capture_output=True, text=True, encoding="utf-8", check=False,
+        ).stdout.strip()
+        if state.startswith("Z"):
+            break
+        time.sleep(0.02)
+    # poll() would reap the zombie first; call the kill on the unreaped state.
+    original_poll = host.poll
+    host.poll = lambda: None  # type: ignore[method-assign]
+    try:
+        stop_fake_host(host)
+    finally:
+        host.poll = original_poll  # type: ignore[method-assign]
+    assert host.returncode is not None
+
+
+def assert_host_leak_detector(root: Path) -> None:
+    """The cleanup assertion must identify a deliberately live fake host."""
+    pid_log = root / "planted-leak-host.pids"
+    host = subprocess.Popen(
+        [str(root / "host-template")],
+        env={**os.environ, "PULP_A3_TEST_OWNER_PID": str(os.getpid())},
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pid_log.write_text(f"{host.pid}\n", encoding="utf-8")
+    try:
+        try:
+            assert_no_host_survives(pid_log, root, "planted leak control")
+        except AssertionError as error:
+            assert "fake hosts outlived their run" in str(error), error
+        else:
+            raise AssertionError("planted leak control did not detect a live host")
+    finally:
+        stop_fake_host(host)
+
+
+def assert_host_exits_with_owner(root: Path) -> None:
+    """A fake host stops by itself once the test process that owns it is gone."""
+    owner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"])
+    environment = dict(os.environ)
+    environment["PULP_A3_TEST_OWNER_PID"] = str(owner.pid)
+    host = subprocess.Popen(
+        [str(root / "host-template")], env=environment, start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        owner.wait(timeout=5)
+        host.wait(timeout=5)
+    finally:
+        if host.poll() is None:
+            stop_fake_host(host)
+            raise AssertionError("the fake host outlived its owner")
+
+
 def run_role(
     root: Path, evidence: Path, role: str, *, mutation: str = "",
     smoke: str = "pass", omit_driver: bool = False,
@@ -1003,6 +1138,7 @@ def run_role(
     attestation_path = root / f"{role}-{case_name}-build-attestation.json"
     write_json(attestation_path, attestation)
     detached_host_marker = root / f"{role}-{case_name}-detached-host.pid"
+    host_pid_log = root / f"{role}-{case_name}-hosts.pids"
     trace_process_pid_file = root / f"{role}-{case_name}-trace-host.pid"
     environment = dict(os.environ)
     environment.update({
@@ -1019,6 +1155,8 @@ def run_role(
         "PULP_A3_TEST_GPU_EVIDENCE_ID": gpu_evidence_id,
         "PULP_A3_TEST_TRACE_PROCESS_PID_FILE": str(trace_process_pid_file),
         "PULP_A3_TEST_DETACHED_HOST_MARKER": str(detached_host_marker),
+        "PULP_A3_TEST_HOST_PID_LOG": str(host_pid_log),
+        "PULP_A3_TEST_OWNER_PID": str(os.getpid()),
         "PULP_A3_TEST_REAPER_SMOKE": smoke,
         f"{PREFIX[role]}_PRODUCT_BIN": str(product),
         f"{PREFIX[role]}_HOST_BIN": str(host),
@@ -1070,6 +1208,7 @@ def run_role(
             os.killpg(detached_pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+    assert_no_host_survives(host_pid_log, root, f"{role}/{case_name}")
     untracked_forge_source.unlink(missing_ok=True)
     untracked_pulp_source.unlink(missing_ok=True)
     receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {}
@@ -1097,6 +1236,9 @@ def main() -> int:
         make_git_root(root / "forge-root")
         assert_signal_cleanup(root)
         assert_success_cleanup(root)
+        assert_host_exits_with_owner(root)
+        assert_stop_fake_host_tolerates_a_zombie(root)
+        assert_host_leak_detector(root)
 
         for role in PRODUCERS:
             completed, receipt = run_role(root, evidence, role)

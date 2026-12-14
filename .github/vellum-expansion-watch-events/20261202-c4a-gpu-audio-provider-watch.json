@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261202-c4a-gpu-audio-provider-watch",
+  "created_at": "2026-12-02T16:45:12Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "The render-assets-and-backends path touched is core/render/CMakeLists.txt. In a tree built with PULP_UI_FROM_VELLUM_IN_TREE, pulp-gpu-device no longer links the static VellumGpuRuntime::Device and does not build Pulp's gpu-runtime log, trace and Skia log hooks, which Vellum's provider installs itself; the in-tree Vellum integration links it to Vellum's provider library instead. Neither pulp-gpu-device nor pulp-gpu-compute links Pulp's Skia, Skia's Dawn or wgpu-native there; they keep the PULP_HAS_SKIA/PULP_HAS_DAWN definitions and compile against the provider's headers. Binaries on the device layer, the installed pulp-cpp among them, therefore load the provider library, which the SDK install already carries inside the bundled Vellum SDK; the installed CLI gets an install rpath to it. pulp-wgsl-validate, a build tool that links no UI, keeps its own static device and Dawn there. The default build is unchanged. No design-import, Chromium or rendering authority moves: the 2D renderer and the importers are untouched, and the device layer is the same pinned gpu-runtime build either way.",
+  "tests": [
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

@@ -119,7 +119,8 @@ set(PULP_LINK_FLOOR_TIER_sequencer-plugin-editor
 #   pulp-view — every plugin links the view stack whether or not it draws.
 #     VST3, CLAP and AU each link the plugin's selected view target in
 #     tools/cmake/PulpPluginFormats.cmake and FATAL_ERROR if it is absent. The
-#     stack reaches canvas but stops below plugin hosting and playback. `render`
+#     stack reaches canvas, and editor_bridge through pulp-view-tooling, but
+#     stops below plugin hosting and playback. `render`
 #     is NOT charged to that edge: pulp_add_plugin links it directly per format
 #     under PULP_HAS_SKIA (tools/cmake/PulpUtils.cmake), which is the edge the
 #     closure report names.
@@ -134,14 +135,14 @@ set(PULP_LINK_FLOOR_TIER_sequencer-plugin-editor
 # presents, written down so the gate polices the artifact that exists instead
 # of passing green on a bound the binary never honoured.
 set(PULP_LINK_FLOOR_DEBT_StepSequencer_CLAP
-    canvas events graph native-components sample_bank_manifest signal state view)
+    events graph native-components sample_bank_manifest signal state)
 
 # The loadable editor proof plugin requires its document, editor, and piano-roll
 # modules as direct lower bounds. The tier includes the view and canvas rungs
 # that the concrete piano roll necessarily reaches. Format packaging contributes
 # the remaining modules by the same routes as the step-sequencer plugin.
 set(PULP_LINK_FLOOR_DEBT_TimelinePluginProof_CLAP
-    events graph native-components sample_bank_manifest signal state)
+    editor_bridge events graph native-components sample_bank_manifest signal state)
 
 # Entries whose edge only exists in some configurations, appended under the
 # condition that creates them. Appending rather than exempting is deliberate:
@@ -169,8 +170,20 @@ set(PULP_LINK_FLOOR_DEBT_TimelinePluginProof_CLAP
 #     (tools/cmake/PulpUtils.cmake), which is the edge the closure report names,
 #     and core/view's `if(TARGET pulp-render)` block. Guarding on either edge
 #     would make the entry unfalsifiable from one side.
-if(PULP_ENABLE_GPU)
+#
+#   canvas, view, editor_bridge: the view stack the format packaging links for
+#     a plug-in with Pulp's default editor (above). A tree with the UI from
+#     Vellum in tree (PULP_UI_FROM_VELLUM_IN_TREE) builds no Pulp view stack
+#     and gives that plug-in the generated Vellum editor, which reaches none of
+#     them, so the entries are charged only where Pulp's view is the editor.
+#     The same holds for render's 2D renderer there.
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    list(APPEND PULP_LINK_FLOOR_DEBT_StepSequencer_CLAP canvas editor_bridge view)
+endif()
+if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     list(APPEND PULP_LINK_FLOOR_DEBT_StepSequencer_CLAP render)
+endif()
+if(PULP_ENABLE_GPU)
     list(APPEND PULP_LINK_FLOOR_DEBT_TimelinePluginProof_CLAP render)
 endif()
 
@@ -186,10 +199,12 @@ endif()
 #
 # `$<COMPILE_ONLY:...>` is the one expression whose meaning cannot be recovered
 # after stripping: it is a usage requirement that is deliberately NOT linked, so
-# keeping its operand would invent an edge. It is skipped whole.
+# keeping its operand would invent an edge. The operand is removed from its
+# expression and any linked siblings that remain are kept.
 function(_pulp_link_floor_entry_targets out_var)
     set(_result "")
     foreach(_entry IN LISTS ARGN)
+        string(REGEX REPLACE "\\$<COMPILE_ONLY:([^<>]|\\$<[^<>]*>)*>" "" _entry "${_entry}")
         if(_entry MATCHES "COMPILE_ONLY")
             continue()
         endif()
@@ -243,6 +258,7 @@ endfunction()
 #   MODULES_OUT  sorted core/ module names in the closure, excluding the
 #                module the target itself lives in
 #   TARGETS_OUT  every target reached, module or not
+#   LINK_ITEMS_OUT  raw link entries reached, including archive paths
 #   PATHS_OUT    one `a>b>c` chain per module, the shortest found, so a report
 #                can name the edge that brought a module in rather than only
 #                the module
@@ -259,7 +275,7 @@ endfunction()
 # paths are shortest and the format->view->view-core->host->format cycle
 # terminates rather than hanging.
 function(pulp_link_closure target)
-    cmake_parse_arguments(PLC "" "MODULES_OUT;TARGETS_OUT;PATHS_OUT" "" ${ARGN})
+    cmake_parse_arguments(PLC "" "MODULES_OUT;TARGETS_OUT;PATHS_OUT;LINK_ITEMS_OUT" "" ${ARGN})
     if(NOT TARGET "${target}")
         message(FATAL_ERROR "pulp_link_closure: no such target: ${target}")
     endif()
@@ -267,6 +283,7 @@ function(pulp_link_closure target)
     set(_seen "${target}")
     set(_chains "${target}")
     set(_frontier "${target}")
+    set(_link_items "")
     while(_frontier)
         set(_next "")
         foreach(_current IN LISTS _frontier)
@@ -289,6 +306,9 @@ function(pulp_link_closure target)
                 list(APPEND _entries ${_interface})
             endif()
 
+            if(PLC_LINK_ITEMS_OUT)
+                list(APPEND _link_items ${_entries})
+            endif()
             _pulp_link_floor_entry_targets(_dependencies ${_entries})
             foreach(_dependency IN LISTS _dependencies)
                 if(_dependency IN_LIST _seen)
@@ -302,31 +322,36 @@ function(pulp_link_closure target)
         set(_frontier "${_next}")
     endwhile()
 
-    _pulp_link_floor_module(_own "${target}")
-    set(_modules "")
-    set(_paths "")
-    foreach(_reached IN LISTS _seen)
-        _pulp_link_floor_module(_module "${_reached}")
-        if(_module STREQUAL "" OR _module STREQUAL "${_own}" OR _module IN_LIST _modules)
-            continue()
+    if(PLC_MODULES_OUT OR PLC_PATHS_OUT)
+        _pulp_link_floor_module(_own "${target}")
+        set(_modules "")
+        set(_paths "")
+        foreach(_reached IN LISTS _seen)
+            _pulp_link_floor_module(_module "${_reached}")
+            if(_module STREQUAL "" OR _module STREQUAL "${_own}" OR _module IN_LIST _modules)
+                continue()
+            endif()
+            list(FIND _seen "${_reached}" _position)
+            list(GET _chains ${_position} _chain)
+            list(APPEND _modules "${_module}")
+            list(APPEND _paths "${_module}=${_chain}")
+        endforeach()
+        if(_modules)
+            list(SORT _modules)
         endif()
-        list(FIND _seen "${_reached}" _position)
-        list(GET _chains ${_position} _chain)
-        list(APPEND _modules "${_module}")
-        list(APPEND _paths "${_module}=${_chain}")
-    endforeach()
-    if(_modules)
-        list(SORT _modules)
-    endif()
-    if(_paths)
-        list(SORT _paths)
-    endif()
+        if(_paths)
+            list(SORT _paths)
+        endif()
 
-    if(PLC_MODULES_OUT)
-        set(${PLC_MODULES_OUT} "${_modules}" PARENT_SCOPE)
+        if(PLC_MODULES_OUT)
+            set(${PLC_MODULES_OUT} "${_modules}" PARENT_SCOPE)
+        endif()
     endif()
     if(PLC_TARGETS_OUT)
         set(${PLC_TARGETS_OUT} "${_seen}" PARENT_SCOPE)
+    endif()
+    if(PLC_LINK_ITEMS_OUT)
+        set(${PLC_LINK_ITEMS_OUT} "${_link_items}" PARENT_SCOPE)
     endif()
     if(PLC_PATHS_OUT)
         set(${PLC_PATHS_OUT} "${_paths}" PARENT_SCOPE)

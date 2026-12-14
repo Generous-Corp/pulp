@@ -4,6 +4,7 @@
 #include <pulp/format/detail/standalone_editor_chrome.hpp>
 #include <pulp/format/detail/standalone_window_factory.hpp>
 #include <pulp/format/editor_idle_pump.hpp>
+#include <pulp/format/editor_owner.hpp>
 #include <pulp/format/standalone_settings.hpp>
 #include <pulp/format/detail/standalone_audio_probe_json.hpp>
 #include <pulp/format/detail/standalone_audio_scope_json.hpp>
@@ -1315,6 +1316,67 @@ TEST_CASE("Standalone editor retirement clears idle work and rejects queued tick
     REQUIRE_FALSE(bridge.owner_is_alive());
     REQUIRE(bridge.view() == nullptr);
     queued_tick();
+}
+
+namespace {
+
+// Records the order of the two lifetime callbacks a standalone close delivers.
+struct OwnerEvents {
+    std::vector<std::string> log;
+};
+
+class OwnerObserverView : public View, public EditorOwnerObserver {
+  public:
+    explicit OwnerObserverView(OwnerEvents& events) : events_(events) {}
+    void on_owner_released() override {
+        events_.log.push_back("owner_released");
+    }
+
+  private:
+    OwnerEvents& events_;
+};
+
+class OwnerObserverProcessor : public ResizeProcessor {
+  public:
+    explicit OwnerObserverProcessor(OwnerEvents& events) : events_(events) {}
+    std::unique_ptr<View> create_view() override {
+        return std::make_unique<OwnerObserverView>(events_);
+    }
+    void on_view_closed(View&) override {
+        events_.log.push_back("view_closed");
+    }
+
+  private:
+    OwnerEvents& events_;
+};
+
+} // namespace
+
+// The standalone window owns the released editor tree and may paint it again
+// after stop() destroys the processor, so the tree must hear that its owner is
+// gone. on_view_closed still runs first, while the processor is alive.
+TEST_CASE("Standalone editor retirement tells a released editor its owner is gone",
+          "[standalone][chrome][lifecycle][owner-lifetime]") {
+    OwnerEvents events;
+    OwnerObserverProcessor processor(events);
+    pulp::state::StateStore store;
+    ViewBridge bridge(processor, store);
+    StubWindowHost window;
+
+    REQUIRE(bridge.open());
+    auto released = bridge.release_view(); // the window chrome keeps the tree
+    REQUIRE(released);
+    bridge.notify_attached();
+
+    retire_standalone_editor(window, bridge);
+
+    REQUIRE(events.log == std::vector<std::string>{"view_closed", "owner_released"});
+    REQUIRE_FALSE(bridge.owner_is_alive());
+    REQUIRE(bridge.view() == nullptr);
+
+    // Retiring again, as the post-event-loop path does, repeats nothing.
+    retire_standalone_editor(window, bridge);
+    REQUIRE(events.log.size() == 2);
 }
 
 TEST_CASE("Standalone editor resize drives bridge and owned window",

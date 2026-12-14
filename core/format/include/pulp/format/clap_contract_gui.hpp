@@ -63,4 +63,9 @@ const clap_plugin_posix_fd_support_t* contract_posix_fd_extension(const clap_plu
 /// EditorAutomation. Main thread.
 ContractEditorSession* contract_gui_session(const clap_plugin_t* plugin);
 
+/// False when the host offers clap.thread-check and it says the calling
+/// thread is not the main thread; true otherwise, including when the host
+/// cannot tell.
+bool contract_gui_on_main_thread(const clap_plugin_t* plugin);
+
 } // namespace pulp::format::clap_adapter

@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -449,6 +451,35 @@ class VellumWatchPreflightTest(_PreflightRepo, unittest.TestCase):
         self.assertNotIn("is stale", output)
         self.assertNotIn("--write", output)
 
+    def test_an_unverifiable_inventory_never_masks_an_owed_export_event(self) -> None:
+        """Exit 13 is listed NOT CHECKED by the callers, so it ranks last.
+
+        Ranked above exit 14/15 it would hide a real owed export event behind a
+        status the callers no longer block on.
+        """
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_preflight_under_test", PREFLIGHT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        quiet = {"run": lambda *a, **k: module.NOTHING_OWED,
+                 "run_freeze": lambda *a, **k: module.NOTHING_OWED}
+        for extra, expected in ((module.EXPORT_OWED, 14),
+                                (module.UNIT_HEADERS_WRONG, 15),
+                                (module.NOTHING_OWED, 13)):
+            patches = dict(quiet,
+                           run_unit_and_export=lambda *a, _e=extra, **k: _e,
+                           check_inventories=lambda *a, **k: module.INVENTORY_UNVERIFIED)
+            saved = {k: getattr(module, k) for k in patches}
+            try:
+                for k, v in patches.items():
+                    setattr(module, k, v)
+                code = module.main(["--repo", str(self.repo), "--base", "main",
+                                    "--head", "HEAD", "--inventories"])
+            finally:
+                for k, v in saved.items():
+                    setattr(module, k, v)
+            self.assertEqual(code, expected)
+
     def test_an_owed_event_and_a_stale_inventory_are_both_reported(self) -> None:
         _git(self.repo, "checkout", "-q", "-b", "topic")
         self._write(WATCHED_PATH, "# a one-line edit under a watched tree\n")
@@ -513,18 +544,22 @@ class VellumWatchPreflightTest(_PreflightRepo, unittest.TestCase):
                 msg=f"{rel}: expected exactly one --enforce invocation")
             self.assertNotIn("|| true", invocations[0],
                              msg=f"{rel} discards the gate's verdict")
-            block = source[source.index(invocations[0]):][:400]
+            block = source[source.index(invocations[0]):][:700]
             self.assertIn("--inventories", invocations[0],
                           msg=f"{rel} does not verify the freeze inventories")
             self.assertRegex(
                 block,
                 r'vellum_rc"? -eq 10 \] \|\| \[ "\$vellum_rc"? -eq 11 \] '
-                r'\|\| \[ "\$vellum_rc"? -eq 12 \] \|\|\s+\[ "\$vellum_rc"? -eq 13 \] '
-                r'\|\| \[ "\$vellum_rc"? -eq 14 \] \|\| \[ "\$vellum_rc"? -eq 15 \];'
+                r'\|\| \[ "\$vellum_rc"? -eq 12 \] \|\|\s+\[ "\$vellum_rc"? -eq 14 \] '
+                r'\|\| \[ "\$vellum_rc"? -eq 15 \];'
                 r' then\s+(?:fail=1|gate_fail|prepush_fail)',
                 msg=f"{rel} does not fail on an owed watch event, a stale "
-                    "inventory, an owed change event, an unverifiable inventory, "
-                    "an owed export event, or a wrong unit header list")
+                    "inventory, an owed change event, an owed export event, "
+                    "or a wrong unit header list")
+            self.assertRegex(
+                block, r'elif \[ "\$vellum_rc"? -eq 13 \]; then\s+echo [^\n]*NOT CHECKED',
+                msg=f"{rel} must list an unverifiable inventory NOT CHECKED, "
+                    "never fail it and never pass it silently")
             self.assertNotRegex(block, r"-eq 20|-ne 0|-gt 0",
                                 msg=f"{rel} blocks on a no-verdict exit")
 
@@ -815,11 +850,16 @@ class UnitHeaderListTests(unittest.TestCase):
             self.assertGreater(len(listed), 0, msg=directory)
 
 
+NEEDS_REASON = "Fixture edit with no counterpart in Vellum's framework copy."
+
+
 class ExportEventTests(unittest.TestCase):
     """The receipt-mode verdict becomes an event skeleton, and `--fix` writes it."""
 
     REPORT = {
         "status": "fail", "export_id": "20261102-0f616a440cec",
+        # The framework transfer is in effect, so a false decision needs a claim.
+        "transfer": "20261102-0f616a440cec",
         "missing": ["core/platform/src/b.cpp", "core/platform/src/a.cpp"],
         "owed": {"core/platform/src/a.cpp": "exported",
                  "core/platform/src/b.cpp": "added in an exported source directory"},
@@ -865,7 +905,7 @@ class ExportEventTests(unittest.TestCase):
         import json
         now = dt.datetime(2026, 11, 6, 12, 0, tzinfo=dt.timezone.utc)
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261106-example-change", now=now,
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261106-example-change", now=now,
             rationale="Adds a platform helper Vellum's host does not call yet.")
         self.assertEqual(code, 0, msg=output)
         event = json.loads(
@@ -874,9 +914,64 @@ class ExportEventTests(unittest.TestCase):
         self.assertIs(event["vellum_inherits"], False)
         self.assertEqual(event["kind"], "exported-path-change")
         self.assertEqual(event["created_at"], "2026-11-06T12:00:00Z")
-        code, _ = self._run(fix=True, inherits="false", event_id="20261106-example-change",
+        code, _ = self._run(fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261106-example-change",
                             rationale="Adds a platform helper Vellum's host does not call yet.")
         self.assertEqual(code, self.pf.WRITE_REFUSED)
+
+    def test_a_pulp_only_decision_must_say_where_vellum_stands(self) -> None:
+        rationale = "Adds a platform helper Vellum's host does not call yet."
+        for claim in ({}, {"vellum_ref": "Generous-Corp/vellum#905", "needs_reason": NEEDS_REASON},
+                      {"vellum_ref": "vellum#905"}, {"vellum_ref": "Generous-Corp/vellum@abc"},
+                      {"needs_reason": "short"}, {"needs_reason": "<why Vellum needs nothing at all>"}):
+            with self.subTest(claim=claim):
+                code, output = self._run(fix=True, inherits="false", rationale=rationale,
+                                         event_id="20261106-example-change", **claim)
+                self.assertEqual(code, self.pf.WRITE_REFUSED, msg=output)
+        self.assertFalse((self.root / ".github").exists())
+
+    def test_before_the_transfer_a_false_decision_is_written_without_a_claim(self) -> None:
+        import json
+        before = {key: value for key, value in self.REPORT.items() if key != "transfer"}
+        before["transfer"] = None
+        self.pf.export_verdict = lambda *a, **k: (
+            subprocess.CompletedProcess([], 1, "", "owed"), dict(before))
+        code, output = self._run(fix=True, inherits="false", event_id="20261106-example-change",
+                                 rationale="Adds a platform helper Vellum's host does not call yet.")
+        self.assertEqual(code, 0, msg=output)
+        value = json.loads((self.root / ".github/vellum-export-events/20261106-example-change.json")
+                           .read_text(encoding="utf-8"))
+        self.assertFalse(set(value) & {"vellum_needs_basis", "vellum_ref", "vellum_needs_reason"})
+        # Control: the same write after the transfer is refused.
+        self.pf.export_verdict = lambda *a, **k: (
+            subprocess.CompletedProcess([], 1, "", "owed"), dict(self.REPORT))
+        code, _ = self._run(fix=True, inherits="false", event_id="20261106-other-change",
+                            rationale="Adds a platform helper Vellum's host does not call yet.")
+        self.assertEqual(code, self.pf.WRITE_REFUSED)
+
+    def test_a_ref_is_written_into_the_event(self) -> None:
+        import json
+        code, output = self._run(fix=True, inherits="false", event_id="20261106-example-change",
+                                 rationale="Adds a platform helper Vellum's host does not call yet.",
+                                 vellum_ref="Generous-Corp/vellum#905")
+        self.assertEqual(code, 0, msg=output)
+        event = json.loads((self.root / ".github/vellum-export-events/20261106-example-change.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(event["vellum_ref"], "Generous-Corp/vellum#905")
+        self.assertNotIn("vellum_needs", event)
+
+    def test_the_ref_pattern_matches_receipt_mode(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "vellum_receipt_drift_for_pattern", ROOT / "tools/scripts/vellum_receipt_drift.py")
+        drift = importlib.util.module_from_spec(spec)
+        # A dataclass resolves its module through sys.modules while the class
+        # is built, so the module must be registered before it executes.
+        sys.modules[spec.name] = drift
+        try:
+            spec.loader.exec_module(drift)
+        finally:
+            sys.modules.pop(spec.name, None)
+        self.assertEqual(self.pf.VELLUM_REF_PATTERN, drift.VELLUM_REF_RE.pattern)
 
     def test_a_new_event_names_the_receipt_pinned_on_the_base_branch_tip(self) -> None:
         # main re-pinned after this branch forked: the report (read at the fork
@@ -897,7 +992,7 @@ class ExportEventTests(unittest.TestCase):
         self.assertIn(f'"receipt_export_id": "{repinned}"', output)
         self.assertNotIn(self.REPORT["export_id"], output)
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261108-after-repin",
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261108-after-repin",
             rationale="Adds a platform helper Vellum's host does not call yet.")
         self.assertEqual(code, 0, msg=output)
         event = json.loads((self.root / ".github/vellum-export-events/20261108-after-repin.json")
@@ -989,15 +1084,72 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         self.assertIn(self.EXPORTED_PATH, output)
 
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261106-preflight-probe",
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261106-preflight-probe",
             rationale="A probe edit to prove the preflight round trip; not carried.")
         self.assertEqual(code, 0, msg=output)
         event = "20261106-preflight-probe"
+        import json
+        written = json.loads((self.clone / ".github/vellum-export-events" / f"{event}.json")
+                             .read_text(encoding="utf-8"))
+        # The new event is the first look at the edit already on the branch.
+        self.assertEqual(written["covers_commits"], [_git(self.clone, "rev-parse", "HEAD")])
         self._commit({f".github/vellum-export-events/{event}.json":
                       (self.clone / ".github/vellum-export-events" / f"{event}.json")
                       .read_text(encoding="utf-8")}, "add the export event")
         code, output = self._run()
         self.assertEqual(code, 0, msg=output)
+
+    def _write(self, *claim: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["python3", str(PREFLIGHT), "--repo", str(self.clone), "--base", self.base,
+             "--head", "HEAD", "--fix-export-event", "--inherits", "false",
+             "--rationale", "A probe edit to prove the preflight round trip; not carried.",
+             *claim, "--event-id", "20261106-claim-probe"],
+            cwd=self.clone, check=False, capture_output=True, text=True, encoding="utf-8")
+
+    def test_the_cli_writes_the_claim_as_a_basis_and_refuses_none_after_the_transfer(self) -> None:
+        import json
+        original = (self.clone / self.EXPORTED_PATH).read_text(encoding="utf-8")
+        self._commit({self.EXPORTED_PATH: original + "// claim probe\n"}, "edit an exported path")
+        code, output = self._run()
+        if code == 0:
+            self.skipTest("the pinned receipt no longer exports " + self.EXPORTED_PATH)
+        event = self.clone / ".github/vellum-export-events/20261106-claim-probe.json"
+        for refused_claim in ((), ("--vellum-needs-none", "<why Vellum needs nothing at all here>")):
+            with self.subTest(claim=refused_claim):
+                refused = self._write(*refused_claim)
+                self.assertEqual(refused.returncode, self.pf.WRITE_REFUSED,
+                                 msg=refused.stdout + refused.stderr)
+                self.assertFalse(event.exists())
+        # Control: a reason is written as the not_applicable basis, unparsed.
+        written = self._write("--vellum-needs-none",
+                              "Pulp-only fixture edit. Vellum is unaffected by this change.")
+        self.assertEqual(written.returncode, 0, msg=written.stdout + written.stderr)
+        value = json.loads(event.read_text(encoding="utf-8"))
+        self.assertEqual(value["vellum_needs_basis"], "not_applicable")
+        self.assertNotIn("vellum_ref", value)
+
+    def test_enforce_reports_a_committed_malformed_claim(self) -> None:
+        import json
+        original = (self.clone / self.EXPORTED_PATH).read_text(encoding="utf-8")
+        self._commit({self.EXPORTED_PATH: original + "// malformed claim probe\n"},
+                     "edit an exported path")
+        code, output = self._run()
+        if code == 0:
+            self.skipTest("the pinned receipt no longer exports " + self.EXPORTED_PATH)
+        self.assertEqual(self._write("--vellum-needs-none", NEEDS_REASON).returncode, 0)
+        path = ".github/vellum-export-events/20261106-claim-probe.json"
+        value = json.loads((self.clone / path).read_text(encoding="utf-8"))
+        value["vellum_needs_reason"] = "too short"
+        self._commit({path: json.dumps(value, indent=2) + "\n"}, "a malformed claim")
+        enforced = subprocess.run(
+            ["python3", str(PREFLIGHT), "--repo", str(self.clone), "--base", self.base,
+             "--head", "HEAD", "--enforce"],
+            cwd=self.clone, check=False, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(enforced.returncode, self.pf.EXPORT_OWED,
+                         msg=enforced.stdout + enforced.stderr)
+        self.assertIn("rejected input", enforced.stdout + enforced.stderr)
+        self.assertIn("vellum_needs_reason", enforced.stdout + enforced.stderr)
 
     def test_inheritance_after_transfer_is_refused_and_pulp_only_restores_success(self) -> None:
         import json
@@ -1006,7 +1158,7 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         self._commit({self.EXPORTED_PATH: original + "// receipt preflight probe\n"},
                      "edit an exported path after transfer")
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261110-preflight-transfer-probe",
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261110-preflight-transfer-probe",
             rationale="Pulp-only probe of local receipt failure propagation after transfer.")
         self.assertEqual(code, 0, msg=output)
         event_path = ".github/vellum-export-events/20261110-preflight-transfer-probe.json"
@@ -1031,6 +1183,100 @@ class ExportEventRealCheckerTests(unittest.TestCase):
                 if inherits:
                     self.assertIn("vellum export receipt (BLOCKING)", output)
                     self.assertIn(self.EXPORTED_PATH, output)
+
+
+
+class SuggestedTestSelectorTest(unittest.TestCase):
+    def test_browser_import_source_maps_to_a_discovered_case_selector(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("vellum_watch_preflight", PREFLIGHT)
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        suggestions = preflight._suggested_tests(
+            {"test/test_browser_import_cli.cpp"}, "checker.py")
+        command = next(s for s in suggestions if s.startswith("ctest "))
+        self.assertEqual(command, 'ctest --test-dir build -R "browser CLI"')
+
+        # Catch2 discovery registers each TEST_CASE name as a CTest test, and
+        # `ctest -R` is a regex search over those names. The selector covers
+        # the cases whose names carry it, not every case in the file.
+        source = (ROOT / "test" / "test_browser_import_cli.cpp").read_text(encoding="utf-8")
+        cases = re.findall(r'^TEST_CASE\(\s*"([^"]+)"', source, re.M)
+        self.assertTrue(cases)
+        matched = [name for name in cases if re.search("browser CLI", name)]
+        self.assertTrue(matched, "the selector matches no discovered case")
+        # Control: the file-derived default names no case.
+        self.assertFalse([n for n in cases if re.search("pulp-test-browser-import-cli", n)])
+
+
+class YamlMissingGateTest(unittest.TestCase):
+    """A gate whose checker needs PyYAML is NOT CHECKED, never red, never silent."""
+
+    def _function(self) -> str:
+        source = (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+        begin = source.index("# yaml-guard begin")
+        return source[begin:source.index("# yaml-guard end")]
+
+    def _run(self, interpreter: str) -> "tuple[int, str, str]":
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "not-checked.log"
+            script = (f'PYTHON="{interpreter}"\nnot_checked_log="{log}"\n'
+                      f'{self._function()}\nyaml_unavailable "demo gate"\nprintf "%s" $?')
+            done = subprocess.run(["bash", "-c", script], capture_output=True,
+                                  text=True, encoding="utf-8")
+            listed = log.read_text(encoding="utf-8") if log.exists() else ""
+        return int(done.stdout[-1]), done.stderr, listed
+
+    def test_an_interpreter_without_yaml_is_listed_not_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "python3"
+            fake.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake.chmod(0o755)
+            skipped, said, listed = self._run(str(fake))
+        self.assertEqual(skipped, 0, msg="the gate must be skipped")
+        self.assertIn("NOT CHECKED", said)
+        self.assertIn(str(fake), said, msg="the interpreter must be named")
+        self.assertIn("[demo gate] NOT CHECKED: PyYAML is not installed", listed)
+
+    def test_an_interpreter_with_yaml_runs_the_gate(self) -> None:
+        import importlib.util
+        if importlib.util.find_spec("yaml") is None:
+            self.skipTest("the running interpreter has no PyYAML")
+        skipped, said, listed = self._run(sys.executable)
+        self.assertEqual(skipped, 1)
+        self.assertEqual((said, listed), ("", ""))
+
+    def test_every_yaml_dependent_gate_goes_through_the_guard(self) -> None:
+        import re
+        gates = (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+        for label in ("scheduled-workflow fork-guard check", "fork-runner guard check",
+                      "schedule-backstop manifest check", "codecov-config"):
+            self.assertRegex(gates, rf'if yaml_unavailable "{re.escape(label)}"; then',
+                             msg=f"{label} runs its PyYAML checker unguarded")
+        hook = (ROOT / ".githooks/pre-push").read_text(encoding="utf-8")
+        self.assertNotRegex(hook, r": # PyYAML missing",
+                            msg="the pre-push hook passes a PyYAML-less gate silently")
+
+
+class EntrypointPlacementTest(unittest.TestCase):
+    """Running this file directly must define every test class before unittest.main()."""
+
+    def test_the_direct_entrypoint_is_the_last_statement(self) -> None:
+        import ast
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        entry = [i for i, node in enumerate(tree.body)
+                 if isinstance(node, ast.If) and "__main__" in ast.dump(node.test)]
+        self.assertEqual(entry, [len(tree.body) - 1],
+                         msg="tests defined after unittest.main() never run when this file "
+                             "is executed directly")
+
+    def test_a_direct_run_executes_the_yaml_gate_tests(self) -> None:
+        done = subprocess.run([sys.executable, str(Path(__file__)), "-v",
+                               "YamlMissingGateTest"], capture_output=True, text=True,
+                              encoding="utf-8")
+        self.assertIn("test_an_interpreter_without_yaml_is_listed_not_checked", done.stderr)
+        self.assertEqual(done.returncode, 0, msg=done.stderr)
 
 
 if __name__ == "__main__":

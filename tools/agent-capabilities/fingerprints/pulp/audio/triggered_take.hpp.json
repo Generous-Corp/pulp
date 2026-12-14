@@ -1,0 +1,5 @@
+{
+  "schema": "pulp.agent-capability-fingerprint.v1",
+  "include": "pulp/audio/triggered_take.hpp",
+  "fingerprint": "sha256:380408197111fe4e4bb549e0028f0db2c59c1ada383afeba0afed4fb2d530780"
+}

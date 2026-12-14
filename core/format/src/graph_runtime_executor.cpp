@@ -1,4 +1,5 @@
 #include <pulp/format/graph_runtime_executor.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 
 #include <pulp/audio/load_measurer.hpp>
 #include <pulp/midi/block_ops.hpp>
@@ -1545,6 +1546,7 @@ GraphRuntimeExecutorResult GraphRuntimeExecutor::process(
     std::span<GraphRuntimeCommandDecision> command_results,
     GraphRuntimeCommandHandler command_handler,
     GraphRuntimeEventSink event_sink) noexcept {
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (!block.validate()) return fail_invalid_block();
     if (!snapshot.valid()) return fail_invalid_snapshot();
 
@@ -1599,6 +1601,7 @@ GraphRuntimeExecutorResult GraphRuntimeExecutor::process_routed(
     GraphRuntimeCommandHandler command_handler, GraphRuntimeEventSink event_sink,
     std::span<const std::uint8_t> skip_mask, GraphRuntimeAudioEdgeProbe* audio_probe,
     GraphRuntimeEdgeProbeSet* edge_probes) noexcept {
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (!block.validate()) return fail_invalid_block();
     if (!snapshot.valid()) return fail_invalid_snapshot();
 
@@ -1842,6 +1845,7 @@ GraphRuntimeExecutorResult GraphRuntimeExecutor::process_parallel(
     std::span<GraphRuntimeCommandDecision> command_results,
     GraphRuntimeCommandHandler command_handler, GraphRuntimeEventSink event_sink,
     GraphRuntimeEdgeProbeSet* edge_probes) noexcept {
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (!block.validate()) return fail_invalid_block();
     if (!snapshot.valid()) return fail_invalid_snapshot();
 

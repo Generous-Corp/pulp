@@ -4,11 +4,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/ara.hpp>
 #include <pulp/format/clap_entry.hpp>
-#include "../core/format/src/clap_legacy_gui_state.hpp"
 #include <pulp/format/clap_adapter.hpp>
+#if PULP_FORMAT_LEGACY_VIEW
+#include "../core/format/src/clap_legacy_gui_state.hpp"
+#endif
 #include "../examples/pulp-gain/pulp_gain.hpp"
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/runtime/log_sink.hpp>
@@ -1029,6 +1032,9 @@ TEST_CASE("CLAP params extension formats fallbacks and flushes gestures",
     clap_entry.deinit();
 }
 
+// The create_view() GUI extension (PULP_CLAP_GUI) is built on Pulp's view; a
+// format layer built with PULP_FORMAT_LEGACY_VIEW=0 has none.
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("CLAP GUI extension is hidden under automation env",
           "[clap][entry][gui][issue-2515]") {
     ScopedEnv disable_editor("PULP_DISABLE_PLUGIN_EDITOR");
@@ -1108,6 +1114,7 @@ TEST_CASE("CLAP GUI extension is hidden under automation env",
     plugin->destroy(plugin);
     clap_entry.deinit();
 }
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("CLAP state extension round-trips plugin-owned payload", "[clap][entry][state]") {
     REQUIRE(clap_entry.init("test"));
@@ -1170,6 +1177,100 @@ TEST_CASE("CLAP state extension round-trips plugin-owned payload", "[clap][entry
 
     plugin1->destroy(plugin1);
     plugin2->destroy(plugin2);
+    clap_entry.deinit();
+}
+
+TEST_CASE("CLAP requests an active state restore's latency restart before returning",
+          "[clap][entry][state][latency][restart]") {
+    class LatencyStateProcessor final : public test_clap::TestProcessor {
+      public:
+        int latency_samples() const override {
+            return plugin_state == "ladder" ? 32 : 0;
+        }
+        bool deserialize_plugin_state(std::span<const uint8_t> data) override {
+            const int prior = latency_samples();
+            if (!TestProcessor::deserialize_plugin_state(data))
+                return false;
+            if (latency_samples() != prior)
+                flag_latency_changed();
+            return true;
+        }
+    };
+
+    ScopedClapFactory record([]() -> std::unique_ptr<pulp::format::Processor> {
+        return std::make_unique<LatencyStateProcessor>();
+    });
+    REQUIRE(clap_entry.init("test"));
+    auto* factory =
+        static_cast<const clap_plugin_factory_t*>(clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+    REQUIRE(factory);
+    auto* descriptor = factory->get_plugin_descriptor(factory, 0);
+    REQUIRE(descriptor);
+
+    ParamFlushHost host;
+    struct RestartContext {
+        const clap_plugin_t* plugin = nullptr;
+        unsigned count = 0;
+    } context;
+    clap_host_t restart_host = host.host;
+    restart_host.host_data = &context;
+    restart_host.get_extension = nullptr;
+    restart_host.request_restart = [](const clap_host_t* h) {
+        auto& ctx = *static_cast<RestartContext*>(h->host_data);
+        ++ctx.count;
+        ctx.plugin->deactivate(ctx.plugin);
+        (void)ctx.plugin->activate(ctx.plugin, 48000.0, 1, 64);
+    };
+    const auto* plugin = factory->create_plugin(factory, &restart_host, descriptor->id);
+    REQUIRE(plugin);
+    context.plugin = plugin;
+    REQUIRE(plugin->init(plugin));
+
+    auto* processor = test_clap::g_last_processor;
+    REQUIRE(processor);
+    auto* state =
+        static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
+    auto* latency =
+        static_cast<const clap_plugin_latency_t*>(plugin->get_extension(plugin, CLAP_EXT_LATENCY));
+    REQUIRE(state);
+    REQUIRE(latency);
+
+    MemoryStream saved;
+    clap_ostream_t out{.ctx = &saved, .write = stream_write};
+    processor->plugin_state = "ladder";
+    REQUIRE(state->save(plugin, &out));
+    processor->plugin_state.clear();
+    clap_istream_t in{.ctx = &saved, .read = stream_read};
+
+    SECTION("active restore") {
+        REQUIRE(plugin->activate(plugin, 48000.0, 1, 64));
+        REQUIRE(latency->get(plugin) == 0u);
+
+        MemoryStream invalid;
+        clap_istream_t empty{.ctx = &invalid, .read = stream_read};
+        REQUIRE_FALSE(state->load(plugin, &empty));
+        REQUIRE(context.count == 0);
+
+        REQUIRE(state->load(plugin, &in));
+        REQUIRE(context.count == 1);
+        REQUIRE(latency->get(plugin) == 32u);
+        saved.read_offset = 0;
+        REQUIRE(state->load(plugin, &in));
+        plugin->on_main_thread(plugin);
+        REQUIRE(context.count == 1);
+    }
+
+    SECTION("inactive restore") {
+        REQUIRE(state->load(plugin, &in));
+        REQUIRE(context.count == 0);
+        REQUIRE(plugin->activate(plugin, 48000.0, 1, 64));
+        REQUIRE(latency->get(plugin) == 32u);
+        plugin->on_main_thread(plugin);
+        REQUIRE(context.count == 0);
+    }
+
+    plugin->deactivate(plugin);
+    plugin->destroy(plugin);
     clap_entry.deinit();
 }
 
@@ -1542,6 +1643,37 @@ TEST_CASE("CLAP does not echo host automation that the plug-in mirrors back",
     CHECK(fx.host.flush_requests == flushes_before);
 }
 
+TEST_CASE("CLAP does not echo host automation mirrored through an editor port one-shot",
+          "[clap][params][automation][echo][one-shot]") {
+    EchoFixture fx;
+    auto& store = fx.plugin->store;
+    (void)fx.process_with(std::nullopt);
+    pulp::format::StateStoreParamPort port(store);
+    auto count_events = [](const CapturedOutputEvents& out) {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < out.events.size(); ++i) {
+            const auto type = out.at(i)->type;
+            if (type == CLAP_EVENT_PARAM_VALUE || type == CLAP_EVENT_PARAM_GESTURE_BEGIN ||
+                type == CLAP_EVENT_PARAM_GESTURE_END)
+                ++n;
+        }
+        return n;
+    };
+
+    // Control: with no host write, a one-shot reaches the host bracketed.
+    port.set(1, 2.0f);
+    CHECK(count_events(fx.process_with(std::nullopt)) == 3);
+
+    std::size_t echoed = 0;
+    for (int block = 0; block < 50; ++block) {
+        const double v = 10.0 * std::sin(block * 0.07) + 3.3;
+        echoed += count_events(fx.process_with(v));
+        port.set(1, std::round(store.get_value(1)));
+    }
+    echoed += count_events(fx.process_with(std::nullopt));
+    CHECK(echoed == 0);
+}
+
 TEST_CASE("CLAP still reports plug-in edits next to host automation",
           "[clap][params][automation][echo]") {
     EchoFixture fx;
@@ -1629,6 +1761,9 @@ TEST_CASE("CLAP concurrent mirrors cannot leak through snapshot output",
         CHECK(reported == 9.0);
 }
 
+// The create_view() GUI extension (PULP_CLAP_GUI) is built on Pulp's view; a
+// format layer built with PULP_FORMAT_LEGACY_VIEW=0 has none.
+#if PULP_FORMAT_LEGACY_VIEW
 // ── G1: CLAP resize-contract honoring (WS-1b) ────────────────────────────────
 // gui_can_resize already keys off min>0 (the shipped convention). G1 makes
 // gui_get_resize_hints.preserve_aspect_ratio and gui_adjust_size honor
@@ -1967,6 +2102,7 @@ TEST_CASE("CLAP editor resize handler fails closed after bridge teardown",
     pulp::format::clap_adapter::PulpClapPlugin empty;
     install_editor_resize_handler(empty);
 }
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("CLAP publishes Processor note names to the host",
           "[clap][entry][note-name]") {

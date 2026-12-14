@@ -8,6 +8,7 @@
 #include <pulp/runtime/log.hpp>
 
 #include <clap/ext/state.h>
+#include <clap/ext/thread-check.h>
 
 #include <cmath>
 #include <cstdint>
@@ -368,6 +369,17 @@ const clap_plugin_posix_fd_support_t* contract_posix_fd_extension(const clap_plu
 
 ContractEditorSession* contract_gui_session(const clap_plugin_t* plugin) {
     return session_of(plugin);
+}
+
+bool contract_gui_on_main_thread(const clap_plugin_t* plugin) {
+    const auto* self = self_of(plugin);
+    if (self == nullptr)
+        return true;
+    const auto* check =
+        static_cast<const clap_host_thread_check_t*>(host_extension(*self, CLAP_EXT_THREAD_CHECK));
+    if (check == nullptr || check->is_main_thread == nullptr)
+        return true;
+    return check->is_main_thread(self->host);
 }
 
 } // namespace pulp::format::clap_adapter

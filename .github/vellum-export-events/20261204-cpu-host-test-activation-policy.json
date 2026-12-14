@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261204-cpu-host-test-activation-policy",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-04T18:30:19Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/platform/mac/window_host_mac.mm"
+  ],
+  "vellum_inherits": false,
+  "rationale": "The CoreGraphics window host's event loop now picks Accessory instead of Regular under PULP_TEST_OFFSCREEN=1, so test and probe runs no longer get a Dock icon. Outside test runs nothing changes.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum's framework copy never received the PULP_TEST_OFFSCREEN policy (test_visibility.hpp and foreground_activation_policy), so its hosts have no offscreen branch for this fix to correct. Bringing that test policy to Vellum is separate work.",
+  "covers_commits": [
+    "55faeb9d423aa149a0029a1d713d57a4150c9998"
+  ]
+}

@@ -227,7 +227,7 @@ def validate_consumers(consumers: Any, errors: list[str]) -> None:
                 errors)
         reviewed_head = consumer.get("reviewed_head")
         require(isinstance(reviewed_head, str) and
-                re.fullmatch(r"[0-9a-f]{7,40}", reviewed_head) is not None,
+                re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{7,40})", reviewed_head) is not None,
                 f"{label}.reviewed_head must be a 7-40 character lowercase hex SHA",
                 errors)
         require_string_list(consumer.get("dependency_surfaces"),

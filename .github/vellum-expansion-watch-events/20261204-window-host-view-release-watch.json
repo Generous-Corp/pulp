@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261204-window-host-view-release-watch",
+  "created_at": "2026-12-04T11:52:32Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Lifetime fix in the macOS standalone window hosts: both hosts now release the window, view and delegate they allocate, the view's dealloc reaches [super dealloc] and releases its tracking area, timer and copied blocks, the Metal view releases its device reference, and the GPU host drops the CAMetalLayer's drawables at teardown. A new macOS teardown test covers it. No rendering path, render backend, design-import, Chromium or packaging authority moves; frames are drawn exactly as before.",
+  "tests": [
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

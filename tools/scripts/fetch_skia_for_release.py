@@ -110,6 +110,8 @@ MATRIX_TO_MANIFEST = {
     "linux-arm64": "linux-arm64",
     "windows-x64": "win-x64",
     "windows-arm64": "win-arm64",
+    "android-arm64-v8a": "android-arm64-v8a",
+    "android-x86_64": "android-x86_64",
     # iOS device + simulator slices share the build/ios-gpu/lib/Release/
     # tree but keep their arch subdir intact (see expected_library_path
     # and the post-unpack flatten guard).
@@ -234,10 +236,10 @@ def cache_lock(dest_root: str, timeout_secs: float):
             print(f"WARNING: could not release Skia cache lock {lock_dir}: {error}", file=sys.stderr)
 
 
-def manifest_asset(matrix_platform: str) -> tuple[str, dict[str, str] | None]:
+def manifest_asset(matrix_platform: str, source_root: Path = Path(".")) -> tuple[str, dict[str, str] | None]:
     """Return the manifest key and exact release asset for one matrix platform."""
     manifest_key = MATRIX_TO_MANIFEST[matrix_platform]
-    manifest_path = Path("tools/deps/manifest.json")
+    manifest_path = source_root / "tools/deps/manifest.json"
     if not manifest_path.is_file():
         raise ValueError(f"{manifest_path} not found (run from repo root)")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -569,6 +571,10 @@ def expected_library_path(matrix_platform: str, dest_root: str = "external/skia-
     elif matrix_platform.startswith("windows"):
         plat_dir = "win-gpu"
         lib_name = "skia.lib"
+        arch_subdir = ""
+    elif matrix_platform in ("android-arm64-v8a", "android-x86_64"):
+        plat_dir = "android-gpu-x86_64" if matrix_platform == "android-x86_64" else "android-gpu"
+        lib_name = "libskia.a"
         arch_subdir = ""
     elif matrix_platform == "wasm":
         plat_dir = "wasm-gpu"

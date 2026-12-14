@@ -3,6 +3,7 @@
 
 # Link graph the closure checks read.
 include("${CMAKE_CURRENT_LIST_DIR}/link_closure_graph.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/inspect_control_closure_tests.cmake")
 
 # Build check (no Catch2 dependency)
 add_executable(pulp-test-build-check test_build_check.cpp)
@@ -167,6 +168,25 @@ if(Python3_Interpreter_FOUND)
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_core_vellum_direction.py")
     set_tests_properties(core-vellum-direction core-vellum-direction-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 60)
+
+    # Nothing outside integrations/legacy-platform-hosts/ includes, names or
+    # links the quarantined Windows, Linux, iOS, Android or web UI hosts.
+    # Lexical and build-free; known edges carry an exact count. The self-test
+    # plants an include, a path and a link, and an empty scan must exit 2.
+    add_test(NAME legacy-platform-hosts-guard
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/legacy_platform_hosts_guard.py"
+            --root "${CMAKE_SOURCE_DIR}")
+    add_test(NAME legacy-platform-hosts-guard-negative-contract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_legacy_platform_hosts_guard.py")
+    set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
+        PROPERTIES LABELS "pr" TIMEOUT 120)
+
+    add_test(NAME pulp-ui-deletion-inventory-selftest
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
 
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
@@ -529,6 +549,15 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME thread-safe-assertions-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_thread_assert_check.py")
 
+    # Apple libc++ withholds std::jthread / std::stop_token without
+    # -fexperimental-library, so a use compiles on Linux and Windows and breaks
+    # every macOS build. The selftest pairs each banned spelling with its safe
+    # twin so the gate is proven to distinguish them rather than proven quiet.
+    add_test(NAME cxx-library-portability COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py")
+    add_test(NAME cxx-library-portability-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py" --selftest)
+
     # Unbounded-wait lint: a test wait that cannot time out turns a real
     # regression into a CI job timeout with no output. The selftest is the
     # load-bearing part — it scans the SAME wait unbounded and bounded, so the
@@ -567,6 +596,14 @@ if(Python3_Interpreter_FOUND)
         --file "${CMAKE_SOURCE_DIR}/core/view/js/web-compat-canvas.js")
     add_test(NAME canvas-path-flush-lint-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_canvas_path_flush.py")
+
+    # Host probes under tools/ call the shared launch guard (tools/probe-guard)
+    # first in main(), so a probe started outside a cmux shell cannot raise a
+    # macOS privacy prompt.
+    add_test(NAME probe-guard-lint COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/probe_guard_lint.py")
+    add_test(NAME probe-guard-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_probe_guard_lint.py")
 
     # Skip-not-pass lint: a case that cannot meet its precondition must report
     # Catch2's SKIP(), which ctest surfaces as ***Skipped. SUCCEED(), WARN(),
@@ -732,6 +769,28 @@ if(Python3_Interpreter_FOUND)
     list(APPEND _pulp_pch_expect
         --expect pulp-test-group-design-import-bridge=pulp-test-pch-cxx20
         --expect pulp-test-group-design-import-tool=pulp-test-pch-cxx20)
+    # In the in-tree Vellum UI mode a group the mode retires has no compile
+    # line, and pulp::view reaches pulp-format-core through the Vellum editor
+    # adapter, so the groups that still link it compile at format-core's
+    # standard.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_pch_mode_expect "")
+        foreach(_pulp_pch_item IN LISTS _pulp_pch_expect)
+            if(_pulp_pch_item STREQUAL "--expect")
+                continue()
+            endif()
+            string(REGEX REPLACE "=.*$" "" _pulp_pch_group "${_pulp_pch_item}")
+            pulp_vellum_in_tree_test_retired(${_pulp_pch_group} _pulp_pch_retired)
+            if(_pulp_pch_retired)
+                continue()
+            endif()
+            if(_pulp_pch_group MATCHES "^pulp-test-group-(view-host|design-import-tool)$")
+                set(_pulp_pch_item "${_pulp_pch_group}=pulp-test-pch-cxx${_pulp_pch_format_std}")
+            endif()
+            list(APPEND _pulp_pch_mode_expect --expect "${_pulp_pch_item}")
+        endforeach()
+        set(_pulp_pch_expect ${_pulp_pch_mode_expect})
+    endif()
     add_test(NAME test-pch-wiring COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/pch_wiring_check.py"
         --build-dir "${CMAKE_BINARY_DIR}" --option ${_pulp_pch_option}
@@ -926,6 +985,11 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_trusted_merge.py")
     set_tests_properties(vellum-trusted-merge-selftest PROPERTIES TIMEOUT 120)
 
+    # The review-verdict workflow accepts only complete 40- or 64-hex IDs.
+    add_test(NAME review-verdict-workflow-sha-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_review_verdict_workflow_sha.py")
+    set_tests_properties(review-verdict-workflow-sha-selftest PROPERTIES TIMEOUT 120)
+
     # Advisory drift report over transferred UI paths: planted-change control,
     # non-UI and frozen exclusions, and the exit-2 contract for missing records.
     add_test(NAME vellum-ui-drift-report-selftest COMMAND ${Python3_EXECUTABLE}
@@ -976,9 +1040,17 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(deferred-admission-selftest PROPERTIES TIMEOUT 60)
         # The diff-scoped drift checks must carry PULP_DIFF_SCOPED in this
         # configure's inventory, or their base re-run is believed again.
+        # The in-tree Vellum UI mode retires some diff-scoped checks by name; it
+        # writes the list it applied (PulpVellumUiInTreeTests.cmake).
+        set(_pulp_diff_scoped_retired_args "")
+        if(PULP_UI_FROM_VELLUM_IN_TREE)
+            set(_pulp_diff_scoped_retired_args
+                --retired-file "${CMAKE_BINARY_DIR}/pulp-vellum-in-tree-retired-tests.txt")
+        endif()
         add_test(NAME pr-head-diff-scoped-registrations COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/pr_head_affected_tests.py"
-            --build-dir "${CMAKE_BINARY_DIR}" --check-diff-scoped)
+            --build-dir "${CMAKE_BINARY_DIR}" --check-diff-scoped
+            ${_pulp_diff_scoped_retired_args})
         set_tests_properties(pr-head-diff-scoped-registrations PROPERTIES TIMEOUT 60)
         set_tests_properties(governed-build-selftest PROPERTIES TIMEOUT 120)
         # Shadow flake-exoneration verdict the merge-group macos job annotates
@@ -996,6 +1068,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME flake-quarantine-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_quarantine.py")
         set_tests_properties(flake-quarantine-selftest PROPERTIES TIMEOUT 120)
+        # Same-SHA rerun evidence: the base's build identity read from its own
+        # reuse record, ours hashed from disk, and bounded, isolated reruns.
+        add_test(NAME flake-same-sha-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_same_sha.py")
+        set_tests_properties(flake-same-sha-selftest PROPERTIES TIMEOUT 120)
         # Advance notice on the gate before the A2T history-window guard fails.
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")
@@ -1176,6 +1253,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ctest-gate-args-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_gate_args.py")
     set_tests_properties(ctest-gate-args-selftest PROPERTIES TIMEOUT 120)
+
+    # ctest-cost-data-selftest pins the trusted cost-data restore: which
+    # events may download it and what a partial or hostile archive may do.
+    add_test(NAME ctest-cost-data-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_cost_data.py")
+    set_tests_properties(ctest-cost-data-selftest PROPERTIES TIMEOUT 60)
 
     # build-matrix-contract keeps the macOS leg unconditional (a push to main is
     # the only lane that runs the full macOS suite against main) and compiles
@@ -1404,6 +1487,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-sh-fail-flag-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_lint_blocks.py")
 
+    add_test(NAME python-test-entrypoint-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_python_test_entrypoint_lint.py")
+
     # The bypass trailers that withhold a release tag, classified through the
     # same parse the pre-merge gates use. A tag that is withheld by a trailer
     # nobody declared reports nothing at all, so this failure mode has no other
@@ -1569,11 +1655,13 @@ if(Python3_Interpreter_FOUND)
     # declare that cost with room for the child tree, without holding every
     # slot: a full-width reservation cannot start until the rest of the suite
     # drains, which made this test run alone at the end of the gate. COST
-    # starts it early; the 300s budget covers the 80-115s seen on a loaded host.
+    # starts it early. A clean run took 256s at background priority on a busy
+    # build host (m5, 2026-12-04), so 300s left no margin and a cut-off run
+    # orphaned its fake hosts; 600s is a little over twice that run.
     set_tests_properties(gpu-first-visible-role-producers-selftest PROPERTIES
         PROCESSORS 2
         COST 55
-        TIMEOUT 300)
+        TIMEOUT 600)
     add_test(NAME gpu-first-visible-trace-producer-overhead-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_first_visible_a3_trace_producer_overhead.py")
     # Both drive the acceptance tooling over whole planted corpora -- the
@@ -1726,15 +1814,25 @@ if(Python3_Interpreter_FOUND)
         # for the macOS target only, and the script-inputs list is written
         # from the macOS configuration.
         if(APPLE)
-            add_test(NAME changed-surface-script-families-drift COMMAND ${Python3_EXECUTABLE}
-                "${CMAKE_SOURCE_DIR}/tools/scripts/changed_surface_script_families.py"
-                --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
-            # Diff-scoped like script-test-inputs-drift; see PULP_DIFF_SCOPED there.
-            set_tests_properties(changed-surface-script-families-drift PROPERTIES
-                TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE)
-            # gate-inventory: see script-test-inputs-drift.
-            set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
-                LABELS gate-inventory)
+            pulp_test_retired_in_vellum_mode(changed-surface-script-families-drift _pulp_retired)
+            if(NOT _pulp_retired)
+                add_test(NAME changed-surface-script-families-drift COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_SOURCE_DIR}/tools/scripts/changed_surface_script_families.py"
+                    --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
+                # Diff-scoped like script-test-inputs-drift; see PULP_DIFF_SCOPED there.
+                set_tests_properties(changed-surface-script-families-drift PROPERTIES
+                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE)
+                # gate-inventory: see script-test-inputs-drift.
+                set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
+                    LABELS gate-inventory)
+                # Emit the expected families for the CI failure artifact from
+                # this real check only (never from the selftests, which run the
+                # same main() on fixtures). See .github/workflows/build.yml.
+                if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+                    set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
+                        ENVIRONMENT "PULP_FAMILIES_EMIT_DIR=$ENV{RUNNER_TEMP}/changed-surface-families-expected")
+                endif()
+            endif()
             # A bounded run's base configure is FetchContent-disconnected, so a
             # marked dependency must download only through FetchContent. This
             # configured tree must hold its source, so an absent tree fails.
@@ -1956,6 +2054,11 @@ if(Python3_Interpreter_FOUND)
             set_tests_properties(host-vitals-selftest PROPERTIES TIMEOUT 120)
         endif()
 
+        add_test(NAME clean-lane-builds-selftest
+            COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_lane_builds
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+        set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 120)
+
         add_test(NAME clean-worktree-builds-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktree_builds
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
@@ -2096,6 +2199,14 @@ endif()
 if(UNIX)
     add_test(NAME setup-source-cache
         COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_setup_source_cache.sh")
+endif()
+
+# .githooks/post-checkout links the VST3/AudioUnit SDKs into a fresh worktree
+# from the shared cache (offline) and warns, without failing the checkout, when
+# the cache lacks them.
+if(UNIX)
+    add_test(NAME post-checkout-sdk-links
+        COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_post_checkout_sdk_links.sh")
 endif()
 
 # setup.sh's shared source cache after a killed priming run: a lock whose owner

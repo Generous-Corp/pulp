@@ -17,7 +17,11 @@
 #include <string>
 #include <string_view>
 
-#if defined(PULP_HAS_SKIA) && PULP_HAS_SKIA && __has_include("include/utils/SkLogHandler.h")
+// In a Vellum-UI tree Skia lives inside Vellum's provider library, which keeps
+// SkLogHandler internal and installs its own log bridge, so these cases cannot
+// reach the handler there (PULP_TEST_SKIA_IN_PROVIDER).
+#if defined(PULP_HAS_SKIA) && PULP_HAS_SKIA && !defined(PULP_TEST_SKIA_IN_PROVIDER) &&             \
+    __has_include("include/utils/SkLogHandler.h")
 #define PULP_TEST_HAS_SK_LOG_HANDLER 1
 #include "include/utils/SkLogHandler.h"
 #else
@@ -120,7 +124,10 @@ TEST_CASE("emit_gpu_diagnostic bounds an oversized message instead of allocating
 // the install and forwarding cases below carry that.
 TEST_CASE("the Skia log bridge agrees with this build about its own presence",
           "[gpu][diagnostics]") {
-#if PULP_TEST_HAS_SK_LOG_HANDLER
+#if PULP_TEST_HAS_SK_LOG_HANDLER || defined(PULP_TEST_SKIA_IN_PROVIDER)
+    // In a Vellum-UI tree the provider library carries Skia and registers its
+    // own bridge, so the library reports one although this unit cannot reach
+    // SkLogHandler.
     REQUIRE(skia_log_bridge_available());
 #else
     REQUIRE_FALSE(skia_log_bridge_available());

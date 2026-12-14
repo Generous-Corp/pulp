@@ -1,0 +1,11 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/triggered_take.hpp",
+  "fingerprint": "sha256:380408197111fe4e4bb549e0028f0db2c59c1ada383afeba0afed4fb2d530780",
+  "include": "pulp/audio/triggered_take.hpp",
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "audio.triggered-take"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
+}

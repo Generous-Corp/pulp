@@ -91,6 +91,11 @@ bool pulp_plugin_info(PulpPluginInfo* out) {
     if (!factory || !out) return false;
     auto proc = factory();
     if (!proc) return false;
+    // Built only to read its descriptor, never hosted: an offline-tool context
+    // with no wrapper and no host detection.
+    pulp::format::RuntimeContext probe;
+    probe.embedding = pulp::format::Embedding::offline_tool;
+    proc->set_runtime_context(std::move(probe));
     auto desc = proc->descriptor();
     // Note: these strings point to temporary storage — caller should copy
     static std::string s_name, s_mfr, s_ver, s_bid;

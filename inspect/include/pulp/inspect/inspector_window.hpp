@@ -1,14 +1,27 @@
 // inspector_window.hpp — Tabbed inspector window with collapsable property panels
 #pragma once
 
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/view.hpp>
+#include <vellum/view/widgets.hpp>
+#include <vellum/view/ui_components.hpp>
+#include <vellum/view/tree_view.hpp>
+#include <pulp/vellum_components/view_inspector.hpp>
+#else
 #include <pulp/view/view.hpp>
 #include <pulp/view/widgets.hpp>
 #include <pulp/view/ui_components.hpp>
 #include <pulp/view/tree_view.hpp>
 #include <pulp/view/inspector.hpp>
+#endif
 #include <pulp/inspect/console_capture.hpp>
 #include <pulp/inspect/state_inspector.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/render/render_pass.hpp>
+#else
 #include <pulp/render/render_pass.hpp>
+#endif
 
 #include <chrono>
 #include <functional>
@@ -17,12 +30,11 @@
 #include <string>
 #include <vector>
 
-namespace pulp::view { class TextEditor; }  // wiring-tab note field (pointer only)
 
 namespace pulp::inspect {
 
-using namespace pulp::view;
-using namespace pulp::canvas;
+using namespace view;
+using namespace canvas;
 
 // ── CollapsableSection ─────────────────────────────────────────────────────
 /// A disclosure-triangle section: click header to expand/collapse content.

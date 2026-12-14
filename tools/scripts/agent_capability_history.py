@@ -764,7 +764,7 @@ def _merge_group_protected_base(
     tip = fields[0].lower() if fields else ""
     if tip == base_sha:
         return base_sha
-    if not re.fullmatch(r"[0-9a-f]{40}", tip):
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", tip):
         return keep(f"could not read {base_ref} from origin")
     # A CI checkout is shallow; bring the group's own chain in reach so the
     # ancestry questions below are answerable. Deepening only adds history.
@@ -781,6 +781,58 @@ def _merge_group_protected_base(
     print(f"agent-capabilities: merge group judged against the protected tip "
           f"{tip[:12]} of {base_ref} (queue parent {base_sha[:12]})", file=sys.stderr)
     return tip
+
+
+def _pull_request_merge_parent(
+    root: pathlib.Path, pull_request: dict[str, Any], base_sha: str
+) -> str:
+    """The protected tip GitHub actually merged the PR into, else `base_sha`.
+
+    A pull_request event carries the base tip as of the event, but the merge
+    ref a workflow checks out is rebuilt whenever the base branch moves, so a
+    run can hold a merge tree that already contains protected commits `base_sha`
+    predates. Those commits (a version-at-land bump records a history entry)
+    then read as unrecorded additions by the branch. The tree and its
+    authority must describe the same moment, so the authority is the merge
+    commit's first parent, provided the checkout is exactly GitHub's merge of
+    this PR's head, `base_sha` is that parent or one of its ancestors, and the
+    parent is itself on the protected branch's live history. A branch cannot
+    satisfy all three with a commit of its own; anything unproven keeps
+    `base_sha`, the behaviour before this resolution existed."""
+    def keep(reason: str) -> str:
+        print(f"agent-capabilities: pull request judged against its event base "
+              f"{base_sha[:12]}, not the merge parent: {reason}", file=sys.stderr)
+        return base_sha
+
+    head_sha = (pull_request.get("head") or {}).get("sha")
+    base_ref = (pull_request.get("base") or {}).get("ref")
+    if not isinstance(head_sha, str) or not isinstance(base_ref, str) or not base_ref:
+        return base_sha  # an event without a head: the ordinary, quiet path
+    checkout = _git_output(root, ["rev-parse", "--verify", "HEAD^{commit}"])
+    if checkout is None:
+        return keep("HEAD does not resolve")
+    if _git_output(root, ["rev-parse", "--is-shallow-repository"]) == "true":
+        _git_output(root, ["fetch", "--no-tags", "--quiet",
+                           f"--deepen={MERGE_GROUP_CHAIN_DEPTH}", "origin", checkout])
+    shas = _git_output(root, ["rev-list", "--parents", "-n", "1", "HEAD"])
+    fields = (shas or "").split()
+    if len(fields) != 3 or fields[2].lower() != head_sha.lower() or fields[0] == head_sha.lower():
+        return base_sha  # HEAD is not a merge of this PR's head: nothing to add
+    parent = fields[1].lower()
+    if parent == base_sha:
+        return base_sha
+    listed = _git_output(root, ["ls-remote", "--refs", "origin", f"refs/heads/{base_ref}"])
+    live = (listed or "").split()
+    tip = live[0].lower() if live else ""
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", tip):
+        return keep(f"could not read refs/heads/{base_ref} from origin")
+    if _git_output(root, ["merge-base", "--is-ancestor", base_sha, parent]) is None:
+        return keep(f"event base is not an ancestor of merge parent {parent[:12]}")
+    if _git_output(root, ["merge-base", "--is-ancestor", parent, tip]) is None:
+        return keep(f"merge parent {parent[:12]} is not on {base_ref} (live tip {tip[:12]})")
+    print(f"agent-capabilities: pull request judged against its merge parent "
+          f"{parent[:12]} (event base {base_sha[:12]})", file=sys.stderr)
+    return parent
 
 
 def _resolve_protected_comparison(
@@ -817,6 +869,10 @@ def _resolve_protected_comparison(
             candidate = candidate or (
                 merge_group.get("base_sha") if merge_group else None
             )
+            if (isinstance(candidate, str) and pull_base and not merge_group
+                    and re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", candidate)):
+                candidate = _pull_request_merge_parent(
+                    root, pull_request, candidate.lower())
             if candidate is not None and merge_group and not pull_base:
                 candidate = _merge_group_protected_base(
                     root, merge_group.get("base_ref"), candidate)
@@ -824,7 +880,7 @@ def _resolve_protected_comparison(
             if (
                 candidate is None
                 and isinstance(before, str)
-                and before != "0" * 40
+                and before not in ("0" * 40, "0" * 64)  # new-ref sentinel, either width
             ):
                 candidate = before
         except (OSError, json.JSONDecodeError, TypeError) as error:
@@ -834,13 +890,13 @@ def _resolve_protected_comparison(
             )
         if candidate is not None and not (
             isinstance(candidate, str)
-            and re.fullmatch(r"[0-9a-fA-F]{40}", candidate)
+            and re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", candidate)
         ):
             resolved = resolve_git_comparison(root, base_ref, source="github_event")
             return git_comparison_authority_unavailable(
                 resolved, "GitHub event base authority is not a 40-hex commit"
             )
-    if isinstance(candidate, str) and re.fullmatch(r"[0-9a-fA-F]{40}", candidate):
+    if isinstance(candidate, str) and re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", candidate):
         candidate = candidate.lower()
         comparison = _use_exact_base_authority(
             resolve_git_comparison(root, candidate, source="github_event")

@@ -1,0 +1,11 @@
+{
+ "name": "ctest-cost-data-selftest",
+ "record": {
+  "entry": "tools/ci/test_ctest_cost_data.py",
+  "inputs": [
+   "tools/ci/ctest_cost_data.py",
+   "tools/ci/test_ctest_cost_data.py"
+  ],
+  "kind": "python"
+ }
+}

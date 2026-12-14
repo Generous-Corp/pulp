@@ -458,6 +458,10 @@ inline LV2_Handle instantiate(
         delete inst;
         return nullptr;
     }
+    // Before any call into the processor. LV2 has no host-name feature, so the
+    // host comes from process detection.
+    inst->processor->set_runtime_context(
+        make_runtime_context(WrapperFormat::lv2, Embedding::plugin));
     inst->processor->set_state_store(&inst->store);
 
     // Admission check: the audio port arrays on the instance are fixed at
@@ -978,6 +982,9 @@ inline int write_bundle_ttl(const char* bundle_dir, const char* binary_name) noe
     auto processor = g_factory();
     if (!processor)
         return 2;
+    // Writing the bundle's manifest is a build step, not a host load.
+    processor->set_runtime_context(
+        make_runtime_context(WrapperFormat::lv2, Embedding::offline_tool));
 
     // Same order instantiate() uses: the descriptor decides the port layout and
     // define_parameters() decides the control ports, so both must run before

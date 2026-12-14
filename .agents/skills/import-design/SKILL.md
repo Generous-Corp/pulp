@@ -449,6 +449,13 @@ Release archives take the helper from the build directory, not from `install()`:
 product matrix's `illustrator_import_floor` lacks it. A new file listed under
 `import-design/` in `release_product_matrix.json` needs the same staging.
 
+A tree configured with `PULP_UI_FROM_VELLUM_IN_TREE` skips every `install()` in
+`tools/import-design/CMakeLists.txt`: the importer is on that mode's unbuilt
+list, so its binary, Node runtime and capture scripts are never produced, and an
+install rule for them would stop `cmake --install`. An SDK installed from such a
+tree ships no importer, and `pulp import-design` points at `vellum import`. A new
+install rule in that file belongs inside the same guard.
+
 Every path the helper writes (the SVG and the receipt, explicit or default) goes
 through `_writable_destination`, which refuses a symlink on the path as given.
 Check before `resolve()`, never after: a resolved path is never a symlink, so a
@@ -1736,6 +1743,10 @@ out-loud degradations as SILENT drops (diagnosed column read 0).
 
 ### Design contract (`pulp design compile`) — the token/widget allowlist
 
+In an SDK whose UI comes from Vellum, the `pulp design` verbs in this section
+forward to `vellum design` (`lint`/`diff` become `md-lint`/`md-diff`), so the
+same commands work; the output follows Vellum's design tool.
+
 Before generating or hand-writing a UI, compile the **design contract**: the
 closed set of tokens and components the UI is allowed to bind to. It is compiled
 from the buildable sources of truth — a `Theme` (the token allowlist) and the
@@ -1878,6 +1889,10 @@ so the trap is self-documenting — but the note is a signpost, not a fix: still
 build-gpu/tools/import-design/pulp-svg-probe faithful.svg out.png 1356 781
 python3 tools/figma-import/verify_region.py source.png out.png 80 9.0   # → ~1.08/255 = 1:1
 ```
+`pulp-svg-probe` calls the shared probe launch guard, so run it from a cmux shell
+(not under lldb or over ssh), or it exits 77 rather than risk a Removable
+Volumes prompt for a file under `/Volumes/*`; see the audio-headless-debug
+skill's launch-guard section for the alternatives.
 This is how Musical Typing was proven 1:1 (1.08/255 vs the design). Pulp's
 SkSVGDOM **does** render Figma's effects-heavy SVG (67 filters, 61 masks)
 faithfully — the export and the SkSVGDOM render are both fine; only the
@@ -2154,6 +2169,8 @@ strings /tmp/MyApp.app/Contents/MacOS/MyApp-Bin | grep -F "[gpu-host]" \
 
 **If your runtime-import test produces a window where content doesn't scale, the dark fill is visible past the design surface, or aspect-lock doesn't engage during drag, the FIRST thing to check is `nm | grep MacGpuWindowHost`.** Don't tune `set_design_viewport` / `windowWillResize:` / `setContentAspectRatio:` until you've confirmed the GPU host is actually linked.
 
+**The import-design tools also build without Skia.** The macOS sanitizer lanes configure with `PULP_ENABLE_GPU=OFF`, so `PULP_HAS_SKIA` is undefined there. A header that code outside a `#if defined(PULP_HAS_SKIA)` block uses must be included outside that block too; one included inside it compiles in every GPU build and fails only in those lanes (`design_ir_observe.cpp` once did this with `document_asset_base.hpp`). Before landing a tool change, check the no-GPU build of the target you touched: `cmake -S . -B build-nogpu -G Ninja -DPULP_ENABLE_GPU=OFF -DPULP_BUILD_EXAMPLES=OFF`, then build that one target.
+
 Detect which design source the user wants by checking:
 1. If a Figma MCP server is available (com.figma.mcp), offer to read the current file/selection
 2. If Stitch MCP is available (mcp__stitch__*), offer to list projects and get screens
@@ -2322,7 +2339,9 @@ base64 payload as placeholder text instead of decoding the captured pixels.
 **Self-contained JS export (relative asset paths).** The emitted `ui.js`
 never references decode-time locations: after `resolve_sprite_skins` stamps
 absolute paths, `localize_ir_assets` (`sprite_skins.cpp`) copies every
-referenced image/font into `assets/` NEXT TO the `--output` file and rewrites
+referenced image/font (from inside the design, the asset cache, or the capture
+workspace only; see "A document-loaded asset stays inside its document")
+into `assets/` NEXT TO the `--output` file and rewrites
 `attributes["asset_path"]` / `font.resolved_path` to output-relative
 `assets/<file>` before codegen. This is load-bearing for the `.fig` lane,
 whose scratch dir (`$TMPDIR/pulp-fig-*`) is deleted when the run exits — an
@@ -3778,13 +3797,22 @@ Lessons from the di-1..di-5 closeout review — keep these invariants:
   loads only if its resolved file is in the cache and matches the hash. A refusal logs `asset '…' refused — … resolves
   outside the document directory` and reads as unresolved. It is decided
   before any lookup on purpose: refusing only files that exist would tell a
-  crafted manifest which outside files are present. `collect_design_ir_assets`
-  records an external local file by absolute path, so a document that keeps
-  that path will not load the asset. Every `pulp import-design` lane that
-  writes a document (js, ir-json, cpp, browser import) runs
-  `localize_ir_assets`, which copies it to `assets/<sha256><ext>` first; a
-  library caller that serializes DesignIR itself must do the same.
-  `import-design-external-asset-localized` pins the CLI behaviour end to end.
+  crafted manifest which outside files are present. Recovery by content hash
+  uses the hash as a file name only when it is a bare SHA-256 digest, and
+  admits the file only when its bytes match and it stays inside the search
+  root it was found under. `collect_design_ir_assets` records an external
+  local file by absolute path, and `localize_ir_assets` refuses to copy it:
+  an export copies an absolute source only from inside the design's
+  directory, the host asset cache or the capture workspace (judged after
+  symlinks), and checks a declared SHA-256 in both `<hex>` and
+  `sha256:<hex>` forms. So a design keeps its local assets beside itself, or
+  the user names another folder with `--asset-root <dir>` (repeatable,
+  relative to the working directory, still judged after symlinks so a link
+  inside it cannot point out). The refusal names the asset and both fixes;
+  `import-design-external-asset-localized` pins the refusal, the opt-in and
+  the symlink case end to end.
+  `resolve_sprite_skins` likewise leaves a manifest `local_path` outside the
+  design unresolved, with a warning.
 - **Pencil stroke lives in an attribute.** Shape stroke can arrive as
   `attributes["stroke_color"]` (+ `stroke_width`/`stroke-width`), NOT
   `style.border_color`. `synthesize_primitive_paths` consumes both, else a
@@ -6217,10 +6245,22 @@ pulp import-design --from figma --file design.json --format css-variables --toke
 pulp export-tokens --format css-variables                 # built-in dark theme → theme.css
 ```
 
+Script fingerprints (`html-script-src`, `html-script-type`, `tailwind-config-token`) come from
+walking the page's tags with HTML quoting rules, not from a substring search. Text inside another
+attribute's value, a comment, a JS string or a `<style>`/`<textarea>`/`<title>` body is never a
+script, and Tailwind tokens are read only from an inline script that assigns `tailwind.config` or
+`window.tailwind`. A fixture that needs a script type or token must put it on a real element.
+
 Detect-only directory inputs (`pulp import-design --detect-only --directory <dir>`) prefer
 `code.html`, then `index.html`, then the first sorted `.html` / `.htm` payload. Keep fixture
 tests on that deterministic order; raw `std::filesystem::directory_iterator` order differs
 between macOS and Linux.
+
+Detection matches each fingerprint clause against one snapshot of the input. `directory-files` only
+matches a directory input and counts regular files only, a manifest or `json-key-equals` input must
+be one whole JSON document (a valid prefix followed by other text is rejected), and formats are ranked
+by confidence ratio before raw match count. A directory holding only `DESIGN.md` is detected as that
+file.
 
 ## Bridge Handler Scaffold (Claude Design only)
 
@@ -6228,8 +6268,8 @@ For `--from claude`, the CLI emits a starter C++ file demonstrating how to wire 
 
 - Replace the `MyPluginEditor` placeholder with the editor class that owns the `WebViewPanel`.
 - Register one `bridge_.add_handler("type", ...)` per message type your editor emits. Use `EditorBridge::get_float / get_uint / get_string` for safe payload reads, and `EditorBridge::ok_response() / ok_response(extras) / err_response(msg)` for replies.
-- Call `bridge_.attach_webview(*panel_)` to route WebView messages through the dispatcher.
-- For the native-JS-runtime path, swap `attach_webview(...)` for `bridge_.attach_native_runtime(runtime, "<handler_name>")` once the runtime exposes its postMessage primitive.
+- Call `pulp::view::attach_webview(bridge_, *panel_)` (`pulp/view/editor_bridge_attach.hpp`) to route WebView messages through the dispatcher.
+- For the native-JS-runtime path, swap `attach_webview(...)` for `pulp::view::attach_native_runtime(bridge_, runtime, "<handler_name>")` once the runtime exposes its postMessage primitive.
 
 See `docs/reference/editor-bridge.md` for the full API and the standard envelope-level error vocabulary (`malformed_json`, `unknown_type`, `missing_field`, `wrong_type`, `internal_error`).
 
@@ -6960,6 +7000,10 @@ Note that a pack may still SHIP `.ring` / `.pointer` components while the brief
 tells generated panels not to use them — hand-authored panels and other lanes
 consume the same pack. A component existing in the stylesheet is not permission
 for the generated lane to use it.
+
+## Browser-capture integration width
+
+`tools/import-design/browser_capture/run_integration.mjs` sizes how many real-Chrome integration files run at once: one per `CORES_PER_BROWSER` (3) guest cores, further bounded by the declared memory lease. Four browsers on the 8-core merge-group runner starved a resize-sensitive capture past its deadline, so do not raise the width to "use idle cores"; a capture timeout on a wide runner is a width problem before it is a code problem.
 
 ## Native-import gotchas
 
@@ -8654,3 +8698,18 @@ file from `pulp_stage_runtime_dependencies()`; a command-line tool or test
 executable that renders text calls `pulp_stage_skia_icu_data(<target>)` itself.
 A hosted Windows run that aborts every import test with that message is this,
 not an importer regression.
+
+## Every DesignIR reader passes a non-empty asset base
+
+An empty asset base means "no containment": the reader resolves whatever local
+path the document names. `std::filesystem::path("ui.json").parent_path()` is
+empty, so a caller that derives its base with a bare `parent_path()` silently
+opts out of containment whenever the user passes a bare file name. Use
+`pulp::import_design::document_asset_base()` (the absolute directory that holds
+the document) instead, as pulp-import-design's asset options, pulp-screenshot
+and the observe tools do. Browser capture validation takes the canonical transient
+capture directory as `asset_base_directory` and refuses to run without one.
+Chromium records canonical asset paths; an aliased base (such as macOS `/var`
+versus `/private/var`) otherwise rejects valid images at the lexical containment
+check. Resolve the capture directory before validation, without relaxing the
+reader's checks for absolute escapes or symlinks that point outside it.

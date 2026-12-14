@@ -55,6 +55,22 @@ import script_inputs_store as store  # noqa: E402
 SCRIPT = HERE / "script_test_inputs.py"
 
 
+def script_command(fail_spool: bool) -> list[str]:
+    if not fail_spool:
+        return [sys.executable, str(SCRIPT)]
+    return [sys.executable, "-c", """
+import errno
+import runpy
+import sys
+from unittest.mock import patch
+
+sys.argv.pop(0)
+sys.path.insert(0, sys.argv.pop(0))
+with patch('tempfile.TemporaryFile', side_effect=OSError(errno.ENOSPC, 'spool test')):
+    runpy.run_path(sys.argv[0], run_name='__main__')
+""", str(HERE), str(SCRIPT)]
+
+
 def tree_bytes(path: Path) -> dict[str, bytes]:
     """Every fragment file's bytes, so a test can assert a write changed nothing."""
     if path.is_file():
@@ -475,9 +491,37 @@ class ShellRootVariableTests(unittest.TestCase):
         # Only the read made while ROOT named the checkout is an input.
         self.assertEqual(got, ["setup.sh"])
 
+    def test_listed_reference_pages_are_inputs(self) -> None:
+        page = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, page, "x\n")
+        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\n'
+                          f'cat "$R/{page}" "$R/docs/guides/planted.md"\n')
+        self.assertEqual(got, [page])
+
+    def test_listed_reference_page_named_by_a_python_literal_is_an_input(self) -> None:
+        page = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, page, "x\n")
+        entry = write(self.root, "tools/scripts/test_lit.py",
+                      f"A = '{page}'\nB = 'docs/guides/planted.md'\n")
+        rec = sti.inputs_for({"name": "lit", "command": [sys.executable, str(entry)], "properties": []},
+                             self.root, tracked=set())
+        self.assertEqual(rec["inputs"], [page, "tools/scripts/test_lit.py"])
+
     def test_prose_docs_are_not_inputs(self) -> None:
         got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/docs/guides/planted.md"\n')
         self.assertEqual(got, [])
+
+    def test_enforced_reference_doc_is_an_input(self) -> None:
+        doc = "/".join(("docs", "reference", "modules.md"))
+        write(self.root, doc, "x\n")
+        got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/' + doc + '"\n')
+        self.assertEqual(got, [doc])
+        # A Python script quoting the same path declares it too; other prose docs stay out.
+        entry = write(self.root, "tools/scripts/test_lit.py",
+                      "REF = '" + doc + "'\nOTHER = 'docs/guides/planted.md'\n")
+        rec = sti.inputs_for({"name": "lit", "command": ["python3", str(entry)], "properties": []},
+                             self.root, tracked=set())
+        self.assertEqual([p for p in rec["inputs"] if p.startswith("docs/")], [doc])
 
 
 class WrappedCommandTests(unittest.TestCase):
@@ -520,7 +564,8 @@ def tool_env(*, event: str | None, strict: bool) -> dict[str, str]:
     the runner exports GITHUB_EVENT_NAME=merge_group and the script would
     otherwise go advisory under a case that expects a block), and a shell."""
     env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_NAME", "PULP_SCRIPT_INPUTS_STRICT", "RUNNER_TEMP",
-                                                         "PULP_SCRIPT_INPUTS_EMIT_DIR")}
+                                                         "PULP_SCRIPT_INPUTS_EMIT_DIR", "PULP_SCRIPT_INPUTS_BASE",
+                                                         "GITHUB_BASE_REF")}
     if event is not None:
         env["GITHUB_EVENT_NAME"] = event
     if strict:
@@ -530,12 +575,49 @@ def tool_env(*, event: str | None, strict: bool) -> dict[str, str]:
 
 class CheckModeTests(unittest.TestCase):
     def run_tool(self, repo: Repo, *args: str, inventory: dict | None = None,
-                 event: str = "pull_request", strict: bool = False) -> subprocess.CompletedProcess[str]:
+                 event: str = "pull_request", strict: bool = False,
+                 extra_env: dict[str, str] | None = None,
+                 fail_spool: bool = False) -> subprocess.CompletedProcess[str]:
         inv = repo.build / "inv.json"
         inv.write_text(json.dumps(inventory or repo.inventory()), encoding="utf-8")
-        return subprocess.run([sys.executable, str(SCRIPT), "--repo-root", str(repo.root),
-                               "--inventory-json", str(inv), *args], capture_output=True, text=True, timeout=60,
-                              env=tool_env(event=event, strict=strict))
+        return subprocess.run([*script_command(fail_spool), "--repo-root", str(repo.root),
+                               "--inventory-json", str(inv), *args], capture_output=True, text=True,
+                              encoding="utf-8", timeout=60,
+                              env={**tool_env(event=event, strict=strict), **(extra_env or {})})
+
+    def stale_alpha(self, repo: Repo) -> None:
+        self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+        write(repo.root, "tools/scripts/extra.py", "z = 1\n")
+        write(repo.root, "tools/scripts/alpha_lib.py", "import extra\nDATA = 'docs/status/alpha.yaml'\n")
+
+    def test_runner_temp_alone_never_emits_and_the_env_var_opts_in(self) -> None:
+        """13018-r2-f4: CI exports RUNNER_TEMP to every step, including the
+        selftests that run this main() on fixtures; only the real drift ctest's
+        PULP_SCRIPT_INPUTS_EMIT_DIR may write the uploaded artifact."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); self.stale_alpha(repo)
+            runner_temp = Path(tmp) / "runner-temp"
+            runner_temp.mkdir()
+            proc = self.run_tool(repo, "--check", extra_env={"RUNNER_TEMP": str(runner_temp)})
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertEqual(list(runner_temp.rglob("*")), [])
+            out = Path(tmp) / "opted-in"
+            proc = self.run_tool(repo, "--check", extra_env={"RUNNER_TEMP": str(runner_temp),
+                                                             "PULP_SCRIPT_INPUTS_EMIT_DIR": str(out)})
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertTrue((out / "tests" / f"{store.slug('alpha')}.json").is_file())
+            self.assertEqual(list(runner_temp.rglob("*")), [])
+
+    def test_merge_group_advisory_drift_emits_nothing(self) -> None:
+        """13018-r2-f5: a merge group's drift returns 0, so an unrelated job
+        failure would publish a repair artifact nothing asked for."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); self.stale_alpha(repo)
+            out = Path(tmp) / "expected"
+            proc = self.run_tool(repo, "--check", "--full", "--emit-expected", str(out), event="merge_group")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("advisory in a merge group", proc.stdout)
+            self.assertFalse(out.exists())
 
     def test_write_then_check_is_clean_then_drifts_on_a_new_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -629,6 +711,60 @@ class CheckModeTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout)
             self.assertIn("in scripts this change touches", proc.stdout)
             self.assertIn("stale entry: alpha", proc.stdout)
+
+    def test_base_spool_failure_blocks_removed_script_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            self.git_repo(repo)
+            self.g("rm", store.fragment_path(store.TESTS_DIR, "alpha"))
+            self.g("commit", "-qm", "remove the entry for a live test")
+            args = ("--check", "--base", "base-ref")
+            normal = self.run_tool(repo, *args)
+            self.assertEqual(normal.returncode, 1, normal.stdout + normal.stderr)
+            self.assertIn("missing from list: alpha", normal.stdout)
+            out = Path(tmp) / "expected"
+            failed = self.run_tool(repo, *args, "--emit-expected", str(out), fail_spool=True)
+            self.assertEqual(failed.returncode, 3, failed.stdout + failed.stderr)
+            self.assertIn("base-ref", failed.stderr)
+            self.assertIn("cannot spool git cat-file --batch request", failed.stderr)
+            self.assertFalse(out.exists())
+
+    def test_unavailable_requested_base_fails_and_full_ignores_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            self.git_repo(repo)
+            for options, env in ((["--base", "missing"], {"PULP_SCRIPT_INPUTS_BASE": "base-ref"}),
+                                 ([], {"PULP_SCRIPT_INPUTS_BASE": "missing"}),
+                                 ([], {"GITHUB_BASE_REF": "missing"})):
+                with self.subTest(options=options, env=env):
+                    failed = self.run_tool(repo, "--check", *options, extra_env=env)
+                    self.assertEqual(failed.returncode, 3, failed.stdout + failed.stderr)
+                    self.assertIn("missing", failed.stderr)
+                    full = self.run_tool(repo, "--check", "--full", *options, extra_env=env)
+                    self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+
+    def test_base_without_executable_inventory_preserves_legacy_test_names(self) -> None:
+        for layout in ("absent", "legacy", "fragments"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
+                repo = Repo(Path(tmp))
+                manifest = sti.build_list(repo.inventory(), repo.root)
+                if layout != "absent":
+                    target = store.LEGACY_LIST if layout == "legacy" else store.FRAGMENT_DIR
+                    store.write_path(repo.root / target, manifest)
+                self.git_repo(repo)
+                self.assertIsNone(sti.base_list(repo.root, "base-ref"))
+                self.assertEqual(sti.base_test_names(repo.root, "base-ref"),
+                                 set() if layout == "absent" else set(manifest["tests"]))
+                self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+                path = store.location(repo.root)
+                current = store.load_path(path)
+                del current["tests"]["alpha"]
+                store.write_path(path, current)
+                proc = self.run_tool(repo, "--check", "--base", "base-ref")
+                self.assertEqual(proc.returncode, 0 if layout == "absent" else 1,
+                                 proc.stdout + proc.stderr)
 
     def test_diff_scoped_check_blocks_a_new_test_whose_script_the_change_adds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1104,15 +1240,40 @@ class LoaderCoverageTests(unittest.TestCase):
 
 
 class CompiledDataTests(unittest.TestCase):
-    def run_tool(self, repo: Repo, *args: str, event: str = "pull_request") -> subprocess.CompletedProcess[str]:
+    def run_tool(self, repo: Repo, *args: str, event: str = "pull_request",
+                 fail_spool: bool = False) -> subprocess.CompletedProcess[str]:
         inv = repo.build / "inv.json"
         inv.write_text(json.dumps(repo.inventory()), encoding="utf-8")
-        return subprocess.run([sys.executable, str(SCRIPT), "--repo-root", str(repo.root), "--build-dir", str(repo.build),
-                               "--inventory-json", str(inv), *args], capture_output=True, text=True, timeout=60,
+        return subprocess.run([*script_command(fail_spool), "--repo-root", str(repo.root), "--build-dir", str(repo.build),
+                               "--inventory-json", str(inv), *args], capture_output=True, text=True,
+                              encoding="utf-8", timeout=60,
                               env=tool_env(event=event, strict=False))
 
     def git_repo(self, repo: Repo) -> None:
         CheckModeTests.git_repo(self, repo)  # type: ignore[arg-type]
+
+    def test_base_spool_failure_blocks_new_undeclared_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            compiled_evidence(repo, declare_b=True)
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            self.git_repo(repo)
+            compiled_evidence(repo)
+            write(repo.root, "test/cmake/b_tests.cmake", "# declaration removed\n")
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            self.g("add", "-A"); self.g("commit", "-qm", "remove a data declaration")
+            args = ("--check", "--base", "base-ref")
+            normal = self.run_tool(repo, *args)
+            self.assertEqual(normal.returncode, 1, normal.stdout + normal.stderr)
+            self.assertIn("new undeclared data source: pulp-test-b", normal.stdout)
+            for event in ("pull_request", "merge_group"):
+                with self.subTest(event=event):
+                    failed = self.run_tool(repo, *args, event=event, fail_spool=True)
+                    self.assertEqual(failed.returncode, 3, failed.stdout + failed.stderr)
+                    self.assertIn("base-ref", failed.stderr)
+                    self.assertIn("cannot spool git cat-file --batch request", failed.stderr)
+            full = self.run_tool(repo, *args, "--full", fail_spool=True)
+            self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
 
     def test_a_declared_fixture_shows_up_in_the_list(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1720,6 +1881,82 @@ class GateProfileTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("stale compiled entry: pulp-test-b", proc.stdout)
             self.assertNotIn("SKIPPED the compiled entries", proc.stdout)
+
+    def test_compiled_entry_drift_emits_its_executables_fragment(self) -> None:
+        """A missing or stale compiled entry's fragment lives under
+        executables/, byte-identical to a --write from the same configure."""
+        slug = store.slug("pulp-test-a")
+        for case in ("missing", "stale"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                repo = Repo(Path(tmp)); compiled_evidence(repo, declare_b=True)
+                self.cache(repo, PULP_BUILD_EXAMPLES="OFF", CMAKE_BUILD_TYPE="Release",
+                           PULP_SANITIZER="", PULP_HAS_VST3="TRUE", PULP_HAS_AUSDK="TRUE")
+                self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+                frag = repo.root / sti.DEFAULT_LIST / "executables" / f"{slug}.json"
+                self.assertTrue(frag.is_file())
+                if case == "missing":
+                    frag.unlink()  # the configure has pulp-test-a; the list does not
+                else:
+                    # pulp-test-a now declares a second input the list does not hold.
+                    write(repo.root, "test/fixtures/a2/clip.wav", "RIFF\n")
+                    ev = repo.build / "test" / "test-data" / "pulp-test-a.inputs.json"
+                    rec = json.loads(ev.read_text(encoding="utf-8"))
+                    ev.write_text(json.dumps({**rec, "inputs": ["test/fixtures/a", "test/fixtures/a2"]}),
+                                  encoding="utf-8")
+                before = frag.read_bytes() if frag.exists() else None
+                out = Path(tmp) / "expected"
+                proc = self.run_tool(repo, "--check", "--full", "--emit-expected", str(out))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(f"evidence={case} compiled entry: pulp-test-a;", proc.stdout)
+                emitted = out / "executables" / f"{slug}.json"
+                self.assertTrue(emitted.is_file(), sorted(p.as_posix() for p in out.rglob("*")))
+                self.assertFalse((out / "tests" / f"{slug}.json").exists())
+                self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+                self.assertNotEqual(frag.read_bytes() if frag.exists() else None, before)
+                self.assertEqual(emitted.read_bytes(), frag.read_bytes())
+
+    def test_a_ratchet_that_needs_a_source_fix_emits_nothing(self) -> None:
+        """A new undeclared reader blocks until its source declares what it
+        reads; a regenerated fragment cannot clear it, so none is offered."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); compiled_evidence(repo)
+            self.cache(repo, PULP_BUILD_EXAMPLES="OFF", CMAKE_BUILD_TYPE="Release",
+                       PULP_SANITIZER="", PULP_HAS_VST3="TRUE", PULP_HAS_AUSDK="TRUE")
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            # A new compiled test that reads the checkout without a declaration.
+            write(repo.root, "test/test_e.cpp", "auto root = fs::path(PULP_SOURCE_DIR);\n")
+            index = repo.build / "test" / "test-data" / "executables.json"
+            doc = json.loads(index.read_text(encoding="utf-8"))
+            doc["executables"]["pulp-test-e"] = {"sources": ["test/test_e.cpp"],
+                                                 "tree_defines": ["PULP_SOURCE_DIR"]}
+            index.write_text(json.dumps(doc), encoding="utf-8")
+            out = Path(tmp) / "expected"
+            proc = self.run_tool(repo, "--check", "--full", "--emit-expected", str(out))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("new undeclared data source", proc.stdout)
+            self.assertIn("needs a source or CMake change", proc.stdout)
+            self.assertFalse(out.exists())
+
+    def test_a_stale_configure_still_fails_but_emits_no_repair_artifact(self) -> None:
+        """13018-r2-f2: --write refuses a stale configure (it could revert
+        newer entries), so its expected fragments must not be published."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); compiled_evidence(repo)
+            self.cache(repo, PULP_BUILD_EXAMPLES="OFF", CMAKE_BUILD_TYPE="Release",
+                       PULP_SANITIZER="", PULP_HAS_VST3="TRUE", PULP_HAS_AUSDK="TRUE")
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            compiled_evidence(repo, declare_b=True)
+            cache = repo.build / "CMakeCache.txt"
+            old = cache.stat().st_mtime - 10
+            os.utime(cache, (old, old))
+            source = repo.root / "test/test_b.cpp"
+            os.utime(source, (old + 20, old + 20))
+            out = Path(tmp) / "expected"
+            proc = self.run_tool(repo, "--check", "--full", "--emit-expected", str(out))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("stale compiled entry: pulp-test-b", proc.stdout)
+            self.assertIn("no expected fragments written", proc.stdout)
+            self.assertFalse(out.exists())
 
     def test_off_profile_checks_do_not_normalize_unreadable_compiled_sources(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

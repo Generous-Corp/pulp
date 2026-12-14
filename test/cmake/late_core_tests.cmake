@@ -66,6 +66,17 @@ pulp_add_test_suite(pulp-test-mpe-tracker-per-note-management GROUP pulp-test-gr
 pulp_add_test_suite(pulp-test-midi-utility-kernels GROUP pulp-test-group-late-midi
     SOURCES test_midi_utility_routing.cpp
     LIBRARIES pulp::midi)
+pulp_add_test_suite(pulp-test-midi-held-pitch-transpose
+    SOURCES test_midi_held_pitch_transpose.cpp harness/rt_allocation_probe.cpp
+    LIBRARIES pulp::midi)
+if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include("${PULP_ROOT_DIR}/test/support/PulpHeaderWeight.cmake")
+    pulp_add_header_weight_test(pulp-held-pitch-transpose-header-weight
+        HEADER pulp/midi/held_pitch_transpose.hpp
+        USAGE pulp::midi
+        FORBID "pulp/(view|render|canvas|host|timebase|audio|music)/|CoreMIDI/|filesystem"
+        MAX_LINES 75000)
+endif()
 pulp_add_test_suite(pulp-test-midi-utility-note-length
     SOURCES test_midi_utility_note_length.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::midi)

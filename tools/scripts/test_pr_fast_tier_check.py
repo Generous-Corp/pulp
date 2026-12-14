@@ -57,6 +57,16 @@ class SelectionTests(unittest.TestCase):
                 errors = tier.check_selection(names, min_count=0)
                 self.assertTrue(any(dropped in error for error in errors))
 
+    def test_a_retired_member_is_excused_and_only_that_one(self) -> None:
+        names = [n for n in self.full_selection() if n != "consumption-census-drift"]
+        errors = tier.check_selection(
+            names, min_count=0, retired=frozenset({"consumption-census-drift"}))
+        self.assertEqual(errors, [])
+        # Control: the same selection with a different name excused still fails.
+        errors = tier.check_selection(
+            names, min_count=0, retired=frozenset({"skip-not-pass-lint"}))
+        self.assertTrue(any("consumption-census-drift" in e for e in errors))
+
     def test_required_members_include_the_merge_queue_ejection_checks(self) -> None:
         for name in (
             "consumption-census-drift",
@@ -112,6 +122,15 @@ class ConfigureSelectionTests(unittest.TestCase):
                 configure = [n for n in tier.REQUIRED_CONFIGURE_MEMBERS if n != dropped]
                 errors = tier.check_configure_selection(self.fast(), configure, [])
                 self.assertTrue(any(dropped in e for e in errors))
+
+    def test_a_retired_configure_member_is_excused(self) -> None:
+        configure = [n for n in tier.REQUIRED_CONFIGURE_MEMBERS
+                     if n != "consumption-census-drift"]
+        errors = tier.check_configure_selection(
+            self.fast(), configure, [], frozenset({"consumption-census-drift"}))
+        self.assertFalse(any("consumption-census-drift" in e for e in errors))
+        errors = tier.check_configure_selection(self.fast(), configure, [])
+        self.assertTrue(any("consumption-census-drift" in e for e in errors))
 
     def test_required_configure_members_are_also_required_or_listed_fast_members(self) -> None:
         # The drift checks behind most red heads; the two census/manifest ones

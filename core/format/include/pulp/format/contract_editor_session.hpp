@@ -13,6 +13,12 @@
 // - one StateStoreParamPort over the adapter's store, so edits reach the host
 //   through the adapter's existing gesture path, and closing this editor never
 //   ends a gesture another editor holds;
+// - the context's VisualPort: a ValueChannelVisualPort over the processor's
+//   `value_channels()`, or null when it declares none. A processor that hands
+//   its channels out only through `visit_value_channels()` (the reloadable
+//   shell) can replace them on a reload, so its editor gets no port. The port
+//   is cut with the parameter port when the owner goes away, and reads after
+//   that see no channels;
 // - attachment: `detach()` releases every gesture this session holds before
 //   the editor detaches. When the adapter or its processor goes away,
 //   `close_for_owner()` (the host's window still exists) releases them,
@@ -106,6 +112,9 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// key-equivalent pass over the editor's view; the context then
         /// answers `editor_keys_after_native_pass_extension_id`.
         bool keys_after_native_pass = false;
+        /// The host never shows the editor's window; the context then answers
+        /// `editor_offscreen_extension_id`.
+        bool offscreen = false;
     };
 
     /// Who calls `tick()` while attached.
@@ -114,12 +123,11 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         host_driven, ///< the adapter, from a host timer
     };
 
-    /// A session over a new editor from `factory`, or null when the factory
-    /// does not offer the editor role or builds no editor.
-    static std::unique_ptr<ContractEditorSession> create(Processor& processor,
-                                                         state::StateStore& store,
-                                                         EditorFactory& factory, HostHooks hooks,
-                                                         IdleSource idle = IdleSource::self_paced);
+    /// A session over a new editor from `factory` in `role`, or null when the
+    /// factory does not offer that role or builds no editor.
+    static std::unique_ptr<ContractEditorSession>
+    create(Processor& processor, state::StateStore& store, EditorFactory& factory, HostHooks hooks,
+           IdleSource idle = IdleSource::self_paced, EditorRole role = EditorRole::editor);
 
     ~ContractEditorSession();
     ContractEditorSession(const ContractEditorSession&) = delete;

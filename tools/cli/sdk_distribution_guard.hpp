@@ -28,6 +28,16 @@ bool dev_shared_build_allows_distribution(const std::filesystem::path& build_dir
 // cannot be inspected, and an empty path when it is clean or absent.
 std::filesystem::path dev_shared_artifact_offender(const std::filesystem::path& artifact,
                                                    bool follow_directory_symlinks = true);
+// The id prefix of the pulp.editor-automation CLAP extensions
+// (core/format/include/pulp/format/clap_editor_automation.h). A plug-in built
+// with PULP_EDITOR_AUTOMATION_EXTENSION=ON carries it in its bytes, because
+// its get_extension() compares against the ids.
+inline constexpr std::string_view kEditorAutomationIdPrefix = "pulp.editor-automation/";
+// The first file under `artifact` (a loose file or a filesystem-backed tree)
+// that carries the editor-automation test seam. Same contract as
+// dev_shared_artifact_offender().
+std::filesystem::path editor_automation_artifact_offender(const std::filesystem::path& artifact,
+                                                          bool follow_directory_symlinks = true);
 // Identities that sign only for loading on this machine: ad hoc ("-") and
 // Apple Development certificates. A dev-shared build may be signed with these
 // so a local host loads it; it may never be packaged, notarized or shared.

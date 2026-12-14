@@ -411,7 +411,8 @@ TEST_CASE("a captured page font registers in a shipped panel under an empty gran
         attach_page_font_faces(ir, record, scratch.path / "capture" / "fonts", warnings, error));
     const auto script = scratch.path / "plugin" / "ui" / "ui.js";
     fs::create_directories(script.parent_path());
-    REQUIRE(pulp::import_design::localize_ir_assets(ir, script.string(), &error));
+    REQUIRE(pulp::import_design::localize_ir_assets(ir, script.string(), {scratch.path / "capture"},
+                                                    &error));
     INFO(error);
 
     const auto js = generate_pulp_js(ir);

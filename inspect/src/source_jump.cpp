@@ -3,7 +3,12 @@
 // See pulp/inspect/source_jump.hpp for the public surface and behavior.
 
 #include <pulp/inspect/source_jump.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/view.hpp>
+#else
 #include <pulp/view/view.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -127,8 +132,7 @@ bool wait_for_launcher(pid_t pid, std::string_view launcher, std::string* error)
 
 } // namespace
 
-SourceJumpResult resolve_source_jump(const InspectorConfig& config,
-                                     const pulp::view::View* view) {
+SourceJumpResult resolve_source_jump(const InspectorConfig& config, const view::View* view) {
     SourceJumpResult result;
     if (view == nullptr) {
         result.error = "no view selected";
@@ -218,8 +222,7 @@ bool launch_editor_url(std::string_view url, std::string* error) {
 #endif
 }
 
-SourceJumpResult jump_to_source(const InspectorConfig& config,
-                                const pulp::view::View* view,
+SourceJumpResult jump_to_source(const InspectorConfig& config, const view::View* view,
                                 bool dry_run) {
     SourceJumpResult result = resolve_source_jump(config, view);
     if (result.ok && !dry_run) {

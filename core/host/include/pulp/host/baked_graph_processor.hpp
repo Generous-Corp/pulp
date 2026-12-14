@@ -186,6 +186,10 @@ public:
     // True iff this handle holds a live exclusive claim on a node's mailbox.
     bool valid() const noexcept { return mailbox_ != nullptr; }
 
+    /// Immutable sorted IDs of the node's declared baked parameters. The
+    /// returned view borrows this claim and is empty for an invalid handle.
+    std::span<const state::ParamID> declared_parameter_ids() const noexcept;
+
     // Publish a whole queue of sample-accurate events (the general path).
     // Returns InvalidHandle iff !valid() (nothing published — this is a caller
     // error, inject() is meant to be called only on a valid() handle), or

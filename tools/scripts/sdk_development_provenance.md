@@ -7,7 +7,8 @@ the same arguments creates `PREFIX/sdk-provenance.json` atomically and refuses
 to replace an existing marker. The published marker is mode 0644.
 
 The marker is always `kind: development`, `distribution_eligible: false`, with
-profile `existing-build-experiment`. It records allowlisted actual feature flags, not arbitrary cache values or the
+profile `existing-build-experiment`. It records the target platform the build's
+source-install stamp names (from `BUILD/PulpStampSourceInstall.cmake`), allowlisted actual feature flags, not arbitrary cache values or the
 stronger `forge-dev` profile's feature promises. It verifies clean source HEAD,
 cache source/build paths, generated/installed build header and package config identity,
 installed version/build-type markers, and the

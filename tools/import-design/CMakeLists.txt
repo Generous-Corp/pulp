@@ -205,15 +205,22 @@ if(PULP_NODE_RUNTIME_EXECUTABLE)
         COMMENT "Staging self-contained Node runtime beside pulp-import-design")
     add_dependencies(pulp-node-runtime pulp-browser-capture-runtime)
     add_dependencies(pulp-import-design pulp-node-runtime)
-    install(PROGRAMS "${PULP_NODE_RUNTIME_EXECUTABLE}"
-        DESTINATION bin/browser_capture-v1 RENAME "${_pulp_node_runtime_name}")
-    install(FILES "${_pulp_node_runtime_license}"
-        DESTINATION bin/browser_capture-v1)
+    if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+        install(PROGRAMS "${PULP_NODE_RUNTIME_EXECUTABLE}"
+            DESTINATION bin/browser_capture-v1 RENAME "${_pulp_node_runtime_name}")
+        install(FILES "${_pulp_node_runtime_license}"
+            DESTINATION bin/browser_capture-v1)
+    endif()
 endif()
 
 # Keep source-prefix/SDK installs equivalent to release archives: the Rust
 # `pulp` frontend delegates design import to this sibling executable, which in
 # turn requires the JavaScript capture runtime beside it.
+#
+# With PULP_UI_FROM_VELLUM_IN_TREE the importer is on the mode's unbuilt list
+# (it is built on Pulp's design IR), so an SDK installed from that tree ships
+# none of it, and `pulp import-design` points at `vellum import` instead.
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
 install(TARGETS pulp-import-design
     RUNTIME DESTINATION bin
     BUNDLE DESTINATION bin)
@@ -223,6 +230,7 @@ install(TARGETS pulp-import-design
 install(PROGRAMS
     "${CMAKE_CURRENT_SOURCE_DIR}/illustrator_to_svg.py"
     DESTINATION bin/import-design)
+endif()
 
 # Keep the pure-Python Illustrator boundary on the same source-selftest lane as
 # the other importer contracts.  It deliberately runs without a configured
@@ -236,6 +244,7 @@ if(Python3_EXECUTABLE)
         LABELS "source-selftest")
 endif()
 
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
 install(FILES ${_pulp_browser_capture_runtime_files}
     DESTINATION bin/browser_capture-v1)
 install(FILES
@@ -247,6 +256,7 @@ install(FILES
     "${_pulp_materialized_source_emitter}"
     "${_pulp_materialized_ids_map}"
     DESTINATION bin/jsx-runtime)
+endif()
 
 # The allocation probe replaces global operator new in this binary so every
 # lane's per-frame allocation count is measured the same way.
@@ -303,7 +313,7 @@ target_link_libraries(pulp-annotated-capture-import PRIVATE
 # svg_probe — diagnostic: render an SVG via DesignFrameView (SkSVGDOM) to PNG.
 add_executable(pulp-svg-probe svg_probe.cpp)
 target_include_directories(pulp-svg-probe PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pulp-svg-probe PRIVATE pulp::view pulp::state pulp::platform)
+target_link_libraries(pulp-svg-probe PRIVATE pulp::view pulp::state pulp::platform pulp-probe-guard)
 
 # Link-order fix for libskia.a → fontconfig on Linux+GNU ld: re-mention
 # fontconfig AFTER pulp::view's transitive skia::skia so the linker resolves

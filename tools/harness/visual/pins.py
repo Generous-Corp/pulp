@@ -15,7 +15,7 @@ from __future__ import annotations
 
 SKIA_BRANCH = "chrome/m158"
 SKIA_COMMIT = "be7d7c3e996e567eda7dc9774274f7a0103cdb8c"
-SKIA_BUILDER_REF = "312f05e24a5d5a45d4a3e70ca70ff3ccff1b4d97"
+SKIA_BUILDER_REF = "a9c9f37255121d4b3d0fe8931fdd81c9eca97da2"
 SKIA_BUILDER_FORK = "https://github.com/danielraffel/skia-builder"
 SKIA_PYTHON_SMOKE_VERSION = "144.0.post2"
 
@@ -29,22 +29,20 @@ FONT_SHA256 = {
 }
 
 RELEASE_ASSET_SHA256 = {
-    # The chrome/m158 release ships linux-arm64 alongside the other slices; must
-    # stay in lockstep with manifest.json (guarded by
-    # test_skia_linux_arm64_asset.py).
+    # The Linux archives match the Vellum renderer lock.
     "linux-arm64": (
-        "053833562a4ec4eeb97d71515fdf437cad7b6e8d668ca7e7d8b486f65528aaf9"
+        "368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349"
     ),
     "linux-x64": (
-        "74c31d020cd18f1f9e544b1d8440bcc293e82982e50a9777a3940d84e2ccd666"
+        "ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc"
     ),
     # The mac-arm64 key selects the verified universal archive: its arm64 Dawn
     # slice retains the verified 13.0 deployment target.
     "mac-arm64": (
-        "dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250"
+        "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
     ),
     "mac-universal": (
-        "dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250"
+        "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
     ),
 }
 

@@ -36,6 +36,8 @@ pulp create "My FX" --no-build                     # scaffold only, skip build
 pulp create "My FX" --no-interactive               # CI/scripting mode (no prompts)
 ```
 
+Standalone projects initialize a local SHA-256 Git repository with one initial commit by default. Use `--no-git` for a scaffold without Git, or `--object-format sha1` when interoperating with SHA-1 tooling. In-tree examples never initialize a repository. To publish a generated project, create the GitHub repository with `gh api user/repos -f name=<project> -f private=true -f hash_algorithm=sha256`, then add its remote and push `main`; GitHub must create the remote as SHA-256 because a SHA-1 repository rejects a SHA-256 push.
+
 Available types: `effect` (default), `instrument`, `app`, `bare`. Built-in templates are in `tools/templates/<type>/`.
 
 With `--manufacturer Acme`, a project named `My FX` gets the bundle ID `com.acme.my_fx`. Without `--manufacturer`, the manufacturer display name is `CHANGE-ME`, the bundle ID is `com.example.my_fx`, and the four-character manufacturer code comes from the project class name. Set `--manufacturer` before shipping.
@@ -59,7 +61,7 @@ projects_dir = "~/Code/PulpProjects"
 
 Set `PULP_HOME` to move the default `~/.pulp/` home used for SDK/cache/config storage.
 
-The full create path is meant to behave the same from a normal terminal, CI, or agent-driven workflows. The CLI prints which mode it selected and why, while `--no-interactive`, `PULP_PROJECTS_DIR`, and `PULP_HOME` make project creation predictable for automation. `--ui none` selects the audio-only `NO_EDITOR` path. `--ui vellum` emits a Vellum view in `src/` and links the pulp-vellum editor package; it requires an SDK that includes Vellum. `--ui rmlui` remains reserved.
+The full create path is meant to behave the same from a normal terminal, CI, or agent-driven workflows. The CLI prints which mode it selected and why, while `--no-interactive`, `PULP_PROJECTS_DIR`, and `PULP_HOME` make project creation predictable for automation. `--ui none` selects the audio-only `NO_EDITOR` path. `--ui vellum` emits a Vellum view in `src/` and links the pulp-vellum editor package; it requires an SDK that includes Vellum.
 
 When the Rust front end runs its native `--ci` scaffolder instead of delegating to `pulp-cpp`, it creates files and prints the follow-up `pulp build` command, but it does not run doctor checks, SDK fetch/cache setup, project registration, configure, build, or ctest. Use the delegated C++ create path for the one-shot scaffold/build/test proof.
 
@@ -310,6 +312,12 @@ of producing a misleading blank PNG, and clear-only frames are rejected by the
 screenshot content floor. This flag is best for validation artifacts; use
 `pulp run --headless --screenshot <file>` when you need a one-shot standalone
 capture.
+
+In an SDK whose UI comes from Vellum, `--screenshot` is retired and counts as a
+failed check. The editor is a Vellum view, so capture its UI with
+`vellum screenshot --bundle B --output editor.png`. Capturing a built plug-in's
+editor is tracked in
+[vellum#894](https://github.com/Generous-Corp/vellum/issues/894).
 
 Prints a summary with pass/fail/skip counts.
 
@@ -578,11 +586,42 @@ Exit status is part of the result contract:
 | `1` | The requested work completed and a measured assertion failed. |
 | `2` | A requested stage was unavailable or its evidence could not be verified. |
 
+In an SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), Pulp's
+own check is the compute probe. The Renderer3D and Skia/Graphite probes are
+recorded as unavailable, so the JSON result's own verdict is `unavailable`
+(Pulp proves no rendering there) unless the compute probe measured a failure,
+which outranks them and makes the verdict `fail`; rendering health is handed to
+`vellum diagnose-gpu`, found the way [`pulp ui`](#ui) finds the Vellum CLI.
+Under `--json` Vellum's output goes to standard error, so standard output stays
+one document. The exit status combines the compute probe's verdict with
+Vellum's: `0` only when the compute probe passes and `vellum diagnose-gpu`
+passes, `1` when either fails, and `2` otherwise. A compute failure therefore
+still produces exit `1` even when Vellum reports its rendering probe
+unavailable. `vellum diagnose-gpu` runs the SDK's own `vellum-gpu-adapter-probe`
+(shipped in `bin/` by Vellum SDKs that provide it), which renders a fixed scene and checks
+the adapter identity and three sampled pixels. Vellum exits `4` when the
+rendering capability is unavailable (no usable device, or an older Vellum with
+no probe); doctor gpu then says the check is unavailable, leaves the reason to
+Vellum's own report, and a passing or unverified compute probe exits `2`.
+`--no-render` runs neither.
+
+In this mode the printed verdict and the exit status are separate answers, so
+don't treat them as equal. The verdict covers only evidence Pulp measured; the
+exit status also carries the floor `vellum diagnose-gpu` reported; and Vellum's
+own report is surfaced separately, never folded into the verdict.
+
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
 the diagnostic works from any current directory and does not depend on a source
-checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and exit
-meaning through the installed sibling binaries; an MCP client receives the
-evidence even when the status is 1 or 2.
+checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and the
+command's exit status through the installed sibling binaries; an MCP client
+receives the evidence even when the status is 1 or 2. In the Vellum mode, where
+the exit status can differ from the JSON verdict, the tool does not hold the
+exit to the verdict: it requires the `gpu-compute-magnitude` probe, accepts an
+exit no better than that probe's verdict allows (a failing compute probe exits
+`1`; only a passing one may exit `0`), and returns Vellum's diagnose-gpu report
+separately as `structuredContent.rendering`. The in-tree Vellum-mode test
+drives the installed `pulp-mcp` beside `pulp-cpp` for each `vellum
+diagnose-gpu` answer.
 
 `pulp doctor --host-quirks` reports whether Pulp is enforcing DAW
 host-quirk accommodations and under which policy. It prints the effective
@@ -1434,6 +1473,14 @@ layouts where the project repo and the Pulp SDK live in different directories.
 The selected build environment is the authority for supported behavior. `pulp design` prints the
 chosen root, build dir, and script path so the provenance is explicit.
 
+In an SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), the offline verbs forward
+their arguments and exit status to `vellum design`, found the way [`pulp ui`](#ui) finds the Vellum
+CLI: `lint` and `diff` become `md-lint` and `md-diff`, and `compile`, `lint-adherence`, `record`,
+`gallery`, `tweak`, `handoff` and `variants` keep their names. Vellum's `gallery` lists cards
+(with `--no-render` or `--json`) but does not render them yet, so the card images `pulp design
+gallery` drew are not there. The live design tool is retired there; `pulp design` with no verb exits
+2 and points to `vellum dev`.
+
 The design tool chat now supports provider/model-aware local execution in the UI.
 The current app exposes a provider selector (`Claude`, `Codex`), a model selector,
 and a reasoning-effort selector for Codex/OpenAI models.
@@ -2065,6 +2112,7 @@ exit codes, diagnostics, and current limitations).
 | `--offline` | Explicitly use the lower-fidelity static HTML parser instead of Chromium. |
 | `--allow-browser-network` | Permit only public HTTPS origins declared by the source document during browser evaluation; local/private destinations remain blocked and fetched content is recorded in capture provenance. |
 | `--asset-cache <path>` | Asset cache directory for HTTP(S) imports. Defaults to `PULP_IMPORT_ASSET_CACHE` or the user cache. |
+| `--asset-root <dir>` | Also allow local assets under `<dir>` (relative to the working directory; symlinks are resolved, so a link cannot leave it). May be repeated. By default an import reads and copies local assets only from the design's own folder and the asset cache, and refuses any other path. |
 | `--asset-timeout-ms <ms>` | Per-request network asset timeout. |
 | `--asset-hash <uri=sha256>` | Expected content hash for an asset URI; may be repeated. |
 | `--classnames <path>` | Where to write the classname artifact (default: `classnames.json`). Only emitted for `--from claude`. |
@@ -2669,6 +2717,8 @@ pulp sdk install --local --profile forge-dev --print-path
                                               # Print an immutable Apple Silicon Forge-development SDK prefix
 pulp sdk install --local --profile trace --print-path
                                               # Same, with Perfetto tracing compiled in
+pulp sdk install --local --profile forge-dev-vellum --print-path
+                                              # Same, with Pulp's UI served from the pinned Vellum
 pulp sdk available                            # List SDK versions available on GitHub releases
 pulp sdk status                               # Show cached and locally-built SDK versions
 pulp sdk clean                                # Remove all cached SDK versions
@@ -2747,6 +2797,39 @@ endif()
 Traced SDKs are development artifacts: `sdk-provenance.json` records
 `"profile": "trace"` with `"tracing": true` and keeps
 `distribution_eligible: false`, and `pulp ship` refuses the resulting build.
+
+#### `--profile forge-dev-vellum`
+
+The `forge-dev-vellum` profile is the forge-dev flow in Vellum UI mode: Pulp's
+UI target names come from the Vellum SDK that `pulp.lock` pins. It configures with `PULP_UI_FROM_VELLUM_IN_TREE=ON`, the Vellum, audio,
+scripted, graph and components integrations ON,
+`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` (the mode refuses it) and
+`PULP_VELLUM=pinned`, and publishes under
+`$PULP_HOME/sdk-dev/forge-vellum-v1/...`.
+
+The pinned Vellum tag and archive digest are part of the SDK identity, so a lock
+change moves the prefix. A Vellum named by the caller's `CMAKE_PREFIX_PATH` or
+`Vellum_DIR`, and a `PULP_UI` or `PULP_VELLUM` in the environment, are removed
+from the configure. The staged install is rejected unless:
+
+- every Vellum-mode option is `ON` in the build cache,
+- the installed `PulpConfig.cmake` records `PULP_SDK_UI_FROM_VELLUM` `ON`,
+- the bundled Vellum carries verified `pinned-release` provenance for the
+  locked tag and digest, and
+- `check_vellum_sdk_staging.py` finds the bundled Vellum identical, file by
+  file, to the lock-verified release archive.
+
+The other profiles are rejected if they serve UI from Vellum.
+`sdk-provenance.json` records `"profile": "forge-dev-vellum"`,
+`"ui_from_vellum": true` and the Vellum tag and digest, and keeps
+`distribution_eligible: false`.
+
+Vellum UI mode leaves the `pulp-import-design` executable unbuilt (it includes
+Pulp's own view headers), while `Pulp::design-import` comes from Vellum. The
+provenance therefore records `"design_importer_executable": false`, the
+validator rejects a prefix that ships one, and the profile publishes without the
+agent-capability handoff, which hashes that executable. A consumer that needs
+the authored-HTML importer, such as Forge Designer, reports it missing.
 
 ### dev
 
@@ -2993,6 +3076,38 @@ Install methods come from the registry — today `binary_download` (pinned relea
 **Updating and overriding a tool's version.** Every `managed_by_pulp` tool is user-updatable and version-overridable without waiting for Pulp to bump its committed registry pin. `pulp tool update <id>` re-installs the tool at the registry pin (the latest known-good version Pulp ships) and clears any prior user override; `pulp tool update <id> --version <v>` (or `pulp tool install <id> --version <v>`) re-installs at an explicit version and records it as a durable override. The active version resolves by precedence, highest first: the `PULP_TOOL_<ID>_VERSION` env var (session-scoped; id upper-cased with non-alphanumerics turned into `_`), then the durable override in `$PULP_HOME/tool-overrides.json`, then the registry `pinned_version`. `pulp tool info <id>` (and `--json`, as `active_version` / `active_version_source`) reports which version is active and where it came from. This "added tools stay user-updatable + overridable" convention — and the `validate_registry.py` check that enforces it — is documented in [extending-pulp.md](extending-pulp.md#every-added-tool-must-be-user-updatable-and-overridable). The aggregate form reports installable-but-missing tools without failing; the targeted form returns non-zero when the named tool is unknown, unavailable, or not installed. With `--run`, the targeted form executes the resolved tool path with no arguments and returns its exit code; `npm_package` entries use that path as their wrapper smoke check.
 
 **Framework importers.** An importer is a vendor-specific add-on (described in the tool-registry with `category: "importer"`) that drives Pulp's JSON-over-stdio import SPI. Installing one is gated three ways: the importer's `[sdk_min, sdk_max]` must include the running SDK and its `[spi_min, spi_max]` window must overlap the SDK's supported import-SPI window (a mismatch fails loudly with an "upgrade Pulp" / "upgrade the importer" message); the fetched or local package's `sha256` must match the digest pinned in the registry (a mismatch refuses to install); and the importer's bundled `SKILL.md` is installed into `~/.agents/skills/<importer>/` on install and removed on uninstall. Each install is recorded under `~/.pulp/importers/<id>.json` (id, version, sha256, SDK version, SPI window, paths, terms metadata) so uninstall and version checks work, and so the importer-terms accept-gate composes with the same record. `pulp add <importer>` routes to the same install path. Use `--from <path|file://...>` to install from a local package rather than the registry URL (offline installs, pinned artifacts, CI). The producer side — how prebuilt per-platform artifacts are built, hosted, pinned per SDK release, and signed/notarized, and the bundled-libclang choice — is documented in [framework-importer-packaging.md](framework-importer-packaging.md); this CLI consumes that contract, it does not decide it.
+
+### ui
+
+**Status**: experimental
+
+Build, check, or lint a deterministic owned UI source snapshot. Inside a Pulp
+checkout that carries `tools/ui-build`, `pulp ui` runs that tool. Everywhere
+else it forwards its arguments and exit status to `vellum ui`.
+
+#### Finding the Vellum CLI
+
+`pulp ui` and the other commands that moved to Vellum use the first of these
+that exists:
+
+1. `$PULP_VELLUM_CLI`. When it is set but names a missing file, nothing else is
+   tried.
+2. `vellum` on `PATH`.
+3. The Vellum an installed Pulp SDK carries for `pulp.lock`'s pinned version,
+   `<prefix>/share/pulp/vellum-sdk/<version>/vellum_cli.py`. `<prefix>` is
+   found from the real path of the running CLI, and the script runs under
+   `python3` with `VELLUM_SDK_ROOT` set to that directory. Only the pinned
+   version's directory is used, and only when neither that directory nor the
+   script is a symlink to somewhere else.
+
+When none exists, the command exits 2 and prints the commands that install
+the pinned Vellum:
+
+```bash
+bootstrap_dir="$(mktemp -d)"
+gh release download v<version> --repo Generous-Corp/vellum --pattern install.sh --dir "$bootstrap_dir"
+sh "$bootstrap_dir/install.sh" --version <version>
+```
 
 ### upgrade
 
@@ -3500,7 +3615,7 @@ Subcommands:
 | `validate <path>` | Validate a kit directory, content-pack directory, `pulp.package.json`, `.pulpkit`, or `.pulpcontent` archive without executing package code |
 | `inspect <path>` | Print the manifest summary, capabilities, dependency package ids, and validation issues |
 | `plan <path>` | Produce a reviewable project-mutation plan from a kit directory, manifest, or `.pulpkit` archive without writing files; rejects `content-pack` manifests, and dependency packages are resolved only by curated `pulp add <id>` ids |
-| `verify <path>` | Run declared validation-profile checks after plan review; default mode is metadata-only, and `--execute-screenshots` explicitly renders Pulp screenshot profiles through the project screenshot tool and compares `expectedImage` baselines when declared, honoring optional `visualToleranceBytes` |
+| `verify <path>` | Run declared validation-profile checks after plan review; default mode is metadata-only, and `--execute-screenshots` explicitly renders Pulp screenshot profiles through the project screenshot tool and compares `expectedImage` baselines when declared, honoring optional `visualToleranceBytes`. In an SDK whose UI comes from Vellum there is no screenshot tool: each screenshot profile fails with `capability-unavailable`, naming `vellum screenshot --bundle <prepared Vellum authoring bundle>` for an unsized capture |
 | `apply <path> --yes` | Apply a reviewed local kit plan from a kit directory, manifest, or `.pulpkit` archive: rejects `content-pack` manifests, writes `.pulp/kits.lock.json` with `manifest_sha256`, generated `cmake/pulp-kits.cmake`, declared copied files, and UI-kit interface metadata |
 | `remove <kit-id> --yes` | Remove an installed kit using only `.pulp/kits.lock.json` ownership records |
 | `pack <path>` | Create a `.pulpkit` or `.pulpcontent` archive with `files.sha256.json` |
@@ -3741,3 +3856,33 @@ Color output is auto-detected based on TTY. Non-TTY environments (pipes, CI) get
   `codesign`, `pkgbuild`, and `notarytool`; Windows signing uses `signtool`;
   Android packaging/signing uses Gradle and Android SDK build tools.
 - `pulp upgrade` requires internet access and `curl` (macOS/Linux) or PowerShell (Windows).
+
+## bench
+
+`pulp bench ab|fairness|report|env|controls` compares plugin bundles under an
+immutable paired measurement contract. This experimental build supplies the
+coordinator, statistics and report replay; platform worker suites are unavailable
+(`ab`, `fairness` and `controls` exit 2). `env --json` emits unavailable platform
+probes and fails its quiet gate closed (exit 3).
+
+```sh
+pulp bench ab --a A.clap --b B.clap --suite cpu --pairs 30 --out comparison
+pulp bench ab --resume comparison --json
+pulp bench fairness --a A.clap --b B.clap
+pulp bench controls --a BenchFixture.clap --suite cpu
+pulp bench report comparison --json
+pulp bench env --json
+```
+
+The measurement commands accept `--format au|vst3|clap`, `--suite`, `--pairs`,
+`--rates`, `--blocks`, `--stimulus`, `--state-a`, `--state-b`,
+`--content-manifest`, `--gate-profile`, `--gate-cmd`, `--margin`, `--out`,
+`--chunk-minutes`, `--max-attempts`, `--worker-timeout-ms`, `--allow-onscreen`,
+`--bit-identical`, `--deep`, `--label-a`, `--label-b` and `--json`.
+`--resume` uses the saved plan and accepts only `--json` beside it.
+Controls require an explicit `--a` fixture bundle in this build.
+
+Exit 0 is a produced report; 1 is a void batch with no verdict table; 2 is bad
+input, missing worker or execution failure; 3 is an unavailable instrument.
+Reports use `pulp.bench.ab.v1`. See the [plugin A/B benchmark guide](../guides/plugin-ab-bench.md)
+for the exact statistics, control, worker, gate executable and journal contracts.

@@ -69,7 +69,7 @@ functions:
 
   - name: pulp_add_plugin_bundle
     status: usable
-    summary: Package MANY plugins into ONE binary per format (CLAP, VST3) — the multi-plugin counterpart to pulp_add_plugin.
+    summary: Package MANY plugins into ONE binary per format (CLAP, VST3), the multi-plugin counterpart to pulp_add_plugin. In an SDK that serves its UI from Vellum it builds view-free and each bundled plug-in opens the generated Vellum parameter editor.
     required:
       - FORMATS
     optional:
@@ -124,6 +124,13 @@ functions:
       - BUNDLE_ID
       - VERSION
     docs: reference/cmake.md#pulp_add_app
+
+  - name: pulp_link_standalone_host
+    status: usable
+    summary: Link the standalone host a program running pulp::format::StandaloneApp needs, Pulp's standalone or the view-free one in an SDK that serves its UI from Vellum; pulp::format alone carries no StandaloneApp.
+    required:
+      - target
+    docs: reference/cmake.md#pulp_link_standalone_host
 
   - name: pulp_declare_standalone_document_type
     status: usable

@@ -59,8 +59,17 @@ if(PULP_ENABLE_PULP_VELLUM_AUDIO)
         "${CMAKE_CURRENT_SOURCE_DIR}/pulp-vellum-audio/tests")
 endif()
 
+# The in-tree Vellum UI mode builds it unless the configure says otherwise: the
+# inspector's component tree walker (ViewInspector) lives here.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_vellum_components_default ON)
+else()
+    set(_pulp_vellum_components_default OFF)
+endif()
 option(PULP_ENABLE_PULP_VELLUM_COMPONENTS
-    "Build integrations/pulp-vellum-components (retained Pulp view components on Vellum views)" OFF)
+    "Build integrations/pulp-vellum-components (retained Pulp view components on Vellum views)"
+    ${_pulp_vellum_components_default})
+unset(_pulp_vellum_components_default)
 if(PULP_ENABLE_PULP_VELLUM_COMPONENTS)
     add_subdirectory(pulp-vellum-components)
     set_property(GLOBAL APPEND PROPERTY PULP_INTEGRATION_TEST_DIRS

@@ -51,7 +51,8 @@ set_tests_properties(release-artifact-scan-negative-control PROPERTIES
 # pass. `control-stripped` is per-artifact and stays with the control scanner.
 pulp_release_artifact_active_gates(_pulp_pra_gates)
 function(_pulp_release_artifact_class_scan class target)
-    if(NOT TARGET ${target})
+    pulp_test_retired_in_vellum_mode(release-artifact-scan-${class}-${target} _retired)
+    if(_retired OR NOT TARGET ${target})
         return()
     endif()
     get_target_property(_type ${target} TYPE)
@@ -87,8 +88,14 @@ if(_pulp_pra_gates)
             message(FATAL_ERROR "release-artifact scan: class-scan gates were lost before registration")
         endif()
         _pulp_release_artifact_class_scan(cli pulp-cli)
-        _pulp_release_artifact_class_scan(plugin-bundle PulpUiScriptFixture_CLAP)
-        _pulp_release_artifact_class_scan(standalone PulpUiScriptFixture_Standalone)
+        _pulp_release_artifact_class_scan(plugin-bundle PulpUiScriptVellumFixture_CLAP)
+        _pulp_release_artifact_class_scan(standalone PulpUiScriptVellumFixture_Standalone)
+        # The in-tree Vellum UI mode does not build every SDK library yet
+        # (pulp-standalone), so it reports the SDK-library scan as pending.
+        pulp_test_retired_in_vellum_mode(release-artifact-scan-sdk-libraries _pulp_sdk_scan_retired)
+        if(_pulp_sdk_scan_retired)
+            return()
+        endif()
         if(NOT DEFINED PULP_SDK_TARGETS)
             message(FATAL_ERROR
                 "release-artifact scan: PULP_SDK_TARGETS is undefined at the end of the root directory")

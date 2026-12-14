@@ -8,7 +8,8 @@
 //
 // The selection belongs to the plug-in target, not to the Pulp libraries it
 // links. `pulp_add_plugin(... UI_SCRIPT ...)` generates one small source for
-// each VST3, CLAP, AU, AAX, Standalone and ControlHost target, and
+// each VST3, CLAP, AU, AAX, macOS AUv3 framework, Standalone and ControlHost
+// target, and
 // `pulp_use_kit_ui()` one for every format target that exists when it runs;
 // that source's static initializer calls `register_editor_assets()`. Every
 // editor path (ViewBridge in each adapter, the standalone window, the control
@@ -24,9 +25,11 @@
 // - The on-disk paths: absolute build-machine paths a dev build
 //   (`PULP_DEV_BUILD`) also records so a hot-reloading editor can watch the
 //   file being edited. A release build records none. The paths are absolute
-//   build-machine paths, so `UI_SCRIPT` is not applied to AUv3: an iOS app
-//   extension cannot resolve them, and an AUv3 editor ships its script inside
-//   the extension bundle instead.
+//   build-machine paths, so `UI_SCRIPT` is not applied to the iOS AUv3: an iOS
+//   app extension cannot resolve them, and its editor ships its script inside
+//   the extension bundle instead. A macOS AUv3 framework embeds the script like
+//   the other formats; the embedded copy wins unless a hot-reloading editor can
+//   read the recorded file, which a sandboxed extension cannot.
 //
 // Registration runs at static-init time, so the record is POD: no heap, no
 // std::string, no logging. The byte arrays it points at are constant-initialized

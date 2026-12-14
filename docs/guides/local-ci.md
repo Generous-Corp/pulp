@@ -11,6 +11,12 @@ only when it is narrow: at most eight test executables, and no regeneration of
 stale warm directory rebuilds far more than the diff reaches, and the step then
 adds no rebuilt-binary tests and logs why.
 
+The affected-test step runs whenever the build succeeded, even if the fast
+deterministic tier or the merge-queue ejection guards failed before it, so a
+single run reports both sets of failures and the check fails if either does.
+It is skipped when the build did not succeed or the run was cancelled. The
+merge-group lane keeps `--stop-on-failure` and is unchanged.
+
 The macOS retarget lane keeps the untrusted-runner boundary for contributor
 code and invokes `tools/ci/governed-build.sh` inside that namespace for its
 build. This preserves the lane's runner isolation while applying the same
@@ -861,6 +867,7 @@ Each routed workflow resolves its runner with `windows_runner_selector.py
 | Workflow | Job | Lane by default on | Hosted when |
 |---|---|---|---|
 | `cross-platform-check.yml` | Windows build + test | the nightly, a dispatch | opted in |
+| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names a ref, hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
 | `software-gpu-proof.yml` | Windows WARP proof | the nightly, a dispatch | opted in |
 | `control-shipping-native.yml` | `windows-x64` leg | the nightly, a dispatch | opted in (the only way a pull request runs it; otherwise deferred) |
 | `coverage.yml` | Coverage report (Windows, Clang) | a schedule while the lane is idle, a dispatch | opted in (the only way a pull request runs it) |
@@ -1137,6 +1144,44 @@ merge group already runs the suite on the exact commit that lands. A push
 therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
+
+## The nightly full build has a time budget and a freshness alarm
+
+`nightly-full-build.yml` is the only run of every test label the per-PR gate
+excludes (`validation`, `slow`, `performance`, `bench`, `quality-lab`). Its
+suite is about 28,000 tests and roughly three hours of serial ctest time, on
+top of an hour and a half of build. Run serially it overran the stale-run
+reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
+
+- **ctest runs in parallel at the governed share.** `-j` comes from
+  `tools/ci/governed-build.sh --probe-jobs` (the same bound `pulp build` uses:
+  the lower of the cores and RAM divided by 1.5 GiB), capped at 4 because
+  several tests configure and build whole trees. It is never the whole
+  machine. `--timeout 120` is the per-PR gate's default for a test that sets no
+  `TIMEOUT`; the slow configure and packaging tests set their own.
+- **CTest timing history follows trusted gates.** The build workflow restores
+  the newest successful `merge_group` or `main` artifact into
+  `Testing/Temporary/CTestCostData.txt` before ctest, running the restore
+  script from the protected base commit rather than the checked-out tree, so
+  the token-bearing step never executes the code under test. Pull-request runs do not
+  read or publish this file. Invalid data is ignored, so ctest keeps its
+  default ordering. Successful trusted runs publish the updated file for the
+  next ephemeral VM.
+- **The budget sits under the reaper's cutoff.** The job has
+  `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
+  ctest. A run that overruns now ends in a named step timeout. The reaper's
+  240-minute cutoff is unchanged, and
+  `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
+  budget reaches it.
+- **An unfinished ctest is a failure, a failing test is not.** A ctest killed
+  by its timeout or a cancel writes no status, and `Compute result` reads that
+  as an incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking
+  issue then names the tests still running when it stopped.
+- **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
+  reads the nightly's runs on `main` and opens one tracking issue ("Nightly
+  full build has had no success in 36 hours") when none has succeeded in that
+  time, whatever the cause: cancelled runs, a dropped schedule, a disabled
+  workflow. It closes the issue when the nightly succeeds.
 
 ## Windows runs nightly, not per merge
 
@@ -1848,8 +1893,12 @@ empty, and a commit shared by two pull requests counts as none), never a pull
 request in this group, never a run whose head already carries a group pull
 request's head, never a pull request whose own diff touches the test, and
 never a merge-group run (a broken entry fails every group it joins under a
-different tip); passed in main's tip gate run by name (its `ctest.junit.xml`, so a test
-new in the group never qualifies); is not `pr-fast` or drift-fast; is not
+different tip); passed by name in the gate run of the group's own base commit
+(`merge_group.base_sha`, its `ctest.junit.xml`, so a test new in the group never
+qualifies; when that gate executed nothing, the newest first-parent ancestor
+within 10 commits and 24 hours of commit time whose macOS suite ran (a commit with no macOS suite context
+reads as not run), recorded as `main_sha` and
+`main_distance`); is not `pr-fast` or drift-fast; is not
 touched by the group (its name in a changed file, or a changed declared input
 or command path, from `compare/main...<sha>`, unread when truncated); and is
 not a build failure (a "not run" test other than a deliberate skip, or
@@ -1874,7 +1923,13 @@ labelled `ci:flake` and `flake-quarantine`, carrying a
 `pulp-flake-quarantine/v1` marker with a 14-day expiry. The `macos` gate
 (`Resolve flake quarantine`, merge groups and full-suite pull-request runs)
 excludes active quarantines from ctest, keeping a test the change touches, and
-`Quarantined flaky tests (advisory)` runs them without gating. At expiry the
+`Quarantined flaky tests (advisory)` runs them without gating. The resolve step
+runs the base's `flake_quarantine.py` from a `git archive` of the base's
+`tools/ci` and `tools/scripts`, as the merge-group gate does, so the modules it
+imports come along. When the tool cannot run (no base, an extraction or import
+failure, or the tool reporting it could not read the quarantine issues), the step sets `applied=false`, prints a warning
+and a job-summary line saying the quarantine did not run, and leaves `count`
+unset; it stays advisory, so every test then runs in the gate. At expiry the
 sweep removes the label and the test is back in the required lane; closing the
 issue or removing the label ends a quarantine early. Only excusals after a
 test's latest quarantine began count toward the next one.
@@ -2282,6 +2337,26 @@ Detecting a partially degraded gate pool needs capacity measured against demand 
 a busy pool and a pool at a third of capacity look alike from host presence — and
 nothing implements that today.
 
+## Running `gates.sh` in a fresh checkout or worktree
+
+`tools/scripts/gates.sh origin/main` checks its prerequisites once, before any
+gate, with `gates_preflight.py`, and prints one list with the exact command for
+each. `tools/scripts/gates.sh --bootstrap origin/main` performs the automatic
+ones and continues:
+
+- a shallow clone (`git fetch --unshallow`) and the `pulp-gpu-ledger` merge driver
+  plus hooks path (set for this worktree only) always apply;
+- the VST3/AU SDKs (`./setup.sh --deps-only`), the jsx-runtime packages (`npm ci`)
+  and the CMake file-API reply of an existing build dir block only when the diff
+  reaches a lane that configures a build, and are otherwise printed as notes;
+- a Vellum-enabled build dir is never chosen as the gate build dir and is never
+  moved.
+
+Knobs, each of which prints NOT CHECKED when it skips something:
+`PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
+lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
+default 600).
+
 ## Host resource governance
 
 Pulp's local Macs are shared: CI validation builds run alongside agent and
@@ -2418,6 +2493,24 @@ and unbounded MSBuild link parallelism trips LNK1104 on ARM64.
 line. Host-side setup and the deeper lease/role/memory-axis mechanics live in
 the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 `scripts/host_profile.py`, `tartci host-profile` / `tartci leases`).
+
+## The required macOS gate builds in the Vellum UI mode
+
+On Apple Silicon the required `macos` gate configures with
+`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it needs,
+the same way the darwin-arm64 release SDK is built. Pulp's UI target names
+(`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
+`pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
+`~/.local/share/pulp/vellum/<tag>` and verifies by digest; Pulp's own UI
+directories are not built. Vellum ships a darwin-arm64 SDK only, so Intel and
+the other platforms keep Pulp's own UI.
+
+The gate's exact GPU-audio provider proof is off in this mode: it binds GPU
+audio to Pulp's own Skia/Dawn, and in the mode Dawn is Vellum's provider
+library, so the proof runs in a default build instead. A gate failure that names a missing `pulp::view` header
+or target is usually a consumer that still reaches for Pulp's own UI, not a
+broken Vellum SDK; check `PulpVellumUiInTree.cmake`'s skip and retire lists
+first.
 
 ## `brew update` in the macOS gate is advisory, not a gate
 
@@ -2558,8 +2651,9 @@ optional and is not part of the checked set.
 
 ## Every build leg reports its toolchain against the manifest
 
-Before configuring, each `build.yml` leg runs `tools/toolchain/check_env.py
---format github`. It prints one `::warning::` annotation per tool whose version
+After installing build-time Node dependencies, each `build.yml` build leg
+runs `tools/toolchain/check_env.py --format github`. It prints one
+`::warning::` annotation per tool whose version
 differs from `tools/toolchain/manifest.toml` (`python3`, `cmake`, `ninja`,
 `node`, `rustc`, `clang-format`, `mise`, and the npm lockfile installs), with
 the found version, its path and the fix. The step is report only: the manifest
@@ -2907,9 +3001,22 @@ Python tool scripts and skill docs select through generated families.
 `test/ctest_script_inputs/` (each script-driven ctest's entry and the
 inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
-`.shipyard/changed-surface-families.toml`, which the selection names as its
+`.shipyard/changed-surface-families.toml`. Each such family is named after
+its first script (`script-readers-<stem>`), so a change to a script's readers
+edits that family's `tests` list instead of renaming it, and concurrent pull
+requests that add different scripts merge without a conflict in the file.
+The selection names that file as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
-policy path), plus `agent-skill-docs` for
+policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
+the generator writes TOML shards under that directory. Each shard holds
+fewer than 1,000 lines and 60,000 bytes. Reader families land in one of
+`SHARD_BUCKETS` hash buckets chosen from their first path, and a test fails when
+any shard passes 85% of either limit, so raise `SHARD_BUCKETS` before a shard
+overflows. The output requires one source
+setting and rejects a legacy file beside the directory. Use a Shipyard
+planner that supports `families_dir` before switching the selector.
+
+The generator also emits `agent-skill-docs` for
 `.agents/skills/*/SKILL.md` and a `script-surface-whole-tree` family that adds
 the drift, lint, registry, sync, guard, census, inventory and probe tests to
 any of those changes. A `script-surface-environment-bound` family likewise
@@ -3193,6 +3300,14 @@ evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
 
+**Contexts are read from their own check suite.** A required context produced
+by a workflow other than `build.yml` is read from that merge-group run's check
+suite (`check-suites/<id>/check-runs`, paginated), never from the commit-wide
+`commits/<sha>/check-runs` list. Main's tip collects several hundred check runs
+from `workflow_run`, `issue_comment` and scheduled workflows, so a commit-wide
+first page misses the merge-group contexts and reports them as missing. The
+read costs one call per producing workflow.
+
 **Shipyard reads the signal.** `.shipyard/config.toml` sets
 `[base_health] auto_jump = "dry-run"`: `shipyard base-health --act` records
 "would jump PR #n" once per poisoned episode that names a `candidate_fix_pr`,
@@ -3385,17 +3500,21 @@ comparison, and the allowlisted code/build files (`CMakeLists.txt`,
 `agent_capability_manifest.py`) may change only their version values. The outcome is still reported as `taken`. See
 [version-at-land cutover](version-at-land-cutover.md#cheap-ci-for-the-bump-pr).
 
-Every run on the release bot's bump reports the outcome as a `bump-fast-path`
+Every classify run reports the outcome as a `bump-fast-path`
 notice on the `classify` job, and in its step summary: `taken`, or `refused:`
 followed by the reason. The reason is the verifier's own line (`verifier: ...`),
 `shape: no trusted verifier base` when the group or pull-request base resolves
 no trusted base (for example, main moved more than one queue entry past the
 bump's parent, a case the verifier is never asked about), or `the protected
-base has no verifier`. Only the bump is reported; other runs print nothing.
+base has no verifier`. The report itself includes only runs for the release bot's
+bump branch (including merge-group entries for that pull request); non-bump
+classify notices are not counted.
+A run from before the notice existed counts as `unreported`, never as taken.
 `tools/scripts/bump_fastpath_report.py` counts the notices
 (`--days 7` by default), and `.github/workflows/bump-fastpath-weekly.yml` runs
-it every Monday into its job summary. A run from before the notice existed
-counts as `unreported`, never as taken.
+it every Monday into its job summary.
+
+A merge group with one earlier queue entry ahead of the bump takes the fast path only while the ALLGREEN ruleset is live and the earlier entry's exact head has its own successful build merge-group run. The verifier is read from protected main and must reproduce the cumulative tree byte for byte. A stacked entry never falls back to the allowlist pass, and the report counts such refusals as `stacked-refused`.
 
 The four advisory workflows that `pull_request: auto_merge_enabled` starts
 (`coverage.yml`, `control-shipping-native.yml`, `examples-validation.yml`,
@@ -3428,6 +3547,16 @@ in the kernel on a privacy prompt nobody can see. `gh` must resolve to the
 ledger. The job refuses to run otherwise. Shipyard re-reads the exact-head
 approval immediately before each enqueue and refuses on a HOLD, a missing
 approval, or unreadable state. The native queue then validates and merges.
+
+Dependabot pull requests are admitted by the same steward. They carry no
+`steward-handoff` receipt, so the steward would otherwise leave them
+`shipyard:unmanaged`; `[auto_merge] adopt_bot_authors = ["dependabot"]` in
+`.shipyard/config.toml` opts that one author in. Adoption is not approval by
+bot identity: the steward enqueues a Dependabot head only when the exact-head
+`review-verdict` (a required check bound to the fleet App) is `Approved` and
+every required check is green at that head. Holds, `shipyard:no-auto-merge` and
+provenance labels still win. The list is read from the base ref, and must never
+name a shared identity such as `github-actions`.
 
 `.github/workflows/shipyard-merge-steward.yml` is a read-only diagnostic. It
 has no schedule, no `apply` input and only read-scoped tokens, and it is not in
@@ -3462,6 +3591,8 @@ in flight finish, so a suite failing at test 101 runs about 8 more, not 21,663.
 
 Both event-dependent ctest decisions (this flag, and the label set) live in
 `tools/ci/ctest_gate_args.py` so they are stated once and tested.
+Linux-only parked tests live in `LINUX_TEST_QUARANTINES` in the same file. Each entry names the test, a tracking record and an expiry date; `build.yml` passes the resulting `test_exclude` to ctest as an anchored name exclusion, only on the Linux runner. After the expiry date the step fails instead of silently skipping.
+
 `tools/ci/test_ctest_gate_args.py` (ctest `ctest-gate-args-selftest`) pins the
 rules AND asserts `build.yml` still calls the module and still passes both
 outputs to ctest, because a decision module that is correct but unreferenced
@@ -3961,18 +4092,18 @@ Two candidate signals were evaluated against live runs and are deliberately
 
 ### One flake re-enqueue when the same test ejected two pull requests
 
-`[auto_merge] flake_requeue = "apply"` (a bounded trial from 2026-11-17) lets
-the steward re-enqueue an approved, green head once, with no new push, when the
-test that ejected its merge group also ejected a different pull request's group
-within 24 hours. The guards are once per head; a breaker, so a re-admitted head
-ejected again on the same signature stops that signature; and, for the trial,
-`flake_max_requeues = 1` re-enqueue per signature per window (Shipyard's
-default is 3). The steward also files one root-cause
-issue per signature. The rollback is manual: the steward tick's `flake_requeue` records are
-read daily, and the trial goes back to `"shadow"` if a re-admitted group fails
-again on the same signature, or after 2 re-admissions in 7 days. In
-5 days of shadow it made one decision: #12448, with #12374, at 2026-11-17
-10:04Z, about 54 minutes before that head was actually re-enqueued.
+`[auto_merge] flake_requeue = "shadow"` has the steward record, without
+acting, when it would re-enqueue an approved, green head once with no new push
+because the test that ejected its merge group also ejected a different pull
+request's group within 24 hours. Each decision and the per-signature root-cause
+record appear in the steward tick's `flake_requeue` block.
+
+It does not run in `"apply"`. The only evidence it uses is another merge
+group's failure, which the decisions contract (row 34) does not accept as flake
+corroboration: merge-group heads are not independent, because a deterministic
+breakage carried by one queue entry fails every group behind it. A same-head
+re-enqueue after a test failure is also a retry of the kind row 14 rules out.
+Running it in `"apply"` again needs its own contract row first.
 
 ### One same-head retry after a network ejection
 
@@ -5073,9 +5204,19 @@ a variable edit alone.
 
 ## Whether the gate has a GPU is observed, not assumed
 
-Every GPU case in the suite skips when no adapter is present, which is the right
-behavior on a developer laptop and on the GitHub-hosted runners that carry no
-representative GPU. It also means a green `macos` check reads the same whether
+The GPU-audio and GPU-compute cases decide whether they may skip from the
+operating system, not from Pulp's own GPU stack
+(`test/support/gpu_device_expectation.hpp`): on macOS, when Metal reports a
+non-paravirtual device, a case that cannot get a GPU device fails with its
+reason instead of skipping, so a GPU stack that fails to start cannot pass as
+"no GPU". Each binary prints its decision once, `GPU expected=true (<device>)`
+or `GPU expected=false (<why>)`. A virtual machine's paravirtual device reads
+`GPU expected=false (paravirtual, unmeasured)`, so in the Tart gate VM and on
+the hosted runners those cases still skip until the lane is measured;
+`PULP_GPU_SOFTWARE_ADAPTER` and `PULP_GPU_AUDIO_FORCE` also make a run
+explicitly GPU-free. Other GPU cases skip when no adapter is present, which is
+the right behavior on a developer laptop and on the GitHub-hosted runners that
+carry no representative GPU. It also means a green `macos` check reads the same whether
 the self-hosted runner has a working adapter or quietly lost one: the skipped
 cases are the only difference, and nothing fails.
 
@@ -9150,6 +9291,160 @@ call it as `python3 tools/scripts/download_retry.py URL DEST`. The macOS
 `brew install ccache` step in `build.yml` uses the same schedule inline. A new
 workflow download should use the helper rather than a bare `curl -fsSL`.
 
+## Reclaiming agent lane clones
+
+Agent lanes live in plain clones under `<worktrees>/lanes/<lane>/<clone>`, which
+`clean_worktree_builds.sh` and `clean_build_cov.sh` never see because they only
+walk `git worktree list`. `tools/scripts/clean_lane_builds.py` covers those
+clones. It is a dry run by default and prints a plan id; acting needs
+`--yes --plan-id <id>` with the id a person reviewed.
+
+```bash
+python3 tools/scripts/clean_lane_builds.py --root /Volumes/Atelier/Code/agent-worktrees/lanes             # report + plan id
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --verbose                                     # explain every held entry
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --lane w-foo --yes --plan-id <id>             # act on that plan
+```
+
+What it considers, per git checkout found up to three levels below each lane
+directory:
+
+- top-level build output directories (`build`, `build-*`, `build_*`, `_build`,
+  `.build`, `DerivedData`) that prove they are CMake build trees: a regular
+  `CMakeCache.txt` whose `CMAKE_CACHEFILE_DIR` is the directory itself. A
+  build-named directory without that proof is data;
+- directories a person enrolled by putting a regular `.reaper-disposable` file
+  (not a link) in them (an extracted SDK copy, a package staging tree). A
+  directory is never guessed
+  to be disposable from its name or size: anything else is data;
+- the whole lane directory.
+
+A build or enrolled entry is reclaimable only when all of these hold:
+
+1. HEAD is an ancestor of the remote's live default branch (from `git ls-remote`,
+   never a local tracking ref), or a pull request that contains HEAD is merged
+   into that branch or closed, and none is open. `ghread` answers for
+   Generous-Corp repositories and `ghapp` for danielraffel repositories; a
+   commit with no PR, an unknown owner or a failed call blocks. A dry run
+   caches merged and closed answers for six hours in
+   `~/.cache/pulp/lane-reaper/pr-states.json`; the acting pass never uses it.
+2. Nothing in the checkout changed in the last 48 hours (`--idle-hours`). The
+   acting pass's own earlier removals in the same checkout do not count; any
+   other change does.
+3. No live process has a cwd or open file under the checkout. The dry run takes
+   one `lsof` snapshot; an acting pass takes a fresh one per target and another
+   after each rename. Each must list the reaper itself as a control; a listing
+   without it, an `lsof` that exits nonzero, or no `lsof` stops the run with
+   exit 3 or puts the entry back.
+4. The tracked tree is clean, and no tracked path is marked `assume-unchanged`
+   or `skip-worktree` (status cannot see edits to those, so a sparse checkout
+   is held too). The clone has no legacy grafts, shallow boundary or replace
+   ref, which would change the ancestry the merge proof reads.
+5. The entry holds no tracked file, no `.reaper-keep` marker, no `.reaping-*`
+   entry at any depth, and no git repository, worktree file or bare repository
+   anywhere inside it (an unreadable directory counts as a hit).
+6. No `.reaper-keep` marker sits on the entry, its checkout, a wrapper
+   directory above it, its lane or the root; a marker holds everything beneath it.
+
+A whole lane is reclaimable only when every checkout in it:
+
+- has a head in the default branch or in a PR merged into the default branch (a
+  closed, unmerged PR frees builds, never the lane);
+- has a clean tracked tree and no untracked or git-ignored files outside build
+  and enrolled entries;
+- has no stash and no unfinished merge, rebase, cherry-pick, revert or bisect,
+  owns no linked worktree under `.git/worktrees`, records no active worktree
+  lineage, marks no tracked path `assume-unchanged` or `skip-worktree`, and has
+  no legacy grafts, shallow boundary or replace ref;
+- has a durable copy of every ref it holds, remote-tracking refs included (a
+  stale one can be the last copy of history the server deleted). Each commit
+  must be reachable from a tip `git ls-remote` reports at that moment, or be
+  exactly the head of a PR merged into the known default branch. An annotated
+  tag counts only when the remote reports that exact tag object. Git's own
+  stash ref is exempt (a stash holds the lane anyway); any other ref under
+  `refs/stash` needs a durable copy. Commits that only a reflog still reaches
+  are not retained.
+
+The lane itself must also hold no file or directory outside its checkouts, no
+`.reaping-*` entry at any depth, and no git repository other than its checkouts
+anywhere inside it (including inside their build entries). It must have been idle for 7 days (`--lane-idle-days`)
+with nothing open under it. A lane with no checkout is never reclaimed. Put an
+empty `.reaper-keep` file in a root, lane, wrapper directory, checkout or entry
+to opt it out.
+
+Git runs only under trusted configuration. Inherited `GIT_*` variables are
+dropped, no system config is read, and the global config is the operator's
+`PULP_REAPER_GIT_CONFIG` file (for example an SSH rewrite for github.com) or
+nothing. Every core setting that can run a program is overridden. No git
+process the reaper starts in a clone reads the clone's own config file: it is
+read once as text, and a clone that sets a key outside a fixed allowlist (a
+filter or diff driver, a URL rewrite, an include, an ssh or credential helper,
+a worktree config extension) is held. Every later git command runs with
+`GIT_DIR` pointing at a private directory whose config is that snapshot and
+whose objects, refs, logs, index and info are links into the clone, so a config
+changed after the snapshot never takes effect and nothing it names can run. A
+clone with initialized submodules (anything under `.git/modules`) is held,
+because their config never passed the check, and status never recurses into
+submodules. The remote is listed at
+the canonical `git@github.com:<owner>/<repo>.git` built from origin, from outside
+the clone and only for an owner with a PR provider.
+
+`--root` must be a directory named `lanes` or hold a regular `.lane-reaper-root`
+file (not a directory or a link); any other root is refused with exit 2, so a directory of primary checkouts is never
+treated as a lane root.
+
+Acting. The plan id covers the root and, per reclaimable target, its path,
+device, inode, modification time and a digest of every descendant: name, type,
+size, inode, modification time and change time, plus the contents of every
+regular file up to 64 KiB. A write, or putting a modification time back,
+always sets the change time, which no user can set, so a same-length rewrite
+with its old modification time restored still changes the digest; a larger
+file is bound by those times, not by its contents. Any such change since the
+dry run refuses the whole pass (exit 2). The plain-text plan lists every path
+the id covers; in it and in its header, control characters print as `\xNN`
+and a backslash as `\\`, so every printed path reads back unambiguously. Before
+each removal the target is assessed again from scratch with a fresh process
+listing and no cached PR answers, and must still be the same object. The parent
+directory is then opened without following links and checked against the one
+that was assessed, and the entry is renamed to a `.reaping-*` name and deleted
+through that open directory. After the rename, keep markers on the entry and
+every directory up to the root, the descendant digest, activity across the whole
+checkout, a fresh process listing across the checkout, and finally the parent's
+identity and exact entries are checked, and any doubt renames it back. The
+process listings keep which process and descriptor hold each open file, and
+leave out only the reaper's own descriptor on the parent it is removing from;
+any other open file under the checkout, the reaper's own included, holds it. The pass
+records the entries each parent must hold after its own removals, so an outside
+change in between is never mistaken for its own. `--yes` needs Python 3.11 or
+newer, for `shutil.rmtree(dir_fd=)`, and refuses otherwise.
+
+A `.reaping-*` entry, whether left by an interrupted removal, one that could not
+be renamed back, or anyone else, is never deleted by the tool and never a
+candidate, even with a disposable marker inside. It is reported as a `leftover`
+for a person to check and remove, in scoped passes too, and it holds its lane. The root lock file is opened without following links or truncating and
+must be a single-link regular file the user owns; it stops two acting passes at
+once.
+
+Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-selftest`).
+The fixtures use their own git config, so a user's commit signing never runs.
+Dry-run tests run on any Python 3.9 or newer; acting tests skip, by name, on an
+interpreter that cannot act.
+
+### Scheduling it
+
+`tools/ci/install-lane-reaper-launchagent.sh` builds a daily 04:30 LaunchAgent
+(nice 19, low-priority IO, log at `~/Library/Logs/pulp-lane-reaper.log`) with
+python3's `plistlib`, lints the staged file and only then replaces the installed
+one. If the new job fails to load, the previous plist is put back and loaded
+again (with no previous installation, the new plist is removed). Installing is an operator decision. The job is always a dry run that logs
+what it would reclaim with the plan id; there is no unattended acting mode,
+because acting needs a reviewed plan id. Install from a checkout that tracks
+main, because the job runs the script from that checkout.
+
+```bash
+tools/ci/install-lane-reaper-launchagent.sh --root /Volumes/Atelier/Code/agent-worktrees/lanes
+tools/ci/install-lane-reaper-launchagent.sh --uninstall
+```
+
 ### Pre-push merge-tree time budget
 
 `PULP_PREPUSH_MERGE_TREE_BOUND` (default 30 seconds, 0 to disable) supplies the
@@ -9160,3 +9455,7 @@ worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
 NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
+
+## Commit IDs are 40 or 64 hex
+
+The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queue checks in `build.yml`, `macos-ci-arm-refusal.yml` and `macos-tier-record.yml` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63. The Apple `cdhash` stays 40 hex.

@@ -54,6 +54,27 @@ tools:
   availability: always
   skill: view-bridge
   caveat: Records observations, never a verdict — the paired comparison and its negative controls live in Vellum tools/parity/host_lane.py. Read-back uses CGWindowListCreateImage on the probe's own off-screen window; a frame with read=false is a blind instrument, not an empty editor. Animated editors do not reproduce pixel for pixel across runs.
+- name: editor-ab
+  path: tools/editor-open/editor_ab.py
+  category: editor-open
+  use_when: You need to know whether a candidate build of a plug-in's editor is at least as fast and as smooth as a reference build (the Pulp-UI build for a UI-stack change or a Vellum pin bump, pinned main otherwise), with gates that fail on the specific defects of a slow embedded editor.
+  invocation: python3 tools/editor-open/editor_ab.py --a A/Product.clap --b B/Product.clap --format clap --script product-editor.script --runs 10 --scales 1,2 --out-dir out --label product-clap
+  inputs: Two built bundles of the same plug-in (CLAP, VST3 or AU v2, loaded from their paths; an AU is registered with the probe process only, nothing is installed), an editor script of input events with at least one watch step, and the pulp-editor-ab-probe build target.
+  outputs: LABEL.md (per scale, each metric's A and B medians against A's own run-to-run floor, and the behaviour gates with their evidence, including the frame gates from one extra --check-frames run per build that reads back every presented frame), LABEL-runs.json (every run, re-judged with --evaluate), the per-run probe JSON and WAV. Script ops cover left and right clicks, drags, keys, typed text, scroll, live resize, watch windows and close-and-reopen. Exit 0 pass, 1 a gate failed, 3 inconclusive, 2 setup error.
+  availability: always
+  skill: view-bridge
+  caveat: Editors run off-screen and never key, so focus, keyboard, on-screen vsync and a host's own window handling are out of reach; frame counts are relative between A and B, not real fps. Ratchet verdicts are only as good as A's floor, which is wide on a loaded host (a busy host has put a 700 ms spread on one build's open time), so run it under a lease. A first run is the cold load and is reported apart. The watch gates fingerprint presented frames, so an editor whose content is static in A but animates in B fails idle-static, and one that animates only on input needs a watch step after input.
+- name: reaper-perf-capture
+  path: tools/testing/daw-smoke/reaper_perf_capture.py
+  category: editor-open
+  use_when: You need before/after numbers for plug-in startup or editor cost in a real host (instantiate, editor open, first frame, idle CPU, RSS, bundle size), with an A/A noise floor so only a real move is flagged.
+  invocation: python3 tools/testing/daw-smoke/reaper_perf_capture.py --baseline trace=OLD_ON.clap,ship=OLD_OFF.clap --candidate trace=NEW_ON.clap,ship=NEW_OFF.clap --editor --runs 10 --out cmp.json
+  inputs: Per build, a PULP_TRACING=ON bundle (pulp build --trace) and the shipping OFF bundle of the same SDK ref (.clap or .vst3; a pair with differing SDK refs is refused), REAPER, and trace_processor (pulp trace fetch). --build alone runs the A/A control.
+  outputs: JSON (schema pulp.reaper-perf-capture.v1) with per-slice count and wall totals split cold/warm, frame metrics from trace_frame_cost.py, OS CPU/RSS per scenario step and over an idle window, an empty-REAPER baseline, the ON-vs-OFF observer effect, a quality block, the A/A noise floor per metric and a verdict; plus a short summary on stderr.
+  caveat: Measures only what the named slices cover; an uninstrumented cost shows up only in the OS CPU and RSS numbers. Slice times are wall clock (a macOS plug-in trace has no thread CPU time) and wall timings on a shared host are noise, reported but never deciding. No param-to-pixel latency. Editor metrics are INCONCLUSIVE, never zero, when the display is locked. Comparisons are distribution-free permutation tests (Hodges-Lehmann shift, Holm-corrected); seeded under the gate recipe at 10 runs the false-regression rate is under 1% and no-change runs are inconclusive under 2% for Gaussian, t(3), lognormal and 10%-outlier noise, but power for a +3 sigma shift falls from 95% (Gaussian) to 36% (outlier runs), and a tail of 3 bad runs in 10 cannot be flagged by any distribution-free test (5 can). Only the shift family exits 1; spread and tail growth are INCONCLUSIVE. Timing, memory and size need 5 runs a side, a gate needs 10 (--recipe row10-editor-ab), and a 3-run capture proves counts only. Quality covers frame, repaint and present counts and event-driven determinism only, and visual and audio parity are not checked, and with --editor the quality block is null (INCONCLUSIVE) when frame counts are missing. A/A runs through the same comparison, so its flags are the measured false-positive rate, not a proof the floor is right. No AU.
+  availability: always
+  skill: daw-smoke
+  docs: guides/daw-smoke.md
 - name: audio-quality-lab
   path: tools/audio/quality-lab
   category: audio
@@ -1142,6 +1163,18 @@ tools:
   availability: always
   skill: import-design
   docs: guides/importing-designs.md
+- name: plugin-ab-bench
+  path: tools/cli/cmd_bench.cpp
+  category: audio
+  use_when: Reanalyse paired plugin measurements with quiet gates, calibrated controls and confidence intervals.
+  invocation: pulp bench report <directory> --json
+  inputs: Immutable plan.json and versioned rows.jsonl from a paired capture.
+  outputs: Deterministic pulp.bench.ab.v1 report.json and report.md; blind controls withhold verdicts.
+  availability: always
+  skill: audio-harness
+  docs: guides/plugin-ab-bench.md
+  cannot_see: Measures one machine at one time, only for the recorded gate, rates, blocks, stimulus and state. Render-thread timing excludes plugin-owned threads; process CPU excludes GPU work. Editors require visible windows. Tails are descriptive below 30 pairs or 10000 calls per run. Same means within the margin, not identity. Platform workers are unavailable in this build; synthetic tests do not prove plugin measurement.
+
 exclude:
 - path: tools/audio/fdn_reference/generate.sh
   reason: Test-fixture generator. It records the FDN reverb's reference envelopes from a released

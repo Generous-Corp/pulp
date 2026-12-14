@@ -161,7 +161,7 @@ class EntryDeltaBaseTests(unittest.TestCase):
         self.assertEqual(entry_delta_base(f"  {'AB' * 20}\n"), "ab" * 20)
 
     def test_zero_malformed_and_empty_shas_are_unusable(self) -> None:
-        for raw in (ZERO_SHA, "a" * 39, "g" * 40, "", None, "origin/main"):
+        for raw in (ZERO_SHA, "0" * 64, "a" * 39, "g" * 40, "", None, "origin/main"):
             self.assertIsNone(entry_delta_base(raw), raw)
 
 
@@ -336,7 +336,7 @@ class WorkflowWiringTests(unittest.TestCase):
         )
         self.assertIn('trusted_verifier_base="$PR_BASE_SHA"', classify_job)
         self.assertIn('[ "$base" = "$PR_BASE_SHA" ]', classify_job)
-        self.assertIn('[ "$base" = "$MERGE_GROUP_BASE_SHA" ]', classify_job)
+        self.assertIn('[ "$base" != "$MERGE_GROUP_BASE_SHA" ]', classify_job)
         self.assertNotIn("mapfile", classify_job)
         self.assertEqual(
             classify_job.count("while IFS= read -r parent; do"),
@@ -347,7 +347,9 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertIn(f'{name}_parent_count=0', classify_job)
             self.assertIn(f'[ "${name}_parent_count" -eq ', classify_job)
             self.assertNotIn(f'${{#{name}_parents[@]}}', classify_job)
-        self.assertIn('[ "${group_parents[0]}" = "$base" ]', classify_job)
+        self.assertIn(
+            '[ "${group_parents[0]}" = "$bump_verifier_base" ]', classify_job
+        )
         self.assertIn(
             '[ "${cumulative_parents[0]}" = "$candidate_base" ]',
             classify_job,

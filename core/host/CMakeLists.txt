@@ -8,6 +8,13 @@ target_include_directories(pulp-host
         $<INSTALL_INTERFACE:include>
 )
 
+# Tempo and ordinary event validation must recognize non-finite host values.
+if(MSVC)
+    set_property(SOURCE src/tempo_param_binding.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:precise)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_property(SOURCE src/tempo_param_binding.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -fno-finite-math-only)
+endif()
+
 target_sources(pulp-host PRIVATE
     src/scanner.cpp
     src/signal_graph.cpp
@@ -85,6 +92,7 @@ target_sources(pulp-host PRIVATE
     src/graph_timing_contract.cpp
     src/baked_graph_processor.cpp
     src/baked_graph_param_injection.cpp
+    src/tempo_param_binding.cpp
     src/baked_codec.cpp
     src/anticipation_eligibility.cpp
     src/anticipation_partition.cpp

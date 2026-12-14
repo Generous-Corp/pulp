@@ -329,7 +329,8 @@ TEST_CASE("HostType process-name classifier covers DAW executable aliases",
     REQUIRE(host_type_from_process_name("Audacity") == HostType::AudacityTenacity);
     REQUIRE(host_type_from_process_name("Tenacity") == HostType::AudacityTenacity);
     REQUIRE(host_type_from_process_name("ardour8") == HostType::Ardour);
-    REQUIRE(host_type_from_process_name("pulp-standalone") == HostType::Standalone);
+    // The Pulp standalone is an embedding the app records, not a process name.
+    REQUIRE(host_type_from_process_name("pulp-standalone") == HostType::Unknown);
     REQUIRE(host_type_from_process_name("UnknownHost") == HostType::Unknown);
 }
 

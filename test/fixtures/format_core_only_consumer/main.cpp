@@ -99,7 +99,10 @@ int main() {
     // and destroying that vector needs ~SettingsSection. Reference every
     // special member explicitly so the link proves they resolve from
     // format-core on every compiler, not only where one happens to
-    // instantiate the vector's destructor.
+    // instantiate the vector's destructor. A format-core built with
+    // PULP_FORMAT_LEGACY_VIEW=0 keeps that slot under a reserved name and
+    // exposes no SettingsSection, so there is nothing to reach.
+#if PULP_FORMAT_LEGACY_VIEW
     {
         pulp::format::Processor::SettingsSection empty;
         pulp::format::Processor::SettingsSection moved(std::move(empty));
@@ -114,6 +117,7 @@ int main() {
             return 1;
         }
     }
+#endif
 
     // The editor-host contract is part of format-core: a processor without a
     // factory reports none, and the default ParamPort runs a full gesture over

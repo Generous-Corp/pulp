@@ -1,9 +1,16 @@
 #include "{{HEADER_NAME}}"
 
+#include <pulp/audio/buffer_ops.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace {{NAMESPACE}} {
+
+{{CLASS_NAME}}::{{CLASS_NAME}}()
+{
+    output_meter_ = channels_.declare_meter("output");
+}
 
 // process() is defined here rather than in the header so that editing it
 // recompiles this one file, not every format entry that includes the header.
@@ -15,8 +22,22 @@ void {{CLASS_NAME}}::process(
     const pulp::format::ProcessContext& /*ctx*/)
 {
     const float gain = std::pow(10.0f, gain_db_.get() / 20.0f);
+    const std::size_t n = output.num_samples();
+    if (output.num_channels() == 0) return;
 
+    // Render the mono voice into the first channel, then copy it to the
+    // others; raw channel pointers keep member access out of the loop. Each
+    // event takes effect at its own sample offset (the adapters deliver them
+    // sorted), so a note that starts and ends inside one block still sounds.
+    float* first = output.channel_ptr(0);
+    std::size_t pos = 0;
+    const auto render_until = [&](std::size_t end) {
+        for (; pos < end; ++pos)
+            first[pos] = osc_.next() * env_.next() * gain;
+    };
     for (const auto& event : midi_in) {
+        const auto offset = static_cast<std::size_t>(std::max<std::int32_t>(event.sample_offset, 0));
+        render_until(std::min(offset, n));
         if (event.is_note_on()) {
             const float freq = 440.0f * std::pow(2.0f, (static_cast<float>(event.note()) - 69.0f) / 12.0f);
             osc_.set_frequency(freq);
@@ -25,16 +46,43 @@ void {{CLASS_NAME}}::process(
             env_.note_off();
         }
     }
-
-    // Render the mono voice into the first channel, then copy it to the
-    // others; raw channel pointers keep member access out of the loop.
-    const std::size_t n = output.num_samples();
-    if (output.num_channels() == 0) return;
-    float* first = output.channel_ptr(0);
-    for (std::size_t i = 0; i < n; ++i)
-        first[i] = osc_.next() * env_.next() * gain;
+    render_until(n);
     for (std::size_t ch = 1; ch < output.num_channels(); ++ch)
         std::copy_n(first, n, output.channel_ptr(ch));
+    publish_output_meter(output);
+}
+
+// Publishes each channel's peak and RMS for the editor, but only when the bar
+// the editor draws would move. The rule matches the editor's: the bar spans
+// -60..0 dBFS, a change under half a percent of its length is ignored, and a
+// fall to empty is always shown. A steady signal therefore publishes nothing
+// after its first frame, a fall to silence publishes one last frame so the
+// editor sees the drop, and the editor schedules no host frames while the bar
+// holds still. Publishing is a fixed-size copy: no allocation and no lock on
+// the audio thread.
+void {{CLASS_NAME}}::publish_output_meter(const pulp::audio::BufferView<float>& output)
+{
+    if (output_meter_ == nullptr) return;
+    pulp::dataplane::MeterFrame frame;
+    frame.channels = static_cast<int>(std::min<std::size_t>(
+        output.num_channels(), pulp::dataplane::MeterFrame::kMaxChannels));
+    float loudest = 0.0f;
+    for (int ch = 0; ch < frame.channels; ++ch) {
+        const auto level = pulp::audio::buffer_ops::measure_peak_rms(
+            output, static_cast<std::size_t>(ch));
+        frame.peak[ch] = level.peak;
+        frame.rms[ch] = level.rms;
+        loudest = std::max(loudest, level.peak);
+    }
+    // Same mapping as the editor's bar: -60 dBFS (and below) is empty.
+    float level = 0.0f;
+    if (loudest > 0.001f)
+        level = std::clamp((20.0f * std::log10(loudest) + 60.0f) / 60.0f, 0.0f, 1.0f);
+    if (level == output_meter_level_ ||
+        (level > 0.0f && std::abs(level - output_meter_level_) < 0.005f))
+        return;
+    output_meter_->publish(frame);
+    output_meter_level_ = level;
 }
 
 } // namespace {{NAMESPACE}}

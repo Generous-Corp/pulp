@@ -58,7 +58,7 @@ VIEW_HEADERS = {
     "pulp/format/detail/au_v2_editor_resize.hpp",
     "pulp/format/detail/standalone_editor_chrome.hpp",
     "pulp/format/detail/standalone_musical_typing.hpp",
-    "pulp/format/detail/standalone_updater.hpp",
+    "pulp/format/detail/standalone_updater_menu.hpp",
     "pulp/format/detail/standalone_window_factory.hpp",
     "pulp/format/editor_idle_pump.hpp",
     "pulp/format/editor_ui.hpp",
@@ -92,6 +92,10 @@ def include_dirs(repo: str) -> list[str]:
     return dirs
 
 
+class WalkError(Exception):
+    """The walker could not read a file it had to read; no verdict holds."""
+
+
 def build_walker(dirs: list[str], repo: str):
     cache: dict[str, tuple[frozenset, frozenset, frozenset]] = {}
 
@@ -118,8 +122,8 @@ def build_walker(dirs: list[str], repo: str):
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
                 lines = handle.read().splitlines()
-        except OSError:
-            return frozenset(), frozenset(), frozenset()
+        except OSError as error:
+            raise WalkError(f"cannot read {path}: {error.strerror or error}") from error
         for line in lines:
             match = INCLUDE_RE.match(line)
             if not match:
@@ -151,10 +155,32 @@ def build_walker(dirs: list[str], repo: str):
     return walk
 
 
+def list_headers(root: str) -> tuple[list[str], list[OSError]]:
+    """Every .hpp and .h under `root`, sorted, and each directory error the
+    walk met (an unreadable subdirectory is reported, never skipped)."""
+    headers: list[str] = []
+    errors: list[OSError] = []
+    for dirpath, _dirnames, filenames in os.walk(root, onerror=errors.append):
+        for filename in filenames:
+            if filename.endswith((".hpp", ".h")):
+                headers.append(os.path.join(dirpath, filename))
+    headers.sort()
+    return headers, errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="repository root")
+    parser.add_argument(
+        "--print-view-headers", action="store_true",
+        help="print the declared view-coupled headers (one per line, relative "
+             "to core/format/include) and exit; the build reads this list to "
+             "compile every other format header at PULP_FORMAT_LEGACY_VIEW=0")
     args = parser.parse_args()
+    if args.print_view_headers:
+        for rel in sorted(VIEW_HEADERS):
+            print(rel)
+        return 0
 
     repo = os.path.abspath(args.repo)
     fmt_include = os.path.join(repo, "core", "format", "include")
@@ -165,12 +191,14 @@ def main() -> int:
     dirs = include_dirs(repo)
     walk = build_walker(dirs, repo)
 
-    headers = []
-    for dirpath, _dirnames, filenames in os.walk(fmt_include):
-        for filename in filenames:
-            if filename.endswith((".hpp", ".h")):
-                headers.append(os.path.join(dirpath, filename))
-    headers.sort()
+    headers, walk_errors = list_headers(fmt_include)
+    if walk_errors:
+        # A directory the walk could not list hides its headers, so the rest
+        # passing every check says nothing about the whole tree.
+        for error in walk_errors:
+            print(f"INCONCLUSIVE: cannot list {error.filename}: "
+                  f"{error.strerror or error}", file=sys.stderr)
+        return 2
 
     if not headers:
         print("FAIL: no format headers found; the walker is misconfigured",
@@ -182,7 +210,11 @@ def main() -> int:
     forbidden_any: dict[str, list[str]] = {}
     for path in headers:
         rel = os.path.relpath(path, fmt_include)
-        views, unresolved, forbidden = walk(path)
+        try:
+            views, unresolved, forbidden = walk(path)
+        except WalkError as error:
+            print(f"INCONCLUSIVE: {rel}: {error}", file=sys.stderr)
+            return 2
         if views:
             reaching[rel] = sorted(views)
         if unresolved:

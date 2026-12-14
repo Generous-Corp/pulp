@@ -4,13 +4,20 @@
 #include "wavenet_layer_wgsl.hpp"
 
 #include "dawn_submission_tracker.hpp"
+#include "gpu_compute_acquisition.hpp"
+#include "provider_dawn_bootstrap.hpp"
 #include "shared_spectral_kernels.hpp"
 #include <cmath>
 #include <pulp/signal/windowing.hpp>
 
+// In a Vellum-UI tree Dawn is Vellum's provider library, which exports the
+// wgpu C API and gpu-runtime's native Dawn bootstrap but not Dawn's native API
+// or its proc-table installer, so neither header is used there.
+#if !defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
 #include "dawn/dawn_proc.h"
-#include "dawn/dawn_version.h"
 #include "dawn/native/DawnNative.h"
+#endif
+#include "dawn/dawn_version.h"
 #include "webgpu/webgpu_cpp.h"
 
 // The provider uses gpu-runtime's coordinator exactly when the build forwards
@@ -19,6 +26,9 @@
 #if defined(PULP_GPU_RUNTIME)
 #include <gpu_runtime/dawn_bootstrap.hpp>
 #include <gpu_runtime/dawn_native_bootstrap.hpp>
+#endif
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER) && !defined(PULP_GPU_RUNTIME)
+#error "the Dawn shared-I/O provider on Vellum's provider library needs gpu-runtime"
 #endif
 
 #include <algorithm>
@@ -29,10 +39,12 @@
 #include <cstring>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -57,6 +69,19 @@ std::string revision(const std::uint8_t* bytes) {
     return out.str();
 }
 
+// Dawn's native loss state, read directly where Dawn's native API is linked.
+// It closes the lag before a device-lost callback is delivered. Vellum's
+// provider library does not export it, so there the device_lost flag, which
+// that callback sets, and the queue and error-scope results gate readable
+// success on their own.
+bool native_device_lost([[maybe_unused]] const wgpu::Device& device) noexcept {
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
+    return false;
+#else
+    return dawn::native::IsDeviceLost(device.Get());
+#endif
+}
+
 struct ProcBootstrap {
     std::mutex mutex;
     std::string revision;
@@ -68,7 +93,7 @@ ProcBootstrap& proc_bootstrap() {
     return state;
 }
 
-#if defined(PULP_GPU_RUNTIME)
+#if defined(PULP_GPU_RUNTIME) && !defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
 // gpu-runtime's coordinator owns the image's proc table. Pulp supplies this
 // callback only for the test-only proc-table interposer; production uses the
 // native bootstrap. Both pass through the coordinator's revision, re-entry and
@@ -111,6 +136,21 @@ bool install_exact_proc_table(const std::string& expected, const void* override_
 
     std::string coordinator_error;
     bool registered = false;
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
+    // Vellum's provider library installs only its own native proc table; a
+    // test interposer has no way in, so it is refused rather than ignored.
+    if (override_for_testing != nullptr) {
+        reason = "proc_override_unsupported_on_provider";
+        return false;
+    }
+    // The device layer's installer policy bootstraps Dawn, or runs the host's
+    // installer, and returns true only once the proc table is usable.
+    registered = ensure_provider_dawn_bootstrap(&coordinator_error);
+    if (!registered) {
+        reason = coordinator_error.empty() ? "dawn_bootstrap_failed" : coordinator_error;
+        return false;
+    }
+#else
     if (override_for_testing != nullptr) {
         OverrideBootstrap context{
             .expected = header,
@@ -128,6 +168,7 @@ bool install_exact_proc_table(const std::string& expected, const void* override_
         reason = coordinator_error.empty() ? "dawn_bootstrap_failed" : coordinator_error;
         return false;
     }
+#endif
 
     auto& bootstrap = proc_bootstrap();
     std::lock_guard lock(bootstrap.mutex);
@@ -665,9 +706,13 @@ struct DawnSharedIoProvider::Impl {
             instance_descriptor.requiredFeatureCount = 1;
             instance_descriptor.requiredFeatures = instance_features;
         }
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
+        instance = wgpu::CreateInstance(&instance_descriptor);
+#else
         native_instance = std::make_unique<dawn::native::Instance>(
             reinterpret_cast<const WGPUInstanceDescriptor*>(&instance_descriptor));
         instance = wgpu::Instance(native_instance->Get());
+#endif
         if (!instance) {
             reason = "instance_creation_failed";
             return false;
@@ -767,6 +812,7 @@ struct DawnSharedIoProvider::Impl {
                 self->device_lost_reason.store(static_cast<std::uint32_t>(lost_reason),
                                                std::memory_order_relaxed);
                 self->device_lost.store(true, std::memory_order_release);
+                note_device_lost();
             },
             this);
         auto device_request = std::make_shared<RequestDevice>();
@@ -874,8 +920,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 const auto* mapped =
                     slot.readback_buffer.GetConstMappedRange(0, slot.output_logical_bytes);
                 if (mapped && queue_value == 1 && scope_value == 1 &&
-                    !device_lost.load(std::memory_order_acquire) &&
-                    !dawn::native::IsDeviceLost(device.Get())) {
+                    !device_lost.load(std::memory_order_acquire) && !native_device_lost(device)) {
                     std::memcpy(slot.output, mapped, slot.output_logical_bytes);
                     result = DawnSubmissionTracker::ReadbackResult::Success;
                 }
@@ -894,7 +939,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                     slot.timestamp_readback.GetConstMappedRange(0, 2u * sizeof(std::uint64_t)));
                 if (mapped && queue_value == 1 && scope_value == 1 && mapped[1] >= mapped[0] &&
                     mapped[1] != mapped[0] && !device_lost.load(std::memory_order_acquire) &&
-                    !dawn::native::IsDeviceLost(device.Get())) {
+                    !native_device_lost(device)) {
                     submission.timestamp_elapsed_ns = mapped[1] - mapped[0];
                     submission.timestamp_available = true;
                     ++stats.timestamp_samples;
@@ -913,14 +958,15 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
             // internal error scopes. A clean set of PopErrorScope callbacks
             // therefore rules out a later uncaptured callback for this
             // submission; the generation below covers genuinely out-of-scope
-            // device errors. IsDeviceLost closes callback-delivery lag for the
-            // native loss state before readable success is published.
+            // device errors. native_device_lost closes callback-delivery lag
+            // for the native loss state, where it can be read, before readable
+            // success is published.
             const auto terminal = submission.tracker.observe(
                 submission.generation,
                 {.uncaptured_error_generation =
                      uncaptured_error_generation.load(std::memory_order_acquire),
-                 .device_lost = device_lost.load(std::memory_order_acquire) ||
-                                dawn::native::IsDeviceLost(device.Get()),
+                 .device_lost =
+                     device_lost.load(std::memory_order_acquire) || native_device_lost(device),
                  .physically_drained = physically_drained});
             if (terminal) {
                 submission.pending_terminal =
@@ -976,7 +1022,9 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     std::atomic<bool> device_lost{false};
     std::atomic<std::uint64_t> device_lost_callback_ns{0};
     std::atomic<std::uint32_t> device_lost_reason{0};
+#if !defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
     std::unique_ptr<dawn::native::Instance> native_instance;
+#endif
     wgpu::Instance instance;
     wgpu::Adapter adapter;
     wgpu::Device device;
@@ -1113,6 +1161,13 @@ DawnSharedIoProvider::CreateResult DawnSharedIoProvider::create(const Options& o
     if (options.enable_timestamps && options.storage_kind == StorageKind::ImportedHostPointer) {
         result.availability = Availability::Unsupported;
         result.reason = "timestamps_require_staged_storage";
+        return result;
+    }
+    // A forced process creates no device, as on a machine without one.
+    if (const auto forced = acquisition_blocked(); forced != GpuAudioUnavailableReason::None) {
+        result.availability = Availability::Unsupported;
+        result.reason = forced == GpuAudioUnavailableReason::ForcedSoftware ? "forced_software"
+                                                                            : "forced_unavailable";
         return result;
     }
     try {
@@ -2632,7 +2687,7 @@ void DawnSharedIoProvider::set_drain_budget_ns(std::uint64_t budget_ns) noexcept
 bool DawnSharedIoProvider::device_lost() const noexcept {
     return impl_ &&
            (impl_->device_destroyed || impl_->device_lost.load(std::memory_order_acquire) ||
-            dawn::native::IsDeviceLost(impl_->device.Get()));
+            native_device_lost(impl_->device));
 }
 
 bool DawnSharedIoProvider::can_resume_after_drain() const noexcept {
@@ -2768,6 +2823,89 @@ bool DawnSharedIoProvider::gpu_elapsed_ns(SlotToken token, std::uint64_t& elapse
 namespace pulp::gpu_audio::detail {
 
 void ensure_dawn_shared_io_provider_linked() noexcept {}
+
+GpuAdapterFacts probe_adapter_facts() {
+    GpuAdapterFacts facts;
+    std::string reason;
+    if (!install_exact_proc_table({}, nullptr, reason))
+        return facts;
+    try {
+        wgpu::InstanceDescriptor instance_descriptor{};
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
+        wgpu::Instance instance = wgpu::CreateInstance(&instance_descriptor);
+#else
+        dawn::native::Instance native_instance(
+            reinterpret_cast<const WGPUInstanceDescriptor*>(&instance_descriptor));
+        wgpu::Instance instance(native_instance.Get());
+#endif
+        if (!instance)
+            return facts;
+        facts.queried = true;
+        // The same request GpuCompute's standalone device makes, including the
+        // hosted software-adapter opt-in, so the facts describe that adapter.
+        wgpu::RequestAdapterOptions options{};
+        options.powerPreference = wgpu::PowerPreference::HighPerformance;
+        if (const auto* value = std::getenv("PULP_GPU_SOFTWARE_ADAPTER")) {
+            const std::string_view text(value);
+            options.forceFallbackAdapter =
+                text == "1" || text == "true" || text == "TRUE" || text == "on" || text == "ON";
+        }
+        struct Request {
+            std::atomic<bool> done{false};
+            wgpu::Adapter adapter;
+        };
+        auto request = std::make_shared<Request>();
+        instance.RequestAdapter(
+            &options, wgpu::CallbackMode::AllowProcessEvents,
+            [request](wgpu::RequestAdapterStatus status, wgpu::Adapter result, wgpu::StringView) {
+                if (status == wgpu::RequestAdapterStatus::Success)
+                    request->adapter = std::move(result);
+                request->done.store(true, std::memory_order_release);
+            });
+        // A bounded wait: an adapter request that has not resolved in this
+        // time is reported as no adapter rather than stalling the caller.
+        constexpr auto kAdapterProbeLimit = std::chrono::seconds(2);
+        const auto deadline = std::chrono::steady_clock::now() + kAdapterProbeLimit;
+        while (!request->done.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < deadline) {
+            instance.ProcessEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (!request->adapter)
+            return facts;
+        wgpu::AdapterInfo info{};
+        if (request->adapter.GetInfo(&info) != wgpu::Status::Success ||
+            info.backendType == wgpu::BackendType::Null ||
+            info.backendType == wgpu::BackendType::Undefined)
+            return facts;
+        facts.adapter_found = true;
+        facts.backend = backend_name(info.backendType);
+        switch (info.adapterType) {
+        case wgpu::AdapterType::DiscreteGPU:
+            facts.adapter_type = "discrete-gpu";
+            break;
+        case wgpu::AdapterType::IntegratedGPU:
+            facts.adapter_type = "integrated-gpu";
+            break;
+        case wgpu::AdapterType::CPU:
+            facts.adapter_type = "cpu";
+            break;
+        default:
+            facts.adapter_type = "unknown";
+            break;
+        }
+        facts.is_fallback_adapter = info.adapterType == wgpu::AdapterType::CPU;
+        wgpu::Limits limits{};
+        if (request->adapter.GetLimits(&limits) == wgpu::Status::Success) {
+            facts.max_storage_buffer_binding_size = limits.maxStorageBufferBindingSize;
+            facts.max_compute_workgroup_size_x = limits.maxComputeWorkgroupSizeX;
+            facts.max_compute_invocations_per_workgroup = limits.maxComputeInvocationsPerWorkgroup;
+        }
+    } catch (...) {
+        facts.adapter_found = false;
+    }
+    return facts;
+}
 
 std::string DawnSharedIoProvider::dawn_revision() const {
     return revision(dawn::kDawnVersion.data());

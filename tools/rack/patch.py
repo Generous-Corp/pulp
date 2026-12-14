@@ -1976,6 +1976,54 @@ def module_identity_errors(patch: dict, inv: dict) -> list[str]:
     return errs
 
 
+def repair_unique_installed_module_identities(
+        patch: dict, inv: dict,
+        protected: set[tuple[str, str]] | None = None,
+        allowed_plugins: set[str] | None = None) -> list[str]:
+    """Repair a model's plugin label when the module identity is unique.
+
+    The library brief exposes module names and brands separately. Models can
+    therefore pair a real module with a neighboring brand, or echo a display
+    brand where Rack needs the plugin slug. Only an unprotected identity with
+    exactly one installed plugin owner is repaired. Ambiguous matches remain a
+    lint error so this cannot silently choose between two implementations.
+    """
+    protected = protected or set()
+    owners: dict[str, list[str]] = {}
+    for plugin, package in inv.items():
+        for model in (package.get("modules") or {}):
+            owners.setdefault(model, []).append(plugin)
+
+    repairs: list[str] = []
+    if not isinstance(patch, dict):
+        return repairs
+    modules = patch.get("modules")
+    if not isinstance(modules, list):
+        return repairs
+    for module in modules:
+        if not isinstance(module, dict):
+            continue
+        plugin = module.get("plugin")
+        model = module.get("model")
+        if not isinstance(plugin, str) or not isinstance(model, str):
+            continue
+        if (plugin, model) in protected:
+            continue
+        if model in (inv.get(plugin, {}).get("modules") or {}):
+            continue
+        candidates = owners.get(model, [])
+        if len(candidates) != 1 or candidates[0] == plugin:
+            continue
+        replacement = candidates[0]
+        if allowed_plugins is not None and replacement not in allowed_plugins:
+            continue
+        if (replacement, model) in protected:
+            continue
+        module["plugin"] = replacement
+        repairs.append(f"{plugin}/{model} → {replacement}/{model}")
+    return repairs
+
+
 def place_physical_targets(patch: dict, inv: dict) -> list[str]:
     """Replace model-written physical targets with Rack knob positions.
 
@@ -7963,6 +8011,18 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(maker_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(maker_errors)
             continue
+        protected_identities = (
+            named_intent["required"] | named_intent["absent"] |
+            named_intent["decrease"] | named_intent["nonincreasing"])
+        exclusive_plugins = exclusive_maker_plugins(mentions)
+        excluded_plugins = excluded_maker_plugins(maker_resolution)
+        allowed_identity_plugins = (
+            (exclusive_plugins | {"Core"}) if exclusive_plugins else
+            (set(inv) - excluded_plugins))
+        identity_repairs = repair_unique_installed_module_identities(
+            patch, inv, protected_identities, allowed_identity_plugins)
+        for repair in identity_repairs:
+            print(f"  identity repair: {repair}", flush=True)
         why = {}
         if wj:
             try:

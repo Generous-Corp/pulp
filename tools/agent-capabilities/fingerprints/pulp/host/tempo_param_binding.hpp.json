@@ -1,0 +1,5 @@
+{
+  "schema": "pulp.agent-capability-fingerprint.v1",
+  "include": "pulp/host/tempo_param_binding.hpp",
+  "fingerprint": "sha256:a2c89545872874e216afe40b0bf9e7b7b589c8408b5cc8cfbf90c35abc545707"
+}

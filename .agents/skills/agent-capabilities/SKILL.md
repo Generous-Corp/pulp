@@ -59,6 +59,14 @@ are wired in:
   and `base_sha` descends from it; otherwise `base_sha` is kept. Either way the
   run's stderr names the base it used (`merge group judged against ...`), so
   read that line first when a bump lands red.
+- A pull request is judged against the first parent of the merge ref it
+  checked out, not the event's `base.sha`, when that checkout is GitHub's merge
+  of this PR's head, the event base is an ancestor of the parent, and the
+  parent is on the live protected branch. The merge ref is rebuilt when `main`
+  moves but the event keeps the older base, so a PR older than a version-at-land
+  bump used to fail `entries[N] records a state that is neither ...` on a
+  history entry it never wrote. Stderr says `pull request judged against its
+  merge parent`; anything unproven keeps the event base.
 
 The sections below that say "increase the counter" describe the hand-bump
 flow that branches no longer need; leave the constants alone instead.
@@ -97,6 +105,10 @@ updated to the directories.
   same command once. `--write` never restamps a fingerprint, and drops the
   fragment of a header no binding names. `REVIEWED_HEADERS` rows in
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
+- **Reviewed infrastructure headers carry a literal fingerprint.**
+  When reviewing a change to an infrastructure header, update that literal and
+  regenerate its header record. Cite the stable include path in exposure rows
+  so ordinary header edits do not invalidate unrelated evidence.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -138,6 +150,14 @@ the final header bytes, run `agent_capability_manifest.py --accept-fingerprint`
 for that named include, then `--write` and `--check`. Inspect the diff to retain
 only the corresponding fingerprint and surface-header records; preserve unrelated
 records and leave capability counters at their base values.
+
+`pulp/format/processor.hpp` is a binding header too, so ANY edit to it (a new
+inline accessor, a side table in `detail`, a comment) fails the
+`agent-capability-manifest-check` ctest with "public header fingerprint
+mismatch" until the new digest is accepted the same way. Format-adapter work
+that never touches a capability still trips it; budget the
+`--accept-fingerprint pulp/format/processor.hpp` + `--write` + `--check` step
+into any change to that header.
 
 ## Why open PRs no longer conflict on these files
 
@@ -285,6 +305,8 @@ The consumer manifest, its schema, and the handoff schema install into the SDK.
 Official release packaging stamps `agent-capability-handoff.json` only after
 installation; it binds the exact SDK source SHA and platform to the installed
 importer's SHA-256 plus the installed manifest's exact content and byte hash.
+Schema v2 also records `ui_from_vellum`; the importer is `null` exactly when it
+is true, since an SDK whose UI comes from Vellum ships no Pulp importer.
 The release archive verifier must require and revalidate that identity at the
 configured capability-handoff floor. The surface ledger, surface schema, legacy
 baseline, and contract history are maintenance artifacts and must not be
@@ -294,6 +316,10 @@ When adding an installed SDK library in `PulpInstallRules.cmake`, register its
 archive stem in `release_product_matrix.json` and classify every newly covered
 public header here in the same change. A successful CMake export alone does not
 prove the release archive or installed agent-capability contract is complete.
+Tracing-only archives are the exception: `pulp-perfetto` and
+`pulp-vellum-tracing` (the bridge's forwarder to the Vellum foundation's
+Perfetto) install only from a `PULP_TRACING=ON` tree, which never produces a
+release, so they stay out of `release_product_matrix.json`.
 
 Keep both separate from the unified runtime control platform. This contract may
 describe what an SDK can design or generate; it must never contain runtime
@@ -1399,9 +1425,10 @@ and only some of them run in `gates.sh`:
 - `docs/doxygen/Doxyfile` `INPUT` (`doxygen_installed_header_check.py`);
 - `codecov.yml` components and `ci/coverage-surfaces.yaml` component sets
   (`test_codecov_config.py`, `test_coverage_surface_contract.py`);
-- `docs/status/consumption-profiles.json`, regenerated per profile with
-  `consumption_census.py --write` from a configure of each feature set it
-  records;
+- `docs/status/consumption-profiles.json`, regenerated for every profile this
+  host can configure with `python3 tools/scripts/census_profiles.py --write`
+  (one configure-only tree per feature set; a single tree's
+  `consumption_census.py --write` refreshes only its own profile);
 - `docs/status/modules.yaml` and `docs/reference/modules.md`. A package
   outside `core/` (`integrations/pulp-native`) gives its entry a `path:`
   (`path: integrations/pulp-native`); without one, `tools/check-docs.sh`
@@ -1659,6 +1686,11 @@ the bypass trailer by reflex:
   A note costs the same as the trailer and leaves the next person something to
   read.
 
+- **Install options on an existing payload** (for example the bundled Vellum
+  SDK's `DIRECTORY_PERMISSIONS`, pinned to 0755 so install provenance's mode
+  policy holds under any umask) change no installed name, so nothing is
+  classified.
+
 - **A new archive over headers that were already installed** — splitting a
   target (for example `pulp-gpu-device` and the INTERFACE `pulp-gpu-device-api`
   carved out of `pulp-render`, over the same `core/render/include`) adds no
@@ -1699,9 +1731,38 @@ the bypass trailer by reflex:
   `Pulp::view|canvas|render|design-import|view-audio|view-tooling` as INTERFACE IMPORTED
   targets over Vellum's mirror targets (`view-audio` over `Pulp::vellum-audio`,
   `view-tooling` over `Pulp::vellum`, the view-free `Pulp::editor-bridge`
-  (EditorBridge's dispatch core) and the view layer's inspector and screenshot
-  surfaces), only in an SDK configured with
-  `PULP_SDK_UI_FROM_VELLUM` (off until Pulp's UI libraries are removed). Never
+  (EditorBridge's dispatch core, built from `core/editor_bridge` so it survives
+  without `core/view`; its header installs as `pulp/view/editor_bridge.hpp`
+  through the `editor_bridge` header subsystem) and the view layer's inspector
+  and screenshot surfaces), only in an SDK configured with
+  `PULP_SDK_UI_FROM_VELLUM` (off until Pulp's UI libraries are removed).
+  `PULP_UI_FROM_VELLUM_IN_TREE` reuses the same mapping inside the source tree
+  (`PulpVellumUiInTree.cmake`), where the package names are aliases of in-tree
+  targets: GPU-owner marks go on an alias's real target, and the install rules
+  drop the skipped directories' targets and headers. With the GPU on, `core/render` keeps `pulp-gpu-device`, `pulp-gpu-compute` and the diagnostics and leaves out only the `pulp-render` target (its headers still install whole). The install rules
+  record `PULP_SDK_UI_FROM_VELLUM` ON for such a tree, so `cmake --install` of it
+  is a Vellum-mode SDK. They also leave out of the export set every target on
+  `PULP_VELLUM_IN_TREE_UNBUILT_TARGETS` and every target that depends on one,
+  and refuse, once the tree is configured, any exported target the mode left
+  out of `all`; the design importer's installs are skipped in the mode too.
+  The install also removes the headers of the parts that are not ported
+  (`PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS`). That runs as an `install(CODE)`
+  step deferred to the end of the top-level directory, because the canonical
+  header install loop must stay the one `doxygen_installed_header_check.py`
+  accepts. Entries of those `|`-separated lists must never contain a
+  semicolon: it splits the entry, and the smoke then reports a phantom name.
+  The bundled Vellum's provenance is computed when installing, from the copy:
+  `bundle_vellum_sdk.py` writes `pulp-sdk-manifest.txt` (schema v2: a sha256
+  per file of the whole release archive, sdk/ and the Vellum CLI and tooling
+  beside it) beside its digest marker. The install copies sdk/ and then, through
+  `PulpVellumSdkInstallArchive.cmake`, the other top-level entries the manifest
+  records, so the SDK carries a runnable `vellum_cli.py` the way a release does;
+  only a copy that matches the manifest file for file is recorded as a verified
+  release. A v1 (sdk-only) manifest is treated as not staged and restaged. Never trust the marker text alone; it
+  is a plain file anyone can write. The install steps are `install(SCRIPT)`
+  files, not `install(CODE)` with `include()`, because the Doxygen header check
+  allows only two `include()` calls in PulpInstallRules.cmake.
+  Never
   key that off one name's absence: a GPU-off or design-import-off bridge SDK
   lacks `Pulp::render` or `Pulp::design-import` while still shipping Pulp's own
   view. It installs no header and adds no archive, so no covered root
@@ -2142,6 +2203,11 @@ and changes no installed capability key. Run
 `python3 tools/docs_generate.py generate` so the generated limitations block
 follows the matrix, and do not touch the capability manifest for it.
 
+The Docs column of `capabilities.md` links a guide or reference page, never an
+example plugin page. The docs no longer carry per-example showcase pages, so a
+capability that an in-tree example demonstrates links the guide that explains
+the capability (for the GPU audio rows, `guides/gpu-audio-sdk.md`).
+
 ## Editing `processor.hpp` needs a fingerprint refresh in the catalog-performance script
 
 `tools/scripts/agent_capability_catalog_performance.py` pins
@@ -2243,3 +2309,30 @@ installed by a conditional block in `tools/cmake/PulpInstallRules.cmake` and
 listed in the Doxyfile INPUT roots plus `doxygen_installed_header_check.py`.
 Adding a package means adding all three, or the installed-header parity check
 fails.
+
+## Offline SysEx dump inspection
+
+`midi.sysex-dump-inspection` binds `SysexDumpView::parse` in
+`pulp/midi/sysex_dump.hpp`. The view validates the whole borrowed byte range
+and exposes source offsets for complete raw frames. File I/O, MIDI endpoint
+selection and runtime grants remain outside this capability.
+
+## Exact MIDI parameter-write capability
+
+`midi.midi1-parameter-write` binds `MidiParameterWrite::encode` in
+`pulp/midi/parameter_write.hpp`. The binding is the checked integer encoder.
+MPE helpers specialize it for zone setup and pitch range. Endpoint selection,
+delivery scheduling and hardware acceptance belong to the caller.
+
+## Held-pitch MIDI 1 transposition
+
+`midi.held-pitch-transpose` binds `HeldPitchTranspose<>` through
+`pulp/midi/held_pitch_transpose.hpp` and `Pulp::midi`. Use it when a MIDI
+effect needs to release the pitch that actually sounded after the shift has
+changed. Reserve and limit the destination buffer before processing, and
+keep processing subsequent blocks to deliver any deferred releases. The
+caller owns sidecars and selects the range and poly-pressure policies.
+
+## Commit IDs are 40 or 64 hex
+
+`agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

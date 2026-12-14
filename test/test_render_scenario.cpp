@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 #include "pulp_gain.hpp"
@@ -32,6 +33,29 @@
 using namespace pulp::test::audio;
 
 namespace {
+
+class MidiChannelRouter final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        return {.name = "MIDI Channel Router"};
+    }
+
+    void define_parameters(pulp::state::StateStore&) override {}
+    void prepare(const pulp::format::PrepareContext&) override {}
+
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer& input, pulp::midi::MidiBuffer& output,
+                 const pulp::format::ProcessContext&) override {
+        for (const auto& event : input) {
+            if (event.size() != 3 || event.data()[0] != 0xb0)
+                continue;
+            auto routed = pulp::midi::MidiEvent::cc(2, event.data()[1], event.data()[2]);
+            routed.sample_offset = event.sample_offset;
+            routed.timestamp = event.timestamp;
+            output.add(routed);
+        }
+    }
+};
 
 // Windowed RMS via the metrics layer (no duplicated math): analyze a
 // const-view slice of channel 0. `length` is clamped by slice().
@@ -371,6 +395,46 @@ TEST_CASE("RenderScenario: PulpTone instrument scenario with MIDI script",
     const auto tail = window_rms_dbfs(result.output, 16800, 2400, 48000.0);
     INFO("held " << held << " dBFS, tail " << tail << " dBFS");
     CHECK(tail < held - 20.0);
+}
+
+TEST_CASE("RenderScenario captures emitted MIDI bytes and absolute frames",
+          "[audio][scenario][midi]") {
+    using pulp::midi::MidiEvent;
+    auto scenario = RenderScenario([]() -> std::unique_ptr<pulp::format::Processor> {
+                        return std::make_unique<MidiChannelRouter>();
+                    })
+                        .channels(0, 1)
+                        .duration_frames(145);
+
+    auto timestamped = MidiEvent::cc(0, 99, 36);
+    timestamped.timestamp = 0.25;
+    scenario.midi({64, timestamped})
+        .midi({64, MidiEvent::cc(0, 98, 52)})
+        .midi({32, MidiEvent::note_on(0, 60, 100)})
+        .midi({63, MidiEvent::cc(0, 6, 3)})
+        .midi({128, MidiEvent::cc(0, 6, 70)})
+        .midi({144, MidiEvent::cc(0, 38, 69)});
+
+    CHECK(scenario.render().short_midi_output.empty());
+    scenario.capture_short_midi_output();
+    constexpr std::int64_t frames[] = {63, 64, 64, 128, 144};
+    constexpr std::uint8_t bytes[][3] = {
+        {0xb2, 6, 3}, {0xb2, 99, 36}, {0xb2, 98, 52}, {0xb2, 6, 70}, {0xb2, 38, 69},
+    };
+    for (const int block_size : {64, 128}) {
+        CAPTURE(block_size);
+        const auto result = scenario.block_size(block_size).render();
+        const auto& captured = result.short_midi_output;
+        REQUIRE(captured.size() == 5);
+        for (std::size_t i = 0; i < captured.size(); ++i) {
+            CAPTURE(i);
+            CHECK(captured[i].frame == frames[i]);
+            CHECK(captured[i].event.sample_offset == frames[i] % block_size);
+            REQUIRE(captured[i].event.size() == 3);
+            CHECK(std::memcmp(captured[i].event.data(), bytes[i], 3) == 0);
+        }
+        CHECK(captured[1].event.timestamp == 0.25);
+    }
 }
 
 TEST_CASE("RenderScenario: 64/128/256 block partition invariance",

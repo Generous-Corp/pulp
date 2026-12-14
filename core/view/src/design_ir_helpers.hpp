@@ -231,7 +231,10 @@ inline std::optional<std::filesystem::path> verified_packaged_asset_file(
     const auto leaf = std::filesystem::path(*asset.local_path).filename();
     if (leaf.empty()) return std::nullopt;
     const auto candidate = existing_asset_file(asset_base_directory / "assets" / leaf);
-    if (!candidate || !asset_file_matches_declared_sha256(asset, *candidate))
+    // A symlink in the package pointing out is refused even when the declared
+    // hash matches, because the document controls that hash.
+    if (!candidate || !asset_path_within(*candidate, asset_base_directory) ||
+        !asset_file_matches_declared_sha256(asset, *candidate))
         return std::nullopt;
     return candidate;
 }
@@ -386,8 +389,12 @@ inline std::optional<std::filesystem::path> resolve_asset_file(
         return found;
     }
 
+    // The stem becomes a file name, and the document wrote it: anything but a
+    // bare SHA-256 digest could carry a separator or `..` out of the search
+    // root, so nothing else is looked up by hash.
     const auto stem = asset_content_hash_stem(asset);
-    if (stem.empty()) return std::nullopt;
+    if (!is_sha256_hex(stem))
+        return std::nullopt;
 
     std::vector<std::string> extensions;
     for (std::string_view candidate :
@@ -403,16 +410,27 @@ inline std::optional<std::filesystem::path> resolve_asset_file(
 
     for (const auto& root : asset_search_roots(asset_base_directory)) {
         for (const auto& extension : extensions) {
-            if (auto found = existing_asset_file(root / (stem + extension))) {
+            auto found = existing_asset_file(root / (stem + extension));
+            if (!found)
+                continue;
+            // A hash-named file is admitted only when its bytes carry that
+            // hash and it lies inside the root it was found under, so neither
+            // a mislabelled file nor a symlink pointing out can satisfy it.
+            if (!asset_path_within(*found, root) ||
+                !asset_file_matches_declared_sha256(asset, *found)) {
                 runtime::log_warn(
-                    "design-import: asset '{}' recovered by content hash at '{}' — "
-                    "manifest local_path '{}' does not resolve under '{}'",
-                    asset.asset_id,
-                    found->generic_string(),
-                    asset.local_path.value_or(std::string{}),
-                    asset_base_directory.generic_string());
-                return found;
+                    "design-import: asset '{}' refused — content-addressed file '{}' does "
+                    "not match declared hash '{}' inside '{}'",
+                    asset.asset_id, found->generic_string(), asset.content_hash,
+                    root.generic_string());
+                continue;
             }
+            runtime::log_warn("design-import: asset '{}' recovered by content hash at '{}' — "
+                              "manifest local_path '{}' does not resolve under '{}'",
+                              asset.asset_id, found->generic_string(),
+                              asset.local_path.value_or(std::string{}),
+                              asset_base_directory.generic_string());
+            return found;
         }
     }
     return std::nullopt;

@@ -81,7 +81,9 @@ catch_discover_tests(pulp-test-design-import-native-common
 # The importer and the script bridge linked without pulp::view-audio: imported
 # level/series/bin displays must link (GNU ld is single-pass) and degrade to a
 # diagnosed placeholder, and the bridge's display factories to a script error.
-if(TARGET pulp-view-script AND TARGET pulp-design-import AND PULP_ENABLE_JS)
+pulp_test_retired_in_vellum_mode(pulp-test-data-display-link-floor _pulp_retired)
+if(TARGET pulp-view-script AND TARGET pulp-design-import AND PULP_ENABLE_JS
+        AND NOT _pulp_retired)
     add_executable(pulp-test-data-display-link-floor test_data_display_link_floor.cpp)
     target_link_libraries(pulp-test-data-display-link-floor
         PRIVATE pulp::design-import pulp::view-script Catch2::Catch2WithMain)
@@ -170,23 +172,29 @@ catch_discover_tests(pulp-test-view-core-link
 # RelativePoint expression layout (parser + evaluator + serializer).
 # Lives under pulp::view-core so the test binary doesn't transitively
 # need the JS engine.
-add_executable(pulp-test-relative-point test_relative_point.cpp)
-target_link_libraries(pulp-test-relative-point
-    PRIVATE pulp::view-core Catch2::Catch2WithMain)
-catch_discover_tests(pulp-test-relative-point
-    PROPERTIES LABELS "view")
-
-if(APPLE AND NOT PULP_IOS)
-    add_executable(pulp-test-view-core-window-host-link
-        test_view_core_window_host_link.mm)
-    target_link_libraries(pulp-test-view-core-window-host-link
+pulp_test_retired_in_vellum_mode(pulp-test-relative-point _pulp_retired)
+if(NOT _pulp_retired)
+    add_executable(pulp-test-relative-point test_relative_point.cpp)
+    target_link_libraries(pulp-test-relative-point
         PRIVATE pulp::view-core Catch2::Catch2WithMain)
-    # Pull the PulpView archive member without force-loading unrelated view-core objects.
-    target_link_options(pulp-test-view-core-window-host-link PRIVATE
-        "LINKER:-u,_OBJC_CLASS_$_PulpView"
-    )
-    catch_discover_tests(pulp-test-view-core-window-host-link
-        PROPERTIES LABELS "parser-import")
+    catch_discover_tests(pulp-test-relative-point
+        PROPERTIES LABELS "view")
+endif()
+
+pulp_test_retired_in_vellum_mode(pulp-test-view-core-window-host-link _pulp_retired)
+if(NOT _pulp_retired)
+    if(APPLE AND NOT PULP_IOS)
+        add_executable(pulp-test-view-core-window-host-link
+            test_view_core_window_host_link.mm)
+        target_link_libraries(pulp-test-view-core-window-host-link
+            PRIVATE pulp::view-core Catch2::Catch2WithMain)
+        # Pull the PulpView archive member without force-loading unrelated view-core objects.
+        target_link_options(pulp-test-view-core-window-host-link PRIVATE
+            "LINKER:-u,_OBJC_CLASS_$_PulpView"
+        )
+        catch_discover_tests(pulp-test-view-core-window-host-link
+            PROPERTIES LABELS "parser-import")
+    endif()
 endif()
 
 # The generated-import C++ test targets below consume sources from the

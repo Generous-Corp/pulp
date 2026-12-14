@@ -1,7 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/midi/chord_memory.hpp>
+#include <pulp/midi/controller_utility_kernels.hpp>
+#include <pulp/midi/held_pitch_transpose.hpp>
 #include <pulp/midi/humanize.hpp>
+#include <pulp/midi/note_utility_kernels.hpp>
 #include <pulp/midi/latch.hpp>
 #include <pulp/midi/note_delay.hpp>
 #include <pulp/midi/note_repeat.hpp>
@@ -316,6 +319,93 @@ TEST_CASE("latch allocates nothing while processing", "[midi][latch][rt-safety]"
 // ---------------------------------------------------------------------------
 // Humanize
 // ---------------------------------------------------------------------------
+
+TEST_CASE("within-block humanize preserves legacy draws and short releases",
+          "[midi][humanize][parity][rt-safety]") {
+    auto input = prepared_buffer();
+    auto output = prepared_buffer();
+    auto first = midi::MidiEvent::note_on(0, 60, 100);
+    first.sample_offset = 5;
+    auto release = midi::MidiEvent::note_on(0, 60, 0);
+    release.sample_offset = 7;
+    auto second = midi::MidiEvent::note_on(0, 64, 100);
+    second.sample_offset = 48;
+    REQUIRE(input.add(first));
+    REQUIRE(input.add(release));
+    REQUIRE(input.add(second));
+
+    std::uint64_t sequence = 0x9e3779b97f4a7c15ULL;
+    {
+        pulp::test::RtAllocationProbe probe;
+        const auto result = midi::humanize_within_block(input, output, {24, 12, 17}, 64, sequence);
+        REQUIRE(result.complete);
+        REQUIRE_FALSE(probe.saw_allocation());
+    }
+    REQUIRE(output.size() == 3);
+    CHECK(output[0].sample_offset == 6);
+    CHECK(output[0].velocity() == 91);
+    CHECK(output[1].sample_offset == 7);
+    CHECK(output[1].velocity() == 0);
+    CHECK(output[2].sample_offset == 63);
+    CHECK(output[2].velocity() == 106);
+}
+
+TEST_CASE("velocity curves retain attacks and keep maximum velocity reachable",
+          "[midi][velocity]") {
+    using midi::NoteVelocityMode;
+    constexpr auto curve = NoteVelocityMode::Curve;
+    CHECK(midi::map_note_velocity(0, {curve, -1}) == 0);
+    CHECK(midi::map_note_velocity(1, {curve, 1}) == 1);
+    CHECK(midi::map_note_velocity(64, {curve, 1}) == 32);
+    CHECK(midi::map_note_velocity(64, {curve, -1}) == 90);
+    for (const auto amount : {-1.0f, 0.0f, 1.0f})
+        CHECK(midi::map_note_velocity(127, {curve, amount}) == 127);
+    CHECK(midi::map_note_velocity(64, {NoteVelocityMode::Scale, 0.5f}) == 96);
+    CHECK(midi::map_note_velocity(32, {NoteVelocityMode::Compress, 0.5f}) == 48);
+    CHECK(midi::map_note_velocity(64, {NoteVelocityMode::Fixed, 0, 101}) == 101);
+}
+
+TEST_CASE("held pitch mapping releases the original note after a map update",
+          "[midi][held-pitch]") {
+    auto input = prepared_buffer();
+    auto output = prepared_buffer();
+    midi::HeldPitchTranspose<> mapper;
+    auto pitch = [](std::uint8_t note) {
+        return [note](const midi::MidiEvent&) -> std::optional<std::uint8_t> { return note; };
+    };
+    REQUIRE(input.add(midi::MidiEvent::note_on(0, 61, 100)));
+    REQUIRE(mapper.process_mapped(input, output, pitch(60)));
+    REQUIRE(output.size() == 1);
+    CHECK(output[0].note() == 60);
+
+    input.clear();
+    output.clear();
+    REQUIRE(input.add(midi::MidiEvent::note_off(0, 61)));
+    REQUIRE(mapper.process_mapped(input, output, pitch(62)));
+    REQUIRE(output.size() == 1);
+    CHECK(output[0].is_note_off());
+    CHECK(output[0].note() == 60);
+}
+
+TEST_CASE("CC LFO uses a fixed sample grid across uneven blocks", "[midi][cc-lfo]") {
+    const midi::CcLfoSpec spec{0, 74, midi::CcLfoWaveform::Saw, 1, 0.5f, 16};
+    auto whole = prepared_buffer();
+    auto split = prepared_buffer();
+    REQUIRE(midi::append_cc_lfo(whole, spec, {{0}, 64, 0, 1.0 / 64}).complete);
+    REQUIRE(whole.size() == 4);
+    REQUIRE(midi::append_cc_lfo(split, spec, {{0}, 11, 0, 1.0 / 64}).complete);
+    REQUIRE(split.size() == 1);
+    const auto first = split[0];
+    split.clear();
+    REQUIRE(midi::append_cc_lfo(split, spec, {{11}, 53, 11.0 / 64, 1.0 / 64}).complete);
+    REQUIRE(split.size() == 3);
+    CHECK(first.data()[2] == 0);
+    for (std::size_t index = 0; index < split.size(); ++index) {
+        CHECK(split[index].sample_offset + 11 == whole[index + 1].sample_offset);
+        CHECK(split[index].data()[2] == whole[index + 1].data()[2]);
+    }
+    CHECK(whole[2].data()[2] == 64);
+}
 
 TEST_CASE("humanize with zero amounts is exact identity", "[midi][humanize][parity]") {
     // Negative control for the bypass claim.

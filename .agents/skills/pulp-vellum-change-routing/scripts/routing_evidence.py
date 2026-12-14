@@ -36,7 +36,7 @@ REQUIRED_CASE_IDS = [
     "pulp-specific-route",
     "vellum-generic-route",
 ]
-SHA40 = re.compile(r"^[0-9a-f]{40}$")
+SHA40 = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 OWNER = re.compile(r"^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 CELL_ID = re.compile(r"^[a-z0-9][a-z0-9.-]*$")

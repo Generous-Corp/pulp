@@ -445,6 +445,10 @@ BrowserCaptureValidationResult validate_browser_capture_design_ir(
         result.error = "browser capture validation options are incomplete";
         return result;
     }
+    if (options.asset_base_directory.empty()) {
+        result.error = "browser capture validation needs the capture's asset base directory";
+        return result;
+    }
 
     // Native lowering deliberately leaves unsupported painted elements as
     // explicit, unpainted fallbacks. A dark empty render can otherwise score
@@ -486,10 +490,11 @@ BrowserCaptureValidationResult validate_browser_capture_design_ir(
     // gate scores a black frame instead of the artifact it claims to validate.
     BrowserLaneClock clock;
     auto render_ir = ir;
-    pulp::view::enrich_imported_image_asset_metadata(
-        render_ir, render_ir.asset_manifest);
-    auto root = pulp::view::build_native_view_tree(
-        render_ir, render_ir.asset_manifest);
+    pulp::view::enrich_imported_image_asset_metadata(render_ir, render_ir.asset_manifest,
+                                                     options.asset_base_directory.string());
+    auto root =
+        pulp::view::build_native_view_tree(render_ir, render_ir.asset_manifest,
+                                           {.asset_base_directory = options.asset_base_directory});
     if (!root) {
         result.error = "could not materialize browser capture DesignIR";
         return result;

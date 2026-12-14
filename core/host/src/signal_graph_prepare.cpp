@@ -625,21 +625,10 @@ std::vector<HostParamInfo> SignalGraph::cached_or_live_params_locked_(const Grap
     if (const auto processor = processor_nodes_.find(n.id);
         processor != processor_nodes_.end() && processor->second) {
         std::vector<HostParamInfo> params;
-        params.reserve(processor->second->instance->parameter_catalog().size());
-        for (const auto& source : processor->second->instance->parameter_catalog()) {
-            HostParamInfo param;
-            param.id = source.id;
-            param.name = source.name;
-            param.unit = source.unit;
-            param.min_value = source.range.min;
-            param.max_value = source.range.max;
-            param.default_value = source.range.default_value;
-            param.rate = source.rate;
-            param.flags.stepped = state::is_discrete_param(source);
-            param.flags.rampable = !param.flags.stepped;
-            param.flags.modulatable = !param.flags.stepped;
-            params.push_back(std::move(param));
-        }
+        const auto catalog = processor->second->instance->parameter_catalog();
+        params.reserve(catalog.size());
+        for (const auto& source : catalog)
+            params.push_back(host_param_info_from(source));
         return params;
     }
     const auto it = prepared_plugin_meta_.find(n.id);

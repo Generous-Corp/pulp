@@ -112,6 +112,14 @@ function(_pulp_test_data_json_list out)
 endfunction()
 
 function(pulp_test_data NAME)
+    # A test the in-tree Vellum UI mode retired was never registered, so it has
+    # no data to stage (PulpVellumUiInTreeTests.cmake).
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        get_property(_pulp_retired GLOBAL PROPERTY PULP_VELLUM_IN_TREE_RETIRED_SEEN)
+        if(NAME IN_LIST _pulp_retired)
+            return()
+        endif()
+    endif()
     cmake_parse_arguments(D "NONE;NO_DEFINE;WHOLE_CHECKOUT" "DEFINE" "PATHS;SOURCES;ABSENT" ${ARGN})
     if(D_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "pulp_test_data(${NAME}): unparsed arguments: ${D_UNPARSED_ARGUMENTS}")

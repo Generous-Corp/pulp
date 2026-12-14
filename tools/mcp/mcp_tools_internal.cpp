@@ -5,6 +5,7 @@
 #include <choc/text/choc_JSON.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
@@ -338,6 +339,24 @@ std::string import_design_defaults_line() {
 
     return "Import design defaults: --mode " + mode + " (" + mode_source + "), --emit " + emit +
            " (" + emit_source + ")\n";
+}
+
+namespace {
+#ifndef PULP_MCP_UI_FROM_VELLUM
+#define PULP_MCP_UI_FROM_VELLUM 0
+#endif
+std::atomic<int> g_ui_from_vellum_override{-1};
+} // namespace
+
+bool ui_from_vellum() {
+    const int forced = g_ui_from_vellum_override.load(std::memory_order_relaxed);
+    if (forced >= 0)
+        return forced == 1;
+    return PULP_MCP_UI_FROM_VELLUM != 0;
+}
+
+void configure_ui_from_vellum_for_testing(std::optional<bool> value) {
+    g_ui_from_vellum_override.store(value ? (*value ? 1 : 0) : -1, std::memory_order_relaxed);
 }
 
 } // namespace pulp_mcp

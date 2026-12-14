@@ -232,7 +232,8 @@ endif()
 
 # Native builds must not pull Skia's Ganesh backend into pulp-canvas; see the
 # script for why one unguarded call keeps all of it alive.
-if(PULP_HAS_SKIA AND NOT EMSCRIPTEN AND CMAKE_NM AND NOT MSVC)
+pulp_test_retired_in_vellum_mode(pulp-canvas-native-no-ganesh _pulp_retired)
+if(PULP_HAS_SKIA AND NOT EMSCRIPTEN AND CMAKE_NM AND NOT MSVC AND NOT _pulp_retired)
     add_test(NAME pulp-canvas-native-no-ganesh
         COMMAND "${CMAKE_COMMAND}"
             "-DNM=${CMAKE_NM}"

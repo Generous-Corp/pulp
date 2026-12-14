@@ -5,6 +5,12 @@ if(PULP_ENABLE_INSPECTOR AND TARGET pulp::inspect-sample-region-runtime)
 endif()
 
 function(_pulp_register_sample_region_control_e2e)
+# Runs after the upstream Catch.cmake has replaced Pulp's catch_discover_tests,
+# so the in-tree Vellum UI mode's retirement is checked here.
+pulp_test_retired_in_vellum_mode(pulp-test-control-sample-region-e2e _pulp_retired)
+if(_pulp_retired)
+    return()
+endif()
     if(NOT APPLE OR NOT TARGET sample-region-allpass-control-editable OR
        NOT TARGET sample-region-allpass-control-frozen OR NOT TARGET pulp-cli OR
        NOT TARGET pulp-mcp)

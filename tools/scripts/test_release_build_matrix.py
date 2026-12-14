@@ -48,11 +48,11 @@ class ActiveSubsetFiltering(unittest.TestCase):
         matrix = matrix_with(["darwin-arm64"])
         build = build_include(matrix)
         self.assertEqual(
-            build, [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp"}]
+            build, [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"}]
         )
         self.assertEqual(
             smoke_include(matrix),
-            [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp"}],
+            [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"}],
         )
 
     def test_full_set_restores_all_six_legs(self) -> None:

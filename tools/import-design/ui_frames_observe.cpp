@@ -20,6 +20,8 @@
 // Exit codes: 0 observed, 1 the input could not be observed, 2 usage error,
 // 77 this build has no raster backend (a skip, never a pass).
 
+#include "document_asset_base.hpp"
+
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/state/store.hpp>
 #include <pulp/view/context_menu.hpp>
@@ -318,7 +320,8 @@ class Observer {
         } else {
             ov->root = view::build_native_view_tree(
                 ir_, ir_.asset_manifest,
-                {.asset_base_directory = options_.design_ir.parent_path()});
+                {.asset_base_directory =
+                     pulp::import_design::document_asset_base(options_.design_ir)});
             if (!ov->root) {
                 error = "could not materialize DesignIR";
                 return false;

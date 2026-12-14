@@ -12,9 +12,17 @@
 
     # The process-global policy through the real GpuSurface and GpuCompute. One
     # test case per process: the first GPU object seals the policy.
+    # On Vellum's provider library the device layer has already registered the
+    # provider's bootstrap when the test starts; the host's installer, registered
+    # after it, must still decide.
+    set(_pulp_host_policy_defs "")
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        list(APPEND _pulp_host_policy_defs PULP_TEST_DAWN_FROM_PROVIDER=1)
+    endif()
     pulp_add_test_suite(pulp-test-gpu-proc-installer-host-policy
         SOURCES test_gpu_proc_installer_host_policy.cpp
         LIBRARIES pulp::gpu-compute
+        COMPILE_DEFINITIONS ${_pulp_host_policy_defs}
         DISCOVERY_ARGS ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
     # The PULP_DAWN_PROCS_HOST_OWNED setting, without reconfiguring the build:
