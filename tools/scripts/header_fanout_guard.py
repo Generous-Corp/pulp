@@ -56,6 +56,23 @@ INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]([^>"]+)[>"]')
 TRAILER_RE = re.compile(r"\s*Fanout-Grow:\s*(\S+)")
 
 
+TEST_DIR_PARTS = ("test", "tests")
+
+
+def is_test_tu(path: str) -> bool:
+    """A translation unit that only builds a test: under a test/tests directory, or named for one.
+
+    Growth that reaches only these recompiles test binaries, never the product, so it is
+    reported rather than blocking. Generated sources are not tracked in git and never enter
+    this graph.
+    """
+    parts = path.split("/")
+    name = parts[-1]
+    stem = name.rsplit(".", 1)[0]
+    return (any(part in TEST_DIR_PARTS or part.endswith("-tests") for part in parts[:-1])
+            or stem.startswith("test_") or stem.endswith("_test"))
+
+
 @dataclass(frozen=True)
 class TrackedHeader:
     path: str
@@ -258,6 +275,19 @@ def check(
             notes.append(
                 f"{tracked.path}: {reach} TUs is over its ceiling {tracked.max_tus} but this range "
                 f"did not grow it (merge-base {base_reach}); not a violation"
+            )
+            continue
+        prod_reach = sum(1 for tu in head_graph.translation_units(tracked.path) if not is_test_tu(tu))
+        prod_base = (
+            sum(1 for tu in base_graph.translation_units(tracked.path) if not is_test_tu(tu))
+            if base_graph is not None and tracked.path in base_graph.files
+            else 0
+        )
+        if base_graph is not None and prod_reach <= prod_base:
+            notes.append(
+                f"{tracked.path}: fan-out {base_reach} -> {reach} TUs is over its ceiling "
+                f"{tracked.max_tus}, but every added translation unit is a test "
+                f"(production {prod_base} -> {prod_reach}); reported, not a violation"
             )
             continue
         if tracked.path in overrides or "all" in overrides:

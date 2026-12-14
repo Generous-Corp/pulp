@@ -72,6 +72,8 @@ class FixtureRepo:
         write(root, UMBRELLA, "#pragma once\n#include <vector>\nstruct Umbrella {};\n")
         for i in range(30):
             write(root, f"test/test_u{i}.cpp", '#include <pulp/a/umbrella.hpp>\n#include "support/h.hpp"\n')
+        for i in range(3):
+            write(root, f"core/a/src/prod{i}.cpp", '#include <pulp/a/umbrella.hpp>\n')
         write(root, "test/support/h.hpp", "#pragma once\n")
         write(root, "core/a/src/heavy.cpp", '#include "pulp/a/heavy.hpp"\n')
         write(root, "tools/scripts/header_fanout_guard.json", json.dumps({
@@ -169,8 +171,8 @@ class GuardEndToEndTests(unittest.TestCase):
         self.repo.commit("umbrella include")
         rc, err = self.repo.run_guard()
         self.assertEqual(rc, 1, err)
-        self.assertIn(f"{HEAVY}: fan-out grew 1 -> 31 translation units", err)
-        self.assertIn(f"new include {UMBRELLA} -> {HEAVY} reaches 30 of them", err)
+        self.assertIn(f"{HEAVY}: fan-out grew 1 -> 34 translation units", err)
+        self.assertIn(f"new include {UMBRELLA} -> {HEAVY} reaches 33 of them", err)
         self.assertIn("Fanout-Grow:", err)
 
     def test_edge_the_reach_does_not_depend_on_is_not_blamed(self) -> None:
@@ -182,6 +184,40 @@ class GuardEndToEndTests(unittest.TestCase):
         self.assertEqual(rc, 1, err)
         self.assertIn(f"new include {UMBRELLA} -> {HEAVY}", err)
         self.assertNotIn("new include test/test_u0.cpp", err)
+
+    def test_growth_reaching_only_test_tus_is_reported_not_blocking(self) -> None:
+        # test/ files, *_test.cpp and tests/ directories all pull the heavy header in
+        for path in ("test/test_a.cpp", "tools/x/foo_test.cpp", "tools/framework-tests/b.cpp"):
+            write(self.repo.root, path, "#include <pulp/a/heavy.hpp>\n")
+        for i in range(12):
+            write(self.repo.root, f"test/test_more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("many new test TUs")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("every added translation unit is a test", err)
+
+    def test_control_the_same_growth_from_production_TUs_still_fails(self) -> None:
+        for i in range(15):
+            write(self.repo.root, f"core/a/src/more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("many new production TUs")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+        self.assertIn("fan-out grew", err)
+
+    def test_one_production_tu_among_test_growth_still_fails(self) -> None:
+        for i in range(12):
+            write(self.repo.root, f"test/test_more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        write(self.repo.root, "core/a/src/sneak.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("tests plus one production TU")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_is_test_tu_classification(self) -> None:
+        for path in ("test/test_a.cpp", "core/x/tests/a.cpp", "tools/framework-tests/b.cpp",
+                     "core/x/src/foo_test.cpp", "core/x/src/test_foo.mm"):
+            self.assertTrue(hfg.is_test_tu(path), path)
+        for path in ("core/a/src/heavy.cpp", "core/x/src/testing_util.cpp", "core/contest/src/a.cpp"):
+            self.assertFalse(hfg.is_test_tu(path), path)
 
     def test_hint_mode_reports_but_passes(self) -> None:
         write(self.repo.root, UMBRELLA, "#pragma once\n#include <pulp/a/heavy.hpp>\n")
