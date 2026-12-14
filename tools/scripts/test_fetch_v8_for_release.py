@@ -400,7 +400,7 @@ class ArgAndManifestValidation(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("manifest key 'win-arm64'", out.getvalue())
 
-    def test_matched_release_requires_token_before_network(self):
+    def test_matched_release_in_ci_requires_token_before_network(self):
         with _in_tempdir() as td:
             manifest, _ = _matched_pair_fixture()
             manifest["dependencies"][1]["determinism"]["release_assets"] = {
@@ -414,7 +414,7 @@ class ArgAndManifestValidation(unittest.TestCase):
                 json.dumps(manifest), encoding="utf-8"
             )
             err = io.StringIO()
-            with mock.patch.dict(os.environ, {}, clear=True), \
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=True), \
                     mock.patch.object(fetch_v8.download_retry, "read_bytes",
                                       side_effect=AssertionError("network")), \
                     mock.patch.object(fetch_v8.urllib.request, "build_opener",
@@ -423,6 +423,17 @@ class ArgAndManifestValidation(unittest.TestCase):
                 rc = fetch_v8.main(["fetch_v8_for_release.py", "darwin-arm64"])
         self.assertEqual(rc, 1)
         self.assertIn("set GH_TOKEN", err.getvalue())
+
+    def test_matched_release_outside_ci_warns_and_proceeds(self):
+        entry = {"determinism": {"pair_kind": "chromium-milestone"}}
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(err):
+            fetch_v8.require_github_token(entry)
+        self.assertIn("anonymous GitHub rate limits", err.getvalue())
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}, clear=True), contextlib.redirect_stderr(err):
+            fetch_v8.require_github_token(entry)
+        self.assertEqual(err.getvalue(), "")
 
 
 class HappyPath(unittest.TestCase):

@@ -488,14 +488,25 @@ def verify_builder_tag_ref(determinism: dict) -> None:
 
 
 def require_github_token(v8_entry: dict) -> None:
-    """Reject matched-release fetches before any unauthenticated request."""
+    """Fail a CI fetch without a token before any network call.
+
+    A release job without GH_TOKEN would otherwise hit a 403 late. Outside CI
+    an anonymous fetch still works within GitHub's unauthenticated rate limit,
+    so it only warns.
+    """
     if v8_entry.get("determinism", {}).get("pair_kind") != "chromium-milestone":
         return
-    if not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
+    if os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"):
+        return
+    if os.environ.get("GITHUB_ACTIONS"):
         raise ValueError(
-            "matched V8 release validation needs a GitHub token; "
-            "set GH_TOKEN (or GITHUB_TOKEN) before fetching"
+            "matched V8 release validation needs a GitHub token in CI; "
+            "set GH_TOKEN before fetching"
         )
+    print(
+        "fetch_v8_for_release: no GH_TOKEN set; anonymous GitHub rate limits may cause a 403",
+        file=sys.stderr,
+    )
 
 
 class _RejectRedirect(urllib.request.HTTPRedirectHandler):

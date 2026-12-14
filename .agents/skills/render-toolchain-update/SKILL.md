@@ -812,10 +812,10 @@ lacks the field. Rules that keep the anchor honest:
 
 `test_release_workflow_test_step.py` now executes the `release-cli.yml` tag guard against a fake `gh` instead of only matching its text. Keep that test when changing the guard; it is the only place the exact-tag-ref rule is proven to refuse.
 
-## A matched V8 fetch needs a GitHub token before any request
+## A matched V8 fetch in CI needs a GitHub token before any request
 
-`fetch_v8_for_release.py` refuses a `chromium-milestone` pair before it makes
-any network request when neither `GH_TOKEN` nor `GITHUB_TOKEN` is set. The
-matched archive is verified against GitHub release provenance, and an anonymous
-fetch would fail late and read as a flaky download. Set the token first; other
-pair kinds are unaffected.
+`fetch_v8_for_release.py` exits before any network request for a
+`chromium-milestone` pair when `GITHUB_ACTIONS` is set and neither `GH_TOKEN`
+nor `GITHUB_TOKEN` is, so a release job fails early instead of hitting a 403
+late. Outside CI it prints a one-line warning and fetches anonymously within
+GitHub's rate limit, so local and external-cloner use is unchanged.
