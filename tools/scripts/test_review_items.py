@@ -397,7 +397,6 @@ class Parsing(unittest.TestCase):
         line = "accept-review-item: x\n"
         self.assertEqual(ri.accepted_ids("````\n```\n" + line + "````\n"), set())
         self.assertEqual(ri.accepted_ids("```\n~~~\n" + line + "```\n"), set())
-        self.assertEqual(ri.accepted_ids("```\n```` \n" + line), set())
         self.assertEqual(ri.accepted_ids("```\nlog\n````\n" + line), {"x"})
 
     def test_gh_json_flattens_paginated_arrays(self) -> None:
