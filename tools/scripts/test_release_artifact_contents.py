@@ -2789,11 +2789,15 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                 path.write_bytes(raw[:3] + bytes([raw[3] | 4]) + raw[4:10]
                                  + len(extra).to_bytes(2, "little") + extra + raw[10:])
                 self.assertEqual(gzip.decompress(path.read_bytes()), gzip.decompress(original))
-                # The ZIP probe only scans the physical end of the file. The
-                # incidental EOCD lives inside gzip metadata, so current
-                # Python correctly leaves this valid gzip stream unclassified
-                # as ZIP data.
-                self.assertFalse(zipfile.is_zipfile(path))
+                # Whether the ZIP probe accepts the EOCD-shaped bytes inside
+                # the gzip metadata depends on the Python version. Older
+                # releases accept them and then refuse to open the file; newer
+                # ones do not classify it as ZIP at all. Either way it is not
+                # an archive we would read as ZIP.
+                if zipfile.is_zipfile(path):
+                    with self.assertRaises(zipfile.BadZipFile):
+                        with zipfile.ZipFile(path):
+                            pass
             self.verify(root)
 
     def test_a_sticky_standalone_manifest_is_refused(self) -> None:
