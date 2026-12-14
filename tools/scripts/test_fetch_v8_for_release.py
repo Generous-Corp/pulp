@@ -268,7 +268,8 @@ class EmbeddedPairManifest(unittest.TestCase):
                 return real_unlink(path, *args, **kwargs)
 
             err = io.StringIO()
-            with contextlib.redirect_stderr(err), mock.patch.object(
+            with contextlib.redirect_stderr(err), mock.patch.dict(
+                    os.environ, {"GH_TOKEN": "test-token"}), mock.patch.object(
                     fetch_v8, "verify_release_metadata",
                     return_value="2" * 64), mock.patch.object(
                     fetch_v8.zipfile, "ZipFile", WindowsTrackedZipFile), \
@@ -398,6 +399,30 @@ class ArgAndManifestValidation(unittest.TestCase):
                 rc = fetch_v8.main(["fetch_v8_for_release.py", "windows-arm64"])
         self.assertEqual(rc, 0)
         self.assertIn("manifest key 'win-arm64'", out.getvalue())
+
+    def test_matched_release_requires_token_before_network(self):
+        with _in_tempdir() as td:
+            manifest, _ = _matched_pair_fixture()
+            manifest["dependencies"][1]["determinism"]["release_assets"] = {
+                "mac-arm64": {
+                    "url": "https://example.com/v8.zip",
+                    "sha256": "0" * 64,
+                }
+            }
+            (td / "tools" / "deps").mkdir(parents=True)
+            (td / "tools" / "deps" / "manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(fetch_v8.download_retry, "read_bytes",
+                                      side_effect=AssertionError("network")), \
+                    mock.patch.object(fetch_v8.urllib.request, "build_opener",
+                                      side_effect=AssertionError("network")), \
+                    contextlib.redirect_stderr(err):
+                rc = fetch_v8.main(["fetch_v8_for_release.py", "darwin-arm64"])
+        self.assertEqual(rc, 1)
+        self.assertIn("set GH_TOKEN", err.getvalue())
 
 
 class HappyPath(unittest.TestCase):

@@ -487,6 +487,17 @@ def verify_builder_tag_ref(determinism: dict) -> None:
         )
 
 
+def require_github_token(v8_entry: dict) -> None:
+    """Reject matched-release fetches before any unauthenticated request."""
+    if v8_entry.get("determinism", {}).get("pair_kind") != "chromium-milestone":
+        return
+    if not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
+        raise ValueError(
+            "matched V8 release validation needs a GitHub token; "
+            "set GH_TOKEN (or GITHUB_TOKEN) before fetching"
+        )
+
+
 class _RejectRedirect(urllib.request.HTTPRedirectHandler):
     """Fail closed rather than forwarding a provenance credential."""
 
@@ -816,6 +827,7 @@ def main(argv: list[str]) -> int:
         )
 
     try:
+        require_github_token(v8_entry)
         with publication_lock(dest, PUBLICATION_LOCK_TIMEOUT_SECS):
             # Another same-platform publisher may have completed while this
             # process waited. Deep-verify its exact generation before skipping.
