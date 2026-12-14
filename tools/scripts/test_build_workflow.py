@@ -1833,9 +1833,10 @@ class TestStepExitCodeTest(unittest.TestCase):
             (Path(tmp) / "build" / "Testing" / "Temporary").mkdir(parents=True)
             result = subprocess.run(
                 ["bash", "-c", script], cwd=self_root, env=env,
-                capture_output=True, text=True, timeout=120, check=False,
+                capture_output=True, text=True, encoding="utf-8", timeout=120,
+                check=False,
             )
-            result.evidence = (Path(tmp) / "ctest-evidence" / "exit-code").read_text().strip()
+            result.evidence = (Path(tmp) / "ctest-evidence" / "exit-code").read_text(encoding="utf-8").strip()
             return result
 
     def test_failing_ctest_fails_the_step_on_every_gating_event(self) -> None:
