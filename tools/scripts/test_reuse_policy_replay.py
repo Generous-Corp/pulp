@@ -1211,6 +1211,18 @@ class CodemodelTests(unittest.TestCase):
         self.assertEqual(out["cmake-codemodel"]["run"], [])
         self.assertEqual(out["cmake-codemodel"]["executables_rebuilt"], 0)
 
+    def test_a_source_byte_change_under_an_equal_digest_still_runs_its_test(self):
+        # The codemodel digest hashes source paths, not their bytes: an edit
+        # to a.cpp leaves every digest equal, so nothing is re-keyed. The test
+        # still runs because the drift reaches test/a through the Ninja graph
+        # (`rebuilt`), which is the only route source bytes take.
+        rekeyed, described = rrc.codemodel_rekeyed(self.HEAD, self.group())
+        self.assertEqual(rekeyed, set())
+        out = rrc.classify_source_keys(["core/a.cpp"], ["ta", "tb", "tz"], self.MAP, {}, {}, {"test/a"},
+                                       self.EXES, (rekeyed, described))
+        for variant in ("cmake-codemodel", "manifest-data"):
+            self.assertEqual(out[variant]["run"], ["ta"], variant)
+
     def test_the_data_rule_still_holds(self):
         out = self.classify(["tools/fixture.json"], set())
         self.assertEqual(set(out["cmake-codemodel"]["run"]), {"ta", "tb", "tz"})

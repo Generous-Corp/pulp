@@ -1405,8 +1405,15 @@ def codemodel_rekeyed(head: dict[str, dict], group: dict[str, dict],
     is new. By default so is every target that depends on one, transitively:
     the digest names its dependencies but does not cover their content.
 
+    The digest covers a target's compile flags, the paths of its sources and
+    the content of its generated headers, but NOT the bytes of its sources:
+    an edit to a source file leaves every digest equal. Source drift reaches
+    tests only through the graph (`rebuilt = graph.affected_outputs(drift)`
+    in the caller, passed to classify_source_keys), so an equal digest must
+    never be read as equal sources.
+
     With `link_edges_only` (content-keyed digests, which already cover each
-    target's own compile inputs and generated headers) a change travels only
+    target's generated headers) a change travels only
     where bytes do: from a library to the libraries that depend on it, and
     on to a target whose recorded link (`link`) pulled that library's
     archive members or objects, or, with no recorded link, that depends on
