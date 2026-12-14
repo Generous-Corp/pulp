@@ -242,7 +242,7 @@ class SummaryTests(unittest.TestCase):
                 report.write_text(json.dumps(doc), encoding="utf-8")
                 proc = subprocess.run([sys.executable, str(HERE / "read_audit.py"), "issue", "--report", str(report),
                                        "--run-url", "https://example.invalid/run/1", "--out", str(out)],
-                                      capture_output=True, text=True)
+                                      capture_output=True, text=True, encoding="utf-8")
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(proc.stdout.strip(), verdict or "incomplete")
             body = out.read_text(encoding="utf-8")
@@ -299,7 +299,7 @@ class LiveControlTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_the_nightly_runs_the_audit_on_linux_with_strace(self) -> None:
-        text = (ROOT / ".github/workflows/read-audit-nightly.yml").read_text()
+        text = (ROOT / ".github/workflows/read-audit-nightly.yml").read_text(encoding="utf-8")
         self.assertIn("schedule:", text)
         self.assertIn("ubuntu-", text)
         self.assertIn("strace", text)
@@ -310,7 +310,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--fail-on-findings", run)
 
     def test_only_a_scheduled_run_on_main_maintains_the_tracking_issue(self) -> None:
-        text = (ROOT / ".github/workflows/read-audit-nightly.yml").read_text()
+        text = (ROOT / ".github/workflows/read-audit-nightly.yml").read_text(encoding="utf-8")
         step = text.split("- name: Maintain tracking issue", 1)[1].split("- name:", 1)[0]
         self.assertIn("github.event_name == 'schedule'", step)
         self.assertIn("github.ref == 'refs/heads/main'", step)
