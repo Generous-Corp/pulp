@@ -50,6 +50,33 @@ template <typename T, typename E> T take(runtime::Result<T, E> result) {
     return std::move(result).value();
 }
 
+/// Worker thread with a cooperative stop flag that always joins on scope exit,
+/// so an early REQUIRE failure cannot reach std::terminate on a joinable thread.
+class StoppableThread {
+  public:
+    template <typename Body>
+    explicit StoppableThread(Body body)
+        : thread_([this, body = std::move(body)]() mutable { body(stop_); }) {}
+    StoppableThread(const StoppableThread&) = delete;
+    StoppableThread& operator=(const StoppableThread&) = delete;
+    ~StoppableThread() {
+        join();
+    }
+
+    void request_stop() {
+        stop_.store(true, std::memory_order_relaxed);
+    }
+    void join() {
+        request_stop();
+        if (thread_.joinable())
+            thread_.join();
+    }
+
+  private:
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+};
+
 class InlineExecutor final : public CompileExecutor {
   public:
     bool submit(std::unique_ptr<CompileTask> task, std::chrono::steady_clock::time_point) override {
@@ -282,9 +309,9 @@ TEST_CASE("full arrangement scale sustains one hundred structural transactions u
 
     std::atomic<bool> reader_failed{false};
     std::atomic<std::uint64_t> reader_iterations{0};
-    std::jthread reader([&](std::stop_token stop) {
+    StoppableThread reader([&](const std::atomic<bool>& stop) {
         std::uint64_t last_revision = 0;
-        while (!stop.stop_requested()) {
+        while (!stop.load(std::memory_order_relaxed)) {
             auto program = store.read();
             if (!program)
                 continue;
@@ -413,9 +440,9 @@ TEST_CASE("thirty-two writers sustain concurrent revisioned edits with immutable
 
     std::atomic<bool> reader_failed{false};
     std::atomic<std::uint64_t> reader_iterations{0};
-    std::jthread reader([&](std::stop_token stop) {
+    StoppableThread reader([&](const std::atomic<bool>& stop) {
         std::uint64_t last_revision = 0;
-        while (!stop.stop_requested()) {
+        while (!stop.load(std::memory_order_relaxed)) {
             const auto view = session->current();
             const auto* sequence = view.snapshot->find_sequence({2});
             if (!sequence || sequence->tracks().size() != kCollaborationWriterCount ||
