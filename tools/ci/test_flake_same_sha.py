@@ -164,11 +164,12 @@ class TreeMatchTests(unittest.TestCase):
     KEY = "<build>/test/pulp-test-mixer"
 
     def base(self, extra=None, ran=(FLAKY,)):
-        return same.BaseRecord("900", "base1", dict({self.KEY: {"sha256": SHA_A, "closure_digest": "c1"}},
+        return same.BaseRecord("900", "base1", dict({self.KEY: {"sha256": SHA_A, "closure_digest": "c" * 64}},
                                                     **(extra or {})), {FLAKY: self.KEY}, "", frozenset(ran))
 
     def ours(self, extra=None):
-        return {"executables": dict({self.KEY: {"sha256": SHA_A, "closure_digest": "c1"}}, **(extra or {}))}
+        return {"executables": dict({self.KEY: {"sha256": SHA_A, "closure_digest": "c" * 64}},
+                                     **(extra or {})), "by_test": {FLAKY: self.KEY}}
 
     def test_the_same_tree_matches(self) -> None:
         self.assertEqual(same.tree_match(self.ours(), self.base(), {FLAKY}), "")
@@ -179,11 +180,23 @@ class TreeMatchTests(unittest.TestCase):
         self.assertIn("not in the base's build", same.tree_match(self.ours(new), self.base(), {FLAKY}))
         self.assertIn("differs", same.tree_match(self.ours({self.KEY: {"sha256": SHA_B, "closure_digest": "c1"}}),
                                                  self.base(), {FLAKY}))
-        self.assertIn("closure", same.tree_match(self.ours({self.KEY: {"sha256": SHA_A, "closure_digest": "c2"}}),
+        self.assertIn("closure", same.tree_match(self.ours({self.KEY: {"sha256": SHA_A, "closure_digest": "d" * 64}}),
                                                  self.base(), {FLAKY}))
 
+    def test_tree_identity_errors_and_missing_mappings_are_unreadable(self) -> None:
+        self.assertIn("unreadable", same.tree_match({"executables": {}, "error": "hash failed"},
+                                                     self.base(), {FLAKY}))
+        self.assertIn("missing executable", same.tree_match({"executables": {}}, self.base(), {FLAKY}))
+        self.assertIn("could not be hashed", same.tree_match({"executables": {self.KEY: {"sha256": None}},
+                                                               "by_test": {FLAKY: self.KEY}},
+                                                              self.base(), {FLAKY}))
+
+    def test_non_build_executable_cannot_skip_base_comparison(self) -> None:
+        external = {"/usr/bin/test": {"sha256": SHA_A, "closure_digest": "c" * 64}}
+        self.assertIn("non-build", same.tree_match(self.ours(external), self.base(), {FLAKY}))
+
     def test_a_module_the_base_linked_must_be_compared(self) -> None:
-        mod = {"<build>/lib/libplug.dylib": {"sha256": SHA_A, "closure_digest": "m", "kind": "module"}}
+        mod = {"<build>/lib/libplug.dylib": {"sha256": SHA_A, "closure_digest": "b" * 64, "kind": "module"}}
         self.assertIn("could not be compared", same.tree_match(self.ours(), self.base(mod), {FLAKY}))
         self.assertEqual(same.tree_match(self.ours(mod), self.base(mod), {FLAKY}), "", "control: compared")
 
@@ -322,8 +335,11 @@ class BaseRecordTests(unittest.TestCase):
         rows = [{"test_id": FLAKY, "suite": "full", "outcome": "pass", "executable": "<build>/t"},
                 {"test_id": REAL, "suite": "full", "outcome": "fail", "executable": "<build>/t"},
                 {"test_id": "fast", "suite": "pr-fast", "outcome": "pass", "executable": "<build>/t"}]
+        entries = {"<build>/t": {"sha256": SHA_A, "closure_digest": "c" * 64}}
+        entries.update({f"<build>/module-{i}": {"sha256": SHA_A, "closure_digest": "d" * 64, "kind": "module"}
+                        for i in range(4)})
         return {"job.json": json.dumps(j).encode(),
-                "identity.json": json.dumps({"executables": {"<build>/t": {"sha256": SHA_A}}}).encode(),
+                "identity.json": json.dumps({"executables": entries}).encode(),
                 "tests.jsonl": "\n".join(json.dumps(r) for r in rows).encode()}
 
     def test_only_full_suite_passes_count(self) -> None:
@@ -366,9 +382,32 @@ class BaseRecordTests(unittest.TestCase):
             b = same.parse_record("900", "base1", m)
             self.assertFalse(b.read, row)
             self.assertIn("test row", b.reason)
+        for row in ({"suite": "full", "outcome": "fail", "executable": "<build>/t"},
+                    {"test_id": "", "suite": "full", "outcome": "fail", "executable": "<build>/t"},
+                    {"test_id": FLAKY, "suite": "full", "outcome": "wat", "executable": "<build>/t"},
+                    {"test_id": FLAKY, "suite": "full", "outcome": "pass", "executable": None}):
+            m = self.members()
+            m["tests.jsonl"] += b"\n" + json.dumps(row).encode()
+            self.assertFalse(same.parse_record("900", "base1", m).read, row)
+        m = self.members()
+        duplicate = {"test_id": FLAKY, "suite": "full", "outcome": "fail", "executable": "<build>/t"}
+        m["tests.jsonl"] += b"\n" + json.dumps(duplicate).encode()
+        self.assertFalse(same.parse_record("900", "base1", m).read)
         m = self.members()
         m["identity.json"] = json.dumps({"executables": {"<build>/t": "x"}}).encode()
         self.assertFalse(same.parse_record("900", "base1", m).read)
+
+    def test_identity_digests_and_module_count_must_be_complete(self) -> None:
+        for mutate in (
+            lambda entries: entries["<build>/t"].update(sha256="bad"),
+            lambda entries: entries["<build>/t"].update(closure_digest="bad"),
+            lambda entries: entries.pop("<build>/module-0"),
+        ):
+            m = self.members()
+            identity = json.loads(m["identity.json"])
+            mutate(identity["executables"])
+            m["identity.json"] = json.dumps(identity).encode()
+            self.assertFalse(same.parse_record("900", "base1", m).read)
 
     def test_the_macos_jobs_newest_record_is_read_when_the_run_moved_on(self) -> None:
         downloaded = []

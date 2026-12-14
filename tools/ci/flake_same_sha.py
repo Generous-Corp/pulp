@@ -52,6 +52,13 @@ RERUN_LIMIT = 5
 RECORD_ARTIFACT = "reuse-record-macos"
 WORKFLOW_PATH = ".github/workflows/build.yml"
 FULL_SUITE = "full"
+HEX_DIGEST_LENGTH = 64
+
+
+def _valid_digest(value: object) -> bool:
+    """Whether *value* is one of the SHA-256 digests in a reuse record."""
+    return (isinstance(value, str) and len(value) == HEX_DIGEST_LENGTH
+            and all(c in "0123456789abcdef" for c in value))
 
 
 # --------------------------------------------------------------------------
@@ -101,14 +108,36 @@ def parse_record(run_id: str, sha: str, members: dict[str, bytes]) -> BaseRecord
         return unread("the base's link maps are not complete (unusable, or links unrecorded or unreadable)")
     if not links.get("modules") or ident_meta.get("modules") != links.get("modules"):
         return unread("the base's reuse record does not hash every linked module")
-    full = [r for r in rows if r.get("suite") == FULL_SUITE and r.get("test_id")]
-    if not all(isinstance(r["test_id"], str) and isinstance(r.get("executable"), (str, type(None)))
-               for r in full):
-        return unread("the base's reuse record has a test row with an unexpected shape")
-    passed = {r["test_id"]: r.get("executable") for r in full if r.get("outcome") == "pass"}
     executables = identity.get("executables")
     if not isinstance(executables, dict) or not all(isinstance(v, dict) for v in executables.values()):
         return unread("the base's reuse record has an unexpected identity shape")
+    module_count = ident_meta.get("modules")
+    if isinstance(module_count, bool) or not isinstance(module_count, int) or module_count < 0:
+        return unread("the base's reuse record has an invalid module count")
+    module_entries = [entry for entry in executables.values() if entry.get("kind") == "module"]
+    if len(module_entries) != module_count:
+        return unread("the base's identity module count does not match its module entries")
+    for key, entry in executables.items():
+        if not isinstance(key, str) or not key or not _valid_digest(entry.get("sha256")):
+            return unread("the base's identity has an invalid executable digest")
+        if not _valid_digest(entry.get("closure_digest")):
+            return unread("the base's identity has an invalid closure digest")
+    full = [r for r in rows if r.get("suite") == FULL_SUITE]
+    seen: set[str] = set()
+    for row in full:
+        test_id = row.get("test_id")
+        outcome = row.get("outcome")
+        executable = row.get("executable")
+        if not isinstance(test_id, str) or not test_id or test_id in seen:
+            return unread("the base's reuse record has a test row with an unexpected shape")
+        seen.add(test_id)
+        if outcome not in {"pass", "fail", "timeout", "skipped", "notrun"}:
+            return unread("the base's reuse record has a test row with an unexpected shape")
+        if executable is not None and (not isinstance(executable, str) or not executable):
+            return unread("the base's reuse record has a test row with an unexpected shape")
+        if outcome == "pass" and (not isinstance(executable, str) or executable not in executables):
+            return unread("the base's reuse record has a passing test without a recorded executable")
+    passed = {r["test_id"]: r["executable"] for r in full if r["outcome"] == "pass"}
     return BaseRecord(run_id, sha, executables, passed, ran=frozenset(r["test_id"] for r in full))
 
 
@@ -236,18 +265,34 @@ def tree_match(ours: dict, base: BaseRecord, selected_names: set[str]) -> str:
     new_tests = sorted(selected_names - base.ran)
     if new_tests:
         return f"the group runs {len(new_tests)} test(s) the base did not, e.g. {new_tests[0]}"
-    mine = ours.get("executables") or {}
+    if ours.get("error"):
+        return f"our tree identity is unreadable: {ours['error']}"
+    mine = ours.get("executables")
+    by_test = ours.get("by_test")
+    if not isinstance(mine, dict) or not isinstance(by_test, dict):
+        return "our tree identity is missing executable mappings"
+    for test_name in sorted(selected_names):
+        key = by_test.get(test_name)
+        entry = mine.get(key) if isinstance(key, str) else None
+        if not isinstance(key, str) or not key.startswith("<build>/") or not isinstance(entry, dict):
+            return f"{test_name} has no hashed build executable"
+        if not _valid_digest(entry.get("sha256")):
+            return f"{test_name}'s executable could not be hashed"
     for key, entry in sorted(mine.items()):
         if not key.startswith("<build>/"):
-            if not entry.get("sha256"):
-                return f"an executable could not be hashed ({key})"
-            continue
+            return f"non-build executable cannot be compared ({key})"
         theirs = base.executables.get(key)
         if theirs is None:
             return f"{key} is not in the base's build"
-        if not entry.get("sha256") or entry.get("sha256") != theirs.get("sha256"):
+        if not isinstance(entry, dict) or not _valid_digest(entry.get("sha256")):
+            return f"{key} could not be hashed"
+        if not isinstance(theirs, dict) or not _valid_digest(theirs.get("sha256")):
+            return f"{key} has no valid base identity"
+        if entry.get("sha256") != theirs.get("sha256"):
             return f"{key} differs from the base's"
-        if entry.get("closure_digest") != theirs.get("closure_digest"):
+        if (not _valid_digest(entry.get("closure_digest"))
+                or not _valid_digest(theirs.get("closure_digest"))
+                or entry.get("closure_digest") != theirs.get("closure_digest")):
             return f"{key}'s runtime closure differs from the base's"
     for key, theirs in sorted(base.executables.items()):
         if theirs.get("kind") == "module" and key not in mine:
