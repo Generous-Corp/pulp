@@ -446,12 +446,34 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
     }
 
     // 4. Unpack into the managed install dir.
-    fs::remove_all(install_dir, ec);
+    // The previous install is moved aside, not deleted, so a refused or
+    // failed replacement puts it back instead of leaving an empty directory.
+    const fs::path previous_dir =
+        install_dir.parent_path() / (install_dir.filename().string() + ".previous");
+    fs::remove_all(previous_dir, ec);
+    bool had_previous = false;
+    if (fs::exists(install_dir)) {
+        ec.clear();
+        fs::rename(install_dir, previous_dir, ec);
+        if (ec) {
+            result.error = "could not set aside the existing install for importer '" + tool.id +
+                           "': " + ec.message();
+            return result;
+        }
+        had_previous = true;
+    }
+    auto restore_previous = [&] {
+        std::error_code restore_ec;
+        fs::remove_all(install_dir, restore_ec);
+        if (had_previous)
+            fs::rename(previous_dir, install_dir, restore_ec);
+    };
     fs::create_directories(install_dir, ec);
     std::string extract_error;
     if (!extract_archive(archive_path, install_dir, art.archive_format, &extract_error,
                          art.sha256)) {
         result.error = "failed to extract package for importer '" + tool.id + "': " + extract_error;
+        restore_previous();
         return result;
     }
 
@@ -479,12 +501,14 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
             result.error = "skill source '" + tool.skill_source +
                            "' is not a regular file inside the package for importer '" + tool.id +
                            "'";
+            restore_previous();
             return result;
         }
         auto skill_name = tool.skill_name.empty() ? tool.id : tool.skill_name;
         auto dest = skills_dir() / skill_name / "SKILL.md";
         if (!write_text(dest, skill_text)) {
             result.error = "failed to install skill for importer '" + tool.id + "'";
+            restore_previous();
             return result;
         }
         installed_skill = dest;
@@ -508,9 +532,11 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
         << "}\n";
     if (!write_text(record_path, rec.str())) {
         result.error = "failed to write install record for importer '" + tool.id + "'";
+        restore_previous();
         return result;
     }
 
+    fs::remove_all(previous_dir, ec);
     // Cleanup the staged archive.
     fs::remove(archive_path, ec);
 

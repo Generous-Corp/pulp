@@ -909,6 +909,18 @@ three review-verdict workflows, or a manual `workflow_dispatch`, runs
 non-draft PR targeting main, so existing PRs get a current status without a
 push. A refusal is a warning there, not a failed run.
 
+## Dependabot PRs are adopted by the steward, never by bot identity
+
+`[auto_merge] adopt_bot_authors = ["dependabot"]` in `.shipyard/config.toml`
+keeps a Dependabot PR from sitting `shipyard:unmanaged` forever (a bot has no
+`steward-handoff` receipt). Adoption is keyed on who opened the PR and admits a
+head only when the exact-head `review-verdict` (required, bound to the App) is
+`Approved` and every required check is green; on this repo's merge queue the
+steward then enqueues it like any other PR. The list is read from the base ref,
+so a PR cannot add itself, and it must never name a shared identity such as
+`github-actions`. A human push onto a Dependabot branch stays adoptable, so the
+reviewer's verdict for that exact head is the only guard.
+
 ## A failed batch's branch name is not the culprit
 
 A merge_group batch is NAMED for one pull request but CONTAINS every entry
@@ -1442,8 +1454,13 @@ first on PATH. When that interpreter lacks PyYAML, `yaml_unavailable` in
 `gates.sh` names the interpreter and lists the gate under "NOT CHECKED here";
 it is neither a failure nor a silent pass, and CI still enforces it. A source
 selftest must not `import yaml` either, since the source-selftest lane
-installs nothing. To get the real verdict locally, put a python3 with PyYAML
-first on PATH (a venv with `pip install pyyaml`).
+installs nothing. With `PYTHON` unset, both scripts source
+`tools/scripts/pick_yaml_python.sh`, which takes the first of PATH's python3 and a
+short fixed list (`/usr/local/bin`, `/opt/homebrew/bin`) that is 3.11+ and imports yaml, and
+falls back to the first usable python3 (so the NOT CHECKED path applies). A
+workflow-lint contract failing on `No module named 'yaml'` is that missing
+interpreter, not a red base. To force one, set `PYTHON` or put a python3 with
+PyYAML first on PATH (a venv with `pip install pyyaml`).
 
 ## Every test file must run somewhere
 
@@ -1504,7 +1521,11 @@ A merge group that carries one earlier queue entry ahead of the bump may take th
 
 `build.yml` uploads `CTestCostData.txt` as `ctest-cost-data-<key>` after a
 successful merge_group or main-push test run, and restores it before the test
-step on those same events through `tools/ci/ctest_cost_data.py`. Pull request
+step on those same events through `tools/ci/ctest_cost_data.py`. The restore
+step holds a token, so it runs the copy of that script from the protected base
+(`git show` of the merge group's base, or main itself on a main push) and never
+the checked-out tree; CodeQL's `actions/cache-poisoning/poisonable-step` flags
+any token-bearing step that runs a repo script from the checkout. Pull request
 runs never supply or consume it, so a fork cannot seed the ordering CTest uses
 for `--parallel`. Both steps are `continue-on-error`: a missing or invalid
 artifact costs only scheduling quality, never a result.

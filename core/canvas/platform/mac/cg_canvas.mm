@@ -1277,15 +1277,18 @@ bool CoreGraphicsCanvas::draw_cg_image_in_rect(CGImageRef img,
         if (!cropped) return false;
         to_draw = cropped;
     }
-    // The construction CTM flip (translate(0,h) + scale(1,-1)) already puts us
-    // in a top-down space. An ImageIO-decoded CGImage stores its rows top-first,
-    // and CGContextDrawImage maps the image so that — under this flipped CTM —
-    // it lands right-side-up when drawn straight into the destination rect. (The
-    // conic-gradient blit counter-flips because ITS source bitmap is authored
-    // bottom-up; a decoded image is the opposite orientation, so no extra flip.)
-    // Interpolation quality honors the sticky imageSmoothing state already
-    // pushed onto the GState by set_image_smoothing().
-    CGContextDrawImage(ctx_, CGRectMake(dx, dy, dw, dh), to_draw);
+    // The construction CTM flip (translate(0,h) + scale(1,-1)) puts us in a top-down
+    // space, but CGContextDrawImage always maps the image's first row to the top of the
+    // rect in the context's own bottom-up space, so a decoded image (rows stored
+    // top-first) lands upside down under that flip. Flip the destination rect back about
+    // its own centre line so the image's top row is on top. (The conic-gradient blit
+    // counter-flips for the same reason.) Interpolation quality honors the sticky
+    // imageSmoothing state already pushed onto the GState by set_image_smoothing().
+    CGContextSaveGState(ctx_);
+    CGContextTranslateCTM(ctx_, dx, dy + dh);
+    CGContextScaleCTM(ctx_, 1.0, -1.0);
+    CGContextDrawImage(ctx_, CGRectMake(0, 0, dw, dh), to_draw);
+    CGContextRestoreGState(ctx_);
     CGImageRelease(to_draw);
     return true;
 }

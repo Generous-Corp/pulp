@@ -4836,3 +4836,7 @@ Both verbs read their input through `read_text_file_checked` (`tools/cli/design_
 ## `pulp sdk available` walks every release page, so filter in `sdk_release_list.hpp`
 
 The repository publishes non-SDK prereleases (`artifact/<name>/<sha>`) alongside `vX.Y.Z` releases, and they sort between SDK versions. `pulp sdk available` therefore follows the `Link: rel="next"` chain (same origin only, `kMaxPages` pages of 100), skips drafts, prereleases and any tag that is not exactly `vX.Y.Z`, and prints a truncation line when the cap cut the list. Page walking, filtering and the cap live in `tools/cli/sdk_release_list.hpp` behind an injected fetcher; extend `test_cli_sdk_release_list.cpp` with a fake API rather than touching the network.
+
+## A forced importer reinstall moves the old install aside first
+
+`install_importer` renames the existing `tools/<id>/<version>` directory to `<version>.previous` before extracting, and restores it on every failure after that point (refused archive, missing skill source, skill or record write error); only a fully successful install deletes the `.previous` copy. A new failure path added after the extraction step must call `restore_previous()` before returning, or a failed `--force` leaves an empty install directory. The skill file is not rolled back if the record write is the step that fails.
