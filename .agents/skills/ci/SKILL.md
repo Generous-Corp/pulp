@@ -1433,6 +1433,18 @@ The matrix test carries a NUL-before-marker and a CRLF-before-marker leak, and
 whitespace or contain `;` (`-DPULP_CONTROL_MARKER_SELFTEST=<marker>` exercises
 the refusal).
 
+## A gate that needs PyYAML is NOT CHECKED without it, never red
+
+`gates.sh` and `.githooks/pre-push` run some checkers that import PyYAML
+(the fork-guard, fork-runner and schedule-backstop checks, the codecov config
+drift tests, and the Vellum freeze inventories) under whichever `python3` is
+first on PATH. When that interpreter lacks PyYAML, `yaml_unavailable` in
+`gates.sh` names the interpreter and lists the gate under "NOT CHECKED here";
+it is neither a failure nor a silent pass, and CI still enforces it. A source
+selftest must not `import yaml` either, since the source-selftest lane
+installs nothing. To get the real verdict locally, put a python3 with PyYAML
+first on PATH (a venv with `pip install pyyaml`).
+
 ## Every test file must run somewhere
 
 `unregistered-tests-check` fails when a tracked `tools/**/test_*.py` is invoked by
