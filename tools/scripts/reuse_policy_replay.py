@@ -1413,6 +1413,8 @@ def main(argv: list[str]) -> int:
     i.add_argument("--repository", default="Generous-Corp/pulp")
     i.add_argument("--token", default=None)
     i.add_argument("--workers", type=int, default=4)
+    i.add_argument("--read-audit", action="append", default=[], type=Path,
+                   help="a read_audit.py report; every executable with findings always runs (repeatable)")
     w = sub.add_parser("identity-waterfall", help="score binary-identity-manifest one rule at a time")
     w.add_argument("--corpus", required=True, type=Path)
     w.add_argument("--since", default=None, help="score only groups created at or after this ISO time")
@@ -1505,7 +1507,10 @@ def main(argv: list[str]) -> int:
         import reuse_identity
         import reuse_replay_collect as rrc
         gh = rrc.GitHub(a.repository, a.token)
-        result = reuse_identity.annotate(a.corpus, a.repo, gh, a.workers)
+        undeclared = set(reuse_identity.UNDECLARED_READ_EXECUTABLES)
+        for report in a.read_audit:
+            undeclared |= reuse_identity.undeclared_readers(json.loads(report.read_text(encoding="utf-8")))
+        result = reuse_identity.annotate(a.corpus, a.repo, gh, a.workers, undeclared)
         print(json.dumps(result, indent=2))
         if not result["groups_annotated"] or not result["tests_keyed"]:
             print("identities: CONTROL FAILED: no merge-group test row received a complete identity; "

@@ -15,8 +15,12 @@ always runs the test:
                 the `runtime_targets` its script-input manifest declares.
                 None when the manifest says it spawns something undeclared,
                 when the walk reaches a UTILITY target (its product, a cargo
-                binary say, has no recorded bytes), or when any product has
-                no recorded sha256.
+                binary say, has no recorded bytes), when any product has
+                no recorded sha256, or when the executable is a known
+                undeclared reader: the read audit caught it opening checkout
+                files its manifest does not declare, so its real inputs are
+                unknown (UNDECLARED_READ_EXECUTABLES, plus every executable
+                with findings in a read-audit report given to `identities`).
   data          the blob ids of every checkout path its manifest declares it
                 reads, at the group's own tree; a constant for a scanned
                 executable that reads nothing; None for whole-checkout,
@@ -53,6 +57,20 @@ SCHEMA = "pulp-reuse-identity/v1"
 # registrations carry no lock or label that says so.
 ENV_BOUND_EXECUTABLES = ("pulp-test-platform-*", "pulp-test-group-native-platform")
 NO_DATA = "reads-nothing"
+# Test executables the nightly read audit caught opening, listing or probing
+# checkout files they do not declare. Their inputs are not fully known, so
+# their products are unknown and they always run. A name leaves this list once
+# its declarations land and the audit reports it clean.
+UNDECLARED_READ_EXECUTABLES = frozenset({
+    "pulp-test-browser-capture-import",
+    "pulp-test-cli-create-shellout",
+    "pulp-test-cli-graph-code-parity",
+    "pulp-test-cli-import-emit",
+    "pulp-test-group-script-format",
+    "pulp-test-import-design-tool",
+    "pulp-wgsl-validate",
+})
+READ_AUDIT_SCHEMA = "pulp-read-audit/v1"
 
 
 def digest(value: Any) -> str:
@@ -118,8 +136,18 @@ class Products:
         return found
 
 
+def undeclared_readers(report: dict) -> set[str]:
+    """Executables with at least one finding in a read_audit.py report."""
+    if report.get("schema") != READ_AUDIT_SCHEMA:
+        raise ValueError(f"not a {READ_AUDIT_SCHEMA} report: {report.get('schema')!r}")
+    return {name for name, row in (report.get("executables") or {}).items() if row.get("findings")}
+
+
 def products_digest(executable: str, products: Products | None, binaries: dict[str, str | None],
-                    spawn_scan: dict | None, entry: dict | None) -> str | None:
+                    spawn_scan: dict | None, entry: dict | None,
+                    undeclared: Iterable[str] = UNDECLARED_READ_EXECUTABLES) -> str | None:
+    if os.path.basename(executable) in undeclared:
+        return None
     if (products is None or executable not in products.by_artifact
             or spawn_status(executable, spawn_scan) != "clean" or products.reaches_utility(executable)):
         return None
@@ -142,7 +170,8 @@ def data_digest(executable: str, data_scan: dict | None, blobs: dict[str, str] |
 
 
 def test_identities(record: dict, registrations: dict[str, dict] | None, inputs_doc: dict | None,
-                    blobs: dict[str, str] | None) -> dict[str, dict]:
+                    blobs: dict[str, str] | None,
+                    undeclared: Iterable[str] = UNDECLARED_READ_EXECUTABLES) -> dict[str, dict]:
     """test id -> identity for every test the record maps to an executable.
     `record` is reuse_replay_collect.Collector.reuse_record's shape."""
     executables = record.get("executables") or {}
@@ -152,12 +181,13 @@ def test_identities(record: dict, registrations: dict[str, dict] | None, inputs_
     spawn_scan = spawn_scan_of(inputs_doc, "spawns")
     data_scan = spawn_scan_of(inputs_doc, "data")
     entries = (inputs_doc or {}).get("executables") or {}
+    undeclared = frozenset(undeclared)
     per_exe: dict[str, tuple] = {}
     out = {}
     for test_id, exe in executables.items():
         if exe not in per_exe:
             entry = entries.get(os.path.basename(exe))
-            per_exe[exe] = (binaries.get(exe), products_digest(exe, products, binaries, spawn_scan, entry),
+            per_exe[exe] = (binaries.get(exe), products_digest(exe, products, binaries, spawn_scan, entry, undeclared),
                             data_digest(exe, data_scan, blobs))
         exe_sha, prod, data = per_exe[exe]
         row = (registrations or {}).get(test_id)
@@ -192,7 +222,8 @@ def tree_blobs(collector, tree: str | None) -> dict[str, str] | None:
         return None
 
 
-def annotate(corpus_dir: Path, repo: Path, gh, workers: int = 4) -> dict:
+def annotate(corpus_dir: Path, repo: Path, gh, workers: int = 4,
+             undeclared: Iterable[str] = UNDECLARED_READ_EXECUTABLES) -> dict:
     """Write `identity` onto every merge-group test row of the corpus whose
     job published a macOS reuse record; a group without one gets null.
 
@@ -217,7 +248,7 @@ def annotate(corpus_dir: Path, repo: Path, gh, workers: int = 4) -> dict:
         if record.get("executables") is not None and record.get("binaries") is not None:
             ids = test_identities(record, collector.registration_rows(run["run_id"]),
                                   collector.script_inputs_at(run["checkout_sha"]),
-                                  tree_blobs(collector, run.get("merge_tree")))
+                                  tree_blobs(collector, run.get("merge_tree")), undeclared)
         tally = {"rows": len(rows), "with_identity": 0, "keyed": 0, "env_bound": 0,
                  "unknown": {c: 0 for c in (*components, "env_bound")}}
         for row in rows:
@@ -234,7 +265,8 @@ def annotate(corpus_dir: Path, repo: Path, gh, workers: int = 4) -> dict:
         regs = None if ids is None else {t: i["registration"] for t, i in ids.items() if i.get("registration")}
         return {"annotated": ids is not None, **tally}, regs
 
-    counts = {"schema": SCHEMA, "groups": len(groups), "groups_annotated": 0, "groups_without_record": 0,
+    undeclared = frozenset(undeclared)
+    counts = {"schema": SCHEMA, "undeclared_readers": sorted(undeclared), "groups": len(groups), "groups_annotated": 0, "groups_without_record": 0,
               "test_rows": 0, "tests_with_identity": 0, "tests_keyed": 0, "tests_env_bound": 0,
               "unknown": {c: 0 for c in (*components, "env_bound")}}
     same = compared = 0

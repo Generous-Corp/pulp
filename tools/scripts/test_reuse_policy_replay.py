@@ -2213,12 +2213,42 @@ class BinaryIdentityTests(unittest.TestCase):
                       "pulp-test-platform-popup-window"])
     BLOBS = {"tools/templates/gain/a.txt": "blob1", "README.md": "blob2"}
 
-    def ids(self, binaries=None, regs=None, doc=None, blobs=None, targets=None):
+    def ids(self, binaries=None, regs=None, doc=None, blobs=None, targets=None, undeclared=None):
         import reuse_identity
         record = {"targets": self.TARGETS if targets is None else targets, "executables": self.EXES,
                   "binaries": {**self.BINARIES, **(binaries or {})}}
+        extra = {} if undeclared is None else {"undeclared": undeclared}
         return reuse_identity.test_identities(record, self.REGS if regs is None else regs,
-                                              self.DOC if doc is None else doc, self.BLOBS if blobs is None else blobs)
+                                              self.DOC if doc is None else doc, self.BLOBS if blobs is None else blobs,
+                                              **extra)
+
+    def test_an_undeclared_reader_always_runs(self):
+        self.assertIsNotNone(self.ids()["cli create"]["products"])
+        self.assertIsNone(self.ids(undeclared={"pulp-test-cli"})["cli create"]["products"])
+        self.assertIsNotNone(self.ids(undeclared={"pulp-test-cli"})["unit"]["products"])
+
+    def test_every_listed_undeclared_reader_is_unknown_by_default(self):
+        import reuse_identity
+        names = sorted(reuse_identity.UNDECLARED_READ_EXECUTABLES)
+        self.assertIn("pulp-test-cli-create-shellout", names)
+        self.assertIn("pulp-wgsl-validate", names)
+        targets = {n: {"type": "EXECUTABLE", "artifacts": [f"<build>/test/{n}"], "dependencies": []} for n in names}
+        record = {"targets": targets, "executables": {n: f"test/{n}" for n in names},
+                  "binaries": {f"test/{n}": "b" for n in names}}
+        doc = inputs_doc({}, names)
+        listed = reuse_identity.test_identities(record, {}, doc, self.BLOBS)
+        self.assertEqual({n: listed[n]["products"] for n in names}, dict.fromkeys(names))
+        control = reuse_identity.test_identities(record, {}, doc, self.BLOBS, undeclared=())
+        self.assertTrue(all(control[n]["products"] is not None for n in names))   # keyed without the list
+
+    def test_a_read_audit_report_names_its_undeclared_readers(self):
+        import reuse_identity
+        report = {"schema": "pulp-read-audit/v1",
+                  "executables": {"pulp-test-a": {"findings": [{"kind": "read", "path": "x"}]},
+                                  "pulp-test-b": {"findings": []}, "pulp-test-c": {}}}
+        self.assertEqual(reuse_identity.undeclared_readers(report), {"pulp-test-a"})
+        with self.assertRaises(ValueError):
+            reuse_identity.undeclared_readers({"schema": "other", "executables": {}})
 
     def test_a_spawned_cli_changing_moves_the_products_but_not_the_executable(self):
         before, after = self.ids(), self.ids(binaries={"tools/cli/pulp-cpp": "cpp2"})
