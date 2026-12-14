@@ -1873,6 +1873,17 @@ If you add a target that links option-gated sources, gate the `add_subdirectory`
 on the same option. A target whose implementation is compiled out still
 participates in `all`.
 
+## Advisory lanes that judge main nightly: no PR check to wait for
+
+`IWYU advisory`, `Tracing build`, `Install consumer smoke` and `sandbox-e2e`
+start from the nightly `schedule` and `workflow_dispatch`,
+not on every pull request or push to main. IWYU still starts on a pull request
+that changes its own workflow, mappings or annotator. So their absence from a
+PR's checks is expected, not a trigger fault. When a change needs one of them
+before it lands, dispatch it against the head with
+`ghapp workflow run <file> --ref <branch>`. A red nightly is the signal to
+read; `tools/scripts/test_ci_throughput_workflows.py` pins the triggers.
+
 ## A timing test under a sanitizer measures the sanitizer
 
 ASan and UBSan add interception and shadow-memory work to every memory access.
@@ -2218,6 +2229,16 @@ that reads `git show <base>:<path>` must do the same, and its fixture test needs
 a "branch behind main" case. If such a gate still names a file the PR's diff
 does not contain, check the step's `diff base:` log line before merging `main`
 in.
+
+### `plugins-macos` is not uploaded by merge groups
+
+The macOS plugin bundles held the required `macos` verdict for 69-104 s per
+merge group, and nothing reads them, so the upload no longer runs on
+`merge_group`. It still runs on push and on a plain `workflow_dispatch`; a
+push to main runs no macOS leg, so a dispatch is how to get them. A
+`pr_number` dispatch uploads no
+artifact anyone could consume, the bundles included. To get them, dispatch
+Build and Test on the branch without `pr_number`.
 
 ### `source-selftest` tests gate on `Enforce version & skill sync`, not on `macos`
 
