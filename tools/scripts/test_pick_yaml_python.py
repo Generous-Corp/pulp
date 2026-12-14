@@ -29,7 +29,7 @@ def pick(candidates: list[str]) -> str:
     env = dict(os.environ, PULP_PYTHON_CANDIDATES=" ".join(candidates))
     done = subprocess.run(
         ["/bin/bash", "-c", f'source "{SCRIPT}"; pulp_pick_yaml_python'],
-        capture_output=True, text=True, env=env, check=True,
+        capture_output=True, text=True, encoding="utf-8", env=env, check=True,
     )
     return done.stdout.strip()
 
