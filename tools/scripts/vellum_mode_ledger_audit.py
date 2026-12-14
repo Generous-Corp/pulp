@@ -45,6 +45,39 @@ EDGES = {
     "pulp_test_spawns",
 }
 RETIRE = {"pulp_test_retired_in_vellum_mode", "pulp_tests_retired_in_vellum_mode"}
+# Commands the replay leaves out because they register no test and declare no target the
+# audit counts, or are helpers defined in CMake the replay never loads. A command in
+# neither this set nor the sets above stops the audit: a PR must not add a registration
+# path the replay would silently skip.
+UNPROJECTED = set("""
+    add_custom_command add_subdirectory cmake_minimum_required configure_file execute_process
+    file find_file find_library find_package find_path install message
+    set_property set_source_files_properties set_target_properties set_tests_properties target_compile_features
+    target_compile_options target_include_directories target_link_options target_sources
+    pulp_add_binary_data pulp_add_cargo_staticlib pulp_add_js_bytecode pulp_add_libfuzzer_target
+    pulp_bind_cli_shellout_target pulp_cli_vellum_pin pulp_consumer_link_closure
+    pulp_define_vellum_ui_compat_targets pulp_ensure_aax_sdk_targets pulp_fuzz_instrument_target
+    pulp_gpu_boundary_provider_cases pulp_gpu_proof_begin pulp_gpu_proof_end
+    pulp_gpu_runtime_write_carriers pulp_legacy_view_slot_probe pulp_link_closure
+    pulp_release_artifact_active_gates pulp_release_artifact_forbid pulp_release_artifact_load
+    pulp_release_artifact_probe pulp_release_artifact_require pulp_release_artifact_select
+    pulp_release_artifact_validate_marker pulp_release_artifact_write_fixture
+    pulp_release_matrix_floor pulp_resolve_timeline_sources pulp_scaled_test_timeout
+    pulp_stage_runtime_dependencies pulp_test_data pulp_test_deterministic_link
+    pulp_tests_all_built_generate
+    _pulp_add_standalone_panel_registrar _pulp_attach_control_shipping
+    _pulp_attach_inspector_shipping _pulp_cache_control_declarations
+    _pulp_cache_control_vendor_operations _pulp_configure_control_shipping
+    _pulp_configure_inspector_shipping _pulp_declare_commit_bound _pulp_vellum_directories
+    _pulp_vellum_in_tree_dependents _pulp_vellum_link_tokens pulp_vellum_in_tree_test_retired
+""".split())
+# Includes the replay does not follow: shared CMake modules and sources outside test/cmake.
+EXTERNAL_INCLUDES = re.compile(
+    r'^(?:\$\{(?:CMAKE_SOURCE_DIR|PROJECT_SOURCE_DIR|PULP_SOURCE_DIR)\}/'
+    r'(?:tools|examples|core)/|\$\{PULP_ROOT_DIR\}/test/support/|'
+    r'\$\{_legacy_view_dir\}/)[\w./+-]+\.cmake$')
+# Deferred callees defined outside the replayed manifests, which never run in the replay.
+EXTERNAL_DEFERRED = {"pulp_legacy_view_check_definitions"}
 
 # Configure facts normally supplied by the top level, CI and package discovery.
 WINDOWS = """
@@ -179,6 +212,29 @@ def literal_include(path):
     return f'include("{path.as_posix()}")'
 
 
+def drop_or_refuse(command, body, local_functions):
+    """Decide what an unprojected command means: a known no-op, or a path to refuse."""
+    arg = first_cmake_argument(body)
+    flat = " ".join(body.split())
+    if command == "include":
+        if EXTERNAL_INCLUDES.match(arg) or re.fullmatch(r"[A-Za-z]+", arg):
+            return ""
+        if arg in {"${_pulp_test_fragment}", "${_scanner}"}:
+            return ""
+    elif command == "cmake_language":
+        deferred = re.match(
+            r'(?:EVAL\s+CODE\s+"\s*cmake_language\(\s*)?DEFER\s+DIRECTORY\s+'
+            r'(?:\[\[[^\]]*\]\]|"?\$\{\w+\}"?)\s+CALL\s+"?([A-Za-z_]\w*)"?', flat)
+        if deferred and (deferred[1].lower() in local_functions
+                         or deferred[1] in EXTERNAL_DEFERRED):
+            return ""
+    elif command in UNPROJECTED or command in PARSE_ONLY:
+        return ""
+    raise RuntimeError(
+        f"audit cannot replay {command}({flat[:100]}): it may register a test the replay "
+        "would skip; model it in project_registration or classify it in UNPROJECTED")
+
+
 def project_registration(command, body, local_functions, here=None, outputs=frozenset(),
                          root=None):
     """Keep control flow and record registration inputs without side effects.
@@ -235,7 +291,7 @@ def project_registration(command, body, local_functions, here=None, outputs=froz
         return f"_audit_find_program({body})"
     elif command in PARSE_ONLY or command in local_functions:
         return f"{command}({body})"
-    return ""
+    return drop_or_refuse(command, body, local_functions)
 
 
 def builtin_commands():

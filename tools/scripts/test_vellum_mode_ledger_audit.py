@@ -139,9 +139,6 @@ add_test(NAME plain COMMAND python)
                 'include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fixture.cmake")\n', encoding="utf-8")
             marker = root / "executed.marker"
             (root / "test/cmake/fixture.cmake").write_text(f"""
-cmake_language(DEFER DIRECTORY "${{CMAKE_SOURCE_DIR}}" CALL execute_process
-               COMMAND "{sys.executable}" -c "open(r'{marker}', 'w').close()")
-cmake_language(DEFER DIRECTORY "${{CMAKE_SOURCE_DIR}}" CALL "file" WRITE "{marker}" x)
 function(register_late)
     add_test(NAME late COMMAND python)
 endfunction()
@@ -208,10 +205,10 @@ set(CMAKE_CURRENT_LIST_DIR "{(root / 'evil/cmake').as_posix()}")
 include("${{CMAKE_CURRENT_LIST_DIR}}/evil.cmake")
 add_test(NAME plain COMMAND python)
 """)
-            rows = {name: status for name, status, _, _ in audit(root)}
+            with self.assertRaisesRegex(RuntimeError, "audit cannot replay"):
+                audit(root)
             self.assertFalse(spawned.exists() or written.exists(),
                              "an include through a reassigned CMAKE_CURRENT_LIST_DIR ran")
-            self.assertEqual(rows, {"plain": "runs-fine"})
 
     def test_shadowing_a_builtin_to_reach_its_alias_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -271,6 +268,28 @@ include("${{_pulp_test_fragment}}")
                 with self.assertRaisesRegex(RuntimeError, "not closed"):
                     audit(root)
             self.assertFalse(spawned.exists() or written.exists())
+
+    def test_unsupported_registration_forms_stop_the_audit_instead_of_vanishing(self):
+        forms = {
+            "unknown command": 'pulp_register_hidden_tests(a b)',
+            "eval code": 'cmake_language(EVAL CODE "add_test(NAME hidden COMMAND x)")',
+            "deferred external call": 'cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL hidden_registrar)',
+            "deferred execute_process": 'cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL execute_process COMMAND x)',
+            "relative include": 'include("sibling/hidden.cmake")',
+            "variable include": 'include("${_somewhere}")',
+        }
+        for label, fixture in forms.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                checkout_with(directory, fixture + "\n")
+                with self.assertRaisesRegex(RuntimeError, "audit cannot replay"):
+                    audit(Path(directory))
+
+    def test_classified_no_op_commands_do_not_stop_the_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout_with(directory, 'message(STATUS "x")\n'
+                          'set_tests_properties(a PROPERTIES TIMEOUT 5)\n'
+                          'include("${CMAKE_SOURCE_DIR}/tools/cmake/Shared.cmake")\n')
+            audit(Path(directory))
 
     def test_harness_minimum_cmake_is_not_above_the_repository_minimum(self):
         def minimum(text):
