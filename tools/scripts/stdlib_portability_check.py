@@ -40,17 +40,35 @@ def _blank(match: re.Match) -> str:
     return re.sub(r"[^\n]", " ", match.group(0))
 
 
+_SPLICE = re.compile(r"\\\r?\n")
+
+
 def scan_text(text: str) -> list[tuple[int, str]]:
-    # Comments and literals are blanked first, so a spelling split by a comment
+    # C++ translation phase 2 deletes every backslash-newline pair before
+    # comments and tokens are recognised, so a spelling split by one
+    # (``std\<newline>::\<newline>jthread``) is still the banned spelling, and
+    # a ``//`` comment that ends in a backslash continues onto the next line.
+    # Splice first, remembering where each removed newline sat so reported
+    # line numbers stay physical.
+    pieces = []
+    removed_at = []
+    length = 0
+    last = 0
+    for found in _SPLICE.finditer(text):
+        piece = text[last:found.start()]
+        pieces.append(piece)
+        length += len(piece)
+        removed_at.append(length)
+        last = found.end()
+    pieces.append(text[last:])
+    joined = "".join(pieces)
+    # Comments and literals are blanked next, so a spelling split by a comment
     # or by whitespace (even across lines) is matched on the remaining text.
-    stripped = _STRIP.sub(_blank, text)
-    # C++ translation phase 2 removes a backslash-newline pair before tokens
-    # are formed. Model that phase so a banned spelling cannot hide across a
-    # physical line boundary (for example ``std\\\n::\\\njthread``).
-    stripped = re.sub(r"\\\r?\n", "", stripped)
+    stripped = _STRIP.sub(_blank, joined)
     hits = []
     for found in BANNED.finditer(stripped):
         line = stripped.count("\n", 0, found.start()) + 1
+        line += sum(1 for offset in removed_at if offset <= found.start())
         hits.append((line, re.sub(r"\s+", "", found.group(0))))
     return hits
 
@@ -132,6 +150,21 @@ class SelfTest(unittest.TestCase):
     def test_reports_exact_line_after_block_comment(self):
         text = "/* a\nb */\nstd::jthread t;\n"
         self.assertEqual(scan_text(text), [(3, "std::jthread")])
+
+    def test_line_splices_are_removed_before_comments_and_tokens(self):
+        # A spelling split by backslash-newline (LF or CRLF) is the banned one,
+        # at the physical line where it starts.
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=repr(newline)):
+                text = f"int a;{newline}std\\{newline}::\\{newline}jthread t;{newline}"
+                self.assertEqual(scan_text(text), [(2, "std::jthread")])
+        self.assertEqual(scan_text("#include <stop_\\\ntoken>\n"), [(1, "#include<stop_token>")])
+        # A ``//`` comment ending in a backslash swallows the next line, so a
+        # name there is prose; the same name after it is still code.
+        self.assertEqual(scan_text("// note \\\nstd::jthread t;\nstd::jthread u;\n"),
+                         [(3, "std::jthread")])
+        # A splice inside a block comment opener still opens the comment.
+        self.assertEqual(scan_text("/\\\n* std::jthread *\\\n/\nint x;\n"), [])
 
     def test_tree_scan_sees_tracked_source_and_skips_cmake(self):
         import tempfile
