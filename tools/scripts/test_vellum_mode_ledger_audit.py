@@ -284,6 +284,24 @@ include("${{_pulp_test_fragment}}")
                 with self.assertRaisesRegex(RuntimeError, "audit cannot replay"):
                     audit(Path(directory))
 
+    def test_eval_wrapped_defer_of_a_registering_local_function_is_refused(self):
+        registering = """
+function(_hidden_reg)
+    add_test(NAME hidden COMMAND python)
+endfunction()
+cmake_language(EVAL CODE "
+    cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _hidden_reg)")
+"""
+        quiet = registering.replace("add_test(NAME hidden COMMAND python)", "message(STATUS x)")
+        with tempfile.TemporaryDirectory() as directory:
+            checkout_with(directory, registering)
+            with self.assertRaisesRegex(RuntimeError, "audit cannot replay"):
+                audit(Path(directory))
+        with tempfile.TemporaryDirectory() as directory:
+            checkout_with(directory, quiet + "add_test(NAME plain COMMAND python)\n")
+            rows = {name: status for name, status, _, _ in audit(Path(directory))}
+            self.assertEqual(rows, {"plain": "runs-fine"})
+
     def test_classified_no_op_commands_do_not_stop_the_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout_with(directory, 'message(STATUS "x")\n'

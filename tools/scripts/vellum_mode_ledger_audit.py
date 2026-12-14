@@ -212,7 +212,22 @@ def literal_include(path):
     return f'include("{path.as_posix()}")'
 
 
-def drop_or_refuse(command, body, local_functions):
+def registering_functions(calls):
+    """Functions whose body registers a test, declares a target or defers another call."""
+    names, current = set(), None
+    for _, command, body in calls:
+        command = command.lower()
+        if command in {"function", "macro"}:
+            current = first_cmake_argument(body).lower()
+        elif command in {"endfunction", "endmacro"}:
+            current = None
+        elif current and (command in REGISTRATIONS | TARGET_DECLARATIONS | RETIRE
+                          or command in {"cmake_language", "include"}):
+            names.add(current)
+    return names
+
+
+def drop_or_refuse(command, body, local_functions, registering=None):
     """Decide what an unprojected command means: a known no-op, or a path to refuse."""
     arg = first_cmake_argument(body)
     flat = " ".join(body.split())
@@ -225,8 +240,12 @@ def drop_or_refuse(command, body, local_functions):
         deferred = re.match(
             r'(?:EVAL\s+CODE\s+"\s*cmake_language\(\s*)?DEFER\s+DIRECTORY\s+'
             r'(?:\[\[[^\]]*\]\]|"?\$\{\w+\}"?)\s+CALL\s+"?([A-Za-z_]\w*)"?', flat)
-        if deferred and (deferred[1].lower() in local_functions
-                         or deferred[1] in EXTERNAL_DEFERRED):
+        callee = deferred and deferred[1]
+        # A local callee is dropped only when its body is known to register nothing, so
+        # the deferral cannot hide a test; without that knowledge it is refused.
+        if callee and (callee in EXTERNAL_DEFERRED
+                       or (callee.lower() in local_functions and registering is not None
+                           and callee.lower() not in registering)):
             return ""
     elif command in UNPROJECTED or command in PARSE_ONLY:
         return ""
@@ -236,7 +255,7 @@ def drop_or_refuse(command, body, local_functions):
 
 
 def project_registration(command, body, local_functions, here=None, outputs=frozenset(),
-                         root=None):
+                         root=None, registering=None):
     """Keep control flow and record registration inputs without side effects.
 
     ``here`` is the directory of the projected file being written and ``outputs`` every
@@ -291,7 +310,7 @@ def project_registration(command, body, local_functions, here=None, outputs=froz
         return f"_audit_find_program({body})"
     elif command in PARSE_ONLY or command in local_functions:
         return f"{command}({body})"
-    return drop_or_refuse(command, body, local_functions)
+    return drop_or_refuse(command, body, local_functions, registering)
 
 
 def builtin_commands():
@@ -380,6 +399,7 @@ def registration_trace(root, *, vellum):
     ledger_functions = defined_functions(ledger_calls, builtins)
     local_functions = defined_functions(
         [call for calls in manifests.values() for call in calls], builtins)
+    registering = registering_functions([call for calls in manifests.values() for call in calls])
     local_targets = {
         first_cmake_argument(body) for calls in manifests.values() for _, command, body in calls
         if command.lower() in TARGET_DECLARATIONS | {"pulp_add_test_suite"}
@@ -448,7 +468,7 @@ def registration_trace(root, *, vellum):
                 command = command.lower()
                 statement = project_registration(command, body, local_functions,
                                                  here=projected.parent, outputs=outputs,
-                                                 root=root)
+                                                 root=root, registering=registering)
                 if statement:
                     lines[next_line] = command
                     output.append(statement)
