@@ -15,6 +15,7 @@
    "core/platform/src/file_dialog_stub.cpp",
    "core/view/cmake/PulpDesignUnits.cmake",
    "core/view/src/pointer_dispatch.cpp",
+   "test/test_browser_import_cli.cpp",
    "tools/scripts",
    "tools/scripts/gates.sh",
    "tools/scripts/generate_vellum_ownership_projection.py",

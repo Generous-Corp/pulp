@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -1183,6 +1184,30 @@ class ExportEventRealCheckerTests(unittest.TestCase):
                     self.assertIn("vellum export receipt (BLOCKING)", output)
                     self.assertIn(self.EXPORTED_PATH, output)
 
+
+
+class SuggestedTestSelectorTest(unittest.TestCase):
+    def test_browser_import_source_maps_to_a_discovered_case_selector(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("vellum_watch_preflight", PREFLIGHT)
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        suggestions = preflight._suggested_tests(
+            {"test/test_browser_import_cli.cpp"}, "checker.py")
+        command = next(s for s in suggestions if s.startswith("ctest "))
+        self.assertEqual(command, 'ctest --test-dir build -R "browser CLI"')
+
+        # Catch2 discovery registers each TEST_CASE name as a CTest test, and
+        # `ctest -R` is a regex search over those names. The selector covers
+        # the cases whose names carry it, not every case in the file.
+        source = (ROOT / "test" / "test_browser_import_cli.cpp").read_text(encoding="utf-8")
+        cases = re.findall(r'^TEST_CASE\(\s*"([^"]+)"', source, re.M)
+        self.assertTrue(cases)
+        matched = [name for name in cases if re.search("browser CLI", name)]
+        self.assertTrue(matched, "the selector matches no discovered case")
+        # Control: the file-derived default names no case.
+        self.assertFalse([n for n in cases if re.search("pulp-test-browser-import-cli", n)])
 
 
 class YamlMissingGateTest(unittest.TestCase):

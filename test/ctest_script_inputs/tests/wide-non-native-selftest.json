@@ -17,6 +17,7 @@
    "tools/cmake/PulpTestSuite.cmake",
    "tools/scripts",
    "tools/scripts/agent_capability_manifest.py",
+   "tools/scripts/stdlib_portability_check.py",
    "tools/scripts/test_wide_non_native.py"
   ],
   "kind": "python"
