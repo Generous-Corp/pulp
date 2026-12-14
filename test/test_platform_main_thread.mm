@@ -64,11 +64,13 @@ std::chrono::milliseconds median_timer_lateness(std::chrono::milliseconds stall 
     std::vector<std::chrono::milliseconds> late;
     for (int i = 0; i < kSamples; ++i) {
         std::atomic<std::chrono::steady_clock::rep> fired_ticks{0};
+        // A block copies what it captures as const; a pointer keeps the slot writable.
+        std::atomic<std::chrono::steady_clock::rep>* const slot = &fired_ticks;
         const auto due = std::chrono::steady_clock::now() + 10ms;
         CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(
             kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.010, 0, 0, 0,
             ^(CFRunLoopTimerRef) {
-                fired_ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+                slot->store(std::chrono::steady_clock::now().time_since_epoch().count());
             });
         CFRunLoopTimerSetTolerance(t, 0);
         CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes);
