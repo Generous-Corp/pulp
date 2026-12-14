@@ -1237,16 +1237,22 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             inventories = NOTHING_OWED
     # Every finding is printed; the exit code names the highest-ranked one
-    # (owed watch event, owed change event, stale inventory, unverifiable
-    # inventory), and both callers block on any of the four.
+    # (owed watch event, owed change event, stale inventory, owed export event or
+    # wrong unit headers, unverifiable inventory). Callers block on every one but
+    # the last, which they report as NOT CHECKED.
     if code == EVENT_OWED:
         return EVENT_OWED
     if freeze == CHANGE_EVENT_OWED:
         return CHANGE_EVENT_OWED
-    if inventories in (INVENTORY_STALE, INVENTORY_UNVERIFIED):
+    if inventories == INVENTORY_STALE:
         return inventories
     if extra in (EXPORT_OWED, UNIT_HEADERS_WRONG):
         return extra
+    # Last: an inventory that could not be verified is not a finding, and the
+    # callers list it NOT CHECKED instead of blocking, so it must never mask an
+    # owed export event or a wrong unit header list ranked below it.
+    if inventories == INVENTORY_UNVERIFIED:
+        return inventories
     return code
 
 if __name__ == "__main__":

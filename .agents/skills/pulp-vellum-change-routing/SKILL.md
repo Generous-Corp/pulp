@@ -152,8 +152,11 @@ can tell a manifest registration apart from a real harness change.
 verifiers. A verifier that exits 3 could not run at all (for example,
 `pulp_tooling_disposition.py` under a python3 without PyYAML). The preflight
 reports it as "could not be verified" with exit 13, and never prints a
-regenerate command for it. Fix the interpreter and push again; do not
-regenerate the inventory.
+regenerate command for it. `gates.sh` and the pre-push hook list that exit
+NOT CHECKED rather than failing, because CI runs the verifier with PyYAML. The
+exit ranks below an owed export event (14) and wrong unit headers (15), so
+those still block. To get the real verdict locally, put a python3 with PyYAML
+first on PATH; do not regenerate the inventory.
 
 ## GPU doctor boundary
 

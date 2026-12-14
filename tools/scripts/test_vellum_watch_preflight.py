@@ -450,6 +450,35 @@ class VellumWatchPreflightTest(_PreflightRepo, unittest.TestCase):
         self.assertNotIn("is stale", output)
         self.assertNotIn("--write", output)
 
+    def test_an_unverifiable_inventory_never_masks_an_owed_export_event(self) -> None:
+        """Exit 13 is listed NOT CHECKED by the callers, so it ranks last.
+
+        Ranked above exit 14/15 it would hide a real owed export event behind a
+        status the callers no longer block on.
+        """
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_preflight_under_test", PREFLIGHT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        quiet = {"run": lambda *a, **k: module.NOTHING_OWED,
+                 "run_freeze": lambda *a, **k: module.NOTHING_OWED}
+        for extra, expected in ((module.EXPORT_OWED, 14),
+                                (module.UNIT_HEADERS_WRONG, 15),
+                                (module.NOTHING_OWED, 13)):
+            patches = dict(quiet,
+                           run_unit_and_export=lambda *a, _e=extra, **k: _e,
+                           check_inventories=lambda *a, **k: module.INVENTORY_UNVERIFIED)
+            saved = {k: getattr(module, k) for k in patches}
+            try:
+                for k, v in patches.items():
+                    setattr(module, k, v)
+                code = module.main(["--repo", str(self.repo), "--base", "main",
+                                    "--head", "HEAD", "--inventories"])
+            finally:
+                for k, v in saved.items():
+                    setattr(module, k, v)
+            self.assertEqual(code, expected)
+
     def test_an_owed_event_and_a_stale_inventory_are_both_reported(self) -> None:
         _git(self.repo, "checkout", "-q", "-b", "topic")
         self._write(WATCHED_PATH, "# a one-line edit under a watched tree\n")
@@ -514,18 +543,22 @@ class VellumWatchPreflightTest(_PreflightRepo, unittest.TestCase):
                 msg=f"{rel}: expected exactly one --enforce invocation")
             self.assertNotIn("|| true", invocations[0],
                              msg=f"{rel} discards the gate's verdict")
-            block = source[source.index(invocations[0]):][:400]
+            block = source[source.index(invocations[0]):][:700]
             self.assertIn("--inventories", invocations[0],
                           msg=f"{rel} does not verify the freeze inventories")
             self.assertRegex(
                 block,
                 r'vellum_rc"? -eq 10 \] \|\| \[ "\$vellum_rc"? -eq 11 \] '
-                r'\|\| \[ "\$vellum_rc"? -eq 12 \] \|\|\s+\[ "\$vellum_rc"? -eq 13 \] '
-                r'\|\| \[ "\$vellum_rc"? -eq 14 \] \|\| \[ "\$vellum_rc"? -eq 15 \];'
+                r'\|\| \[ "\$vellum_rc"? -eq 12 \] \|\|\s+\[ "\$vellum_rc"? -eq 14 \] '
+                r'\|\| \[ "\$vellum_rc"? -eq 15 \];'
                 r' then\s+(?:fail=1|gate_fail|prepush_fail)',
                 msg=f"{rel} does not fail on an owed watch event, a stale "
-                    "inventory, an owed change event, an unverifiable inventory, "
-                    "an owed export event, or a wrong unit header list")
+                    "inventory, an owed change event, an owed export event, "
+                    "or a wrong unit header list")
+            self.assertRegex(
+                block, r'elif \[ "\$vellum_rc"? -eq 13 \]; then\s+echo [^\n]*NOT CHECKED',
+                msg=f"{rel} must list an unverifiable inventory NOT CHECKED, "
+                    "never fail it and never pass it silently")
             self.assertNotRegex(block, r"-eq 20|-ne 0|-gt 0",
                                 msg=f"{rel} blocks on a no-verdict exit")
 
@@ -1149,6 +1182,76 @@ class ExportEventRealCheckerTests(unittest.TestCase):
                 if inherits:
                     self.assertIn("vellum export receipt (BLOCKING)", output)
                     self.assertIn(self.EXPORTED_PATH, output)
+
+
+
+class YamlMissingGateTest(unittest.TestCase):
+    """A gate whose checker needs PyYAML is NOT CHECKED, never red, never silent."""
+
+    def _function(self) -> str:
+        source = (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+        begin = source.index("# yaml-guard begin")
+        return source[begin:source.index("# yaml-guard end")]
+
+    def _run(self, interpreter: str) -> "tuple[int, str, str]":
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "not-checked.log"
+            script = (f'PYTHON="{interpreter}"\nnot_checked_log="{log}"\n'
+                      f'{self._function()}\nyaml_unavailable "demo gate"\nprintf "%s" $?')
+            done = subprocess.run(["bash", "-c", script], capture_output=True,
+                                  text=True, encoding="utf-8")
+            listed = log.read_text(encoding="utf-8") if log.exists() else ""
+        return int(done.stdout[-1]), done.stderr, listed
+
+    def test_an_interpreter_without_yaml_is_listed_not_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "python3"
+            fake.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake.chmod(0o755)
+            skipped, said, listed = self._run(str(fake))
+        self.assertEqual(skipped, 0, msg="the gate must be skipped")
+        self.assertIn("NOT CHECKED", said)
+        self.assertIn(str(fake), said, msg="the interpreter must be named")
+        self.assertIn("[demo gate] NOT CHECKED: PyYAML is not installed", listed)
+
+    def test_an_interpreter_with_yaml_runs_the_gate(self) -> None:
+        import importlib.util
+        if importlib.util.find_spec("yaml") is None:
+            self.skipTest("the running interpreter has no PyYAML")
+        skipped, said, listed = self._run(sys.executable)
+        self.assertEqual(skipped, 1)
+        self.assertEqual((said, listed), ("", ""))
+
+    def test_every_yaml_dependent_gate_goes_through_the_guard(self) -> None:
+        import re
+        gates = (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+        for label in ("scheduled-workflow fork-guard check", "fork-runner guard check",
+                      "schedule-backstop manifest check", "codecov-config"):
+            self.assertRegex(gates, rf'if yaml_unavailable "{re.escape(label)}"; then',
+                             msg=f"{label} runs its PyYAML checker unguarded")
+        hook = (ROOT / ".githooks/pre-push").read_text(encoding="utf-8")
+        self.assertNotRegex(hook, r": # PyYAML missing",
+                            msg="the pre-push hook passes a PyYAML-less gate silently")
+
+
+class EntrypointPlacementTest(unittest.TestCase):
+    """Running this file directly must define every test class before unittest.main()."""
+
+    def test_the_direct_entrypoint_is_the_last_statement(self) -> None:
+        import ast
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        entry = [i for i, node in enumerate(tree.body)
+                 if isinstance(node, ast.If) and "__main__" in ast.dump(node.test)]
+        self.assertEqual(entry, [len(tree.body) - 1],
+                         msg="tests defined after unittest.main() never run when this file "
+                             "is executed directly")
+
+    def test_a_direct_run_executes_the_yaml_gate_tests(self) -> None:
+        done = subprocess.run([sys.executable, str(Path(__file__)), "-v",
+                               "YamlMissingGateTest"], capture_output=True, text=True,
+                              encoding="utf-8")
+        self.assertIn("test_an_interpreter_without_yaml_is_listed_not_checked", done.stderr)
+        self.assertEqual(done.returncode, 0, msg=done.stderr)
 
 
 if __name__ == "__main__":
