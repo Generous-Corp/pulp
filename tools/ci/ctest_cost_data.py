@@ -33,9 +33,9 @@ def _api(api_url: str, token: str, path: str, *, raw: bool = False):
         if raw:
             # An artifact download answers with a redirect to signed storage.
             # Follow it by hand so the token is never sent to that host.
-            opener = urllib.request.build_opener(_NoRedirect)
+            fetch = urllib.request.build_opener(_NoRedirect).open
             try:
-                with opener.open(urllib.request.Request(url, headers=headers), timeout=20) as response:
+                with fetch(urllib.request.Request(url, headers=headers), timeout=20) as response:
                     return response.read()
             except urllib.error.HTTPError as exc:
                 location = exc.headers.get("Location") if exc.code in (301, 302, 303, 307, 308) else None
