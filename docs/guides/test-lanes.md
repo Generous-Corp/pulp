@@ -1089,6 +1089,15 @@ cancelled. A dispatch that sets `windows_runner_selector_json` also requires the
 Windows Cobertura report, so a Windows proof run cannot read green with its
 Windows leg broken.
 
+Four advisory lanes judge `main` once a night instead of after every merge,
+and each keeps `workflow_dispatch` for a run on demand: IWYU (`iwyu.yml`), the
+Perfetto tracing build (`tracing-build.yml`), the installed SDK consumer smoke
+(`install-consumer-smoke.yml`) and `sandbox-e2e.yml`. IWYU never fails a run,
+so its findings are in the uploaded report; a pull request starts it only when
+it changes IWYU's own workflow, mappings or annotator. The other three never
+ran on pull requests. `tools/scripts/test_ci_throughput_workflows.py` pins
+these triggers.
+
 The files under `docs/evidence/hosted-macos-advisory/` are labeled pre-change
 baselines. A post-merge follow-up must capture hosted-macOS running plus queued
 jobs and the Vellum required-check queue wait at the same hour of day.
