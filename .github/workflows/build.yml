@@ -3589,6 +3589,17 @@ jobs:
           if [ -s "$out/names.txt" ]; then count="$(wc -l < "$out/names.txt" | tr -d ' ')"; fi
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
+      - name: Restore CTest cost data
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci/ctest_cost_data.py \
+            --build-dir "$PULP_BUILD_DIR" --repository "$GITHUB_REPOSITORY" \
+            --event "$GITHUB_EVENT_NAME" --target "${{ matrix.key }}"
+
       - name: Test (non-Windows)
         id: ctest
         # Tests run in the merge queue, not on the pull request head. The queue
@@ -4428,6 +4439,20 @@ jobs:
           if "%GITHUB_EVENT_NAME%"=="workflow_dispatch" set "PULP_CTEST_LABEL_EXCLUDE=validation|slow|windows-pr-quarantine|performance|bench|quality-lab|gpu-proof"
           if "%GITHUB_EVENT_NAME%"=="merge_group" set "PULP_CTEST_LABEL_EXCLUDE=validation|slow|windows-pr-quarantine|performance|bench|quality-lab|gpu-proof"
           ctest --test-dir "%PULP_BUILD_DIR%" --output-on-failure --repeat until-pass:2 -C Release -LE "%PULP_CTEST_LABEL_EXCLUDE%" -j8 --timeout 120 --exclude-regex "STFT|VisualizationBridge|Clipboard|Toolbar add items|baked C.* exporter emits ownable C.* source artifacts|pulp-import-design handles literal file paths and rejects unsafe URLs"
+
+      - name: Upload CTest cost data
+        if: >-
+          success()
+          && (github.event_name == 'merge_group'
+              || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ctest-cost-data-${{ matrix.key }}
+          path: ${{ env.PULP_BUILD_DIR }}/Testing/Temporary/CTestCostData.txt
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
 
       - name: Issue exact protected-validation receipt
         id: protected_receipt

@@ -1159,6 +1159,12 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   several tests configure and build whole trees. It is never the whole
   machine. `--timeout 120` is the per-PR gate's default for a test that sets no
   `TIMEOUT`; the slow configure and packaging tests set their own.
+- **CTest timing history follows trusted gates.** The build workflow restores
+  the newest successful `merge_group` or `main` artifact into
+  `Testing/Temporary/CTestCostData.txt` before ctest. Pull-request runs do not
+  read or publish this file. Invalid data is ignored, so ctest keeps its
+  default ordering. Successful trusted runs publish the updated file for the
+  next ephemeral VM.
 - **The budget sits under the reaper's cutoff.** The job has
   `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
   ctest. A run that overruns now ends in a named step timeout. The reaper's
