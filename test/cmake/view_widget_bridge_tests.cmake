@@ -17,7 +17,7 @@ pulp_add_test_group(pulp-test-group-view-widgets LIBRARIES ${_pulp_view_group_li
 # without Skia (the GPU-off sanitizer lanes) links the stub registry, which
 # reports it unavailable. Where Skia is present the decoder must be there, so the
 # sealed-WOFF2 case requires it instead of skipping.
-if(PULP_HAS_SKIA)
+if(PULP_HAS_SKIA AND TARGET pulp-test-group-view-widgets)
     target_compile_definitions(pulp-test-group-view-widgets PRIVATE
         PULP_TEST_EXPECTS_WOFF2_DECODER=1)
 endif()
