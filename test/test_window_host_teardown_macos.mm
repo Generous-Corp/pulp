@@ -515,6 +515,106 @@ TEST_CASE("GPU window host: every drawable it presents flushes Core Animation wh
     }
     CHECK(g_presented_flushes.load() > 0);
 }
+
+namespace {
+
+// Counts paints, and counts the ones that land after its owner released it.
+struct PaintProbe : View {
+    std::atomic<int> paints{0};
+    std::atomic<bool> released{false};
+    std::atomic<int> paints_after_release{0};
+    void paint(pulp::canvas::Canvas&) override {
+        ++paints;
+        if (released.load())
+            ++paints_after_release;
+    }
+};
+
+void stop_app_from_queue() {
+    // Same idiom as production's request_cocoa_app_stop().
+    [NSApp stop:nil];
+    NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:0
+                                          data1:0
+                                          data2:0];
+    [NSApp postEvent:wake atStart:NO];
+}
+
+} // namespace
+
+TEST_CASE("GPU window host: no frame is painted after the close callback has run",
+          "[window-host][teardown][macos][gpu]") {
+    [NSApplication sharedApplication];
+    PaintProbe root;
+    auto options = hidden_options(true);
+    options.secondary_window = true; // closing it leaves the app loop to the test
+    auto host = WindowHost::create(root, options);
+    REQUIRE(host);
+    if (!host->is_gpu_backed())
+        SKIP("no Dawn/Metal adapter in this process");
+
+    // The close callback releases the tree's owner, as a standalone's does.
+    host->set_close_callback([&root] { root.released = true; });
+    id delegate = ((__bridge NSWindow*)host->native_window_handle()).delegate;
+    NSWindow* window = (__bridge NSWindow*)host->native_window_handle();
+    REQUIRE(delegate != nil);
+
+    // A repaint request every 20 ms keeps the frame gate open, so only a host
+    // that stopped its frame sources can stay quiet.
+    WindowHost* raw = host.get();
+    PaintProbe* probe = &root;
+    NSTimer* requests = [NSTimer scheduledTimerWithTimeInterval:0.02
+                                                        repeats:YES
+                                                          block:^(NSTimer*) {
+                                                            raw->repaint();
+                                                          }];
+
+    __block int paints_at_close = -1;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                   ^{
+                     paints_at_close = probe->paints.load();
+                     reinterpret_cast<BOOL (*)(id, SEL, NSWindow*)>(objc_msgSend)(
+                         delegate, @selector(windowShouldClose:), window);
+                   });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                     [requests invalidate];
+                     stop_app_from_queue();
+                   });
+    host->run_event_loop_until([] { return true; });
+    [requests invalidate];
+    drain_main_queue();
+
+    REQUIRE(root.released.load());
+    // Control: the same instrument saw frames paint while the window was open.
+    INFO("paints before close " << paints_at_close << ", total " << root.paints.load());
+    REQUIRE(paints_at_close > 0);
+    CHECK(root.paints.load() == paints_at_close);
+    CHECK(root.paints_after_release.load() == 0);
+
+    // Control in the other direction: entering the event loop again drives
+    // frames for the same window, so the quiet above was the close's doing.
+    root.released = false;
+    NSTimer* again = [NSTimer scheduledTimerWithTimeInterval:0.02
+                                                     repeats:YES
+                                                       block:^(NSTimer*) {
+                                                         raw->repaint();
+                                                       }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                   ^{
+                     [again invalidate];
+                     stop_app_from_queue();
+                   });
+    host->run_event_loop_until([] { return true; });
+    [again invalidate];
+    drain_main_queue();
+    CHECK(root.paints.load() > paints_at_close);
+}
 #endif
 
 #endif // TARGET_OS_OSX

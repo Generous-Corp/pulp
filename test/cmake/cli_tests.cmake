@@ -748,6 +748,18 @@ target_link_libraries(pulp-test-cli-sdk-tarball-filename PRIVATE
     Catch2::Catch2WithMain)
 catch_discover_tests(pulp-test-cli-sdk-tarball-filename)
 
+# `pulp sdk available` page walk, release filter and page cap against a fake
+# releases API; no network.
+add_executable(pulp-test-cli-sdk-release-list
+    test_cli_sdk_release_list.cpp)
+target_include_directories(pulp-test-cli-sdk-release-list PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/tools/cli)
+target_link_libraries(pulp-test-cli-sdk-release-list PRIVATE
+    pulp::runtime
+    Catch2::Catch2WithMain)
+catch_discover_tests(pulp-test-cli-sdk-release-list)
+
 # Immutable checkout-backed SDK profile policy and provenance validation.
 # PULP_SOURCE_DIR lets the checkout-SDK case read ensure_checkout_sdk's
 # configure out of cli_sdk.cpp and pin its dev profile.

@@ -185,6 +185,23 @@ class HeadlessCensus(unittest.TestCase):
 
 
 
+class UiStackMatcher(unittest.TestCase):
+    def test_short_c_symbols_from_vendored_decoders_are_not_ui_symbols(self):
+        for name in ("_skip", "skip", "_skipping", "skew", "desk_lamp", "sk", "_sketch",
+                     "stb_vorbis_seek"):
+            with self.subTest(name=name):
+                self.assertIsNone(cs.UI_STACK.search(name.removeprefix("_")), name)
+
+    def test_real_skia_dawn_rmlui_and_vellum_symbols_match(self):
+        for name in ("SkCanvas::drawRect()", "_SkPath::moveTo", "sk_canvas_draw_rect",
+                     "skgpu::graphite::Context::submit()", "skcms_Transform", "SkSL::Compiler",
+                     "wgpuDeviceCreateBuffer", "dawn::native::Instance::Instance()",
+                     "Rml::Element::GetId() const", "vellum::view::View::layout_children()",
+                     "../libskia.a(SkCanvas.cpp.o)"):
+            with self.subTest(name=name):
+                self.assertIsNotNone(cs.UI_STACK.search(name.removeprefix("_")), name)
+
+
 class MirrorSpelling(unittest.TestCase):
     def make_sdk(self, root: Path, *spellings: str) -> Path:
         for spelling in spellings:
