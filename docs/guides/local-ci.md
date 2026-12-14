@@ -69,9 +69,9 @@ pinned Chrome, so that job checks out the tree, sets up the Node that
 The runner fails if `PULP_DESIGN_BROWSER` is not an executable or if any case
 skipped for want of a browser. The job is advisory for now: the gate's ctest
 still runs both suites, nothing needs the job, and `continue-on-error` keeps
-its result out of the run's conclusion. It runs on pull requests and merge
-groups whenever the native suite runs, and fails closed when `classify` did
-not succeed. To run the suites yourself, set `PULP_DESIGN_BROWSER` to the
+its result out of the run's conclusion. It runs on merge groups whenever the
+macOS leg runs the suite (not on pull request heads, whose `pr-fast` tier
+holds neither suite), and fails closed when `classify` did not succeed. To run the suites yourself, set `PULP_DESIGN_BROWSER` to the
 pinned Chrome and run the script.
 
 The arm64 macOS legs of `build.yml` (required gate) and `build-macos.yml`

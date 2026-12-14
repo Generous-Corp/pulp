@@ -1887,12 +1887,38 @@ class BrowserCaptureHostedJobTest(unittest.TestCase):
 
     def test_job_runs_on_a_hosted_mac_when_the_native_suite_runs(self) -> None:
         self.assertEqual(self.job["runs-on"], "macos-15")
-        self.assertEqual(self.job["needs"], ["classify"])
-        cond = " ".join(str(self.job["if"]).split())
-        self.assertIn("github.event_name == 'merge_group'", cond)
-        self.assertIn("github.event_name == 'pull_request'", cond)
-        self.assertIn("needs.classify.result != 'success'", cond)
-        self.assertIn("needs.classify.outputs.native_build_required == 'true'", cond)
+        native = {
+            "github.event_name": "merge_group",
+            "needs.classify.result": "success",
+            "needs.classify.outputs.native_build_required": "true",
+            "needs.cheap-first.outputs.verdict": "pass",
+            "needs.protected-receipt-reuse.result": "success",
+            "needs.protected-receipt-reuse.outputs.build_required": "true",
+            "needs.protected-receipt-reuse.outputs.macos_reused": "false",
+        }
+        cases = (
+            ({}, True),
+            # A pull request head's gate runs the pr-fast tier, without either suite.
+            ({"github.event_name": "pull_request"}, False),
+            ({"github.event_name": "push"}, False),
+            ({"github.event_name": "workflow_dispatch"}, False),
+            ({"needs.classify.outputs.native_build_required": "false"}, False),
+            ({"needs.cheap-first.outputs.verdict": "block"}, False),
+            # A reused macOS proof makes `macos` a seconds-long alias; this job
+            # must not spend a hosted Mac on tests that receipt covered.
+            ({"needs.protected-receipt-reuse.outputs.macos_reused": "true"}, False),
+            ({"needs.protected-receipt-reuse.outputs.build_required": "false"}, False),
+            ({"needs.protected-receipt-reuse.result": "failure"}, True),
+            # Fails closed: the first step refuses this verdict.
+            ({"needs.classify.result": "failure"}, True),
+        )
+        for change, expected in cases:
+            with self.subTest(change=change):
+                self.assertIs(_evaluate_if(self.job["if"], {**native, **change}), expected)
+        build_if = " ".join(str(self.jobs["build"]["if"]).split())
+        for clause in ("needs.cheap-first.outputs.verdict != 'block'",
+                       "needs.protected-receipt-reuse.outputs.build_required == 'true'"):
+            self.assertIn(clause, build_if)
 
     def test_first_step_fails_closed_without_a_classify_verdict(self) -> None:
         first = self.job["steps"][0]

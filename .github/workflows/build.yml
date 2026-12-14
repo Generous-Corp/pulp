@@ -5391,17 +5391,24 @@ jobs:
   # while its timing is measured: the gate's ctest still runs both suites,
   # nothing needs this job, and continue-on-error keeps a failure here out of
   # the run's conclusion (the ctest cost-data restore trusts only successful
-  # runs). It runs when the native suite runs, and fails closed when classify
-  # did not succeed.
+  # runs).
   browser-capture:
     name: browser-capture
-    needs: [classify]
+    needs: [classify, protected-receipt-reuse, cheap-first]
+    # Merge groups only: a pull request head's gate runs the pr-fast tier,
+    # which holds neither suite. Otherwise the macOS leg's own start condition
+    # (the `build` job's, plus a macOS receipt reuse), so the two run on the
+    # same groups; a failed classify starts it to fail closed.
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
-      && (github.event_name == 'merge_group' || github.event_name == 'pull_request')
+      && github.event_name == 'merge_group'
       && (needs.classify.result != 'success'
-          || needs.classify.outputs.native_build_required == 'true')
+          || (needs.classify.outputs.native_build_required == 'true'
+              && needs.cheap-first.outputs.verdict != 'block'
+              && (needs.protected-receipt-reuse.result != 'success'
+                  || (needs.protected-receipt-reuse.outputs.build_required == 'true'
+                      && needs.protected-receipt-reuse.outputs.macos_reused != 'true'))))
     runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 30
