@@ -13,12 +13,13 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "pick_yaml_python.sh"
 
 
-def fake(directory: Path, name: str, has_yaml: bool) -> str:
+def fake(directory: Path, name: str, has_yaml: bool, old: bool = False) -> str:
     path = directory / name
+    ok = has_yaml and not old
     path.write_text(
         "#!/bin/sh\n"
-        'if [ "$1" = "-c" ] && [ "$2" = "import yaml" ]; then exit %d; fi\n'
-        "exit 0\n" % (0 if has_yaml else 1),
+        'case "$2" in *"import sys, yaml"*) exit %d;; esac\n'
+        "exit 0\n" % (0 if ok else 1),
         encoding="utf-8",
     )
     path.chmod(0o755)
@@ -40,6 +41,12 @@ class PickYamlPython(unittest.TestCase):
             bare = fake(Path(tmp), "bare", False)
             good = fake(Path(tmp), "good", True)
             self.assertEqual(pick([bare, good]), good)
+
+    def test_an_interpreter_below_python_3_11_is_skipped_even_with_yaml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = fake(Path(tmp), "old", True, old=True)
+            good = fake(Path(tmp), "good", True)
+            self.assertEqual(pick([old, good]), good)
 
     def test_the_first_interpreter_is_kept_when_it_has_yaml(self):
         with tempfile.TemporaryDirectory() as tmp:

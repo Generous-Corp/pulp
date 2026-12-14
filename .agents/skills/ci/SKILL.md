@@ -1444,7 +1444,7 @@ it is neither a failure nor a silent pass, and CI still enforces it. A source
 selftest must not `import yaml` either, since the source-selftest lane
 installs nothing. With `PYTHON` unset, both scripts source
 `tools/scripts/pick_yaml_python.sh`, which takes the first of PATH's python3 and a
-short fixed list (`/usr/local/bin`, `/opt/homebrew/bin`) that imports yaml, and
+short fixed list (`/usr/local/bin`, `/opt/homebrew/bin`) that is 3.11+ and imports yaml, and
 falls back to the first usable python3 (so the NOT CHECKED path applies). A
 workflow-lint contract failing on `No module named 'yaml'` is that missing
 interpreter, not a red base. To force one, set `PYTHON` or put a python3 with
