@@ -1488,6 +1488,15 @@ A merge group that carries one earlier queue entry ahead of the bump may take th
 
 `LINUX_TEST_QUARANTINES` in `tools/ci/ctest_gate_args.py` lists the Linux-only tests excluded from the ctest gate, each with a record and an expiry date. The exclusion is an anchored name match and applies to the Linux runner only. Once a record expires, the gate step fails with the test name and record, so the test must be fixed or the record renewed on purpose.
 
+## CTest cost data is restored from trusted runs only
+
+`build.yml` uploads `CTestCostData.txt` as `ctest-cost-data-<key>` after a
+successful merge_group or main-push test run, and restores it before the test
+step on those same events through `tools/ci/ctest_cost_data.py`. Pull request
+runs never supply or consume it, so a fork cannot seed the ordering CTest uses
+for `--parallel`. Both steps are `continue-on-error`: a missing or invalid
+artifact costs only scheduling quality, never a result.
+
 ## Runner timing metrics
 
 When asked whether Pulp's local runners are fast, stuck, regressing, or worth
