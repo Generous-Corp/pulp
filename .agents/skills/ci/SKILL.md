@@ -2230,6 +2230,16 @@ a "branch behind main" case. If such a gate still names a file the PR's diff
 does not contain, check the step's `diff base:` log line before merging `main`
 in.
 
+### `plugins-macos` is not uploaded by merge groups
+
+The macOS plugin bundles held the required `macos` verdict for 69-104 s per
+merge group, and nothing reads them, so the upload no longer runs on
+`merge_group`. It still runs on push and on a plain `workflow_dispatch`; a
+push to main runs no macOS leg, so a dispatch is how to get them. A
+`pr_number` dispatch uploads no
+artifact anyone could consume, the bundles included. To get them, dispatch
+Build and Test on the branch without `pr_number`.
+
 ### `source-selftest` tests gate on `Enforce version & skill sync`, not on `macos`
 
 The gate events also exclude `source-selftest`: ~140 Python registrations that

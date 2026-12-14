@@ -941,6 +941,15 @@ class ArtifactUploadResilienceTest(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertIs(self.steps[name].get("continue-on-error"), True)
 
+    def test_macos_plugin_bundles_stay_off_the_merge_group_gate(self) -> None:
+        # The bundles are a human download; uploading them on merge_group held
+        # the required `macos` verdict for 69-104 s. A plain dispatch still
+        # produces them.
+        cond = " ".join(str(self.steps["Upload plugin bundles (macOS)"].get("if", "")).split())
+        self.assertIn("github.event_name != 'merge_group'", cond)
+        self.assertIn("github.event_name != 'pull_request'", cond)
+        self.assertNotIn("workflow_dispatch", cond)
+
     def test_evidence_publishes_still_fail_the_job(self) -> None:
         # Receipts and verification evidence are read by merge decisions; a
         # job that did not publish them must not look green.
