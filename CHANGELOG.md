@@ -9,6 +9,26 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12940"></a>
+## [1.294.0] - 2026-12-14
+
+- release/version bump ([#13662](https://github.com/Generous-Corp/pulp/pull/13662))
+- backlog/pu prepush unbuilt ([#13660](https://github.com/Generous-Corp/pulp/pull/13660))
+- pu19 followup ([#13655](https://github.com/Generous-Corp/pulp/pull/13655))
+- fix/editor host ui stack matcher ([#13656](https://github.com/Generous-Corp/pulp/pull/13656))
+- fix/release artifact test fixtures ([#13652](https://github.com/Generous-Corp/pulp/pull/13652))
+- backlog/pyyaml py315 ([#13645](https://github.com/Generous-Corp/pulp/pull/13645))
+- fix/standalone idle callback reentrant close ([#13651](https://github.com/Generous-Corp/pulp/pull/13651))
+- release/version bump ([#13650](https://github.com/Generous-Corp/pulp/pull/13650))
+- fix/rack patch lang hash ports ([#13649](https://github.com/Generous-Corp/pulp/pull/13649))
+- pu19 m5 ([#13634](https://github.com/Generous-Corp/pulp/pull/13634))
+- feature/windows ledger data ([#13582](https://github.com/Generous-Corp/pulp/pull/13582))
+- feature/flake same sha evidence ([#13642](https://github.com/Generous-Corp/pulp/pull/13642))
+- feature/flake quarantine trusted extract ([#13646](https://github.com/Generous-Corp/pulp/pull/13646))
+- feat/stacked bump fastpath ([#13455](https://github.com/Generous-Corp/pulp/pull/13455))
+- feature/flake exoneration group base ([#13641](https://github.com/Generous-Corp/pulp/pull/13641))
+- backlog/pu 29 ([#13640](https://github.com/Generous-Corp/pulp/pull/13640))
+
 <a id="v12932"></a>
 ## [1.293.2] - 2026-12-14
 
@@ -14682,6 +14702,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.0
 [1.293.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.2
 [1.293.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.1
 [1.293.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.0
