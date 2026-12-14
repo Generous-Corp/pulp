@@ -721,3 +721,81 @@ TEST_CASE("a caret subscription is re-homed onto a replacement clock",
     REQUIRE_FALSE(first.has_active_subscribers());
     REQUIRE(second.has_active_subscribers());
 }
+
+namespace {
+// Records whether the callable's destructor ran while its own call was live.
+struct IdleProbe {
+    std::shared_ptr<bool> in_call;
+    std::shared_ptr<bool> destroyed_in_call;
+    std::shared_ptr<int> live;
+    IdleProbe(std::shared_ptr<bool> c, std::shared_ptr<bool> d, std::shared_ptr<int> l)
+        : in_call(std::move(c)), destroyed_in_call(std::move(d)), live(std::move(l)) {
+        ++*live;
+    }
+    IdleProbe(const IdleProbe& o)
+        : in_call(o.in_call), destroyed_in_call(o.destroyed_in_call), live(o.live) {
+        ++*live;
+    }
+    ~IdleProbe() {
+        if (*in_call)
+            *destroyed_in_call = true;
+        --*live;
+    }
+};
+} // namespace
+
+TEST_CASE("IdleCallbackSlot: clearing from inside the running callback defers destruction",
+          "[host-frame-pump][idle-callback]") {
+    auto in_call = std::make_shared<bool>(false);
+    auto destroyed_in_call = std::make_shared<bool>(false);
+    auto live = std::make_shared<int>(0);
+    auto after_ran = std::make_shared<bool>(false);
+
+    IdleCallbackSlot slot;
+    slot.set([&slot, probe = IdleProbe(in_call, destroyed_in_call, live), after_ran] {
+        *probe.in_call = true;
+        slot.set({});      // the close path retiring the editor
+        *after_ran = true; // still reading captured state after the clear
+        *probe.in_call = false;
+    });
+    REQUIRE(slot);
+    REQUIRE(slot.invoke());
+
+    CHECK(*after_ran);
+    CHECK_FALSE(*destroyed_in_call);
+    CHECK(*live == 0);
+    CHECK_FALSE(slot);
+    CHECK_FALSE(slot.invoke());
+}
+
+TEST_CASE("IdleCallbackSlot: replacing from inside the callback installs after it returns",
+          "[host-frame-pump][idle-callback]") {
+    IdleCallbackSlot slot;
+    int first = 0, second = 0;
+    slot.set([&] {
+        ++first;
+        slot.set([&] { ++second; });
+        CHECK(slot);
+    });
+    slot.invoke();
+    slot.invoke();
+    CHECK(first == 1);
+    CHECK(second == 1);
+}
+
+TEST_CASE("IdleCallbackSlot: destroying the slot from inside the callback is safe",
+          "[host-frame-pump][idle-callback]") {
+    auto in_call = std::make_shared<bool>(false);
+    auto destroyed_in_call = std::make_shared<bool>(false);
+    auto live = std::make_shared<int>(0);
+    auto slot = std::make_unique<IdleCallbackSlot>();
+    IdleCallbackSlot* raw = slot.get();
+    slot->set([&slot, probe = IdleProbe(in_call, destroyed_in_call, live)] {
+        *probe.in_call = true;
+        slot.reset(); // host torn down by the close
+        *probe.in_call = false;
+    });
+    REQUIRE(raw->invoke());
+    CHECK_FALSE(*destroyed_in_call);
+    CHECK(*live == 0);
+}
