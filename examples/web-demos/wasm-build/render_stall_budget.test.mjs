@@ -92,6 +92,20 @@ const judge = (d, t) => judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS });
   }
 }
 {
+  // A sliced rebuild that blocks at its final swap, well after the window that follows the change.
+  for (const late of [10, 23]) {
+    const [d, t] = sweep({});
+    for (const i of t) d[i + late] = 15;
+    const v = judge(d, t);
+    check(`a 15 ms call ${late} calls after every change fails`, !v.ok, JSON.stringify(v));
+    const noWindowOnly = judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS, severeAllowanceFraction: 10 });
+    check(`control: the window alone misses it (late=${late})`, noWindowOnly.ok, JSON.stringify(noWindowOnly));
+  }
+  const [d, t] = sweep({ noise: 0.03 });
+  d[100] = 20; d[500] = 20;
+  check("two isolated 20 ms preemptions in a noisy run do not fail", judge(d, t).ok);
+}
+{
   let threw = false;
   try { judgeRenderStalls([], []); } catch { threw = true; }
   check("empty input is refused rather than read as a pass", threw);

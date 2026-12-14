@@ -33,12 +33,16 @@ export function median(values) {
  *                                           that is uniformly blocked has no outlier)
  * @param {number}   [opts.window=4]         calls after a change that the change owns
  * @param {number}   [opts.maxAffectedFraction=0.5] changes allowed to own a stall
+ * @param {number}   [opts.severeAllowanceFraction=0.1] calls over the ceiling ANYWHERE in the run (not
+ *                                           only just after a change: a sliced rebuild can block
+ *                                           at its final swap) may number at most max(2, this
+ *                                           fraction of the changes)
  * @returns {{ok:boolean, medianMs:number, thresholdMs:number, triggers:number,
- *            affected:number, worstMs:number}}
+ *            affected:number, severeCalls:number, worstMs:number}}
  */
 export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
   const { stallFactor = 8, minStallMs = 0, window = 4, maxAffectedFraction = 0.5,
-          hardCeilingFactor = 5 } = opts;
+          hardCeilingFactor = 5, severeAllowanceFraction = 0.1 } = opts;
   if (!durationsMs.length || !triggerCalls.length) {
     throw new Error("judgeRenderStalls needs at least one render call and one trigger");
   }
@@ -53,10 +57,14 @@ export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
       if (durationsMs[i] > thresholdMs) { affected++; break; }
     }
   }
-  let worstMs = 0;
-  for (const d of durationsMs) worstMs = Math.max(worstMs, d);
+  let worstMs = 0, severeCalls = 0;
+  for (const d of durationsMs) {
+    worstMs = Math.max(worstMs, d);
+    if (d > hardCeilingMs) severeCalls++;
+  }
+  const severeOk = severeCalls <= Math.max(2, severeAllowanceFraction * triggerCalls.length);
   return {
-    ok: !uniformlySlow && affected <= maxAffectedFraction * triggerCalls.length,
-    medianMs, thresholdMs, uniformlySlow, triggers: triggerCalls.length, affected, worstMs,
+    ok: !uniformlySlow && severeOk && affected <= maxAffectedFraction * triggerCalls.length,
+    medianMs, thresholdMs, uniformlySlow, severeCalls, triggers: triggerCalls.length, affected, worstMs,
   };
 }
