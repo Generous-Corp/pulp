@@ -1159,6 +1159,14 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   several tests configure and build whole trees. It is never the whole
   machine. `--timeout 120` is the per-PR gate's default for a test that sets no
   `TIMEOUT`; the slow configure and packaging tests set their own.
+- **CTest timing history follows trusted gates.** The build workflow restores
+  the newest successful `merge_group` or `main` artifact into
+  `Testing/Temporary/CTestCostData.txt` before ctest, running the restore
+  script from the protected base commit rather than the checked-out tree, so
+  the token-bearing step never executes the code under test. Pull-request runs do not
+  read or publish this file. Invalid data is ignored, so ctest keeps its
+  default ordering. Successful trusted runs publish the updated file for the
+  next ephemeral VM.
 - **The budget sits under the reaper's cutoff.** The job has
   `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
   ctest. A run that overruns now ends in a named step timeout. The reaper's
@@ -3539,6 +3547,16 @@ in the kernel on a privacy prompt nobody can see. `gh` must resolve to the
 ledger. The job refuses to run otherwise. Shipyard re-reads the exact-head
 approval immediately before each enqueue and refuses on a HOLD, a missing
 approval, or unreadable state. The native queue then validates and merges.
+
+Dependabot pull requests are admitted by the same steward. They carry no
+`steward-handoff` receipt, so the steward would otherwise leave them
+`shipyard:unmanaged`; `[auto_merge] adopt_bot_authors = ["dependabot"]` in
+`.shipyard/config.toml` opts that one author in. Adoption is not approval by
+bot identity: the steward enqueues a Dependabot head only when the exact-head
+`review-verdict` (a required check bound to the fleet App) is `Approved` and
+every required check is green at that head. Holds, `shipyard:no-auto-merge` and
+provenance labels still win. The list is read from the base ref, and must never
+name a shared identity such as `github-actions`.
 
 `.github/workflows/shipyard-merge-steward.yml` is a read-only diagnostic. It
 has no schedule, no `apply` input and only read-scoped tokens, and it is not in

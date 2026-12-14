@@ -1,0 +1,10 @@
+{
+ "name": "pick-yaml-python-selftest",
+ "record": {
+  "entry": "tools/scripts/test_pick_yaml_python.py",
+  "inputs": [
+   "tools/scripts/test_pick_yaml_python.py"
+  ],
+  "kind": "python"
+ }
+}

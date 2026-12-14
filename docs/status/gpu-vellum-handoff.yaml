@@ -459,8 +459,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "core/view/platform/mac/window_host_mac.mm",
           "state": "pulp-owned-retained",
-          "revision": "4cf75ed98492cd52e4ff89187cd5997280fbd350",
-          "object_id": "43a9515e294bfe973953eed962610dd594f9913c",
+          "revision": "893aa2774d2e0d18a58881ef817fe43ce9d993e9",
+          "object_id": "c2229bda491f9a7c70f3f231523366ffc426a788",
           "object_type": "blob"
         },
         {
@@ -2783,8 +2783,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/web-plugins/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "1eb2c3e3c09a6107a65a5803d9fc19c8ea5bac3c",
-          "object_id": "cbc9f95279b6304463ebe4ce2592108db609449c",
+          "revision": "05317b399e78f65d75c604375ae958a70d1d098a",
+          "object_id": "3403ab51a069b5a31eb430c1a1e213b95190d046",
           "object_type": "blob"
         },
         {
