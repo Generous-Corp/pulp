@@ -119,9 +119,22 @@ string(FIND "${_ninja}" "build ${_scan_stamp}" _scan_edge)
 if(_scan_edge LESS 0)
     message(FATAL_ERROR "no build edge for ${_scan_stamp} in build.ninja")
 endif()
-string(SUBSTRING "${_ninja}" ${_scan_edge} 4000 _scan_rule)
+# The edge runs to the blank line that ends its variable block. Its COMMAND
+# repeats the fixture path many times, so a fixed-length window would lose
+# the flag under a long build directory.
+string(SUBSTRING "${_ninja}" ${_scan_edge} -1 _scan_rule)
+string(FIND "${_scan_rule}" "\n\n" _scan_rule_end)
+if(_scan_rule_end GREATER 0)
+    string(SUBSTRING "${_scan_rule}" 0 ${_scan_rule_end} _scan_rule)
+endif()
+# The sentinel must be the flag's value, not merely one of the edge's inputs.
 string(FIND "${_scan_rule}" "-DSCAN_AFTER_INPUTS=" _after_flag)
-string(FIND "${_scan_rule}" "FixtureGain_embed.stamp" _after_value)
+set(_after_value -1)
+if(_after_flag GREATER_EQUAL 0)
+    string(SUBSTRING "${_scan_rule}" ${_after_flag} -1 _after_arg)
+    string(REGEX MATCH "^-DSCAN_AFTER_INPUTS=[^ ]*" _after_arg "${_after_arg}")
+    string(FIND "${_after_arg}" "FixtureGain_embed.stamp" _after_value)
+endif()
 if(_after_flag LESS 0 OR _after_value LESS 0)
     message(FATAL_ERROR
         "the scan edge does not pass the embed sentinel to the freshness check:\n${_scan_rule}")
