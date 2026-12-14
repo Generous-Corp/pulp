@@ -1635,6 +1635,33 @@ dependency has no target to reach, so it stays unmapped on purpose. Check a
 pin-file change with `dependency_pins.attribute` over the base and head copies
 before assuming what it rekeys.
 
+## Calling a lane from the postsubmit tier
+
+`postsubmit.yml` runs lanes on a tip of `main` by calling their workflows with
+`uses:`. A called workflow's `github` context is the caller's, which has two
+consequences that break a lane silently rather than loudly:
+
+- **Concurrency.** A workflow-level group built only from `github.ref` is the
+  same string for the postsubmit call and the lane's own scheduled run on
+  `main`, so one cancels the other (or, with `cancel-in-progress: false`,
+  replaces the other's pending run). Put `github.workflow` in the group; in a
+  called workflow it is the caller's name.
+- **Event.** The called jobs see `push`, never their own `schedule` or
+  `workflow_dispatch`. A job gated on either (RTSan, a schedule-only watchdog)
+  does not run in postsubmit. That is why the tier has no cron: under
+  `schedule` those jobs would run from inside it. Read every `event_name`
+  condition before adding a lane.
+- **Skipped looks green.** A called workflow whose every job was skipped
+  reports `success` to the caller. A gating lane must have jobs that run on a
+  push, or be judged by an output its own job computed, not by the call's
+  result alone.
+
+A caller job must also grant every permission the called workflow declares at
+workflow or job level, or the run fails at startup. And the stale-run reaper
+cancels the whole run at 240 minutes, so every called job that runs on a push
+needs `timeout-minutes`. `tools/scripts/test_postsubmit_workflow.py` checks
+all of these for every lane in `tools/ci/postsubmit_tier.json`.
+
 ## Performance lanes report; they never gate
 
 `dsp-throughput-bench.yml` (weekly + `workflow_dispatch`) is the model for any

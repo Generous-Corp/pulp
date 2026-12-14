@@ -1,0 +1,96 @@
+name: Postsubmit
+
+# The postsubmit tier: the lanes the per-PR gate leaves out, run on a tip of
+# main after it lands. It never blocks merging. It measures
+# main after the fact, so a test the required gate skipped is still caught
+# before anything ships from main. It posts no status on a pull request head or
+# merge group, and none of its jobs is a required context.
+#
+# Cadence. Every push to main starts a run, and the workflow-level concurrency
+# below (cancel-in-progress: false) keeps one run executing while GitHub
+# replaces any older pending run with the newest. So pushes coalesce on their
+# own: when a run ends, the next one tests the newest tip, and each run covers
+# the merges that landed while the previous one ran (about 15 at today's rate
+# and run length). When main goes quiet, its last tip is tested as soon as the
+# run before it ends.
+#
+# No schedule. This repository's schedules fire about once every four hours
+# whatever the cron says, so a cron cannot be the cadence. And a called
+# workflow inherits the caller's event: under `schedule` the lanes would run
+# their own schedule-only jobs (tracking issues, watchdogs) from inside this
+# tier.
+#
+# Lanes are reusable workflows called with `uses:`, never copies. The tier and
+# which lanes gate the verdict live in tools/ci/postsubmit_tier.json. A lane
+# that was skipped or cancelled is not green. The full suite joins as a lane
+# once nightly-full-build.yml is callable and reports its own computed result
+# (a called workflow whose jobs were all skipped reports success).
+# tools/scripts/test_postsubmit_workflow.py holds the structure.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postsubmit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sanitizers:
+    name: Sanitizers
+    # Forks copy workflows; this tier spends hours of hosted macOS per run.
+    if: github.repository == vars.PULP_PRIMARY_REPO
+    uses: ./.github/workflows/sanitizers.yml
+    # issues: write is for a job the called workflow may declare for its own
+    # scheduled runs; under push such a job does not run.
+    permissions:
+      contents: read
+      issues: write
+
+  verdict:
+    name: Postsubmit verdict
+    needs: [sanitizers]
+    if: always() && github.repository == vars.PULP_PRIMARY_REPO
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: |
+            tools/ci/postsubmit.py
+            tools/ci/postsubmit_tier.json
+          sparse-checkout-cone-mode: false
+
+      - name: Combine lane results
+        id: verdict
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SANITIZERS: ${{ needs.sanitizers.result }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 tools/ci/postsubmit.py verdict --sha "$SHA" --run-url "$RUN_URL" \
+            --lane "sanitizers=${SANITIZERS}" \
+            --out postsubmit-verdict.json || status=$?
+          {
+            echo "## Postsubmit verdict for \`${SHA}\`"
+            echo
+            echo '```json'
+            cat postsubmit-verdict.json 2>/dev/null || echo '(no verdict written)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload verdict
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: postsubmit-verdict
+          path: postsubmit-verdict.json
+          retention-days: 30
+          if-no-files-found: error

@@ -16,6 +16,7 @@ single source of truth for that model.
 | **API contracts** (`api-contracts`) | every PR + every merge group | advisory pending promotion (see below) | no | the Doxygen strict pass over the catalogued public headers, ~3 s of work |
 | **iOS compile gate** (inside `macos`'s Build step) | PRs + merge groups that touch an iOS-only surface (`ios_surface` in `classify_changes.py`: `apple/**`, iOS sources or sources branching on an iOS target, non-test CMake, dependency pins, the gate's own wiring); nightly on main; every release tag | yes when it runs on a PR or merge group; the nightly opens a tracking issue; the release publish requires it | iOS AUv3 GPU smoke example | the two-SDK iOS compile (`test/cmake/test_ios_compile_gate.sh`). Shared code is compiled for macOS by the same job, so it no longer runs the per-PR iOS gate |
 | **Nightly full build** | schedule (nightly) | no — **informational** | yes | everything, including all five excluded label groups, run with a parallel, per-test-bounded ctest; build failures and an unfinished ctest file an issue, and `nightly-freshness-check.yml` files one when no run has succeeded for 36 hours (see [local-ci.md](local-ci.md#the-nightly-full-build-has-a-time-budget-and-a-freshness-alarm)) |
+| **Postsubmit** (`postsubmit.yml`) | every push to `main`, coalesced to the newest tip | no (it runs after merging and is never a required context) | no | the sanitizers (`sanitizers.yml`), called as a reusable workflow on one tip of `main`; one verdict per run (see [below](#the-postsubmit-tier)). The full suite joins once `nightly-full-build.yml` is callable |
 | **cross-platform-check** | nightly (07:17 UTC) on `main`, plus `workflow_dispatch`; x86-64 Linux, arm64 Linux, x86-64 Linux and arm64 Linux on GitHub-hosted runners, x86-64 Windows on the self-hosted Windows x64 lane (GitHub-hosted only with `PULP_ALLOW_HOSTED_WINDOWS=1`) | advisory (failures on `main` file a per-platform tracking issue; dispatches from other branches run in parallel, one concurrency group per ref) | no | core tests, excludes `validation` + `slow` **only** — so the timing group does run here, off the reference platform. **The only lane that runs the Windows ctest suite** |
 | **Windows on a PR** (`windows` check) | every PR | advisory | no | **nothing on Windows.** On `pull_request` the `windows` check is an Ubuntu aggregate job that exits green with "Windows runs in nightly/explicit validation, not on the PR head": no Windows compile, zero tests. The `build.yml` `Windows (x64)` build + ctest leg is skipped on `pull_request` and `merge_group` (it runs on `workflow_dispatch` on the self-hosted Windows x64 lane, and hosted only when opted in: `allow_hosted_windows=true` or `PULP_ALLOW_HOSTED_WINDOWS=1`, which also adds it to a push to `main`), and the compile-only `Windows MSVC release-path gate`, `Windows MIDI Services SDK compile-gate` and `Windows BLE compile-gate` are skipped on `pull_request`, `merge_group` and push, running only on a `workflow_dispatch` that opts in to hosted Windows. The one PR-time Windows job is `Windows CLI compile (MSVC)` (`windows-cli-compile.yml`): compile-only, `pulp-cli` and `pulp-mcp` only, and only when `windows_cli_compile_scope.py` says the change can reach them. A green `windows` on a PR is not evidence that Windows compiles or passes tests |
 
@@ -515,6 +516,52 @@ of them (SDK-consumer and smoke manifests) do.
 The explicit restoration is limited to reduced PR, merge-group, and Shipyard
 dispatch corpora; unfiltered main/nightly runs already include the proof and do
 not run it a second time.
+
+## The postsubmit tier
+
+`postsubmit.yml` measures `main` after a change lands. It never blocks merging:
+it runs only on pushes to `main`, and none of its jobs is a required context.
+
+- **Cadence.** Every push to `main` starts a run. The workflow's concurrency
+  group keeps one run executing, and GitHub replaces any older pending run with
+  the newest. So a run tests the newest tip that existed when the previous run
+  ended, and each run covers the merges that landed while the previous one ran
+  (about 15 at today's merge rate and a run of about three hours). An idle
+  `main` is caught up as soon as the run before it ends.
+- **No schedule.** This repository's schedules fire about once every four
+  hours whatever the cron says, so a cron cannot set the cadence. And a called
+  workflow inherits the caller's event, so under `schedule` each lane would run
+  its own schedule-only jobs (tracking issues, watchdogs) from inside the tier.
+- **Lanes.** `tools/ci/postsubmit_tier.json` lists them and says which gate
+  the verdict; at least one must. Each is a reusable workflow called with
+  `uses:`, so the tier never carries a copy. A called workflow sees `push`, so
+  it runs the jobs it runs on its own schedule minus any that are dispatch-only
+  or schedule-only (RTSan, for one). Its concurrency group includes
+  `github.workflow`, which is the caller's name in a called workflow, so a
+  postsubmit run never cancels the lane's own scheduled run on `main`, or the
+  reverse. Today the tier is the sanitizers. The full suite joins as a lane
+  once `nightly-full-build.yml` is callable and exposes its own computed
+  result, because a called workflow whose every job was skipped still reports
+  success.
+- **Verdict.** The `Postsubmit verdict` job writes `postsubmit-verdict.json`
+  (uploaded as the `postsubmit-verdict` artifact): the tested SHA, the run, and
+  each lane's result. It is green only when every gating lane is `success`. A
+  lane that was skipped or cancelled did not run, so it is not green. Every
+  scheduled sanitizer run on `main` failed in the week before the tier landed,
+  so expect the verdict to be red until they are fixed; that red is the
+  finding, and it blocks nothing.
+- **Budget.** Lanes run in parallel, and the run must end before the
+  stale-run reaper's 240-minute cutoff or it is cancelled whole. Every called
+  job that runs on a push declares `timeout-minutes`, and the longest `needs`
+  chain plus a queue allowance and the verdict job stays under the cutoff.
+- **Not yet.** Linux and Windows (`cross-platform-check.yml`) are not in the
+  tier: its Windows job allows 300 minutes, more than the reaper's 240.
+
+`tools/scripts/test_postsubmit_workflow.py` holds the structure: every tier
+lane is a call of a callable workflow, the caller grants what the callee
+declares, called concurrency groups cannot collide, the run fits the reaper,
+every gating lane runs something on a push, no job carries a required
+context's name, and the verdict reads every lane.
 
 ## The fuzz lanes
 

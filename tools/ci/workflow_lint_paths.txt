@@ -90,6 +90,9 @@ tools/scripts/test_nightly_full_build_workflow.py
 tools/ci/nightly_ctest_report.py
 tools/ci/nightly_freshness.py
 tools/ci/test_nightly_ctest_report.py
+tools/scripts/test_postsubmit_workflow.py
+tools/ci/postsubmit.py
+tools/ci/postsubmit_tier.json
 tools/scripts/test_release_breakage_watchdog_wiring.py
 tools/scripts/archive_sdk.py
 tools/scripts/check_archive_mtimes.py

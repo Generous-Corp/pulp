@@ -194,6 +194,17 @@
     "docs/guides/test-lanes.md"
    ],
    "why": "The Vellum SDK consumer lane's triggers, artifact resolution, negative control and runner routing are documented in test-lanes.md; changing the lane without that guide drifts the documented account of what catches a Vellum change that breaks a Pulp consumer."
+  },
+  {
+   "paths": [
+    ".github/workflows/postsubmit.yml",
+    "tools/ci/postsubmit.py",
+    "tools/ci/postsubmit_tier.json"
+   ],
+   "docs": [
+    "docs/guides/test-lanes.md"
+   ],
+   "why": "The postsubmit tier's cadence, its lanes and what makes its verdict green are documented in test-lanes.md; changing the trigger or the gating lanes without that guide misstates what a green main tip has proved."
   }
  ]
 }
