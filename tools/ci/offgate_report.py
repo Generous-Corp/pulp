@@ -318,9 +318,9 @@ class Api:
         req = urllib.request.Request(url)
         req.add_header("Authorization", f"Bearer {self.token}")
         req.add_header("Accept", "application/vnd.github+json")
-        opener = urllib.request.build_opener(NoRedirect)
+        fetch = urllib.request.build_opener(NoRedirect).open  # a URL opener, not a file
         try:
-            with opener.open(req, timeout=30) as resp:
+            with fetch(req, timeout=30) as resp:
                 return resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as err:
             if err.code not in (301, 302, 303, 307, 308) or not err.headers.get("Location"):
