@@ -10083,6 +10083,11 @@ outgrew the reaper's 240-minute cutoff):
   tracking issue, not an anonymous reap.
   `test_nightly_full_build_workflow.py` fails if they drift. Do not raise the
   reaper's global cutoff to fit the nightly.
+- The workflow is `workflow_call`-able for other tiers: output `result` (the
+  report job's verdict; read it, since an all-skipped call reports success),
+  input `report_issue` (default true) gating the tracking issue, a concurrency
+  group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
+  `nightly-ctest-junit-shard-<k>`.
 - A shard whose ctest produced no status (timeout or cancel), or that recorded
   nothing at all, fails the run; individually failing tests stay
   informational (`tools/ci/nightly_ctest_report.py decide`, one

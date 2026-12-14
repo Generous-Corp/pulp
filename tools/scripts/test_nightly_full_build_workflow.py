@@ -40,8 +40,8 @@ class NightlyBudgetTests(unittest.TestCase):
         reaper = (WORKFLOWS / "stale-run-reaper.yml").read_text(encoding="utf-8")
         cutoff = int(re.search(r"github\.event\.inputs\.in_progress_max_minutes \|\| '(\d+)'", reaper).group(1))
         self.assertLess(self.job["timeout-minutes"], cutoff)
-        # Setup (checkout, deps, configure) took about 7 minutes; allow 15.
-        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 15
+        # Setup (checkout, deps, configure) took about 7 minutes; allow 13.
+        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 13
         self.assertLessEqual(budget, self.job["timeout-minutes"])
         # The reaper counts from the run's start, and the report job starts
         # after the slowest shard: a shard that runs out its budget must still
@@ -49,6 +49,16 @@ class NightlyBudgetTests(unittest.TestCase):
         # or the run is reaped before the tracking issue is written.
         report = self.nightly["jobs"]["report"]["timeout-minutes"]
         self.assertLessEqual(self.job["timeout-minutes"] + report + 10, cutoff)
+        # A calling tier budgets 229 minutes for the longest needs chain.
+        self.assertLessEqual(self.job["timeout-minutes"] + report, 229)
+
+    def test_each_shard_uploads_its_ctest_junit(self):
+        run = self.steps["test"]["run"]
+        self.assertIn('--output-junit "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml"', run)
+        upload = self.steps["Upload ctest JUnit"]
+        self.assertEqual(upload["if"], "always()")
+        self.assertEqual(upload["with"]["name"], "nightly-ctest-junit-shard-${{ matrix.shard }}")
+        self.assertEqual(upload["with"]["path"], "ctest-junit-shard-${{ matrix.shard }}.xml")
 
     def test_ctest_is_parallel_governed_and_bounded_per_test(self):
         run = self.steps["test"]["run"]
@@ -82,6 +92,38 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertIn("shard-status.txt", upload["with"]["path"])
 
 
+class NightlyCallableTests(unittest.TestCase):
+    """Other CI tiers call the nightly as a reusable workflow."""
+
+    def setUp(self):
+        self.nightly = load("nightly-full-build.yml")
+        # PyYAML reads the bare `on` key as True.
+        self.on = self.nightly.get(True, self.nightly.get("on"))
+
+    def test_workflow_is_callable_with_report_issue_defaulting_on(self):
+        call = self.on["workflow_call"]
+        report_issue = call["inputs"]["report_issue"]
+        self.assertEqual(report_issue["type"], "boolean")
+        self.assertIs(report_issue["default"], True)
+        self.assertIn("schedule", self.on)
+        self.assertIn("workflow_dispatch", self.on)
+
+    def test_call_result_is_the_aggregate_verdict(self):
+        # A called workflow whose jobs all skipped reports success, so the
+        # caller reads the report job's computed result instead.
+        self.assertEqual(self.on["workflow_call"]["outputs"]["result"]["value"], "${{ jobs.report.outputs.result }}")
+        self.assertEqual(self.nightly["jobs"]["report"]["outputs"]["result"], "${{ steps.report.outputs.result }}")
+
+    def test_tracking_issue_is_gated_on_report_issue(self):
+        step = steps(self.nightly, "report")["Maintain tracking issue"]
+        self.assertEqual(step["if"], "always() && inputs.report_issue != false")
+
+    def test_concurrency_group_is_not_inherited_by_a_caller(self):
+        group = self.nightly["concurrency"]["group"]
+        self.assertIn("${{ github.workflow }}", group)
+        self.assertIs(self.nightly["concurrency"]["cancel-in-progress"], False)
+
+
 class NightlyReportTests(unittest.TestCase):
     def setUp(self):
         self.nightly = load("nightly-full-build.yml")
@@ -94,7 +136,7 @@ class NightlyReportTests(unittest.TestCase):
         for step in self.steps.values():
             if "uses" in step and step["uses"].startswith("actions/checkout"):
                 continue
-            self.assertEqual(step.get("if"), "always()", step.get("name"))
+            self.assertTrue(step.get("if", "").startswith("always()"), step.get("name"))
 
     def test_unfinished_ctest_in_any_shard_is_reported_not_passed(self):
         compute = self.steps["report"]["run"]

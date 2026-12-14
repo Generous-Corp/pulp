@@ -40,13 +40,29 @@ on:
     # Americas). Odd minute avoids the top-of-hour scheduler stampede.
     - cron: '13 9 * * *'
   workflow_dispatch:
+  # Other tiers call the full suite instead of copying it. `result` is the
+  # report job's verdict: a called workflow whose jobs were all skipped still
+  # reports success, so a caller must read this output, not the call's status.
+  workflow_call:
+    inputs:
+      report_issue:
+        description: 'Open or close the nightly tracking issue (schedule and dispatch runs always do)'
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      result:
+        description: 'success when every shard built and every shard ctest finished; failure otherwise'
+        value: ${{ jobs.report.outputs.result }}
 
 permissions:
   contents: read
   issues: write
 
+# Keyed on the workflow name so a caller never queues behind the nightly's own
+# group, or the nightly behind a caller.
 concurrency:
-  group: nightly-full-build
+  group: ${{ github.workflow }}-full-suite-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -56,9 +72,10 @@ jobs:
     runs-on: macos-15
     # The reaper counts from the run's start, and the report job runs after
     # the slowest shard, so shard + report + queue slack stays under its
-    # 240-minute cutoff. Step budgets: setup <= 15 (about 7 measured),
-    # build 110 (about 90 measured), ctest 95.
-    timeout-minutes: 220
+    # 240-minute cutoff; a caller's tier budget allows 229 for the longest
+    # needs chain. Step budgets: setup <= 13 (about 7 measured), build 108
+    # (about 90 measured), ctest 95.
+    timeout-minutes: 216
     strategy:
       # One shard's failure must not cancel the other's half of the suite.
       fail-fast: false
@@ -118,7 +135,7 @@ jobs:
 
       - name: Build everything (keep-going)
         id: build
-        timeout-minutes: 110
+        timeout-minutes: 108
         shell: bash
         run: |
           set -o pipefail
@@ -154,7 +171,9 @@ jobs:
           # `performance`, `bench` and `quality-lab` groups. `-I k,,N` runs
           # every Nth test from k, so the shards together run the whole suite
           # once; ctest still adds a selected test's fixture setup tests.
+          # JUnit per shard for tools that attribute failures to tests.
           if ctest --test-dir "${BUILD_DIR}" --output-on-failure -j"${jobs}" --timeout 120 \
+              --output-junit "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" \
               -I "${CTEST_SHARD},,${CTEST_SHARDS}" 2>&1 | tee ctest-nightly.log; then
             echo "status=pass" >> "$GITHUB_OUTPUT"
           else
@@ -208,12 +227,24 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      - name: Upload ctest JUnit
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nightly-ctest-junit-shard-${{ matrix.shard }}
+          path: ctest-junit-shard-${{ matrix.shard }}.xml
+          retention-days: 14
+          if-no-files-found: ignore
+
   report:
     name: Report nightly result
     needs: full-build
     if: always() && (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      # The full-suite verdict; also the workflow_call `result` output.
+      result: ${{ steps.report.outputs.result }}
     env:
       CTEST_SHARDS: 2
 
@@ -265,7 +296,9 @@ jobs:
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Maintain tracking issue
-        if: always()
+        # A caller can turn this off; schedule and dispatch runs have no
+        # `report_issue` input, which reads as null and still reports.
+        if: always() && inputs.report_issue != false
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

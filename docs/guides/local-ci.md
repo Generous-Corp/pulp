@@ -1175,12 +1175,20 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   whole suite once. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
-  `timeout-minutes: 220`, with step budgets of 110 for the build and 95 for
-  ctest, and the report job has 10, so a shard that runs out its budget still
+  `timeout-minutes: 216`, with step budgets of 108 for the build and 95 for
+  ctest, and the report job has 10 (a calling tier allows 229 for the longest
+  `needs` chain), so a shard that runs out its budget still
   leaves the report job time to file the tracking issue before the cutoff. A run that overruns now ends in a named step timeout. The reaper's
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
   budget reaches it. When the suite outgrows two shards, add a shard.
+- **Other tiers call it.** The workflow is also `workflow_call`-able. Its
+  `result` output is the report job's verdict (a called workflow whose jobs
+  all skipped still reports success, so read `result`). The `report_issue`
+  input, default true, gates the tracking issue; schedule and dispatch runs
+  have no input and always report. The concurrency group carries
+  `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
+  shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
 - **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
   killed by its timeout or a cancel writes no status, and the report job reads
   that, or a shard with no record, as an incomplete suite
