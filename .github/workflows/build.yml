@@ -3534,7 +3534,12 @@ jobs:
       # quarantined for 14 days by an owner issue (flake-quarantine.yml). This
       # reads the open quarantines; the ctest step excludes them and the
       # advisory step after it runs them. A test this change touches stays in
-      # the gate, and a failed read quarantines nothing.
+      # the gate, and a failed read quarantines nothing. The tool runs from the
+      # base's whole tools/ci and tools/scripts trees, as the merge-group gate
+      # does: a hand-picked file list misses whatever the modules import. When
+      # it cannot run, the step says so (applied=false, a warning and a summary
+      # line) and leaves `count` unset, so it never reads as "nothing
+      # quarantined"; the step stays advisory either way.
       - name: Resolve flake quarantine
         id: flake_quarantine
         if: >-
@@ -3553,19 +3558,32 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/flake-quarantine"
           trusted="$RUNNER_TEMP/flake-quarantine-trusted"
-          mkdir -p "$trusted"
-          if [ -z "${TRUSTED_BASE_SHA:-}" ] || ! git cat-file -e "$TRUSTED_BASE_SHA^{commit}"; then
-            echo "::warning title=flake-quarantine::protected base is unavailable; no quarantine applied"
+          mkdir -p "$trusted" "$out"
+          not_applied() {
+            rm -f "$out/names.txt" "$out/exclude.regex"
+            echo "::warning title=flake-quarantine::quarantine NOT applied: $1"
+            echo "Flake quarantine did NOT run: $1. No test was quarantined; every test ran in the gate." \
+              >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            echo "applied=false" >> "$GITHUB_OUTPUT"
             exit 0
+          }
+          if [ -z "${TRUSTED_BASE_SHA:-}" ] || ! git cat-file -e "$TRUSTED_BASE_SHA^{commit}"; then
+            not_applied "the protected base is unavailable"
           fi
-          for module in base_poison_detector.py flake_exoneration.py flake_quarantine.py; do
-            git show "$TRUSTED_BASE_SHA:tools/ci/$module" > "$trusted/$module"
-          done
-          GH_TOKEN="${{ github.token }}" PYTHONPATH="$trusted" \
-            python3 "$trusted/flake_quarantine.py" active --repo "$GITHUB_REPOSITORY" --sha "$HEAD_SHA" \
-              ${PR_NUMBER:+--pr "$PR_NUMBER"} --source-root "$GITHUB_WORKSPACE" --out-dir "$out" || true
+          git archive "$TRUSTED_BASE_SHA" tools/ci tools/scripts | tar -x -C "$trusted" \
+            || not_applied "tools could not be extracted from the base $TRUSTED_BASE_SHA"
+          rc=0
+          GH_TOKEN="${{ github.token }}" PYTHONPATH="$trusted/tools/ci" \
+            python3 "$trusted/tools/ci/flake_quarantine.py" active --repo "$GITHUB_REPOSITORY" --sha "$HEAD_SHA" \
+              ${PR_NUMBER:+--pr "$PR_NUMBER"} --source-root "$GITHUB_WORKSPACE" --out-dir "$out" \
+              2> "$out/active.stderr" || rc=$?
+          cat "$out/active.stderr" >&2
+          if [ "$rc" -ne 0 ]; then
+            not_applied "flake_quarantine.py exited $rc ($(tail -n 1 "$out/active.stderr" | tr -d '\r' | cut -c1-200))"
+          fi
           count=0
           if [ -s "$out/names.txt" ]; then count="$(wc -l < "$out/names.txt" | tr -d ' ')"; fi
+          echo "applied=true" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
       - name: Test (non-Windows)

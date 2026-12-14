@@ -210,10 +210,105 @@ class WorkflowTrustTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/build.yml").read_text(encoding="utf-8")
         block = workflow[workflow.index("- name: Resolve flake quarantine"):workflow.index("- name: Test (non-Windows)")]
         self.assertIn("TRUSTED_BASE_SHA", block)
-        self.assertIn('git show "$TRUSTED_BASE_SHA:tools/ci/$module"', block)
-        self.assertIn('python3 "$trusted/flake_quarantine.py"', block)
+        self.assertIn('git archive "$TRUSTED_BASE_SHA" tools/ci tools/scripts', block)
+        self.assertIn('python3 "$trusted/tools/ci/flake_quarantine.py"', block)
         self.assertNotIn("GH_TOKEN: ${{ github.token }}", block)
         self.assertNotIn("python3 tools/ci/flake_quarantine.py", block)
+
+
+class QuarantineStepReplayTests(unittest.TestCase):
+    """Runs the workflow's own "Resolve flake quarantine" script against a base
+    commit holding this checkout's tools, with a fake runner environment."""
+
+    REPO = HERE.parents[1]
+    OLD_EXTRACTION = (
+        'for module in base_poison_detector.py flake_exoneration.py flake_quarantine.py; do\n'
+        '  git show "$TRUSTED_BASE_SHA:tools/ci/$module" > "$trusted/$module"\n'
+        'done\n')
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        workflow = (cls.REPO / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        block = workflow[workflow.index("- name: Resolve flake quarantine"):workflow.index("- name: Test (non-Windows)")]
+        body = block[block.index("run: |") + len("run: |"):].splitlines()
+        lines = [line for line in body if line.strip()]
+        indent = min(len(line) - len(line.lstrip()) for line in lines)
+        cls.script = "\n".join(line[indent:] for line in body).replace("${{ github.token }}", "unused") + "\n"
+
+    def setUp(self) -> None:
+        import shutil
+        for tool in ("bash", "git", "tar"):
+            if not shutil.which(tool):
+                self.skipTest(f"needs {tool}")
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.base = root / "base"
+        for sub in ("tools/ci", "tools/scripts"):
+            shutil.copytree(self.REPO / sub, self.base / sub,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        self.runner_temp = root / "runner"
+        self.runner_temp.mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def commit_base(self) -> str:
+        import subprocess
+        git = ["git", "-C", str(self.base), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(git[:3] + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "base"], check=True)
+        return subprocess.run(git[:3] + ["rev-parse", "HEAD"], check=True, capture_output=True,
+                              text=True, encoding="utf-8").stdout.strip()
+
+    def run_step(self, script: str, sha: str) -> tuple[int, str, dict, str]:
+        import os
+        import subprocess
+        out, summary = self.runner_temp / "github_output", self.runner_temp / "summary.md"
+        out.write_text("", encoding="utf-8")
+        summary.write_text("", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "PULP_FLAKE"))}
+        env.update(RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary),
+                   GITHUB_REPOSITORY="o/r", GITHUB_WORKSPACE=str(self.base), TRUSTED_BASE_SHA=sha,
+                   HEAD_SHA=sha, PR_NUMBER="", PULP_GH_CLI="false")
+        r = subprocess.run(["bash", "-c", script], cwd=self.base, env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=120)
+        outputs = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
+        return r.returncode, r.stdout + r.stderr, outputs, summary.read_text(encoding="utf-8")
+
+    def test_the_tool_runs_from_the_base(self) -> None:
+        rc, log, outputs, summary = self.run_step(self.script, self.commit_base())
+        self.assertEqual(rc, 0, log)
+        self.assertIn("shadow mode", log, "the quarantine tool itself ran")
+        self.assertEqual(outputs, {"applied": "true", "count": "0"}, log)
+        self.assertEqual(summary, "")
+
+    def test_a_tool_that_cannot_run_says_so_and_sets_no_count(self) -> None:
+        (self.base / "tools/ci/gate_suite_executed.py").unlink(missing_ok=True)
+        (self.base / "tools/scripts/gate_suite_executed.py").unlink(missing_ok=True)
+        rc, log, outputs, summary = self.run_step(self.script, self.commit_base())
+        self.assertEqual(rc, 0, "the step stays advisory")
+        self.assertEqual(outputs, {"applied": "false"}, log)
+        self.assertIn("::warning title=flake-quarantine::quarantine NOT applied", log)
+        self.assertIn("did NOT run", summary)
+        self.assertIn("exited", summary)
+
+    def test_an_unavailable_base_says_so(self) -> None:
+        self.commit_base()
+        rc, log, outputs, summary = self.run_step(self.script, "0" * 40)
+        self.assertEqual((rc, outputs), (0, {"applied": "false"}), log)
+        self.assertIn("protected base is unavailable", summary)
+
+    def test_negative_control_the_hand_picked_extraction_cannot_import(self) -> None:
+        # The three-module copy this step used to make: the tool fails to
+        # import, and under that script the failure read as count=0.
+        start = self.script.index('git archive "$TRUSTED_BASE_SHA"')
+        end = self.script.index("rc=0", start)
+        old = (self.script[:start] + self.OLD_EXTRACTION + self.script[end:]).replace(
+            '$trusted/tools/ci', '$trusted')
+        rc, log, outputs, summary = self.run_step(old, self.commit_base())
+        self.assertIn("ModuleNotFoundError", log)
+        self.assertEqual(outputs, {"applied": "false"}, "the new step reports the failure instead of count=0")
 
 
 class TrustTests(unittest.TestCase):
