@@ -118,8 +118,11 @@ Common fixes:
 
 ### CI
 
-`sanitizers.yml` runs ASan + UBSan on `pull_request` and blocks on any
-report. Runners: Linux + macOS.
+`sanitizers.yml` runs ASan + UBSan (with TSan and RTSan) on the nightly
+schedule and manual `workflow_dispatch`, not on `pull_request`. A failed
+scheduled run opens the "Nightly sanitizers are failing" tracking issue via the
+workflow's `watchdog` job, and a fully executed green run closes it.
+Runners: Linux + macOS.
 
 ### Known ASan exception: loading several CLAP plugins
 
