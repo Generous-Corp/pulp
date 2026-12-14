@@ -14,14 +14,16 @@ SCRIPT = HERE / "pick_yaml_python.sh"
 
 
 def fake(directory: Path, name: str, has_yaml: bool, old: bool = False) -> str:
+    """A shell stand-in for python: it fails the way the real one would for the
+    command text it is given (no yaml module; a version check against 3.11)."""
     path = directory / name
-    ok = has_yaml and not old
-    path.write_text(
-        "#!/bin/sh\n"
-        'case "$2" in *"import sys, yaml"*) exit %d;; esac\n'
-        "exit 0\n" % (0 if ok else 1),
-        encoding="utf-8",
-    )
+    lines = ["#!/bin/sh", 'code="$2"']
+    if not has_yaml:
+        lines.append('case "$code" in *yaml*) exit 1;; esac')
+    if old:
+        lines.append('case "$code" in *"(3, 11)"*) exit 1;; esac')
+    lines.append("exit 0")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     path.chmod(0o755)
     return str(path)
 
