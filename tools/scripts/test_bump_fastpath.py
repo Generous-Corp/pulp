@@ -193,8 +193,13 @@ class ClassifyNotice(unittest.TestCase):
 
 class StackedClassify(unittest.TestCase):
     def run_shape(self, strategy="ALLGREEN", *, extra_file=False, two_ahead=False,
-                  prior_run=True, candidate_on_queue=False):
+                  prior_run=True, candidate_on_queue=False, direct=False):
         fixture = json.loads(json.dumps(STACKED_RUN))
+        if direct:
+            fixture["base"] = fixture["main"]
+            candidate = fixture["commits"][fixture["head"]]["parents"][1]
+            fixture["commits"][candidate]["parents"] = [fixture["base"]]
+            fixture["commits"][fixture["head"]]["parents"] = [fixture["base"], candidate]
         if candidate_on_queue:
             candidate = fixture["commits"][fixture["head"]]["parents"][1]
             fixture["commits"][candidate]["parents"] = [fixture["base"]]
@@ -252,6 +257,9 @@ class StackedClassify(unittest.TestCase):
 
     def test_real_one_entry_group_exact_projection_is_taken(self):
         self.assertIn("::taken", self.run_shape())
+
+    def test_direct_group_keeps_the_existing_fast_path(self):
+        self.assertIn("::taken", self.run_shape(direct=True))
 
     def test_extra_non_version_file_is_refused_without_allowlist_fallback(self):
         self.assertIn("::refused: stacked:", self.run_shape(extra_file=True))

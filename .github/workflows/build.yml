@@ -1748,10 +1748,21 @@ jobs:
                     git cat-file -e "$candidate_base^{commit}" 2>/dev/null \
                       || git fetch --no-tags --depth=1 origin "$candidate_base" \
                       || true
-                    # A candidate based directly on the queue entry would
-                    # make that entry the verifier source. Only the protected
-                    # parent reached through the cumulative merge is trusted.
-                    if [ "$candidate_base" != "$bump_verifier_base" ]; then
+                    # A direct group has the protected queue base as the
+                    # candidate's parent, so its own protected verifier is
+                    # trusted. A stacked candidate based directly on the
+                    # queue entry would make that entry the verifier source;
+                    # only the protected parent reached through the
+                    # cumulative merge is trusted there.
+                    if [ "$stacked" = false ]; then
+                      trusted_verifier_base="$candidate_base"
+                      # A direct group may execute only the protected base's
+                      # verifier; reject a malformed candidate ancestry.
+                      if [ "$candidate_base" != "$bump_verifier_base" ]; then
+                        trusted_verifier_base=
+                      fi
+                    elif [ "$stacked" = true ] \
+                        && [ "$candidate_base" != "$bump_verifier_base" ]; then
                       cumulative_parents=()
                       cumulative_parent_count=0
                       while IFS= read -r parent; do
