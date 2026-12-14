@@ -10,6 +10,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -53,6 +54,43 @@ void pump_for(std::chrono::milliseconds span) {
     while (std::chrono::steady_clock::now() < deadline)
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
 }
+
+// How late the run loop wakes for a due one-shot timer, as the median over a
+// handful of raw run-loop timers (the timers under test are not involved).
+// `stall` holds the main thread after arming, standing in for a host that
+// cannot service a timer when it is due.
+std::chrono::milliseconds median_timer_lateness(std::chrono::milliseconds stall = 0ms) {
+    constexpr int kSamples = 9;
+    std::vector<std::chrono::milliseconds> late;
+    for (int i = 0; i < kSamples; ++i) {
+        __block std::chrono::steady_clock::time_point fired{};
+        const auto due = std::chrono::steady_clock::now() + 10ms;
+        CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(
+            kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.010, 0, 0, 0,
+            ^(CFRunLoopTimerRef) { fired = std::chrono::steady_clock::now(); });
+        CFRunLoopTimerSetTolerance(t, 0);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes);
+        if (stall > 0ms)
+            std::this_thread::sleep_for(stall);
+        const bool arrived =
+            pump_until([&] { return fired != std::chrono::steady_clock::time_point{}; }, 500ms);
+        CFRunLoopTimerInvalidate(t);
+        CFRelease(t);
+        // A timer that never fired is as late as the wait that gave up on it.
+        late.push_back(arrived ? std::max(0ms, std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                   fired - due))
+                               : 500ms);
+    }
+    std::sort(late.begin(), late.end());
+    return late[late.size() / 2];
+}
+
+// The two timing cases below compare timers 25 ms apart and bound a first fire
+// to 60 ms of slack. A host whose run loop wakes later than that when a timer
+// is due (a virtualized hosted runner measures about 100 ms) cannot tell those
+// timers apart, so the case reports it cannot run rather than failing on a
+// property of the machine. A host that is not that coarse still runs them.
+bool host_resolves_timers() { return median_timer_lateness() <= 15ms; }
 
 const CFStringRef kTrackingMode = (__bridge CFStringRef)NSEventTrackingRunLoopMode;
 const CFStringRef kModalMode = (__bridge CFStringRef)NSModalPanelRunLoopMode;
@@ -481,6 +519,8 @@ struct WakeCounter {
 TEST_CASE("staggered repeating timers share main-thread wake-ups",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
+    if (!host_resolves_timers())
+        SKIP("this host wakes the run loop too late to tell timers 25 ms apart");
     pump_for(20ms);
     constexpr int kTimers = 8;
     constexpr auto kSpan = 4000ms;
@@ -540,6 +580,15 @@ TEST_CASE("staggered repeating timers share main-thread wake-ups",
     REQUIRE(wakes < control_wakes * 0.4);
 }
 
+// The probe behind the skips above must be able to read a coarse host as
+// coarse: with the main thread held for 40 ms after each timer is armed, the
+// median lateness is well past the 15 ms the cases need, on any machine.
+TEST_CASE("the timer-lateness probe reads a stalled run loop as coarse",
+          "[platform][main-thread][coalesce]") {
+    ensure_app();
+    REQUIRE(median_timer_lateness(40ms) > 15ms);
+}
+
 TEST_CASE("repeating timers and one-shots have zero tolerance",
           "[platform][main-thread][rearm][coalesce]") {
     MainThreadScope scope;
@@ -560,6 +609,8 @@ TEST_CASE("repeating timers and one-shots have zero tolerance",
 TEST_CASE("a repeating timer's first fire is one to two periods away",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
+    if (!host_resolves_timers())
+        SKIP("this host wakes the run loop too late for a 60 ms scheduling bound");
     MainThreadScope scope;
     std::atomic<int> fires{0};
     MainThreadTimer timer(scope, [&] { ++fires; });

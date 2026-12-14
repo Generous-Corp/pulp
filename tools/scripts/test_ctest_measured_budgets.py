@@ -103,6 +103,31 @@ MEASUREMENTS = (
         measured="2026-09-13",
         source="36.13s on the required macOS gate; 28.08s locally at load 20 on 28 cores",
     ),
+    # CPU-bound, not hung: the hosted UBSan lane runs the whole suite at
+    # -j<ncpu> on a 3-core runner, where these three overran 120s on every run
+    # (the retry too) while the same commands finish in about a minute on an
+    # idle fast host. Each wall time was measured on a 28-core host at load ~10.
+    budget(
+        name="deps-audit-vellum-drift-selftest",
+        seconds=51.1,
+        measured="2026-12-14",
+        source="51.1s wall (137 CPU-s, 94 git-fixture cases) locally at load 10 on 28 cores",
+        companion="deps-audit-selftest",
+    ),
+    budget(
+        name="clean-lane-builds-selftest",
+        seconds=90.1,
+        measured="2026-12-14",
+        source="90.1s wall (76 CPU-s, 185 cases) locally at load 10 on 28 cores",
+        companion="build-speed-scorecard-selftest",
+    ),
+    budget(
+        name="format-core-public-headers-ui-free-closure",
+        seconds=62.3,
+        measured="2026-12-14",
+        source="62.3s wall (one preprocessor run per public header, single-threaded) locally at load 10",
+        companion="ui-free-header-closure-selftest",
+    ),
 )
 
 
