@@ -52,6 +52,24 @@ def stop_group(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
+def target_niceness(current: int, requested: int) -> int:
+    """The niceness the command runs at: the requested level, absolute.
+
+    ``--nice N`` means "run at niceness N", not "N more than the caller". A
+    caller that already runs below zero (a hosted runner started at -10) would
+    otherwise land at N-10, so the lane would not be as low as asked. A caller
+    already lower in priority than requested keeps its own value; this never
+    raises priority.
+    """
+    return max(current, requested)
+
+
+def apply_niceness(requested: int) -> None:
+    if requested:
+        current = os.getpriority(os.PRIO_PROCESS, 0)
+        os.setpriority(os.PRIO_PROCESS, 0, target_niceness(current, requested))
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--seconds", type=float, required=True)
@@ -68,8 +86,7 @@ def main(argv: list[str]) -> int:
         command = [taskpolicy, "-c", "utility", *command]
 
     def lower_priority() -> None:
-        if args.nice:
-            os.nice(args.nice)
+        apply_niceness(args.nice)
 
     try:
         proc = subprocess.Popen(command, preexec_fn=lower_priority,  # noqa: PLW1509 (POSIX only, by design)

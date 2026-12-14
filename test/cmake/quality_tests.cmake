@@ -549,6 +549,15 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME thread-safe-assertions-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_thread_assert_check.py")
 
+    # Apple libc++ withholds std::jthread / std::stop_token without
+    # -fexperimental-library, so a use compiles on Linux and Windows and breaks
+    # every macOS build. The selftest pairs each banned spelling with its safe
+    # twin so the gate is proven to distinguish them rather than proven quiet.
+    add_test(NAME cxx-library-portability COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py")
+    add_test(NAME cxx-library-portability-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py" --selftest)
+
     # Unbounded-wait lint: a test wait that cannot time out turns a real
     # regression into a CI job timeout with no output. The selftest is the
     # load-bearing part — it scans the SAME wait unbounded and bounded, so the
@@ -1477,6 +1486,9 @@ if(Python3_Interpreter_FOUND)
     # that reports and falls through lets a red lint pass the whole gate.
     add_test(NAME gates-sh-fail-flag-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_lint_blocks.py")
+
+    add_test(NAME python-test-entrypoint-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_python_test_entrypoint_lint.py")
 
     # The bypass trailers that withhold a release tag, classified through the
     # same parse the pre-merge gates use. A tag that is withheld by a trailer

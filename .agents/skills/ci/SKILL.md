@@ -14447,3 +14447,7 @@ timings rather than on a runner's scheduler.
 ## Sanitizers run on schedule and dispatch only
 
 `sanitizers.yml` has no `pull_request` trigger: ASan, TSan, UBSan and RTSan run from the nightly schedule and `workflow_dispatch`. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The `watchdog` job in the workflow opens one tracking issue ("Nightly sanitizers are failing") on a failed scheduled run and closes it on the next green one. The base-health detector only admits `merge_group` events and reads required contexts, so it is not the alert path.
+
+## Python test entrypoint last
+
+`tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.
