@@ -112,7 +112,7 @@ class VerdictTest(unittest.TestCase):
 class EndToEndTest(unittest.TestCase):
     def git(self, repo: Path, *args: str) -> str:
         return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
-                              text=True).stdout.strip()
+                              text=True, encoding="utf-8").stdout.strip()
 
     def test_a_committed_source_edit_shows_as_changed_through_git(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,25 +124,25 @@ class EndToEndTest(unittest.TestCase):
             self.git(root, "init", "-q", str(repo))
             for rel, text in (("core/x/src/a.cpp", "int a;"), ("core/x/include/x.hpp", "#pragma once"),
                               ("test/test_x.cpp", "int t;")):
-                (repo / rel).write_text(text)
+                (repo / rel).write_text(text, encoding="utf-8")
             self.git(repo, "add", "-A")
             self.git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
             base = self.git(repo, "rev-parse", "HEAD")
-            (repo / "test/test_x.cpp").write_text("int t = 1;")
+            (repo / "test/test_x.cpp").write_text("int t = 1;", encoding="utf-8")
             self.git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "edit")
             head = self.git(repo, "rev-parse", "HEAD")
             for name, sha in (("base", base), ("head", head)):
                 d = root / name
                 d.mkdir()
                 r = record(sha, OBJECTS)
-                (d / "job.json").write_text(json.dumps({"merge_sha": sha}))
-                (d / f"codemodel-{sha}.json").write_text(json.dumps(r["codemodel"]))
-                (d / f"object-deps-{sha}.json").write_text(json.dumps(r["deps"]))
+                (d / "job.json").write_text(json.dumps({"merge_sha": sha}), encoding="utf-8")
+                (d / f"codemodel-{sha}.json").write_text(json.dumps(r["codemodel"]), encoding="utf-8")
+                (d / f"object-deps-{sha}.json").write_text(json.dumps(r["deps"]), encoding="utf-8")
             out = root / "census.json"
             rc = cic.main(["--repo", str(repo), "--base-record", str(root / "base"),
                            "--head-record", str(root / "head"), "--out", str(out)])
             self.assertEqual(rc, 0)
-            doc = json.loads(out.read_text())
+            doc = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(doc["targets"]["pulp-test-x"]["verdict"], "changed")
             self.assertEqual(doc["targets"]["pulp-x"]["verdict"], "same")
             self.assertEqual(cic.main(["--repo", str(repo), "--base-record", str(root / "nope"),

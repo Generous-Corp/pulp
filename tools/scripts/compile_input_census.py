@@ -108,7 +108,7 @@ def object_source(obj: str, tracked) -> tuple[str | None, str]:
 
 def tree_blobs(repo: Path, sha: str) -> dict[str, str]:
     out = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", "--full-tree", sha],
-                         check=True, capture_output=True, text=True).stdout
+                         check=True, capture_output=True, text=True, encoding="utf-8").stdout
     blobs = {}
     for entry in filter(None, out.split("\0")):
         meta, path = entry.split("\t", 1)
