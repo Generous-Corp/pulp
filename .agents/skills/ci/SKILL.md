@@ -909,6 +909,18 @@ three review-verdict workflows, or a manual `workflow_dispatch`, runs
 non-draft PR targeting main, so existing PRs get a current status without a
 push. A refusal is a warning there, not a failed run.
 
+## Dependabot PRs are adopted by the steward, never by bot identity
+
+`[auto_merge] adopt_bot_authors = ["dependabot"]` in `.shipyard/config.toml`
+keeps a Dependabot PR from sitting `shipyard:unmanaged` forever (a bot has no
+`steward-handoff` receipt). Adoption is keyed on who opened the PR and admits a
+head only when the exact-head `review-verdict` (required, bound to the App) is
+`Approved` and every required check is green; on this repo's merge queue the
+steward then enqueues it like any other PR. The list is read from the base ref,
+so a PR cannot add itself, and it must never name a shared identity such as
+`github-actions`. A human push onto a Dependabot branch stays adoptable, so the
+reviewer's verdict for that exact head is the only guard.
+
 ## A failed batch's branch name is not the culprit
 
 A merge_group batch is NAMED for one pull request but CONTAINS every entry
