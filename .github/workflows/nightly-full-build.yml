@@ -17,10 +17,15 @@ name: Nightly full build
 #
 # Budget: the stale-run reaper cancels any run executing longer than 240
 # minutes (stale-run-reaper.yml). The suite is ~28k tests and ~3 hours of
-# serial ctest time, so ctest runs in parallel at the governed share and the
-# job carries its own step timeouts that sum to less than the reaper's cutoff.
-# A run that overruns therefore ends in a named step timeout and a tracking
-# issue naming the tests still running, not in an anonymous reaper cancel
+# serial ctest time after a ~90-minute build. The hosted runner has 3 cores,
+# and the heaviest tests configure and build whole trees, so even at -j3 one
+# runner needs more than two hours of ctest: the heavy tests slow each other
+# down 2-4x. The suite is therefore split into ctest shards (`-I k,,N`), one
+# per runner, each building the full tree and running every Nth test. A
+# final `report` job combines the shards and owns the tracking issue. Each
+# shard carries step timeouts that sum to less than the reaper's cutoff, so
+# an overrun ends in a named step timeout and a tracking issue naming the
+# tests still running, not in an anonymous reaper cancel
 # (tools/scripts/test_nightly_full_build_workflow.py holds the invariant).
 # nightly-freshness-check.yml opens an issue when no run has succeeded for 36h.
 #
@@ -46,18 +51,23 @@ concurrency:
 
 jobs:
   full-build:
-    name: Full build (examples + all tests)
+    name: Full build + ctest shard ${{ matrix.shard }}
     if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
     runs-on: macos-15
     # Below stale-run-reaper.yml's 240-minute cutoff, with room for the
     # reporting steps. Step budgets: setup <= 20, build 115, ctest 95.
     timeout-minutes: 232
-
-    outputs:
-      result: ${{ steps.report.outputs.result }}
+    strategy:
+      # One shard's failure must not cancel the other's half of the suite.
+      fail-fast: false
+      matrix:
+        # Keep in step with CTEST_SHARDS below and in the report job.
+        shard: [1, 2]
 
     env:
       BUILD_DIR: build-nightly
+      CTEST_SHARD: ${{ matrix.shard }}
+      CTEST_SHARDS: 2
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -139,8 +149,11 @@ jobs:
           # TIMEOUT of its own; the slow configure and packaging tests set
           # theirs, so one hung test cannot hold the whole run. No label is
           # excluded: this is the one run of the `validation`, `slow`,
-          # `performance`, `bench` and `quality-lab` groups.
-          if ctest --test-dir "${BUILD_DIR}" --output-on-failure -j"${jobs}" --timeout 120 2>&1 | tee ctest-nightly.log; then
+          # `performance`, `bench` and `quality-lab` groups. `-I k,,N` runs
+          # every Nth test from k, so the shards together run the whole suite
+          # once; ctest still adds a selected test's fixture setup tests.
+          if ctest --test-dir "${BUILD_DIR}" --output-on-failure -j"${jobs}" --timeout 120 \
+              -I "${CTEST_SHARD},,${CTEST_SHARDS}" 2>&1 | tee ctest-nightly.log; then
             echo "status=pass" >> "$GITHUB_OUTPUT"
           else
             echo "status=fail" >> "$GITHUB_OUTPUT"
@@ -152,7 +165,7 @@ jobs:
           # though they pass on the M1 in PR CI. A failing TEST does not fail
           # the run (see "Compute result"); a ctest that never FINISHES does.
           {
-            echo "## Nightly ctest (-j${jobs})"
+            echo "## Nightly ctest shard ${CTEST_SHARD}/${CTEST_SHARDS} (-j${jobs})"
             grep -E 'tests passed|tests failed out of' ctest-nightly.log || true
             echo
             echo '```'
@@ -160,20 +173,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload build + test logs
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: nightly-full-build-logs
-          path: |
-            build-nightly.log
-            ctest-nightly.log
-            ctest-summary.md
-          retention-days: 14
-          if-no-files-found: ignore
-
-      - name: Compute result
-        id: report
+      - name: Record shard result
         if: always()
         shell: bash
         env:
@@ -181,17 +181,85 @@ jobs:
           TEST_STATUS: ${{ steps.test.outputs.status }}
         run: |
           set -euo pipefail
-          # Gate on the BUILD (#2462: test targets that do not COMPILE) and on
-          # ctest FINISHING. A failing test stays informational because the
-          # hosted runner lacks the self-hosted GPU, fonts and AU components;
-          # a ctest killed by its step timeout or a cancel leaves TEST_STATUS
-          # empty and fails the run, since the full-suite net did not run.
-          python3 tools/ci/nightly_ctest_report.py decide \
-            --build "${BUILD_STATUS}" --test "${TEST_STATUS}" | tee decision.txt >> "$GITHUB_OUTPUT"
-          cat decision.txt
+          # An empty status is a step that never finished (timeout or cancel).
+          # The report job reads a shard with no record the same way.
+          printf 'build=%s\ntest=%s\n' "${BUILD_STATUS}" "${TEST_STATUS}" > shard-status.txt
           incomplete=""
           case "${TEST_STATUS}" in pass|fail) ;; *) incomplete="--incomplete" ;; esac
-          python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete} > ctest-summary.md
+          {
+            echo "#### Shard ${CTEST_SHARD} of ${CTEST_SHARDS}"
+            echo
+            python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete}
+          } > ctest-summary.md
+          cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build + test logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nightly-full-build-logs-shard-${{ matrix.shard }}
+          path: |
+            build-nightly.log
+            ctest-nightly.log
+            ctest-summary.md
+            shard-status.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  report:
+    name: Report nightly result
+    needs: full-build
+    if: always() && (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CTEST_SHARDS: 2
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: tools/ci
+
+      - name: Download shard results
+        if: always()
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nightly-full-build-logs-shard-*
+          path: shards
+
+      - name: Compute result
+        id: report
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Gate on the BUILD (#2462: test targets that do not COMPILE) and on
+          # every shard's ctest FINISHING. A failing test stays informational
+          # because the hosted runner lacks the self-hosted GPU, fonts and AU
+          # components; a shard whose ctest was killed by its step timeout or a
+          # cancel, or that recorded nothing, fails the run, since part of the
+          # full-suite net did not run.
+          args=()
+          : > ctest-summary.md
+          for shard in $(seq 1 "${CTEST_SHARDS}"); do
+            dir="shards/nightly-full-build-logs-shard-${shard}"
+            build=""; test=""
+            if [ -f "${dir}/shard-status.txt" ]; then
+              build="$(sed -n 's/^build=//p' "${dir}/shard-status.txt")"
+              test="$(sed -n 's/^test=//p' "${dir}/shard-status.txt")"
+            fi
+            args+=(--build "${build}" --test "${test}")
+            if [ -s "${dir}/ctest-summary.md" ]; then
+              cat "${dir}/ctest-summary.md" >> ctest-summary.md
+            else
+              printf '#### Shard %s of %s\n\nThe shard recorded no ctest summary.\n' "${shard}" "${CTEST_SHARDS}" >> ctest-summary.md
+            fi
+            echo >> ctest-summary.md
+          done
+          python3 tools/ci/nightly_ctest_report.py decide "${args[@]}" | tee decision.txt >> "$GITHUB_OUTPUT"
+          cat decision.txt
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Maintain tracking issue
@@ -202,8 +270,8 @@ jobs:
           TRACKING_TITLE: 'Nightly full build is broken — test targets rotting on main'
           RESULT: ${{ steps.report.outputs.result }}
           REASON: ${{ steps.report.outputs.reason }}
-          BUILD_STATUS: ${{ steps.build.outputs.status }}
-          TEST_STATUS: ${{ steps.test.outputs.status }}
+          BUILD_STATUS: ${{ steps.report.outputs.build }}
+          TEST_STATUS: ${{ steps.report.outputs.test }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUN_SHA: ${{ github.sha }}
         run: |
@@ -249,8 +317,8 @@ jobs:
             echo "test target that PR CI never compiles. See #2462 for the systemic"
             echo "background."
             echo
-            echo "**Build step:** ${BUILD_STATUS:-did not finish}"
-            echo "**Test step:** ${TEST_STATUS:-did not finish}"
+            echo "**Build step (per shard):** ${BUILD_STATUS:-did not finish}"
+            echo "**Test step (per shard):** ${TEST_STATUS:-did not finish}"
             echo "**Why:** ${REASON:-unknown}"
             echo "**Run:** ${RUN_URL}"
             echo "**Tip SHA:** \`${RUN_SHA}\`"
@@ -261,7 +329,7 @@ jobs:
               cat ctest-summary.md
               echo
             fi
-            echo "Download the \`nightly-full-build-logs\` artifact from the run for the"
+            echo "Download the \`nightly-full-build-logs-shard-*\` artifacts from the run for the"
             echo "full \`cmake --build --keep-going\` and \`ctest\` output — \`--keep-going\`"
             echo "means every broken target is listed, not just the first."
             echo

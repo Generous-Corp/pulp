@@ -10061,7 +10061,7 @@ What it does:
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
 a test target PR CI never compiles, or the ctest step did not finish. Download
-the `nightly-full-build-logs` artifact for the full failure list; the tracker
+the `nightly-full-build-logs-shard-*` artifacts for the full failure list; the tracker
 body names the tests still running when an unfinished run stopped.
 
 Budget rules (the nightly was cancelled in 20 of 30 runs when its serial ctest
@@ -10069,13 +10069,22 @@ outgrew the reaper's 240-minute cutoff):
 
 - ctest runs `-j` at the governed share (`governed-build.sh --probe-jobs`,
   capped at 4) with `--timeout 120`; never a whole-machine count.
-- The job's `timeout-minutes` stays below `stale-run-reaper.yml`'s cutoff, so a
+- One runner cannot finish the suite: the hosted runner has 3 cores, and at
+  -j3 the tests that configure and build whole trees slow each other 2-4x
+  (`cmake-ios-*` went from 464-744 s serial to 1900-2200 s), so ctest ran out
+  of its 95 minutes with 1,700 tests unrun. The suite is split into ctest
+  shards (`-I k,,N`, matrix `shard`, `CTEST_SHARDS`), each its own runner with
+  its own full build; a final `report` job combines the shards' recorded
+  statuses and owns the tracking issue. Add a shard rather than raising a
+  budget when the suite grows; the repo is public, so hosted minutes are free.
+- Each shard's `timeout-minutes` stays below `stale-run-reaper.yml`'s cutoff, so a
   slow run ends in a named step timeout, not an anonymous reap.
   `test_nightly_full_build_workflow.py` fails if they drift. Do not raise the
   reaper's global cutoff to fit the nightly.
-- A ctest that produced no status (timeout or cancel) fails the run;
-  individually failing tests stay informational
-  (`tools/ci/nightly_ctest_report.py`).
+- A shard whose ctest produced no status (timeout or cancel), or that recorded
+  nothing at all, fails the run; individually failing tests stay
+  informational (`tools/ci/nightly_ctest_report.py decide`, one
+  `--build`/`--test` pair per shard).
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
 

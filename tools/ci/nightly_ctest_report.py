@@ -16,9 +16,14 @@ tracking issue carries:
 * ``summary`` — how many tests finished, which ones failed or timed out, and,
   for an incomplete run, which tests were still running when it stopped.
 
+The suite runs as ctest shards on separate runners. ``decide`` takes one
+``--build``/``--test`` pair per shard, in shard order, and the run succeeds
+only when every shard built and every shard's ctest finished.
+
 Usage:
 
     nightly_ctest_report.py decide --build pass --test ''      # prints key=value
+    nightly_ctest_report.py decide --build pass --test pass --build pass --test ''
     nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
 """
 from __future__ import annotations
@@ -62,6 +67,31 @@ def decide(build: str, test: str) -> tuple[str, str]:
     if test == INCOMPLETE:
         return "failure", "ctest did not finish (step timeout or cancel)"
     if test == FAIL:
+        return "success", "ctest reported failing tests (informational)"
+    return "success", "build and ctest passed"
+
+
+def decide_shards(builds: list[str], tests: list[str]) -> tuple[str, str]:
+    """Return ``(result, reason)`` over every shard of the nightly run.
+
+    Each shard builds the whole tree and runs its share of ctest, so a shard
+    that did not build or whose ctest did not finish leaves part of the suite
+    unrun, and the run fails naming that shard. A shard with no recorded
+    statuses at all (its job never reported) counts the same way.
+    """
+    if not builds or len(builds) != len(tests):
+        return "failure", f"shard statuses do not pair up ({len(builds)} build, {len(tests)} test)"
+    failures = []
+    informational = False
+    for index, (build, test) in enumerate(zip(builds, tests), start=1):
+        result, reason = decide(build, test)
+        if result != "success":
+            failures.append(f"shard {index}: {reason}")
+        elif normalize_step_status(test) == FAIL:
+            informational = True
+    if failures:
+        return "failure", "; ".join(failures)
+    if informational:
         return "success", "ctest reported failing tests (informational)"
     return "success", "build and ctest passed"
 
@@ -122,18 +152,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("decide")
-    d.add_argument("--build", default="")
-    d.add_argument("--test", default="")
+    d.add_argument("--build", action="append", default=[], help="one per shard, in shard order")
+    d.add_argument("--test", action="append", default=[], help="one per shard, in shard order")
     s = sub.add_parser("summarize")
     s.add_argument("log")
     s.add_argument("--incomplete", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "decide":
-        result, reason = decide(args.build, args.test)
+        result, reason = decide_shards(args.build, args.test)
         print(f"result={result}")
         print(f"reason={reason}")
-        print(f"build={normalize_step_status(args.build)}")
-        print(f"test={normalize_step_status(args.test)}")
+        print("build=" + ", ".join(normalize_step_status(value) for value in args.build))
+        print("test=" + ", ".join(normalize_step_status(value) for value in args.test))
         return 0
     try:
         with open(args.log, encoding="utf-8", errors="replace") as handle:

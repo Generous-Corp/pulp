@@ -3,10 +3,12 @@
 
 The nightly is the only run of the test labels the per-PR gate excludes. It
 was cancelled in 20 of 30 runs because its serial ctest outgrew the reaper's
-240-minute cutoff. These tests hold the properties that keep that from
-recurring: the ctest runs in parallel at the governed share with a per-test
-timeout, the job budget stays under the reaper's cutoff, and the freshness
-alarm exists and reads the nightly.
+240-minute cutoff, and a single 3-core runner still could not finish it at
+-j3. These tests hold the properties that keep that from recurring: the suite
+is split into ctest shards on separate runners that together run every test,
+each shard runs in parallel at the governed share with a per-test timeout and
+a budget under the reaper's cutoff, one report job combines the shards, and
+the freshness alarm exists and reads the nightly.
 """
 from __future__ import annotations
 
@@ -52,14 +54,55 @@ class NightlyBudgetTests(unittest.TestCase):
         # The one run of the excluded label groups: nothing is excluded.
         self.assertNotRegex(run, r"-LE|--label-exclude")
 
-    def test_unfinished_ctest_is_reported_not_passed(self):
+    def test_suite_is_split_into_shards_that_cover_every_test(self):
+        shards = int(self.job["env"]["CTEST_SHARDS"])
+        self.assertGreaterEqual(shards, 2)
+        # Shard k of N runs tests k, k+N, k+2N, ...; shards 1..N cover the suite once.
+        self.assertEqual(self.job["strategy"]["matrix"]["shard"], list(range(1, shards + 1)))
+        self.assertEqual(self.job["env"]["CTEST_SHARD"], "${{ matrix.shard }}")
+        self.assertIs(self.job["strategy"]["fail-fast"], False)
+        self.assertRegex(self.steps["test"]["run"], r'-I "\$\{CTEST_SHARD\},,\$\{CTEST_SHARDS\}"')
+        self.assertEqual(int(self.nightly["jobs"]["report"]["env"]["CTEST_SHARDS"]), shards)
+
+    def test_each_shard_records_its_statuses_for_the_report(self):
+        record = self.steps["Record shard result"]
+        self.assertEqual(record["if"], "always()")
+        self.assertIn("steps.build.outputs.status", record["env"]["BUILD_STATUS"])
+        self.assertIn("steps.test.outputs.status", record["env"]["TEST_STATUS"])
+        self.assertIn("shard-status.txt", record["run"])
+        upload = self.steps["Upload build + test logs"]
+        self.assertEqual(upload["if"], "always()")
+        self.assertIn("matrix.shard", upload["with"]["name"])
+        self.assertIn("shard-status.txt", upload["with"]["path"])
+
+
+class NightlyReportTests(unittest.TestCase):
+    def setUp(self):
+        self.nightly = load("nightly-full-build.yml")
+        self.job = self.nightly["jobs"]["report"]
+        self.steps = steps(self.nightly, "report")
+
+    def test_report_runs_after_every_shard_whatever_happened(self):
+        self.assertEqual(self.job["needs"], "full-build")
+        self.assertTrue(self.job["if"].startswith("always()"))
+        for step in self.steps.values():
+            if "uses" in step and step["uses"].startswith("actions/checkout"):
+                continue
+            self.assertEqual(step.get("if"), "always()", step.get("name"))
+
+    def test_unfinished_ctest_in_any_shard_is_reported_not_passed(self):
         compute = self.steps["report"]["run"]
         self.assertIn("nightly_ctest_report.py decide", compute)
-        self.assertEqual(self.steps["report"]["if"], "always()")
-        self.assertIn("steps.test.outputs.status", self.steps["report"]["env"]["TEST_STATUS"])
+        # Every shard is read, and a missing record still passes an empty status.
+        self.assertIn('seq 1 "${CTEST_SHARDS}"', compute)
+        self.assertIn('--build "${build}" --test "${test}"', compute)
 
-    def test_tracking_issue_carries_the_ctest_summary(self):
+    def test_only_the_report_job_owns_the_tracking_issue(self):
         self.assertIn("ctest-summary.md", self.steps["Maintain tracking issue"]["run"])
+        self.assertIn("steps.report.outputs.test", self.steps["Maintain tracking issue"]["env"]["TEST_STATUS"])
+        shard_steps = steps(self.nightly, "full-build")
+        self.assertNotIn("Maintain tracking issue", shard_steps)
+        self.assertNotIn("Fail the run on broken build or tests", shard_steps)
 
 
 class FreshnessAlarmTests(unittest.TestCase):

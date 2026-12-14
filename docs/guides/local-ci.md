@@ -1167,16 +1167,24 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   read or publish this file. Invalid data is ignored, so ctest keeps its
   default ordering. Successful trusted runs publish the updated file for the
   next ephemeral VM.
-- **The budget sits under the reaper's cutoff.** The job has
+- **The suite is split across runners.** The hosted runner has 3 cores, and
+  at -j3 the tests that configure and build whole trees slow each other 2-4x,
+  so one runner ran out of ctest time with about 1,700 tests unrun. The
+  `full-build` job is a matrix of ctest shards: each builds the full tree and
+  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
+  whole suite once. A final `report` job reads each shard's recorded status,
+  decides the run and maintains the tracking issue.
+- **The budget sits under the reaper's cutoff.** Each shard has
   `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
   ctest. A run that overruns now ends in a named step timeout. The reaper's
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
-  budget reaches it.
-- **An unfinished ctest is a failure, a failing test is not.** A ctest killed
-  by its timeout or a cancel writes no status, and `Compute result` reads that
-  as an incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking
-  issue then names the tests still running when it stopped.
+  budget reaches it. When the suite outgrows two shards, add a shard.
+- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
+  killed by its timeout or a cancel writes no status, and the report job reads
+  that, or a shard with no record, as an incomplete suite
+  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
+  tests still running when it stopped.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that
