@@ -93,23 +93,35 @@ jobs:
           "$PYTHON" scripts/review_verdict_status.py | tee "$RUNNER_TEMP/review-verdict.txt"
       - name: Find the head Shipyard's rule allowed
         id: allowed
+        # Runs even when the posting step failed or was cancelled after Shipyard
+        # had already posted `success`: that status must still be judged.
+        if: always()
         shell: bash
         run: |
-          set -euo pipefail
+          set -eu
           out="$RUNNER_TEMP/review-verdict.txt"
-          head=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{40})$/\1/p' "$out" | tail -n 1)
-          prs=$(sed -nE 's/^review-verdict: PR #([0-9]+): allowed: .*/\1/p' "$out" | sort -u | tr '\n' ' ')
+          head=""
+          prs=""
+          if [ -f "$out" ]; then
+            head=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{40})$/\1/p' "$out" | tail -n 1)
+            prs=$(sed -nE 's/^review-verdict: PR #([0-9]+): allowed: .*/\1/p' "$out" | sort -u | tr '\n' ' ')
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
           if [ -n "$head" ] && [ -z "$prs" ]; then
             echo "::error::review-verdict allowed $head but named no pull request"
             exit 1
           fi
-          echo "head=$head" >> "$GITHUB_OUTPUT"
-          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+          if [ -z "$head" ] && [ -f "$out" ] && grep -Eq '^review-verdict: success' "$out"; then
+            echo "::error::review-verdict reported success but no 40-hex head could be read from its output"
+            exit 1
+          fi
       - name: Hold the head while its review items are judged
-        # A comment's run has just posted Shipyard's `success` on a head whose
-        # check may already be green; pending closes that window until the
-        # review-item rule below (and the head's own re-run) decides.
-        if: steps.allowed.outputs.head != '' && github.event_name != 'pull_request_target'
+        # Shipyard has just posted `success` on this head; pending closes that
+        # window until the review-item rule below decides, on every event: a
+        # same-named status can satisfy the required context as well as a
+        # check run can.
+        if: steps.allowed.outputs.head != ''
         shell: bash
         timeout-minutes: 2
         env:
@@ -170,10 +182,6 @@ jobs:
               --posted-marker "$RUNNER_TEMP/review-items-posted" --target-url "$RUN_URL" || r=$?
             if [ "$r" -gt "$rc" ]; then rc=$r; fi
           done
-          if [ "$EVENT_NAME" = pull_request_target ]; then
-            # This run's check run sits on the head: it is red unless accepted.
-            exit "$rc"
-          fi
           if [ "$rc" -eq 0 ]; then
             # The hold step replaced Shipyard's success with pending; the head
             # is allowed and every item accepted, so restore it here rather
@@ -182,6 +190,10 @@ jobs:
               -f context=review-verdict \
               -f "description=approved; every review item is accepted" \
               -f "target_url=${RUN_URL}" > /dev/null
+          fi
+          if [ "$EVENT_NAME" = pull_request_target ]; then
+            # This run's check run sits on the head: it is red unless accepted.
+            exit "$rc"
           fi
           # A comment's run leaves its check run on the default branch, where it
           # gates nothing: a refusal is the posted status, an error fails the run.

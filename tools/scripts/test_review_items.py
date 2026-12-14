@@ -413,5 +413,38 @@ class Parsing(unittest.TestCase):
         self.assertFalse(ri.glob_match("fleet-pass-reviewer-*", "author-fleet-pass-reviewer-1"))
 
 
+class WorkflowShape(unittest.TestCase):
+    """The review-item steps must not be skippable once Shipyard has posted success."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/review-verdict.yml").read_text()
+        job = text[text.index("\n  review-verdict:\n"):]
+        job = job[:job.index("\n  backfill") if "\n  backfill" in job else len(job)]
+        cls.steps = {}
+        for block in job.split("\n      - name: ")[1:]:
+            name, _, body = block.partition("\n")
+            cls.steps[name.strip()] = body
+
+    def step(self, name: str) -> str:
+        return self.steps[name]
+
+    def test_the_allowed_head_is_read_even_when_the_posting_step_failed(self) -> None:
+        self.assertIn("\n        if: always()\n", self.step("Find the head Shipyard's rule allowed"))
+
+    def test_the_outputs_are_written_before_any_validation_exit(self) -> None:
+        run = self.step("Find the head Shipyard's rule allowed")
+        self.assertLess(run.index('echo "head=$head"'), run.index("exit 1"))
+
+    def test_the_head_is_held_on_every_event(self) -> None:
+        body = self.step("Hold the head while its review items are judged")
+        condition = [line for line in body.splitlines() if line.strip().startswith("if:")][0]
+        self.assertNotIn("pull_request_target", condition)
+
+    def test_an_accepted_head_gets_its_success_back_on_every_event(self) -> None:
+        run = self.step("Require the verdict to accept every review item")
+        self.assertLess(run.index("state=success"), run.index('"$EVENT_NAME" = pull_request_target'))
+
+
 if __name__ == "__main__":
     unittest.main()
