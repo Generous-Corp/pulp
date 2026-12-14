@@ -22,6 +22,8 @@
    "examples/web-demos/super-convolver-ui/ui_entry.cpp",
    "experimental",
    "inspect",
+   "integrations",
+   "integrations/legacy-platform-hosts",
    "ship",
    "test",
    "test/cmake/motion_tests.cmake",

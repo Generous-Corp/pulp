@@ -1535,7 +1535,7 @@ public:
             [idle_timer_ invalidate];
             idle_timer_ = nil;
         }
-        idle_callback_ = nullptr;
+        idle_callback_.set({});
 
         // Cancel any queued deferred-click blocks before the
         // root View tree / WidgetBridge / ScriptEngine they captured can be
@@ -1647,7 +1647,7 @@ public:
     }
 
     void set_idle_callback(std::function<void()> cb) override {
-        idle_callback_ = std::move(cb);
+        idle_callback_.set(std::move(cb));
         if (idle_callback_ && !idle_timer_) {
             // Register the idle pump under kCFRunLoopCommonModes (via
             // NSRunLoopCommonModes) rather than +scheduledTimerWithTimeInterval:,
@@ -1661,10 +1661,11 @@ public:
             // it ticking across all of those. (The GPU host is unaffected: its
             // idle callback rides the CVDisplayLink display thread, not the run
             // loop.)
-            idle_timer_ = [NSTimer timerWithTimeInterval:1.0/30.0
-                repeats:YES block:^(NSTimer*) {
-                    if (idle_callback_) idle_callback_();
-                }];
+            idle_timer_ = [NSTimer timerWithTimeInterval:1.0 / 30.0
+                                                 repeats:YES
+                                                   block:^(NSTimer*) {
+                                                     idle_callback_.invoke();
+                                                   }];
             [[NSRunLoop currentRunLoop] addTimer:idle_timer_
                                          forMode:NSRunLoopCommonModes];
         }
@@ -1723,7 +1724,7 @@ private:
     PulpWindowDelegate* delegate_ = nil;
     NSTimer* idle_timer_ = nil;
     std::function<void()> close_callback_;
-    std::function<void()> idle_callback_;
+    pulp::view::IdleCallbackSlot idle_callback_;
     ResizeCallback resize_callback_;
     bool options_initially_hidden_ = false;
     std::vector<WindowOptions::MenuCommand> menu_commands_;
@@ -2138,7 +2139,7 @@ public:
     // of a separate timer to keep pump cadence locked to the same
     // frame the renderer is about to emit.
     void set_idle_callback(std::function<void()> cb) override {
-        idle_callback_ = std::move(cb);
+        idle_callback_.set(std::move(cb));
         has_idle_callback_.store(static_cast<bool>(idle_callback_),
                                   std::memory_order_release);
     }
@@ -2382,7 +2383,7 @@ private:
     // Idle callback wiring. CVDisplayLink reads
     // has_idle_callback_ on the display thread; idle_callback_ is
     // invoked on main only.
-    std::function<void()> idle_callback_;
+    pulp::view::IdleCallbackSlot idle_callback_;
     std::atomic<bool> has_idle_callback_{false};
     mac_test_drag::Spec test_pointer_drag_{};
     int test_pointer_drag_tick_ = 0;
@@ -2955,8 +2956,7 @@ private:
                     // Pump idle FIRST so JS rAF callbacks fire (and any
                     // request_repaint they trigger arms needs_repaint_)
                     // before we evaluate whether to render this frame.
-                    if (self->idle_callback_) {
-                        self->idle_callback_();
+                    if (self->idle_callback_.invoke()) {
                         if (!alive_token || !alive_token->load(std::memory_order_acquire))
                             return;
                     }

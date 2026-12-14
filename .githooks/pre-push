@@ -754,8 +754,10 @@ if [ -f "$VELLUM_HINT" ]; then
     "$PYTHON" "$VELLUM_HINT" --repo "$ROOT" --base "$BASE" --enforce --inventories
     vellum_rc=$?
     if [ "$vellum_rc" -eq 10 ] || [ "$vellum_rc" -eq 11 ] || [ "$vellum_rc" -eq 12 ] ||
-       [ "$vellum_rc" -eq 13 ] || [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
+       [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
         prepush_fail "vellum watch events (exit $vellum_rc)" "output above names the event or inventory owed"
+    elif [ "$vellum_rc" -eq 13 ]; then
+        echo "[pre-push] vellum freeze inventories: NOT CHECKED (a verifier could not run under $PYTHON, named above; CI runs it). Not a failure." >&2
     fi
 fi
 
@@ -915,7 +917,7 @@ CODECOV_CFG_TEST="$ROOT/tools/scripts/test_codecov_config.py"
 CODECOV_COMP_TEST="$ROOT/tools/scripts/test_codecov_components.py"
 if [ -f "$CODECOV_CFG_TEST" ] && [ -f "$CODECOV_COMP_TEST" ]; then
     if ! "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
-        : # PyYAML missing locally — CI enforces this gate.
+        echo "[pre-push] codecov-config: NOT CHECKED (PyYAML is not installed for $PYTHON; CI enforces it)." >&2
     elif ! "$PYTHON" "$CODECOV_CFG_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_COMP_TEST" >/dev/null 2>&1; then
         echo "[pre-push] codecov-config: drift detected — codecov.yml is stale. Run \`python3 tools/scripts/test_codecov_config.py\` and \`python3 tools/scripts/test_codecov_components.py\` for details." >&2

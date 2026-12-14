@@ -162,6 +162,26 @@ for _i in (0, 1, 2, 3):
 else:
     ok("every port of a repeated-name module renders to a label that reads back")
 
+# A declared port may itself contain a hash-number, as in Fundamental/Unity's
+# ``Channel 1 #1`` input. It must remain a literal name rather than being
+# mistaken for the second occurrence of ``Channel 1``.
+literal_inv = json.loads(json.dumps(inv))
+literal_inv["Regression"] = {"modules": {
+    "Source": {"inputs": [], "outputs": ["Out"]},
+    "Unity": {"inputs": ["Channel 1 #1", "Channel 1 #2"],
+              "outputs": ["Mix"]},
+}}
+try:
+    _literal = L.parse(
+        "src : Regression/Source\nunity : Regression/Unity\n"
+        "src.Out >> unity.'Channel 1 #1'\n", literal_inv)
+    if _literal["cables"][0]["inputId"] == 0:
+        ok("a literal #N port name resolves to its declared input")
+    else:
+        wrong("a literal #N port name resolved to the wrong input")
+except L.PatchLangError as e:
+    wrong(f"a literal #N port name was rejected: {e}")
+
 # ------------------------------------------------------------- the round trip
 
 def round_trip(paths, against):
