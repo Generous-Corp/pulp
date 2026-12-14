@@ -75,7 +75,9 @@ FLEET_APP_LOGIN = "shipyard-local[bot]"
 UNATTRIBUTED = "unattributed"
 
 ACCEPT_LINE = re.compile(r"^ {0,3}accept-review-item:[ \t]*(\S+)[ \t]*$")
-APPROVE_MARKER = re.compile(r"^[ \t]*verdict:[ \t]*APPROVE[ \t]+head:[ \t]*([0-9a-f]{40})[ \t]*$")
+GIT_OBJECT_ID = r"(?:[0-9a-f]{64}|[0-9a-f]{40})"
+APPROVE_MARKER = re.compile(r"^[ \t]*verdict:[ \t]*APPROVE[ \t]+head:[ \t]*(" + GIT_OBJECT_ID + r")[ \t]*$")
+VERDICT_MARKER = re.compile(r"^[ \t]*verdict:[ \t]*([A-Za-z_-]+)[ \t]+head:[ \t]*(" + GIT_OBJECT_ID + r")[ \t]*$")
 # The stamp `ghapp` writes, and anything that only looks like one; same
 # patterns as Shipyard's queue-arm guard.
 SESSION_STAMP = re.compile(r"<!-- session: ([!-.0-~]+)/([!-~]+?)(?: agent: ([!-~]+?))? -->")
@@ -294,25 +296,39 @@ def accepted_ids(body: str) -> set[str]:
     return found
 
 
+def verdict_head(body: str) -> tuple[str, str] | None:
+    """(verdict word, head) from a comment's last non-blank line, or None."""
+    lines = [line for line in body.splitlines() if line.strip()]
+    match = VERDICT_MARKER.match(lines[-1]) if lines else None
+    return (match.group(1).upper(), match.group(2)) if match else None
+
+
 def deciding_verdict(comments: list[dict[str, Any]], head: str, policy: dict[str, list[str]]
                      ) -> tuple[dict[str, Any] | None, list[str]]:
-    """(the newest qualifying APPROVE for `head`, why each other APPROVE of it
-    did not qualify)."""
-    qualifying: list[dict[str, Any]] = []
-    rejected: list[str] = []
+    """(the verdict that decides `head`, why it does not qualify).
+
+    The newest fleet-App comment that ends in a verdict for this head decides,
+    whatever its kind: a later HOLD, or a later APPROVE that does not qualify
+    (edited, wrongly stamped), is not skipped to reach an older APPROVE. A
+    verdict comment that was deleted cannot be seen here."""
+    named = []
     for comment in comments:
+        user = comment.get("user") or {}
         body = comment.get("body") if isinstance(comment.get("body"), str) else ""
-        if approve_head(body) != head.lower():
-            continue
-        why = disqualification(comment, head, policy)
-        if why is None:
-            qualifying.append(comment)
-        else:
-            rejected.append(f"comment {comment.get('id')}: {why}")
-    if not qualifying:
-        return None, rejected
-    newest = max(qualifying, key=lambda c: (str(c.get("created_at") or ""), int(c.get("id") or 0)))
-    return newest, rejected
+        marker = verdict_head(body)
+        if (marker and marker[1] == head.lower() and user.get("login") == FLEET_APP_LOGIN
+                and user.get("type") == "Bot"):
+            named.append((comment, marker[0]))
+    if not named:
+        return None, []
+    newest, kind = max(named, key=lambda item: (str(item[0].get("created_at") or ""),
+                                                int(item[0].get("id") or 0)))
+    if kind != "APPROVE":
+        return None, [f"comment {newest.get('id')}: the newest verdict for this head is {kind}, not APPROVE"]
+    why = disqualification(newest, head, policy)
+    if why is not None:
+        return None, [f"comment {newest.get('id')}: {why}"]
+    return newest, []
 
 
 def unaccepted(items: list[dict[str, Any]], comments: list[dict[str, Any]], head: str,
@@ -432,7 +448,7 @@ def cmd_check(a: argparse.Namespace) -> int:
             print(f"review-items: posted a failure {CONTEXT} status on {head}")
         return 1
 
-    if not re.fullmatch(r"[0-9a-f]{40}", head):
+    if not re.fullmatch(GIT_OBJECT_ID, head):
         return fail_closed(f"--head must be a full commit sha, not {a.head!r}")
     try:
         items, failures = collect_items(root, a.base, head)

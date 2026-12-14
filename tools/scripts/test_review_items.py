@@ -393,6 +393,36 @@ class ItemsRoundTrip(RepoCase):
 
 
 class Parsing(unittest.TestCase):
+    POLICY = {"signers": ["pulp-review"], "sessions": ["fleet-pass-reviewer-*"]}
+
+    def test_a_hold_newer_than_the_approve_decides(self) -> None:
+        head = "a" * 40
+        approve = verdict(head, comment_id=1, created="2026-11-27T10:00:00Z")
+        hold = verdict(head, comment_id=2, created="2026-11-27T11:00:00Z")
+        hold["body"] = hold["body"].replace("verdict: APPROVE", "verdict: HOLD")
+        found, why = ri.deciding_verdict([approve, hold], head, self.POLICY)
+        self.assertIsNone(found)
+        self.assertIn("HOLD", why[0])
+        later = verdict(head, comment_id=3, created="2026-11-27T12:00:00Z")
+        found, _ = ri.deciding_verdict([approve, hold, later], head, self.POLICY)
+        self.assertEqual(found["id"], 3)
+
+    def test_an_edited_newer_approve_does_not_bring_back_an_older_one(self) -> None:
+        head = "b" * 40
+        older = verdict(head, comment_id=1, created="2026-11-27T10:00:00Z")
+        newer = verdict(head, comment_id=2, created="2026-11-27T11:00:00Z", updated="2026-11-27T11:30:00Z")
+        found, why = ri.deciding_verdict([older, newer], head, self.POLICY)
+        self.assertIsNone(found)
+        self.assertIn("edited", why[0])
+
+    def test_a_sha256_head_is_a_full_head(self) -> None:
+        head = "c" * 64
+        self.assertEqual(ri.approve_head(f"x\nverdict: APPROVE head:{head}"), head)
+        self.assertIsNone(ri.approve_head("x\nverdict: APPROVE head:" + "c" * 63))
+        self.assertIsNone(ri.approve_head("x\nverdict: APPROVE head:" + "c" * 41))
+        found, _ = ri.deciding_verdict([verdict(head)], head, self.POLICY)
+        self.assertIsNotNone(found)
+
     def test_a_fence_closes_only_on_an_equal_or_longer_fence_of_its_own_character(self) -> None:
         line = "accept-review-item: x\n"
         self.assertEqual(ri.accepted_ids("````\n```\n" + line + "````\n"), set())
@@ -435,6 +465,91 @@ class WorkflowShape(unittest.TestCase):
     def test_the_outputs_are_written_before_any_validation_exit(self) -> None:
         run = self.step("Find the head Shipyard's rule allowed")
         self.assertLess(run.index('echo "head=$head"'), run.index("exit 1"))
+
+    def run_step(self, name: str, out_text: str | None, head: str = "") -> tuple[int, str, str]:
+        """Run a step's script with a fake `gh`; (exit code, $GITHUB_OUTPUT, gh calls)."""
+        body = self.step(name)
+        script = body.split("        run: |\n", 1)[1]
+        script = "\n".join(line[10:] if line.startswith("          ") else line for line in script.splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "gh").write_text('#!/bin/sh\necho "$@" >> "$RUNNER_TEMP/gh-calls"\n', encoding="utf-8")
+            (tmp_path / "gh").chmod(0o755)
+            if out_text is not None:
+                (tmp_path / "review-verdict.txt").write_text(out_text, encoding="utf-8")
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(tmp_path / "out"),
+                   "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": head, "RUN_URL": "u", "GH_TOKEN": "t"}
+            result = subprocess.run(["/bin/bash", "-c", script], env=env, capture_output=True, text=True)
+            output = (tmp_path / "out").read_text(encoding="utf-8") if (tmp_path / "out").exists() else ""
+            calls = (tmp_path / "gh-calls").read_text(encoding="utf-8") if (tmp_path / "gh-calls").exists() else ""
+            return result.returncode, output, calls
+
+    FIND = "Find the head Shipyard's rule allowed"
+    REFUSE = "Refuse the head when the review-item rule could not run"
+
+    def test_find_reads_a_sha1_and_a_sha256_head(self) -> None:
+        for head in ("a" * 40, "b" * 64):
+            rc, output, _ = self.run_step(
+                self.FIND, f"review-verdict: success on {head}\nreview-verdict: PR #7: allowed: ok\n")
+            self.assertEqual(rc, 0)
+            self.assertIn(f"head={head}\n", output)
+            self.assertIn("prs=7 ", output)
+
+    def test_find_fails_when_success_names_no_readable_head(self) -> None:
+        rc, output, _ = self.run_step(self.FIND, "review-verdict: success on abc123\n")
+        self.assertEqual(rc, 1)
+        self.assertIn("head=\n", output)
+
+    def test_find_fails_on_two_different_success_heads(self) -> None:
+        text = f"review-verdict: success on {'a' * 40}\nreview-verdict: success on {'b' * 40}\n"
+        rc, output, _ = self.run_step(self.FIND, text)
+        self.assertEqual(rc, 1)
+        self.assertIn("head=\n", output)
+
+    def test_find_writes_its_outputs_before_failing_on_a_head_with_no_pull_request(self) -> None:
+        rc, output, _ = self.run_step(self.FIND, f"review-verdict: success on {'a' * 40}\n")
+        self.assertEqual(rc, 1)
+        self.assertIn(f"head={'a' * 40}\n", output)
+
+    def test_find_with_no_output_file_allows_nothing(self) -> None:
+        rc, output, _ = self.run_step(self.FIND, None)
+        self.assertEqual(rc, 0)
+        self.assertIn("head=\n", output)
+
+    def test_refuse_reads_the_head_itself_when_the_find_step_wrote_none(self) -> None:
+        for head in ("a" * 40, "b" * 64):
+            rc, _, calls = self.run_step(self.REFUSE, f"review-verdict: success on {head}\n")
+            self.assertEqual(rc, 1)
+            self.assertIn(f"statuses/{head}", calls)
+            self.assertIn("state=failure", calls)
+
+    def test_refuse_refuses_every_distinct_success_head(self) -> None:
+        text = f"review-verdict: success on {'a' * 40}\nreview-verdict: success on {'b' * 40}\n"
+        rc, _, calls = self.run_step(self.REFUSE, text)
+        self.assertEqual(rc, 1)
+        self.assertIn("a" * 40, calls)
+        self.assertIn("b" * 40, calls)
+
+    def test_refuse_posts_nothing_when_shipyard_allowed_no_head(self) -> None:
+        rc, _, calls = self.run_step(self.REFUSE, "review-verdict: HOLD on x\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, "")
+
+    def test_refuse_cannot_name_an_unreadable_success_and_fails(self) -> None:
+        rc, _, calls = self.run_step(self.REFUSE, "review-verdict: success on nonsense\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls, "")
+
+    def test_the_refuse_step_runs_after_any_failure_or_cancel(self) -> None:
+        self.assertIn("\n        if: failure() || cancelled()\n", self.step(self.REFUSE))
+
+    def test_the_backfill_leaves_a_cancelled_head_pending_and_has_room_to_finish(self) -> None:
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/review-verdict.yml").read_text(encoding="utf-8")
+        backfill = text[text.index("\n  backfill-review-verdict:"):]
+        self.assertIn("if: cancelled()", backfill)
+        self.assertIn("state=pending", backfill[backfill.index("if: cancelled()"):])
+        minutes = int(backfill.split("timeout-minutes: ", 1)[1].split()[0])
+        self.assertGreaterEqual(minutes, 90)
 
     def test_the_head_is_held_on_every_event(self) -> None:
         body = self.step("Hold the head while its review items are judged")

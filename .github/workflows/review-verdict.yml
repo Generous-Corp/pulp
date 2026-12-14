@@ -102,18 +102,25 @@ jobs:
           out="$RUNNER_TEMP/review-verdict.txt"
           head=""
           prs=""
+          count=0
           if [ -f "$out" ]; then
-            head=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{40})$/\1/p' "$out" | tail -n 1)
+            heads=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{64}|[0-9a-f]{40})$/\1/p' "$out" | sort -u)
+            count=$(printf '%s\n' "$heads" | grep -c . || true)
+            if [ "$count" -eq 1 ]; then head="$heads"; fi
             prs=$(sed -nE 's/^review-verdict: PR #([0-9]+): allowed: .*/\1/p' "$out" | sort -u | tr '\n' ' ')
           fi
           echo "head=$head" >> "$GITHUB_OUTPUT"
           echo "prs=$prs" >> "$GITHUB_OUTPUT"
+          if [ "$count" -gt 1 ]; then
+            echo "::error::review-verdict reported success on $count different heads; the refuse step judges each"
+            exit 1
+          fi
           if [ -n "$head" ] && [ -z "$prs" ]; then
             echo "::error::review-verdict allowed $head but named no pull request"
             exit 1
           fi
           if [ -z "$head" ] && [ -f "$out" ] && grep -Eq '^review-verdict: success' "$out"; then
-            echo "::error::review-verdict reported success but no 40-hex head could be read from its output"
+            echo "::error::review-verdict reported success but no head could be read from its output"
             exit 1
           fi
       - name: Hold the head while its review items are judged
@@ -202,7 +209,9 @@ jobs:
         # Shipyard has posted `success` (or the hold step `pending`). If any
         # step after it failed, timed out or was cancelled, that status must
         # not stand, unless the rule confirmed it already posted a failure.
-        if: (failure() || cancelled()) && steps.allowed.outputs.head != ''
+        # It reads Shipyard's output itself, so it still refuses when the step
+        # that finds the head failed or was skipped.
+        if: failure() || cancelled()
         shell: bash
         timeout-minutes: 2
         env:
@@ -210,14 +219,30 @@ jobs:
           HEAD_SHA: ${{ steps.allowed.outputs.head }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ -f "$RUNNER_TEMP/review-items-posted" ]; then
-            echo "the review-item rule already posted a failure status on $HEAD_SHA"
-            exit 1
+          out="$RUNNER_TEMP/review-verdict.txt"
+          heads="$HEAD_SHA"
+          if [ -f "$out" ]; then
+            heads="$heads $(sed -nE 's/^review-verdict: success on ([0-9a-f]{64}|[0-9a-f]{40})$/\1/p' "$out" | tr '\n' ' ')"
           fi
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" -f state=failure \
-            -f context=review-verdict \
-            -f "description=review items could not be judged; see the run" \
-            -f "target_url=${RUN_URL}"
+          heads=$(printf '%s\n' "$heads" | tr ' ' '\n' | grep . | sort -u || true)
+          if [ -z "$heads" ]; then
+            if [ -f "$out" ] && grep -Eq '^review-verdict: success' "$out"; then
+              echo "::error::review-verdict reported success but no head could be read; nothing could be refused"
+              exit 1
+            fi
+            echo "Shipyard's rule allowed no head; nothing to refuse"
+            exit 0
+          fi
+          for h in $heads; do
+            if [ "$h" = "$HEAD_SHA" ] && [ -f "$RUNNER_TEMP/review-items-posted" ]; then
+              echo "the review-item rule already posted a failure status on $h"
+              continue
+            fi
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${h}" -f state=failure \
+              -f context=review-verdict \
+              -f "description=review items could not be judged; see the run" \
+              -f "target_url=${RUN_URL}"
+          done
           exit 1
 
   # Runs the same pinned script once per open, non-draft pull request that
@@ -229,7 +254,9 @@ jobs:
     name: backfill-review-verdict
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Per pull request: a 300 s fetch and a 300 s check, after a 10 min
+    # unshallow fetch of the default branch.
+    timeout-minutes: 120
     permissions:
       contents: read
       pull-requests: read
@@ -280,6 +307,9 @@ jobs:
           unsettled=0
           for number in $numbers; do
             total=$((total + 1))
+            # Which pull request is being judged, for the cleanup step if this
+            # job is cancelled between Shipyard's success and the verdict.
+            printf '%s\n' "$number" > "$RUNNER_TEMP/backfill-inflight"
             printf '{"pull_request":{"number":%s}}' "$number" > "$dir/event.json"
             # Inline assignment: GitHub ignores a step-level env override of its
             # default GITHUB_* variables, so the script would see push or
@@ -293,7 +323,16 @@ jobs:
             fi
             # Shipyard's success is not the last word: the same review-item
             # rule as the review-verdict job, from the default branch.
-            head=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{40})$/\1/p' "$dir/out.txt" | tail -n 1)
+            head=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{64}|[0-9a-f]{40})$/\1/p' "$dir/out.txt" | sort -u)
+            if [ "$(printf '%s\n' "$head" | grep -c .)" -gt 1 ]; then
+              echo "::warning::PR #${number}: several success heads in one output; refusing all"
+              for h in $head; do
+                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${h}" -f state=failure -f context=review-verdict \
+                  -f "description=review items could not be judged; see the run" -f "target_url=${RUN_URL}" > /dev/null || true
+              done
+              head=""
+              rc=1
+            fi
             if [ -n "$head" ]; then
               # Hold the head at pending while its items are judged, so
               # Shipyard's fresh success cannot admit it in the meantime.
@@ -335,9 +374,28 @@ jobs:
               echo "::warning::review-verdict for PR #${number} is refused or could not be posted"
               unsettled=$((unsettled + 1))
             fi
+            rm -f "$RUNNER_TEMP/backfill-inflight"
           done
           echo "found ${total} open pull requests; posted ${posted} statuses (${unsettled} refused or errored)"
           if [ "$total" -gt 0 ] && [ "$posted" -ne "$total" ]; then
             echo "::error::posted ${posted} statuses for ${total} open pull requests"
             exit 1
           fi
+      - name: Leave a cancelled backfill's head pending
+        # A cancel between Shipyard's `success` and the review-item verdict
+        # must not leave that success standing.
+        if: cancelled()
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -f "$RUNNER_TEMP/backfill-inflight" ] || exit 0
+          number=$(tr -dc '0-9' < "$RUNNER_TEMP/backfill-inflight")
+          [ -n "$number" ] || exit 0
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .head.sha)
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=pending \
+            -f context=review-verdict \
+            -f "description=backfill cancelled while judging this head; see the run" \
+            -f "target_url=${RUN_URL}"
