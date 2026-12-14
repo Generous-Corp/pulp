@@ -478,7 +478,7 @@ def heartbeat_input(lane: dict, env: dict, fixture: bool, **fields) -> dict:
         "area": lane["area"], "workflow": lane["workflow"], "job": lane["job"] or "",
         "watch_job": lane.get("watch_job", ""), "repro": lane.get("repro", ""), "repo": repo,
         "report_issue": True, "sha": env.get("GITHUB_SHA", ""),
-        "ref": env.get("GITHUB_REF", MAIN_REF if fixture else ""),
+        "ref": MAIN_REF if fixture else env.get("GITHUB_REF", ""),
         "run_url": f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/workflows/{lane['workflow']}",
     }
     inp.update(fields)
