@@ -4585,9 +4585,12 @@ jobs:
       # PULP_BUILD_EXAMPLES=OFF gating) so there are no bundles to upload.
       # A convenience download for people: no workflow, script or repository
       # reads plugins-macos, and the bundles were already built and tested. An
-      # upload stall here after a green suite once ejected a merge batch.
+      # upload stall here after a green suite once ejected a merge batch. Not
+      # on merge_group: the 216 MB upload took 69-104 s of the required
+      # `macos` job after its verdict was known. A workflow_dispatch run of
+      # the branch (no pr_number) still uploads them.
       - name: Upload plugin bundles (macOS)
-        if: (success() && runner.os == 'macOS' && github.event_name != 'pull_request') && inputs.pr_number == ''
+        if: (success() && runner.os == 'macOS' && github.event_name != 'pull_request' && github.event_name != 'merge_group') && inputs.pr_number == ''
         continue-on-error: true
         uses: actions/upload-artifact@v7.0.2
         with:
