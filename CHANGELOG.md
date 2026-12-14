@@ -9,6 +9,14 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12943"></a>
+## [1.294.3] - 2026-12-14
+
+- release/version bump ([#13695](https://github.com/Generous-Corp/pulp/pull/13695))
+- fix/run capped absolute nice ([#13692](https://github.com/Generous-Corp/pulp/pull/13692))
+- fix/auv3 slot quiet republish ([#13693](https://github.com/Generous-Corp/pulp/pull/13693))
+- fix/vellum closure xcode test hermetic ([#13689](https://github.com/Generous-Corp/pulp/pull/13689))
+
 <a id="v12942"></a>
 ## [1.294.2] - 2026-12-14
 
@@ -14724,6 +14732,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.3
 [1.294.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.2
 [1.294.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.1
 [1.294.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.0
