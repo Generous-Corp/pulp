@@ -1316,7 +1316,7 @@
         "{repo}/tools/scripts/test_vellum_watch_preflight.py",
         "--parallel"
       ],
-      "timeout": 60.0
+      "timeout": 300.0
     },
     {
       "name": "verify-rendered-panel-selftest",

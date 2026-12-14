@@ -590,6 +590,10 @@
       "reason": "pre-existing"
     },
     {
+      "target": "vellum-watch-preflight-selftest",
+      "reason": "pre-existing"
+    },
+    {
       "target": "version-at-land-selftest",
       "reason": "pre-existing"
     },

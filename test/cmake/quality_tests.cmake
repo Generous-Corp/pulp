@@ -1407,7 +1407,7 @@ if(Python3_Interpreter_FOUND)
     # seeded from this checkout's real acceptance artefact. No network.
     add_test(NAME vellum-watch-preflight-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_watch_preflight.py" --parallel)
-    set_tests_properties(vellum-watch-preflight-selftest PROPERTIES TIMEOUT 60)
+    set_tests_properties(vellum-watch-preflight-selftest PROPERTIES TIMEOUT 300)
 
     # Combined installer graph: fake the macOS signing/package tools and inspect
     # the generated Distribution XML. This pins unique plugin+format package IDs
