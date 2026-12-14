@@ -517,12 +517,19 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
+          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
+          # format-core-public-headers-ui-free-closure run Python and a
+          # preprocessor only, so UBSan instruments none of what they exercise.
+          # They need 50 to 90 s on an idle fast host and overran their 120 s
+          # budget on every run (retry included) when scheduled at -j<ncpu> on
+          # the 3-core hosted runner. Raising their TIMEOUT would also raise it
+          # on the required gate, so they stay there at 120 s and leave this lane.
           ctest --test-dir build-ubsan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-selftest|format-core-public-headers-ui-free-closure'
 
   rtsan:
     needs: resolve-runners
