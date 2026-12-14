@@ -64,6 +64,21 @@ const judge = (d, t) => judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS });
         !(Math.max(...d2) < QUANTUM_MS));
 }
 {
+  // Every call blocked: no outlier, so a median-relative threshold alone passes it.
+  const d = new Array(STEPS * CALLS).fill(15);
+  const t = Array.from({ length: STEPS }, (_, s) => s * CALLS);
+  const v = judge(d, t);
+  check("uniformly blocked loop (every call 15 ms) fails", !v.ok, JSON.stringify(v));
+  const rel = judgeRenderStalls(d, t, { minStallMs: 0 });
+  check("control: without the absolute guard the same loop passes", rel.ok, JSON.stringify(rel));
+}
+{
+  // Calls that are slow but individually under the ceiling, with the median over the quantum.
+  const d = new Array(STEPS * CALLS).fill(4);
+  const t = Array.from({ length: STEPS }, (_, s) => s * CALLS);
+  check("uniformly slower than real time (4 ms vs 2.667 ms quantum) fails", !judge(d, t).ok);
+}
+{
   let threw = false;
   try { judgeRenderStalls([], []); } catch { threw = true; }
   check("empty input is refused rather than read as a pass", threw);

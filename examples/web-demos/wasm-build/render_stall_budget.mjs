@@ -25,18 +25,25 @@ export function median(values) {
  * @param {object}   [opts]
  * @param {number}   [opts.stallFactor=8]    a call is a stall above this many medians
  * @param {number}   [opts.minStallMs=0]     floor under the threshold (e.g. one quantum)
+ * @param {number}   [opts.hardCeilingFactor=8] a call over this many minStallMs is a stall
+ *                                           whatever the median, and a median over
+ *                                           minStallMs fails the run outright (a loop
+ *                                           that is uniformly blocked has no outlier)
  * @param {number}   [opts.window=4]         calls after a change that the change owns
  * @param {number}   [opts.maxAffectedFraction=0.5] changes allowed to own a stall
  * @returns {{ok:boolean, medianMs:number, thresholdMs:number, triggers:number,
  *            affected:number, worstMs:number}}
  */
 export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
-  const { stallFactor = 8, minStallMs = 0, window = 4, maxAffectedFraction = 0.5 } = opts;
+  const { stallFactor = 8, minStallMs = 0, window = 4, maxAffectedFraction = 0.5,
+          hardCeilingFactor = 8 } = opts;
   if (!durationsMs.length || !triggerCalls.length) {
     throw new Error("judgeRenderStalls needs at least one render call and one trigger");
   }
   const medianMs = median(durationsMs);
-  const thresholdMs = Math.max(stallFactor * medianMs, minStallMs);
+  const hardCeilingMs = minStallMs > 0 ? hardCeilingFactor * minStallMs : Infinity;
+  const thresholdMs = Math.min(Math.max(stallFactor * medianMs, minStallMs), hardCeilingMs);
+  const uniformlySlow = minStallMs > 0 && medianMs > minStallMs;
   let affected = 0;
   for (const start of triggerCalls) {
     const end = Math.min(start + window, durationsMs.length);
@@ -47,7 +54,7 @@ export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
   let worstMs = 0;
   for (const d of durationsMs) worstMs = Math.max(worstMs, d);
   return {
-    ok: affected <= maxAffectedFraction * triggerCalls.length,
-    medianMs, thresholdMs, triggers: triggerCalls.length, affected, worstMs,
+    ok: !uniformlySlow && affected <= maxAffectedFraction * triggerCalls.length,
+    medianMs, thresholdMs, uniformlySlow, triggers: triggerCalls.length, affected, worstMs,
   };
 }
