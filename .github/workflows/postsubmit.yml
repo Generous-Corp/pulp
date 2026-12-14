@@ -42,7 +42,7 @@ jobs:
     # Forks copy workflows; this tier spends hours of hosted macOS per run.
     if: github.repository == vars.PULP_PRIMARY_REPO && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     permissions:
       actions: read
       contents: read
@@ -97,7 +97,7 @@ jobs:
     needs: [select, full-suite]
     if: always() && needs.select.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
         with:
