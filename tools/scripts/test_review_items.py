@@ -418,7 +418,7 @@ class WorkflowShape(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        text = (Path(__file__).resolve().parents[2] / ".github/workflows/review-verdict.yml").read_text()
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/review-verdict.yml").read_text(encoding="utf-8")
         job = text[text.index("\n  review-verdict:\n"):]
         job = job[:job.index("\n  backfill") if "\n  backfill" in job else len(job)]
         cls.steps = {}
