@@ -356,7 +356,7 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
             "lane": lane["lane"], "severity": lane["severity"], "platform": lane.get("platform", "macos"),
             "conclusion": "missing", "detail": item["detail"], "report_issue": True,
             "run_url": f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env.get('GITHUB_REPOSITORY', '')}/actions/workflows/{lane['workflow']}",
-            "sha": env.get("GITHUB_SHA", ""), "ref": env.get("GITHUB_REF", MAIN_REF if fixture else ""),
+            "sha": env.get("GITHUB_SHA", ""), "ref": MAIN_REF if fixture else env.get("GITHUB_REF", ""),
         }
         result = plan(inp, open_issues)
         results.append({"lane": lane["lane"], "detail": item["detail"], "ops": [a["op"] for a in result["actions"]]})
