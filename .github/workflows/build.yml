@@ -3551,6 +3551,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Restore CTest cost data
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci/ctest_cost_data.py \
+            --build-dir "$PULP_BUILD_DIR" --repository "$GITHUB_REPOSITORY" \
+            --event "$GITHUB_EVENT_NAME" --target "${{ matrix.key }}"
+
       # A test the merge-group gate excused as a flake 3 times in 7 days is
       # quarantined for 14 days by an owner issue (flake-quarantine.yml). This
       # reads the open quarantines; the ctest step excludes them and the
@@ -3588,17 +3599,6 @@ jobs:
           count=0
           if [ -s "$out/names.txt" ]; then count="$(wc -l < "$out/names.txt" | tr -d ' ')"; fi
           echo "count=$count" >> "$GITHUB_OUTPUT"
-
-      - name: Restore CTest cost data
-        if: github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        continue-on-error: true
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python3 tools/ci/ctest_cost_data.py \
-            --build-dir "$PULP_BUILD_DIR" --repository "$GITHUB_REPOSITORY" \
-            --event "$GITHUB_EVENT_NAME" --target "${{ matrix.key }}"
 
       - name: Test (non-Windows)
         id: ctest
