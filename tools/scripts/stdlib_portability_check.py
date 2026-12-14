@@ -178,6 +178,34 @@ class SelfTest(unittest.TestCase):
             subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
             self.assertEqual(scan_tree(root), ["test/bad.cpp:1: std::jthread"])
 
+    def test_cmake_generated_consumer_sources_are_clean(self):
+        # Test fixtures write C++ consumers from CMake bracket arguments, which
+        # the tree scan does not read as C++ (it skips .cmake files because
+        # their # comments are not C++ comments). The bracket bodies are C++.
+        root = Path(__file__).resolve().parents[2]
+        listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "test/cmake"],
+                                capture_output=True, check=True).stdout.decode()
+        cmake_files = [n for n in listed.split("\0") if n.endswith(".cmake")]
+        self.assertTrue(cmake_files)
+        bracket = re.compile(r"\[(=*)\[(.*?)\]\1\]", re.S)
+        bodies = 0
+        offenders = []
+        for name in cmake_files:
+            text = (root / name).read_text(encoding="utf-8", errors="replace")
+            for found in bracket.finditer(text):
+                bodies += 1
+                start = text.count("\n", 0, found.start(2))
+                offenders += [f"{name}:{start + line}: {token}"
+                              for line, token in scan_text(found.group(2))]
+        self.assertGreater(bodies, 0)
+        self.assertEqual(offenders, [])
+
+    def test_cmake_bracket_scan_would_see_the_banned_spelling(self):
+        bracket = re.compile(r"\[(=*)\[(.*?)\]\1\]", re.S)
+        text = 'file(WRITE "x.cpp" [=[\nstd::jthread t;\n]=])\n'
+        found = bracket.search(text)
+        self.assertEqual(scan_text(found.group(2)), [(2, "std::jthread")])
+
     def _tree(self, setup, after_add=None):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
