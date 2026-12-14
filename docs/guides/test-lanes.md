@@ -1071,8 +1071,9 @@ do not start on every `pull_request` push. The `pulp pr` wrapper calls
 `tools/scripts/dispatch_advisory_lanes.sh` after its delegated Shipyard arm/ship
 path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
 so nightly main runs are the interim signal until the Shipyard arm hook lands.
-The sanitizer workflow keeps ASan and UBSan on non-draft PRs that touch
-`core/**`, while TSan is nightly or explicitly dispatched. Coverage is the only
+The sanitizer workflow (ASan, TSan, UBSan, RTSan) runs only from the nightly
+`schedule` and `workflow_dispatch`; no sanitizer job starts on a `pull_request`.
+Coverage is the only
 matrix with a `max-parallel: 2` cap; sanitizer legs are independent named jobs,
 not one matrix, so no aggregate cap is claimed. These lanes remain advisory and
 do not replace the required Vellum checks. The hosted Linux and macOS coverage
