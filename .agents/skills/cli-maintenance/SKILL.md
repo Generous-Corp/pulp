@@ -4832,3 +4832,13 @@ Both verbs read their input through `read_text_file_checked` (`tools/cli/design_
 ## `pulp create` initializes standalone projects as SHA-256 Git repositories
 
 `pulp create` runs `git init --object-format=sha256` and makes one initial commit for a standalone project, unless `--no-git` is given or the project lands inside an existing work tree (`--object-format sha1` opts back to SHA-1 and needs no Git 2.29 gate). The initial commit disables signing, hooks and `core.hooksPath` so a user's Git config cannot break a scaffold. In-tree examples never get a repository. Keep the shell-out coverage in `test_cli_create_shellout.cpp` in step with any change here, and note that a GitHub remote for such a project must itself be created with `hash_algorithm=sha256`.
+
+## `pulp sdk available` pages through releases and keeps only SDK tags
+
+The listing fetches `releases?per_page=100&page=N` until a page has no releases
+(capped at 10 pages, and it prints a truncation line when the cap is hit), keeps
+non-prerelease `v<X.Y.Z>` tags, and lists each version once. The repository also
+publishes `artifact/<package>/<sha>` prereleases, which must never count as SDK
+versions or push older ones off the list. `PULP_SDK_RELEASES_URL` replaces the
+endpoint (`{page}` is substituted with the page number) so a test can serve the
+pages from `file://` fixtures.
