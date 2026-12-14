@@ -219,7 +219,7 @@ int cmd_sdk(const std::vector<std::string>& args) {
 
         // Match each `tag_name`, then read the `prerelease` flag that follows
         // it within the same release object (before the next `tag_name`).
-        // Custom raw-string delimiter `RE` — the default `R"(...)"` form
+        // Custom raw-string delimiter `RE`: the default `R"(...)"` form
         // closes prematurely at the first `)"` inside the regex.
         std::regex tag_re(R"RE("tag_name"\s*:\s*"([^"]*)")RE");
         std::regex prerelease_re(R"RE("prerelease"\s*:\s*(true|false))RE");
