@@ -343,6 +343,13 @@ class StorageTests(unittest.TestCase):
         got, _, _ = trs.load_receipts("O/R", "t", exclude_run=None, fetch=fetch, download=download, lookback=1)
         self.assertEqual([r["run_id"] for r in got], ["7"])
 
+    def test_receipts_uploaded_after_the_measurement_are_not_read(self) -> None:
+        runs = {r: run_rec(r) for r in (1, 2, 3)}
+        fetch, download = self.world(runs, {r: receipt_zip(r) for r in runs})
+        got, _, _ = trs.load_receipts("O/R", "t", None, fetch=fetch, download=download,
+                                      created_before="2026-09-12T00:00:00Z")
+        self.assertEqual([r["run_id"] for r in got], ["2", "1"])
+
     def test_the_read_budget_stops_reading(self) -> None:
         runs = {r: run_rec(r) for r in range(1, 6)}
         fetch, download = self.world(runs, {r: receipt_zip(r) for r in runs})
@@ -441,6 +448,71 @@ class CliTests(unittest.TestCase):
             self.assertEqual(verdict["lookup_errors"], 1)
             self.assertIn("receipt lookup failed: HTTP 401", verdict["lookup_error"])
             self.assertIn("receipt lookup failed: HTTP 401", summary.read_text())
+
+    def test_deferred_lookup_reads_no_receipts_and_evaluate_reproduces_the_in_job_verdict(self) -> None:
+        """`run --lookup deferred` writes the receipt and keys exactly as the
+        in-job run does, reads no receipts, and `evaluate` on its measurement
+        gives the in-job verdict, reading only receipts uploaded before it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            w = World(Path(tmp))
+            w.script_inputs = {}
+            sel = Path(tmp) / "selected.json"
+            sel.write_text(json.dumps({"tests": w.inventory()}))
+            junit = Path(tmp) / "j.xml"
+            junit.write_text('<testsuite><testcase name="A case one" time="1"/>'
+                             '<testcase name="B case" time="1"><failure/></testcase></testsuite>')
+            common = ["--build-dir", str(w.build), "--source-root", str(w.src), "--repository", "O/R",
+                      "--merge-sha", "HEAD", "--junit", str(junit), "--selected-json", str(sel),
+                      "--run-id", "55", "--toolchain-id", "tc", "--token", "t"]
+            prior = {"run_id": "40", "passed": {}, "failed": []}
+
+            def verdict_of(stdout: str) -> dict:
+                line = next(l for l in stdout.splitlines() if l.startswith(f"::notice title={trs.TITLE}::"))
+                return json.loads(line.split("::", 2)[2])
+
+            in_job_out = io.StringIO()
+            with mock.patch.object(trs, "load_receipts", return_value=([prior], [], [])), \
+                    contextlib.redirect_stdout(in_job_out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(trs.main(["trs", "run", *common,
+                                           "--receipts-out", f"{tmp}/a/test-receipts.json",
+                                           "--keys-out", f"{tmp}/a-keys.json", "--summary", f"{tmp}/a.md"]), 0)
+            eval_inputs = Path(tmp) / "b" / "eval.json"
+            deferred_out = io.StringIO()
+            with mock.patch.object(trs, "load_receipts", side_effect=AssertionError("read receipts")), \
+                    contextlib.redirect_stdout(deferred_out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(trs.main(["trs", "run", *common, "--lookup", "deferred",
+                                           "--eval-inputs-out", str(eval_inputs),
+                                           "--receipts-out", f"{tmp}/b/test-receipts.json",
+                                           "--keys-out", f"{tmp}/b-keys.json"]), 0)
+            self.assertNotIn("::notice", deferred_out.getvalue())
+            self.assertEqual(Path(f"{tmp}/a/test-receipts.json").read_text(),
+                             Path(f"{tmp}/b/test-receipts.json").read_text())
+            self.assertEqual(Path(f"{tmp}/a-keys.json").read_text(), Path(f"{tmp}/b-keys.json").read_text())
+            measured = json.loads(eval_inputs.read_text())
+            self.assertEqual(measured["schema"], trs.EVAL_INPUTS_SCHEMA)
+            evaluated = io.StringIO()
+            with mock.patch.object(trs, "load_receipts", return_value=([prior], [], [])) as lookup, \
+                    contextlib.redirect_stdout(evaluated), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(trs.main(["trs", "evaluate", "--inputs", str(eval_inputs),
+                                           "--repository", "O/R", "--token", "t",
+                                           "--summary", f"{tmp}/b.md"]), 0)
+            self.assertEqual(lookup.call_args.args[2], "55", "the measured run's own receipt is never read")
+            self.assertEqual(lookup.call_args.kwargs["created_before"], measured["measured_at"])
+            drop = {"seconds", "key_seconds"}
+            a, b = verdict_of(in_job_out.getvalue()), verdict_of(evaluated.getvalue())
+            self.assertEqual({k: v for k, v in a.items() if k not in drop},
+                             {k: v for k, v in b.items() if k not in drop})
+            self.assertEqual(a["receipt_runs"], 1)
+            self.assertIn("Per-test receipts (shadow)", Path(f"{tmp}/b.md").read_text())
+
+    def test_evaluate_refuses_an_unreadable_measurement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "eval.json"
+            bad.write_text(json.dumps({"schema": "other"}))
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                rc = trs.main(["trs", "evaluate", "--inputs", str(bad), "--repository", "O/R"])
+            self.assertEqual(rc, 2)
+            self.assertNotIn("::notice", out.getvalue())
 
     def test_unreadable_inputs_give_no_verdict(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
