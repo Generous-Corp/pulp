@@ -4721,9 +4721,9 @@ out to be non-hardware (a misdiagnosis worth not repeating). Check in this order
    include edge. The usual cause is an umbrella include: a widely included header
    that now includes a heavy one. Fix it by including the heavy header in the
    `.cpp` or narrower header that uses it, or by forward-declaring. A deliberate
-   widening takes `Fanout-Grow: <path> reason="..."`. Growth that adds only test
-   translation units is reported, not blocking; any added production TU makes it
-   count. The count is TUs, not
+   widening takes `Fanout-Grow: <path> reason="..."`. Growth is reported, not blocking,
+   only when every new include edge starts under top-level `test/` and no production
+   TU is added; anything else counts. The count is TUs, not
    executables. Most of a core header's *executable* reach is static-library
    membership: a `.cpp` in `libpulp-audio.a` including it relinks everything that
    links the library. Include hygiene cannot move that, so read link reach with

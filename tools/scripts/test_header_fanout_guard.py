@@ -72,8 +72,6 @@ class FixtureRepo:
         write(root, UMBRELLA, "#pragma once\n#include <vector>\nstruct Umbrella {};\n")
         for i in range(30):
             write(root, f"test/test_u{i}.cpp", '#include <pulp/a/umbrella.hpp>\n#include "support/h.hpp"\n')
-        for i in range(3):
-            write(root, f"core/a/src/prod{i}.cpp", '#include <pulp/a/umbrella.hpp>\n')
         write(root, "test/support/h.hpp", "#pragma once\n")
         write(root, "core/a/src/heavy.cpp", '#include "pulp/a/heavy.hpp"\n')
         write(root, "tools/scripts/header_fanout_guard.json", json.dumps({
@@ -171,8 +169,8 @@ class GuardEndToEndTests(unittest.TestCase):
         self.repo.commit("umbrella include")
         rc, err = self.repo.run_guard()
         self.assertEqual(rc, 1, err)
-        self.assertIn(f"{HEAVY}: fan-out grew 1 -> 34 translation units", err)
-        self.assertIn(f"new include {UMBRELLA} -> {HEAVY} reaches 33 of them", err)
+        self.assertIn(f"{HEAVY}: fan-out grew 1 -> 31 translation units", err)
+        self.assertIn(f"new include {UMBRELLA} -> {HEAVY} reaches 30 of them", err)
         self.assertIn("Fanout-Grow:", err)
 
     def test_edge_the_reach_does_not_depend_on_is_not_blamed(self) -> None:
@@ -186,15 +184,43 @@ class GuardEndToEndTests(unittest.TestCase):
         self.assertNotIn("new include test/test_u0.cpp", err)
 
     def test_growth_reaching_only_test_tus_is_reported_not_blocking(self) -> None:
-        # test/ files, *_test.cpp and tests/ directories all pull the heavy header in
-        for path in ("test/test_a.cpp", "tools/x/foo_test.cpp", "tools/framework-tests/b.cpp"):
-            write(self.repo.root, path, "#include <pulp/a/heavy.hpp>\n")
         for i in range(12):
             write(self.repo.root, f"test/test_more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("many new test TUs")
         rc, err = self.repo.run_guard()
         self.assertEqual(rc, 0, err)
-        self.assertIn("every added translation unit is a test", err)
+        self.assertIn("every new include edge starts in a test", err)
+
+    def test_shipped_production_file_named_test_star_is_production(self) -> None:
+        # core/format/src/test_signal.cpp and inspect/src/test_input.cpp ship in the product
+        for i in range(12):
+            write(self.repo.root, f"core/x/src/test_prod{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("production files named test_*")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_new_edge_from_public_header_only_tests_include_still_fails(self) -> None:
+        # in-repo only tests include this header, but downstream plugins pay for the edge
+        write(self.repo.root, "core/a/include/pulp/a/mod.hpp", "#pragma once\n#include <pulp/a/heavy.hpp>\n")
+        for i in range(12):
+            write(self.repo.root, f"test/test_mod{i}.cpp", "#include <pulp/a/mod.hpp>\n")
+        self.repo.commit("public header pulled in only by tests")
+        base_rc, _ = self.repo.run_guard()
+        self.assertEqual(base_rc, 1)
+
+    def test_production_tu_set_not_count_decides(self) -> None:
+        # one production TU leaves (renamed away) while another arrives: counts equal, sets differ
+        write(self.repo.root, "core/a/src/old.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("base production consumer")
+        git(self.repo.root, "checkout", "-q", "-B", "main")
+        git(self.repo.root, "checkout", "-q", "-b", "feature2")
+        git(self.repo.root, "rm", "-q", "core/a/src/old.cpp")
+        write(self.repo.root, "core/a/src/new.cpp", "#include <pulp/a/heavy.hpp>\n")
+        for i in range(12):
+            write(self.repo.root, f"test/test_set{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("swap production consumer, add tests")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
 
     def test_control_the_same_growth_from_production_TUs_still_fails(self) -> None:
         for i in range(15):
@@ -213,10 +239,11 @@ class GuardEndToEndTests(unittest.TestCase):
         self.assertEqual(rc, 1, err)
 
     def test_is_test_tu_classification(self) -> None:
-        for path in ("test/test_a.cpp", "core/x/tests/a.cpp", "tools/framework-tests/b.cpp",
-                     "core/x/src/foo_test.cpp", "core/x/src/test_foo.mm"):
+        for path in ("test/test_a.cpp", "test/support/h.hpp"):
             self.assertTrue(hfg.is_test_tu(path), path)
-        for path in ("core/a/src/heavy.cpp", "core/x/src/testing_util.cpp", "core/contest/src/a.cpp"):
+        for path in ("core/a/src/heavy.cpp", "core/format/src/test_signal.cpp",
+                     "inspect/src/test_input.cpp", "core/x/tests/a.cpp", "core/x/src/foo_test.cpp",
+                     "tools/framework-tests/b.cpp", "core/contest/src/a.cpp"):
             self.assertFalse(hfg.is_test_tu(path), path)
 
     def test_hint_mode_reports_but_passes(self) -> None:
