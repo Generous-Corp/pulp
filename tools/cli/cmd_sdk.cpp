@@ -26,22 +26,25 @@ std::optional<pulp::cli::sdk_releases::Page> fetch_release_page(const std::strin
     namespace fs = std::filesystem;
     static unsigned counter = 0;
     std::error_code ec;
-    fs::path headers_path = fs::temp_directory_path(ec)
-        / ("pulp-sdk-headers-"
-           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
-           + "-" + std::to_string(counter++));
-    std::string cmd = "curl -fsSL -D " + shell_quote(headers_path)
-                      + " -H 'Accept: application/vnd.github+json' "
-                      + shell_quote(url) + " 2>/dev/null";
+    fs::path headers_path =
+        fs::temp_directory_path(ec) /
+        ("pulp-sdk-headers-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+         std::to_string(counter++));
+    std::string cmd = "curl -fsSL -D " + shell_quote(headers_path) +
+                      " -H 'Accept: application/vnd.github+json' " + shell_quote(url) +
+                      " 2>/dev/null";
 #if defined(_WIN32)
     FILE* pipe = _popen(cmd.c_str(), "r");
 #else
     FILE* pipe = popen(cmd.c_str(), "r");
 #endif
-    if (!pipe) return std::nullopt;
+    if (!pipe)
+        return std::nullopt;
     pulp::cli::sdk_releases::Page page;
     char buf[4096];
-    while (size_t n = fread(buf, 1, sizeof(buf), pipe)) page.body.append(buf, n);
+    while (size_t n = fread(buf, 1, sizeof(buf), pipe))
+        page.body.append(buf, n);
 #if defined(_WIN32)
     int rc = _pclose(pipe);
 #else
@@ -54,7 +57,8 @@ std::optional<pulp::cli::sdk_releases::Page> fetch_release_page(const std::strin
         page.headers = ss.str();
     }
     fs::remove(headers_path, ec);
-    if (rc != 0 || page.body.empty()) return std::nullopt;
+    if (rc != 0 || page.body.empty())
+        return std::nullopt;
     return page;
 }
 
@@ -247,9 +251,8 @@ int cmd_sdk(const std::vector<std::string>& args) {
         std::cout << "Pulp SDK — available releases\n";
         std::cout << "==============================\n\n";
 
-        std::string url = "https://api.github.com/repos/"
-                          + std::string(PULP_GITHUB_REPO)
-                          + "/releases?per_page=100";
+        std::string url = "https://api.github.com/repos/" + std::string(PULP_GITHUB_REPO) +
+                          "/releases?per_page=100";
         auto listing = pulp::cli::sdk_releases::collect(url, fetch_release_page);
         if (listing.failed) {
             std::cerr << "Error: GitHub releases query failed (" << listing.error << ").\n";
@@ -266,8 +269,7 @@ int cmd_sdk(const std::vector<std::string>& args) {
             std::cout << "\n";
         }
         if (listing.truncated) {
-            std::cout << "\nList truncated after "
-                      << pulp::cli::sdk_releases::kMaxPages
+            std::cout << "\nList truncated after " << pulp::cli::sdk_releases::kMaxPages
                       << " pages of releases; older SDK versions are not shown.\n";
         }
         std::cout << "\nInstall with: pulp sdk install --version <X.Y.Z>\n";
