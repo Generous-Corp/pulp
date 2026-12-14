@@ -9,8 +9,8 @@
   ],
   "vellum_inherits": false,
   "rationale": "Vellum carries its own copy of the CoreGraphics canvas and already took the same orientation fix, so a re-export must not duplicate it.",
-  "vellum_needs_basis": "vellum_ref",
-  "vellum_ref": "Generous-Corp/vellum#1111",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum already carries this orientation fix in its own copy of the CoreGraphics canvas (Generous-Corp/vellum pull request 1111), so a re-export must not duplicate it.",
   "covers_commits": [
     "5bee46ab978cbb0150116962b7fb8afa42cfba16"
   ]
