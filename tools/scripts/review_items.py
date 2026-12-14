@@ -77,7 +77,7 @@ UNATTRIBUTED = "unattributed"
 ACCEPT_LINE = re.compile(r"^ {0,3}accept-review-item:[ \t]*(\S+)[ \t]*$")
 GIT_OBJECT_ID = r"(?:[0-9a-f]{64}|[0-9a-f]{40})"
 APPROVE_MARKER = re.compile(r"^[ \t]*verdict:[ \t]*APPROVE[ \t]+head:[ \t]*(" + GIT_OBJECT_ID + r")[ \t]*$")
-VERDICT_MARKER = re.compile(r"^[ \t]*verdict:[ \t]*([A-Za-z_-]+)[ \t]+head:[ \t]*(" + GIT_OBJECT_ID + r")[ \t]*$")
+VERDICT_MARKER = re.compile(r"^[ \t]*verdict:[ \t]*([A-Za-z_-]+)[ \t]+head:[ \t]*(" + GIT_OBJECT_ID.replace("a-f", "a-fA-F") + r")[ \t]*$")
 # The stamp `ghapp` writes, and anything that only looks like one; same
 # patterns as Shipyard's queue-arm guard.
 SESSION_STAMP = re.compile(r"<!-- session: ([!-.0-~]+)/([!-~]+?)(?: agent: ([!-~]+?))? -->")
@@ -282,8 +282,9 @@ def visible_lines(body: str) -> list[str]:
     for line in re.split(r"\r\n|\r|\n", HIDDEN_BLOCK.sub("", body)):
         match = FENCE.match(line.lstrip(" \t"))
         if fence is not None:
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1] \
-                    and not match.group(2).strip():
+            closing = FENCE.match(line)  # a closing fence is indented at most three spaces
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= fence[1] \
+                    and not closing.group(2).strip():
                 fence = None
             continue
         if match:
@@ -314,7 +315,7 @@ def verdict_head(body: str) -> tuple[str, str] | None:
     """(verdict word, head) from a comment's last non-blank line, or None."""
     lines = [line for line in body.splitlines() if line.strip()]
     match = VERDICT_MARKER.match(lines[-1]) if lines else None
-    return (match.group(1).upper(), match.group(2)) if match else None
+    return (match.group(1).upper(), match.group(2).lower()) if match else None
 
 
 def deciding_verdict(comments: list[dict[str, Any]], head: str, policy: dict[str, list[str]]

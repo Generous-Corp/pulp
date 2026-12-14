@@ -426,6 +426,19 @@ class Parsing(unittest.TestCase):
         finally:
             ri.cmd_items = original
 
+    def test_a_closing_fence_indented_four_spaces_does_not_close(self) -> None:
+        line = "accept-review-item: x\n"
+        self.assertEqual(ri.accepted_ids("```log\n    ```\n" + line + "```\n"), set())
+        self.assertEqual(ri.accepted_ids("```log\n   ```\n" + line), {"x"})
+
+    def test_a_hold_written_with_an_uppercase_head_still_decides(self) -> None:
+        head = "e" * 40
+        approve = verdict(head, comment_id=1, created="2026-11-27T10:00:00Z")
+        hold = verdict(head, comment_id=2, created="2026-11-27T11:00:00Z")
+        hold["body"] = hold["body"].replace("verdict: APPROVE head:" + head, "verdict: HOLD head:" + head.upper())
+        found, _ = ri.deciding_verdict([approve, hold], head, self.POLICY)
+        self.assertIsNone(found)
+
     def test_a_hold_newer_than_the_approve_decides(self) -> None:
         head = "a" * 40
         approve = verdict(head, comment_id=1, created="2026-11-27T10:00:00Z")
@@ -580,6 +593,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertNotIn("state=failure", calls)
 
     ITEMS = "Require the verdict to accept every review item"
+    OWN_PENDING = "pending|judging review items for head aaaaaaaaaaaa (run 1.1)"
     HASH = "a" * 40
 
     def items_step(self, exit_code: int, status: str, *, marker: bool = False) -> tuple[int, str]:
@@ -589,13 +603,19 @@ class WorkflowShape(unittest.TestCase):
         gh = f'case "$*" in *commits/*) echo "{status}";; esac'
         rc, _, calls = self.run_step(
             self.ITEMS, None, self.HASH, gh=gh, files={"tools/scripts/review_items.py": fake},
-            env={"PYTHON": "python3", "PRS": "7", "EVENT_NAME": "issue_comment", "BASE_BRANCH": "main"})
+            env={"PYTHON": "python3", "PRS": "7", "EVENT_NAME": "issue_comment", "BASE_BRANCH": "main",
+                 "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"})
         return rc, calls
 
     def test_success_is_restored_only_while_the_status_is_still_our_pending(self) -> None:
-        rc, calls = self.items_step(0, "pending|judging review items for head aaaaaaaaaaaa")
+        rc, calls = self.items_step(0, self.OWN_PENDING)
         self.assertEqual(rc, 0, calls)
         self.assertIn("state=success", calls)
+
+    def test_success_is_not_restored_over_another_runs_pending(self) -> None:
+        rc, calls = self.items_step(0, "pending|judging review items for head aaaaaaaaaaaa (run 2.1)")
+        self.assertEqual(rc, 0, calls)
+        self.assertNotIn("state=success", calls)
 
     def test_success_is_not_restored_over_a_hold_posted_meanwhile(self) -> None:
         rc, calls = self.items_step(0, "failure|not approved")
@@ -603,7 +623,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertNotIn("state=success", calls)
 
     def test_a_crash_exit_one_without_a_posted_failure_fails_the_step(self) -> None:
-        rc, calls = self.items_step(1, "pending|judging review items for head aaaaaaaaaaaa")
+        rc, calls = self.items_step(1, self.OWN_PENDING)
         self.assertNotEqual(rc, 0, calls)
         self.assertNotIn("state=success", calls)
 

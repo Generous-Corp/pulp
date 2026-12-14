@@ -329,5 +329,6 @@ def main(argv: list[str]) -> int:
         refused = True
     return 1 if refused else 0
 
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
