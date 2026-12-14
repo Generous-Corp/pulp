@@ -269,7 +269,8 @@
       "name": "ctest-cost-data-selftest",
       "argv": [
         "{repo}/tools/ci/test_ctest_cost_data.py"
-      ]
+      ],
+      "timeout": 60.0
     },
     {
       "name": "ctest-gate-args-selftest",
