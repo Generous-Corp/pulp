@@ -306,6 +306,41 @@ TEST_CASE("install from a checksummed local package records and drops the skill"
     REQUIRE(again.skill_path == res.skill_path);
 }
 
+TEST_CASE("forced reinstall of a refused package keeps the previous install",
+          "[cli][importer][install]") {
+    TempDir tmp;
+    ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};
+    auto good = build_mock_package(tmp.path / "staging", tmp.path / "framework-x.tar.gz",
+                                   "# first skill\n");
+    auto tool = make_importer(sha256_file_hex(good));
+    ScopedOutput out;
+    auto first = install_importer(tool, "0.350.0", 0, 0, good.string(), /*force=*/false);
+    REQUIRE(first.ok);
+    const auto binary = first.install_dir / "bin" / "importer";
+    const auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    };
+    const std::string before = read(binary);
+    const std::string record_before = read(first.record_path);
+
+    // A package whose skill source is missing is refused after extraction.
+    fs::remove(tmp.path / "staging" / "SKILL.md");
+    auto bad = tmp.path / "bad.tar.gz";
+    REQUIRE(pulp::platform::exec("tar", {"-czf", bad.string(), "-C",
+                                         (tmp.path / "staging").string(), "."}, 60000)
+                .exit_code == 0);
+    auto bad_tool = make_importer(sha256_file_hex(bad));
+    auto res = install_importer(bad_tool, "0.350.0", 0, 0, bad.string(), /*force=*/true);
+    REQUIRE_FALSE(res.ok);
+
+    REQUIRE(fs::exists(binary));
+    CHECK(read(binary) == before);
+    CHECK(fs::exists(first.install_dir / "libclang" / "VERSION"));
+    CHECK(read(first.record_path) == record_before);
+    CHECK_FALSE(fs::exists(first.install_dir.string() + ".previous"));
+}
+
 TEST_CASE("install refuses on checksum mismatch", "[cli][importer][checksum][issue-19]") {
     TempDir tmp;
     ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};
