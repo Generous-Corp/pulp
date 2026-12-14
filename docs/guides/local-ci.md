@@ -1720,10 +1720,17 @@ compiled test the runtime surface (every tracked non-compiled, non-doc file)
 and the build's non-test executables (compiled tests read both through
 `PULP_SOURCE_DIR`/`PULP_BUILD_DIR`). The job writes the keys of the tests
 that passed, and the names that failed, as the `test-receipts-macos`
-artifact, only from merge-group runs. It then reads the last 20 trusted
-receipts and reports how many selected tests a receipt-keyed skip WOULD have
-skipped and their test-seconds (job summary: "Per-test receipts (shadow):
-would skip N of M tests"). A failed receipt request is counted apart from a
+artifact, only from merge-group runs. Reading the receipt history is not
+done in the gate job: it uploads its measurement (keys, results, always-run
+reasons) as `test-receipts-eval-macos`, and the advisory
+`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups only)
+runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
+trusted receipts uploaded before the measurement and reports how many
+selected tests a receipt-keyed skip WOULD have skipped and their
+test-seconds (its job summary: "Per-test receipts (shadow): would skip N of
+M tests"). The lookup was about 35 s of API reads on every merge-group gate
+job; deferring it keeps it off the required `macos` check's critical path,
+as the flake-exoneration shadow already was. A failed receipt request is counted apart from a
 refused receipt (`lookup_errors` and `lookup_error` in the notice, a
 `test-receipts-shadow-lookup` warning, and `receipt lookup failed: <status>`
 in the summary), so `receipt_runs: 0` from a broken lookup cannot pass for an
@@ -9272,7 +9279,11 @@ on, so a failed first attempt is retried once after a 90-second pause with
 the job still fails if that retry fails.
 The `plugins-<key>` bundles on macOS and the `ios-gate-ok-<digest>` marker
 are also `continue-on-error`. Nothing reads the bundles; they are a download
-for people. A lost iOS marker only makes a later run build the iOS gate again.
+for people. The macOS bundles are not uploaded on `merge_group` (the 216 MB
+upload held the required `macos` verdict for 69-104 s); to get them, dispatch
+Build and Test on the branch without `pr_number`
+(`ghapp workflow run build.yml --ref <branch>`) and download `plugins-macos`
+from that run. A lost iOS marker only makes a later run build the iOS gate again.
 An "Upload progress stalled" on the plugin bundles once ejected a merge batch
 after every test passed. The protected-validation receipt and the A2T
 verification stay failing, because merge decisions read them.

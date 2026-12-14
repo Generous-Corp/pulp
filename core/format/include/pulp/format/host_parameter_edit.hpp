@@ -228,6 +228,10 @@ class HostWriteEchoGuard {
 ///     would otherwise be reported to the host as the user's edit. The same
 ///     snapshot is handed to every callback for that edit, so a concurrent
 ///     write cannot split one logical change across two different values.
+///  2b. **Every reported edit is bracketed.** A bare editor write, made with no
+///     gesture open on its parameter (a script's setParam, a store write from
+///     the UI), is reported as `begin` -> `value` -> `end`, never as a lone
+///     value: the VST3 protocol allows performEdit only inside a begin/end pair.
 ///  3. **One place that closes a gesture.** The final value report and the
 ///     end-of-gesture notification are emitted together, in that order, so a
 ///     host that latches on end records where the control actually landed.

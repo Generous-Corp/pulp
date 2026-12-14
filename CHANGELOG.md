@@ -9,6 +9,38 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12944"></a>
+## [1.294.4] - 2026-12-14
+
+- release/version bump ([#13706](https://github.com/Generous-Corp/pulp/pull/13706))
+- fix/async menu test flake ([#13704](https://github.com/Generous-Corp/pulp/pull/13704))
+- fix/same sha enforce placement ([#13702](https://github.com/Generous-Corp/pulp/pull/13702))
+- fix/ubsan timer and timeouts ([#13700](https://github.com/Generous-Corp/pulp/pull/13700))
+- fix/ubsan hosted shared reds ([#13688](https://github.com/Generous-Corp/pulp/pull/13688))
+- feature/pu04 bracket bare editor write ([#13675](https://github.com/Generous-Corp/pulp/pull/13675))
+- backlog/pu 22 ([#13687](https://github.com/Generous-Corp/pulp/pull/13687))
+- fix/no std jthread in tests ([#13594](https://github.com/Generous-Corp/pulp/pull/13594))
+- backlog/pu test main entrypoint lint ([#13696](https://github.com/Generous-Corp/pulp/pull/13696))
+
+<a id="v12943"></a>
+## [1.294.3] - 2026-12-14
+
+- release/version bump ([#13695](https://github.com/Generous-Corp/pulp/pull/13695))
+- fix/run capped absolute nice ([#13692](https://github.com/Generous-Corp/pulp/pull/13692))
+- fix/auv3 slot quiet republish ([#13693](https://github.com/Generous-Corp/pulp/pull/13693))
+- fix/vellum closure xcode test hermetic ([#13689](https://github.com/Generous-Corp/pulp/pull/13689))
+
+<a id="v12942"></a>
+## [1.294.2] - 2026-12-14
+
+- release/version bump ([#13679](https://github.com/Generous-Corp/pulp/pull/13679))
+- fix/gates python with yaml ([#13684](https://github.com/Generous-Corp/pulp/pull/13684))
+- fix/importer reinstall keeps previous ([#13683](https://github.com/Generous-Corp/pulp/pull/13683))
+- fix/cg canvas decoded image orientation ([#13677](https://github.com/Generous-Corp/pulp/pull/13677))
+- feature/adopt dependabot ([#13682](https://github.com/Generous-Corp/pulp/pull/13682))
+- fix/ctest cost data trusted checkout ([#13678](https://github.com/Generous-Corp/pulp/pull/13678))
+- fix/script inputs modules yaml dirs ([#13676](https://github.com/Generous-Corp/pulp/pull/13676))
+
 <a id="v12941"></a>
 ## [1.294.1] - 2026-12-14
 
@@ -14713,6 +14745,9 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.4
+[1.294.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.3
+[1.294.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.2
 [1.294.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.1
 [1.294.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.0
 [1.293.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.293.2
