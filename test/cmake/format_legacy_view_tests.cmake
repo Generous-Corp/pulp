@@ -661,7 +661,7 @@ add_test(NAME format-core-public-headers-ui-free-closure
         "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_OPTIONS>,;--flag=>"
     COMMAND_EXPAND_LISTS)
 set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
-    LABELS "format" TIMEOUT 300
+    LABELS "format" TIMEOUT 120
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 unset(_ui_free_header_args)
 unset(_ui_free_header_flags)
