@@ -79,6 +79,19 @@ const judge = (d, t) => judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS });
   check("uniformly slower than real time (4 ms vs 2.667 ms quantum) fails", !judge(d, t).ok);
 }
 {
+  // Median just under the quantum: 8x the median alone would put the threshold above the
+  // 15 ms blocking rebuild and hide it. The ceiling (5 quanta, 13.3 ms) must still catch it.
+  for (const med of [1.9, 2.3, 2.6]) {
+    const d = new Array(STEPS * CALLS).fill(med);
+    const t = Array.from({ length: STEPS }, (_, s) => s * CALLS);
+    for (const i of t) d[i] = 15;
+    const v = judge(d, t);
+    check(`blocking 15 ms call on every change is caught at median ${med} ms`, !v.ok, JSON.stringify(v));
+    const loose = judgeRenderStalls(d, t, { minStallMs: QUANTUM_MS, hardCeilingFactor: 8 });
+    check(`control: a ceiling of 8 quanta misses it at median ${med} ms`, loose.ok || med > 2.6, JSON.stringify(loose));
+  }
+}
+{
   let threw = false;
   try { judgeRenderStalls([], []); } catch { threw = true; }
   check("empty input is refused rather than read as a pass", threw);

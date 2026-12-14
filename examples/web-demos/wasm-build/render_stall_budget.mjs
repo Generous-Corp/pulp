@@ -25,7 +25,7 @@ export function median(values) {
  * @param {object}   [opts]
  * @param {number}   [opts.stallFactor=8]    a call is a stall above this many medians
  * @param {number}   [opts.minStallMs=0]     floor under the threshold (e.g. one quantum)
- * @param {number}   [opts.hardCeilingFactor=8] a call over this many minStallMs counts as a
+ * @param {number}   [opts.hardCeilingFactor=5] a call over this many minStallMs counts as a
  *                                           stall whatever the median (it still has to
  *                                           follow a change, and enough changes, to fail
  *                                           the run, so one preempted call cannot), and a median over
@@ -38,7 +38,7 @@ export function median(values) {
  */
 export function judgeRenderStalls(durationsMs, triggerCalls, opts = {}) {
   const { stallFactor = 8, minStallMs = 0, window = 4, maxAffectedFraction = 0.5,
-          hardCeilingFactor = 8 } = opts;
+          hardCeilingFactor = 5 } = opts;
   if (!durationsMs.length || !triggerCalls.length) {
     throw new Error("judgeRenderStalls needs at least one render call and one trigger");
   }
