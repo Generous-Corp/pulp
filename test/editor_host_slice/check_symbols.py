@@ -680,7 +680,13 @@ def direct_provider_check(executable_libraries: dict[str, Path | None],
     return True, "vellum: loads no mirror provider directly"
 
 
-UI_STACK = re.compile(r"vellum|\bRml::|\bSk[A-Z]\w*|\bsk_|\bwgpu|\bdawn", re.IGNORECASE)
+# Skia names are case-sensitive on purpose: Skia's classes are `SkFoo` and its C
+# API is `sk_foo`, while an unrelated C symbol such as stb_vorbis's `skip` must
+# not read as Skia. Only the whole-word product names are matched without case.
+UI_STACK = re.compile(
+    r"(?i:vellum|rmlui|skia|\bwgpu|\bdawn)"
+    r"|\bRml::|\bSk[A-Z]\w*|\bsk_|\b(?:skgpu|skcms|skvx|sktext|skunicode|skshaper|skottie)"
+)
 IN_TREE_UI_OBJECTS = re.compile(
     r"/(libpulp-(view|canvas|render)[\w-]*\.a|core/(view|canvas|render)/)"
 )
