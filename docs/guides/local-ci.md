@@ -63,9 +63,9 @@ The two `RUN_SERIAL` suites (`pulp-browser-capture-process-lifecycle` and
 `pulp-browser-capture-node-integration`) also run in the `browser-capture` job,
 on GitHub-hosted `macos-15`, beside the gate. They need only Node and the
 pinned Chrome, so that job checks out the tree, sets up the Node that
-`tools/toolchain/manifest.toml` pins, installs Chrome with
-`tools/ci/install_pinned_chrome.sh` (the gate step's body, kept identical by
-`test_build_workflow.py`) and runs `tools/ci/run_browser_capture_suite.sh`.
+`tools/toolchain/manifest.toml` pins, installs Chrome with a copy of the gate's
+"Install pinned Chrome" step (`test_build_workflow.py` keeps the two
+identical) and runs `tools/ci/run_browser_capture_suite.sh`.
 The runner fails if `PULP_DESIGN_BROWSER` is not an executable or if any case
 skipped for want of a browser. The job is advisory for now: the gate's ctest
 still runs both suites, nothing needs the job, and `continue-on-error` keeps

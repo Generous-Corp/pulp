@@ -1937,14 +1937,12 @@ class BrowserCaptureHostedJobTest(unittest.TestCase):
         self.assertEqual(str(node[0]["with"]["node-version"]), manifest["toolchain"]["node"])
 
     def test_chrome_install_is_the_gate_step_byte_for_byte(self) -> None:
-        gate = [s for s in self.jobs["build"]["steps"] if s.get("name") == CHROME_STEP_NAME]
-        self.assertEqual(len(gate), 1)
-        script = (REPO_ROOT / "tools/ci/install_pinned_chrome.sh").read_text(encoding="utf-8")
-        body = "\n".join(line for line in script.splitlines(keepends=False)
-                         if not line.startswith("#")) + "\n"
-        self.assertEqual(body, gate[0]["run"])
+        def chrome(job: str) -> list[dict]:
+            return [s for s in self.jobs[job]["steps"] if s.get("name") == CHROME_STEP_NAME]
+        gate, hosted = chrome("build"), chrome("browser-capture")
+        self.assertEqual((len(gate), len(hosted)), (1, 1))
+        self.assertEqual(hosted[0]["run"], gate[0]["run"])
         runs = [s.get("run", "") for s in self.job["steps"]]
-        self.assertIn("bash tools/ci/install_pinned_chrome.sh", runs)
         self.assertIn("bash tools/ci/run_browser_capture_suite.sh", runs)
 
     def test_suite_runs_what_ctest_registers(self) -> None:
