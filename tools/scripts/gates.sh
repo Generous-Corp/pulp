@@ -134,6 +134,11 @@ if git remote get-url origin >/dev/null 2>&1; then
     fi
 fi
 
+if [ -z "${PYTHON:-}" ] && [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+    # shellcheck source=pick_yaml_python.sh
+    source "$ROOT/tools/scripts/pick_yaml_python.sh"
+    PYTHON="$(pulp_pick_yaml_python)"
+fi
 PYTHON="${PYTHON:-python3}"
 BASE="${1:-${PULP_GATES_BASE:-origin/main}}"
 

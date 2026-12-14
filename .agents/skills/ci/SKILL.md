@@ -1442,8 +1442,13 @@ first on PATH. When that interpreter lacks PyYAML, `yaml_unavailable` in
 `gates.sh` names the interpreter and lists the gate under "NOT CHECKED here";
 it is neither a failure nor a silent pass, and CI still enforces it. A source
 selftest must not `import yaml` either, since the source-selftest lane
-installs nothing. To get the real verdict locally, put a python3 with PyYAML
-first on PATH (a venv with `pip install pyyaml`).
+installs nothing. With `PYTHON` unset, both scripts source
+`tools/scripts/pick_yaml_python.sh`, which takes the first of PATH's python3 and a
+short fixed list (`/usr/local/bin`, `/opt/homebrew/bin`) that imports yaml, and
+falls back to the first usable python3 (so the NOT CHECKED path applies). A
+workflow-lint contract failing on `No module named 'yaml'` is that missing
+interpreter, not a red base. To force one, set `PYTHON` or put a python3 with
+PyYAML first on PATH (a venv with `pip install pyyaml`).
 
 ## Every test file must run somewhere
 

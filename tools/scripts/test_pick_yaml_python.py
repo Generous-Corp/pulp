@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""pick_yaml_python.sh prefers an interpreter that imports yaml and never fails."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE / "pick_yaml_python.sh"
+
+
+def fake(directory: Path, name: str, has_yaml: bool) -> str:
+    path = directory / name
+    path.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-c" ] && [ "$2" = "import yaml" ]; then exit %d; fi\n'
+        "exit 0\n" % (0 if has_yaml else 1),
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+    return str(path)
+
+
+def pick(candidates: list[str]) -> str:
+    env = dict(os.environ, PULP_PYTHON_CANDIDATES=" ".join(candidates))
+    done = subprocess.run(
+        ["/bin/bash", "-c", f'source "{SCRIPT}"; pulp_pick_yaml_python'],
+        capture_output=True, text=True, env=env, check=True,
+    )
+    return done.stdout.strip()
+
+
+class PickYamlPython(unittest.TestCase):
+    def test_a_yaml_less_interpreter_listed_first_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bare = fake(Path(tmp), "bare", False)
+            good = fake(Path(tmp), "good", True)
+            self.assertEqual(pick([bare, good]), good)
+
+    def test_the_first_interpreter_is_kept_when_it_has_yaml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            one = fake(Path(tmp), "one", True)
+            two = fake(Path(tmp), "two", True)
+            self.assertEqual(pick([one, two]), one)
+
+    def test_no_interpreter_with_yaml_falls_back_to_the_first_usable_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bare = fake(Path(tmp), "bare", False)
+            other = fake(Path(tmp), "other", False)
+            self.assertEqual(pick([str(Path(tmp) / "missing"), bare, other]), bare)
+
+    def test_nothing_usable_prints_python3(self):
+        self.assertEqual(pick(["/nonexistent/python3"]), "python3")
+
+    def test_gates_and_the_hook_use_it_only_when_python_is_unset(self):
+        gates = (HERE / "gates.sh").read_text(encoding="utf-8")
+        hook = (HERE.parents[1] / ".githooks" / "pre-push").read_text(encoding="utf-8")
+        self.assertIn('[ -z "${PYTHON:-}" ] && [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]', gates)
+        self.assertIn("pulp_pick_yaml_python", gates)
+        self.assertIn("pulp_pick_yaml_python", hook)
+
+
+if __name__ == "__main__":
+    unittest.main()
