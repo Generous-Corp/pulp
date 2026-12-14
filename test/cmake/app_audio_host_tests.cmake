@@ -907,7 +907,12 @@ if(APPLE)
   add_executable(pulp-test-auv3-slot test_plugin_slot_auv3.mm)
   target_link_libraries(pulp-test-auv3-slot PRIVATE pulp::host Catch2::Catch2WithMain
       "-framework AudioToolbox" "-framework AVFoundation" "-framework Foundation")
-  catch_discover_tests(pulp-test-auv3-slot)
+  # The embedded-editor case launches the application and a remote view, which
+  # can end a menu another test process is tracking; it shares that suite's lock.
+  catch_discover_tests(pulp-test-auv3-slot TEST_SPEC "~[editor]")
+  catch_discover_tests(pulp-test-auv3-slot
+      TEST_SPEC "[editor]"
+      PROPERTIES RESOURCE_LOCK pulp_native_menu_tracking)
 endif()
 # PulpGain_CLAP fixture wiring lives in the ROOT CMakeLists.txt after
 # add_subdirectory(examples) (test/ registered first, so a TARGET guard here
