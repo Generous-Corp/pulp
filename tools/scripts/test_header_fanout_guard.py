@@ -208,6 +208,33 @@ class GuardEndToEndTests(unittest.TestCase):
         base_rc, _ = self.repo.run_guard()
         self.assertEqual(base_rc, 1)
 
+    def _promote_to_base(self) -> None:
+        self.repo.commit("shared base")
+        git(self.repo.root, "checkout", "-q", "-B", "main")
+        git(self.repo.root, "checkout", "-q", "-b", "feature2")
+
+    def test_production_tu_pulled_in_through_a_test_header_still_fails(self) -> None:
+        # the new edge starts in test/, but a production TU already includes that header
+        write(self.repo.root, "core/a/src/uses_test_header.cpp", '#include "test/support/h.hpp"\n')
+        self._promote_to_base()
+        write(self.repo.root, "test/support/h.hpp", "#pragma once\n#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("test header gains the heavy include")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_redundant_edge_in_a_header_does_not_hide_behind_new_test_tu(self) -> None:
+        # every includer already includes heavy directly, so the new header edge pulls 0 TUs
+        write(self.repo.root, "core/a/include/pulp/a/mod.hpp", "#pragma once\n")
+        for i in range(12):
+            write(self.repo.root, f"test/test_red{i}.cpp",
+                  "#include <pulp/a/mod.hpp>\n#include <pulp/a/heavy.hpp>\n")
+        self._promote_to_base()
+        write(self.repo.root, "core/a/include/pulp/a/mod.hpp", "#pragma once\n#include <pulp/a/heavy.hpp>\n")
+        write(self.repo.root, "test/test_one_more.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("redundant header edge plus one test TU")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
     def test_production_tu_set_not_count_decides(self) -> None:
         # one production TU leaves (renamed away) while another arrives: counts equal, sets differ
         write(self.repo.root, "core/a/src/old.cpp", "#include <pulp/a/heavy.hpp>\n")

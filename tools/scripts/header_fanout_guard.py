@@ -283,8 +283,13 @@ def check(
             prod_added = {
                 tu for tu in head_graph.translation_units(tracked.path) if not is_test_tu(tu)
             } - base_prod
-            edges = new_include_edges(base_graph, head_graph, tracked.path)
-            if not prod_added and edges and all(is_test_tu(src) for src, _, _ in edges):
+            added_edges = [
+                src
+                for src, targets in head_graph.edges.items()
+                for target in targets - base_graph.edges.get(src, set())
+                if target == tracked.path or tracked.path in _closure(head_graph, target)
+            ]
+            if not prod_added and added_edges and all(is_test_tu(src) for src in added_edges):
                 notes.append(
                     f"{tracked.path}: fan-out {base_reach} -> {reach} TUs is over its ceiling "
                     f"{tracked.max_tus}, but every new include edge starts in a test and no "
