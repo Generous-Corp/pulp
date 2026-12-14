@@ -278,20 +278,20 @@ class CaptureEngine {
     void render_metronome(audio::BufferView<float>& output,
                           const TransportSnapshot& transport) noexcept;
     CaptureProcessResult process_block(const audio::BufferView<const float>& input,
-                                        audio::BufferView<float>& monitor_output,
-                                        MidiBlock& midi, const TransportSnapshot& transport) noexcept;
+                                       audio::BufferView<float>& monitor_output, MidiBlock& midi,
+                                       const TransportSnapshot& transport) noexcept;
     std::span<const std::uint16_t> midi_window(MidiBlock& midi, std::uint32_t offset,
-                                              std::uint32_t frames) noexcept;
-    void process_range(const audio::BufferView<const float>& input,
-                       MidiBlock& midi, const TransportRange& range,
+                                               std::uint32_t frames) noexcept;
+    void process_range(const audio::BufferView<const float>& input, MidiBlock& midi,
+                       const TransportRange& range,
                        const timebase::CompiledTempoMap& tempo_map) noexcept;
     bool handle_range_boundary(const TransportRange& range) noexcept;
-    void process_delayed(const audio::BufferView<const float>& input,
-                         MidiBlock& midi, std::uint32_t source_offset,
-                         std::uint32_t frames, const CaptureWindow& window) noexcept;
-    void capture_range(const audio::BufferView<const float>& input,
-                       MidiBlock& midi, std::uint32_t source_offset,
-                       std::uint32_t frames, timebase::SamplePosition timeline_start,
+    void process_delayed(const audio::BufferView<const float>& input, MidiBlock& midi,
+                         std::uint32_t source_offset, std::uint32_t frames,
+                         const CaptureWindow& window) noexcept;
+    void capture_range(const audio::BufferView<const float>& input, MidiBlock& midi,
+                       std::uint32_t source_offset, std::uint32_t frames,
+                       timebase::SamplePosition timeline_start,
                        std::uint32_t armed_tracks) noexcept;
     std::uint32_t armed_tracks() const noexcept;
     void finalize_track_take(std::size_t track_index) noexcept;
@@ -306,7 +306,8 @@ class CaptureEngine {
     // Returns input visits for deterministic work tests, without persistent counters.
     std::size_t append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
                             std::uint32_t source_offset, std::uint32_t frames,
-                            MidiAppendCache& cache, std::span<const std::uint16_t> indices) noexcept;
+                            MidiAppendCache& cache,
+                            std::span<const std::uint16_t> indices) noexcept;
     bool valid_handle(CaptureTakeHandle take) const noexcept;
 
     CaptureEngineConfig config_;

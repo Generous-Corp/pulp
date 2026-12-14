@@ -128,8 +128,8 @@ class TrackMixerControlCursor {
         // Resolve the sample through the fractional tempo path. Integer
         // nearest-tick resolution can land one tick before an automation
         // boundary even when the sample is exactly on that boundary.
-        const auto tick = timebase::TickPosition{static_cast<std::int64_t>(std::llround(
-            tempo_.advance_fractional(static_cast<long double>(sample.value))))};
+        const auto tick = timebase::TickPosition{static_cast<std::int64_t>(
+            std::llround(tempo_.advance_fractional(static_cast<long double>(sample.value))))};
         cold_ = false;
         if (sample < program_->segments().front().start_sample)
             return program_->leading_value();

@@ -562,9 +562,8 @@ std::size_t CaptureEngine::append_midi(TakeSlot& slot, const midi::MidiBuffer& i
     return visits;
 }
 
-std::span<const std::uint16_t> CaptureEngine::midi_window(MidiBlock& midi,
-                                                         std::uint32_t offset,
-                                                         std::uint32_t frames) noexcept {
+std::span<const std::uint16_t> CaptureEngine::midi_window(MidiBlock& midi, std::uint32_t offset,
+                                                          std::uint32_t frames) noexcept {
     if (!midi.indexed) {
         std::size_t count = 0;
         for (std::size_t index = 0; index < midi.input.size(); ++index) {
@@ -589,7 +588,8 @@ std::span<const std::uint16_t> CaptureEngine::midi_window(MidiBlock& midi,
     std::size_t end = first;
     while (end < midi.remaining.size()) {
         ++midi.comparisons;
-        if (static_cast<std::uint32_t>(midi.input[midi.remaining[end]].sample_offset) >= offset + frames)
+        if (static_cast<std::uint32_t>(midi.input[midi.remaining[end]].sample_offset) >=
+            offset + frames)
             break;
         ++end;
     }
@@ -604,8 +604,8 @@ std::span<const std::uint16_t> CaptureEngine::midi_window(MidiBlock& midi,
     return window;
 }
 
-void CaptureEngine::process_range(const audio::BufferView<const float>& input,
-                                  MidiBlock& midi, const TransportRange& range,
+void CaptureEngine::process_range(const audio::BufferView<const float>& input, MidiBlock& midi,
+                                  const TransportRange& range,
                                   const timebase::CompiledTempoMap& tempo_map) noexcept {
     const auto loop_wrap = handle_range_boundary(range);
     const auto range_end = range.host_beat_mapping
@@ -644,9 +644,9 @@ void CaptureEngine::process_range(const audio::BufferView<const float>& input,
     has_previous_range_ = true;
 }
 
-void CaptureEngine::process_delayed(const audio::BufferView<const float>& input,
-                                    MidiBlock& midi, std::uint32_t source_offset,
-                                    std::uint32_t frames, const CaptureWindow& window) noexcept {
+void CaptureEngine::process_delayed(const audio::BufferView<const float>& input, MidiBlock& midi,
+                                    std::uint32_t source_offset, std::uint32_t frames,
+                                    const CaptureWindow& window) noexcept {
     std::uint32_t run_start = 0;
     std::uint32_t run_frames = 0;
     std::uint32_t run_arms = 0;
@@ -672,7 +672,9 @@ void CaptureEngine::process_delayed(const audio::BufferView<const float>& input,
                                : add_frames(range.timeline_sample_start, frame);
                 position = std::max(position, session_.punch_in);
             }
-            entry = {position, eligible, window.loop_wrap && frame == 0,
+            entry = {position,
+                     eligible,
+                     window.loop_wrap && frame == 0,
                      window.punch_end_reached && window.end == 0 && frame == 0,
                      window.punch_end_reached && window.end > 0 && frame == window.end - 1,
                      current_arms};
@@ -725,9 +727,8 @@ std::uint32_t CaptureEngine::armed_tracks() const noexcept {
     return mask;
 }
 
-void CaptureEngine::capture_range(const audio::BufferView<const float>& input,
-                                  MidiBlock& midi, std::uint32_t source_offset,
-                                  std::uint32_t frames,
+void CaptureEngine::capture_range(const audio::BufferView<const float>& input, MidiBlock& midi,
+                                  std::uint32_t source_offset, std::uint32_t frames,
                                   timebase::SamplePosition timeline_start,
                                   std::uint32_t armed_tracks) noexcept {
     if (frames == 0)
@@ -755,7 +756,8 @@ void CaptureEngine::capture_range(const audio::BufferView<const float>& input,
                 indices = midi_window(midi, source_offset, frames);
                 selected_midi = true;
             }
-            midi.visits += append_midi(*slot, midi.input, source_offset, copied, midi_cache, indices);
+            midi.visits +=
+                append_midi(*slot, midi.input, source_offset, copied, midi_cache, indices);
         }
     }
 }

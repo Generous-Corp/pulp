@@ -42,12 +42,10 @@ struct CaptureEngineTestAccess {
         return engine.append_midi(*slot, input, offset, frames, cache, indices);
     }
 
-    static CaptureProcessResult process(CaptureEngine& engine,
-                                         const audio::BufferView<const float>& input,
-                                         audio::BufferView<float>& output,
-                                         const midi::MidiBuffer& midi,
-                                         const TransportSnapshot& transport,
-                                         std::size_t& visits, std::size_t& comparisons) {
+    static CaptureProcessResult
+    process(CaptureEngine& engine, const audio::BufferView<const float>& input,
+            audio::BufferView<float>& output, const midi::MidiBuffer& midi,
+            const TransportSnapshot& transport, std::size_t& visits, std::size_t& comparisons) {
         CaptureEngine::MidiBlock block{midi};
         const auto result = engine.process_block(input, output, block, transport);
         visits = block.visits;
@@ -1881,14 +1879,13 @@ TEST_CASE("capture indexes unsorted MIDI once across a delayed loop drain",
         config.tracks[track].track_id = {track + 1};
     CaptureEngine engine;
     REQUIRE(engine.prepare(config));
-    REQUIRE(engine.enqueue_command({.session = {.loop_enabled = true,
-                                               .loop_end = {pass_frames}}}));
+    REQUIRE(engine.enqueue_command({.session = {.loop_enabled = true, .loop_end = {pass_frames}}}));
     audio::Buffer<float> input(1, frames), monitor(1, frames);
     auto output = monitor.view();
     midi::MidiBuffer midi;
     for (std::size_t pass = 0; pass < passes; ++pass)
-        REQUIRE(engine.process(read_view(input), output, midi, next_block(transport, pass_frames)) ==
-                CaptureProcessResult::Ok);
+        REQUIRE(engine.process(read_view(input), output, midi,
+                               next_block(transport, pass_frames)) == CaptureProcessResult::Ok);
     REQUIRE(drain(engine).size() == 1);
     REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Stop}));
     midi.reserve(count);
@@ -2401,7 +2398,8 @@ TEST_CASE("capture preserves delayed input when transport stops before capture",
             note.sample_offset = static_cast<std::int32_t>(frame);
             midi.add(note);
         }
-        REQUIRE(engine.process(read_view(input), output, midi, snapshot) == CaptureProcessResult::Ok);
+        REQUIRE(engine.process(read_view(input), output, midi, snapshot) ==
+                CaptureProcessResult::Ok);
         arrival += frames;
         return snapshot.ranges[0].timeline_sample_start;
     };
@@ -2515,7 +2513,8 @@ TEST_CASE("capture cancels a delayed take when a stopped host skips a callback",
             note.sample_offset = static_cast<std::int32_t>(frame);
             midi.add(note);
         }
-        REQUIRE(engine.process(read_view(input), output, midi, snapshot) == CaptureProcessResult::Ok);
+        REQUIRE(engine.process(read_view(input), output, midi, snapshot) ==
+                CaptureProcessResult::Ok);
     };
     REQUIRE(engine.enqueue_command({.sequence = sequence}));
     process(0, live_frames, true);
@@ -2844,17 +2843,17 @@ TEST_CASE("capture delays arm boundaries while monitoring observes commands imme
     };
     process(5);
     REQUIRE(drain(engine).size() == 1);
-    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
-                                    .track_id = {10}, .armed = false}));
+    REQUIRE(engine.enqueue_command(
+        {.type = CaptureCommandType::SetTrackArm, .track_id = {10}, .armed = false}));
     if (same_callback_rearm)
-        REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
-                                        .track_id = {10}, .armed = true}));
+        REQUIRE(engine.enqueue_command(
+            {.type = CaptureCommandType::SetTrackArm, .track_id = {10}, .armed = true}));
     process(1);
     CHECK(monitor.channel(0)[0] == 105.0f * (same_callback_rearm ? 1.0f : 31.0f / 32.0f));
     REQUIRE(drain(engine).empty());
     if (!same_callback_rearm)
-        REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
-                                        .track_id = {10}, .armed = true}));
+        REQUIRE(engine.enqueue_command(
+            {.type = CaptureCommandType::SetTrackArm, .track_id = {10}, .armed = true}));
     process(2);
     const auto first = drain(engine);
     REQUIRE(first.size() == 1);
@@ -2886,8 +2885,7 @@ TEST_CASE("capture delays arm boundaries while monitoring observes commands imme
     }
 }
 
-TEST_CASE("capture disarm waits for the remaining stopped input",
-          "[capture-arm-delay]") {
+TEST_CASE("capture disarm waits for the remaining stopped input", "[capture-arm-delay]") {
     const auto stop_pending = GENERATE(false, true);
     const auto map = constant_map();
     MasterTransport transport;
@@ -2919,8 +2917,8 @@ TEST_CASE("capture disarm waits for the remaining stopped input",
     if (stop_pending)
         REQUIRE(engine.enqueue_command({.type = CaptureCommandType::Stop, .sequence = 61}));
     process(1);
-    REQUIRE(engine.enqueue_command({.type = CaptureCommandType::SetTrackArm,
-                                    .track_id = {10}, .armed = false}));
+    REQUIRE(engine.enqueue_command(
+        {.type = CaptureCommandType::SetTrackArm, .track_id = {10}, .armed = false}));
     process(1);
     REQUIRE(drain(engine).empty());
     process(1);
@@ -2944,8 +2942,7 @@ TEST_CASE("capture disarm waits for the remaining stopped input",
     }
 }
 
-TEST_CASE("capture validates a wrap before Stop or Disarm can publish",
-          "[capture-command-wrap]") {
+TEST_CASE("capture validates a wrap before Stop or Disarm can publish", "[capture-command-wrap]") {
     const auto loop_end = GENERATE(99, 100, 200);
     const auto delay = GENERATE(0u, 3u);
     const auto command = GENERATE(CaptureCommandType::Stop, CaptureCommandType::SetTrackArm);
@@ -2957,15 +2954,15 @@ TEST_CASE("capture validates a wrap before Stop or Disarm can publish",
     config.placement_delay_frames = delay;
     CaptureEngine engine;
     REQUIRE(engine.prepare(config));
-    REQUIRE(engine.enqueue_command({.sequence = 51,
-                                    .session = {.loop_enabled = true, .loop_end = {loop_end}}}));
+    REQUIRE(engine.enqueue_command(
+        {.sequence = 51, .session = {.loop_enabled = true, .loop_end = {loop_end}}}));
     audio::Buffer<float> input(1, 50), monitor(1, 50);
     auto output = monitor.view();
     midi::MidiBuffer midi;
     for (int index = 0; index < 3; ++index) {
         if (index == 2)
-            REQUIRE(engine.enqueue_command({.type = command, .sequence = 51,
-                                            .track_id = {10}, .armed = false}));
+            REQUIRE(engine.enqueue_command(
+                {.type = command, .sequence = 51, .track_id = {10}, .armed = false}));
         fill_absolute(input, 100 + index * 50);
         midi.clear();
         midi.add(midi::MidiEvent::note_on(0, 60 + index, 100));
@@ -2975,8 +2972,8 @@ TEST_CASE("capture validates a wrap before Stop or Disarm can publish",
     const auto events = drain(engine);
     REQUIRE(events.size() == (command == CaptureCommandType::Stop ? 3 : 2));
     CHECK(events[0].type == CaptureEventType::Started);
-    CHECK(events[1].type == (loop_end == 100 ? CaptureEventType::TakeCompleted
-                                           : CaptureEventType::TakeCancelled));
+    CHECK(events[1].type ==
+          (loop_end == 100 ? CaptureEventType::TakeCompleted : CaptureEventType::TakeCancelled));
     CHECK(events[1].frame_count == (loop_end == 100 ? 100 : 100 - delay));
     if (command == CaptureCommandType::Stop)
         CHECK(events[2].type == CaptureEventType::Stopped);
