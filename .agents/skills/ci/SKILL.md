@@ -4006,6 +4006,18 @@ union. Gotchas:
   failure there is the PR breaking the test, not a flake signal. A
   corroborating run whose head carries a group PR's head, or whose PR diff
   touches the test, does not count either.
+- `tools/ci/flake_same_sha.py` gathers same-SHA rerun evidence. Hash our
+  build tree with `reuse_record.executable_identity`, the code that wrote the
+  base's `reuse-record-macos` record, so keys and digests line up; a
+  hand-rolled hash compares different paths. Compare the WHOLE tree's test
+  executables and linked modules, not only the failing test's binary:
+  `reuse_record.runtime_closure` cannot see a dlopen'd plugin or a spawned
+  helper. Running ctest on a copy of the build tree does not isolate a rerun:
+  CTestTestfile.cmake holds absolute executable paths and working
+  directories, so `ctest --test-dir <copy>` still runs the original. Kill a
+  rerun's `setsid` children by tracked pid and start time: `ps -E` hides the
+  environment of platform binaries such as `sleep`, so an env-token sweep
+  finds nothing.
 - `pull_requests` is empty on App-opened PR runs; the PR comes from
   `commits/<head_sha>/pulls`, and a commit on two PRs counts as none.
 - ctest's JUnit omits tests a stopped run never started, and an all-pass ctest

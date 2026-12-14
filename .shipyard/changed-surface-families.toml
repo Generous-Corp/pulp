@@ -11765,6 +11765,7 @@ tests = [
   "drift-fast-selftest",
   "example-validation-paths",
   "executable-keys-selftest",
+  "flake-same-sha-selftest",
   "format-core-public-headers-ui-free-closure",
   "framework-neutrality",
   "framework-neutrality-selftest",
