@@ -46,6 +46,42 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(report.decide("", "pass")[0], "failure")
 
 
+class DecideShardsTests(unittest.TestCase):
+    def test_all_shards_green_is_success(self):
+        self.assertEqual(report.decide_shards(["pass", "pass"], ["pass", "pass"]), ("success", "build and ctest passed"))
+
+    def test_one_unfinished_shard_fails_the_run_and_is_named(self):
+        result, reason = report.decide_shards(["pass", "pass"], ["pass", ""])
+        self.assertEqual(result, "failure")
+        self.assertIn("shard 2", reason)
+        self.assertNotIn("shard 1", reason)
+
+    def test_a_shard_that_failed_to_build_fails_the_run(self):
+        result, reason = report.decide_shards(["fail", "pass"], ["pass", "pass"])
+        self.assertEqual(result, "failure")
+        self.assertIn("shard 1: build fail", reason)
+
+    def test_failing_tests_in_a_finished_shard_stay_informational(self):
+        result, reason = report.decide_shards(["pass", "pass"], ["fail", "pass"])
+        self.assertEqual(result, "success")
+        self.assertIn("informational", reason)
+
+    def test_missing_or_unpaired_shard_records_are_a_failure(self):
+        self.assertEqual(report.decide_shards([], [])[0], "failure")
+        self.assertEqual(report.decide_shards(["pass", "pass"], ["pass"])[0], "failure")
+
+    def test_cli_reads_one_pair_per_shard(self):
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            report.main(["decide", "--build", "pass", "--test", "pass", "--build", "pass", "--test", ""])
+        lines = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+        self.assertEqual(lines["result"], "failure")
+        self.assertEqual(lines["test"], "pass, incomplete")
+
+
 class SummaryTests(unittest.TestCase):
     def test_names_failed_timed_out_and_in_flight_tests(self):
         summary = report.parse_ctest_log(PARTIAL_LOG)
