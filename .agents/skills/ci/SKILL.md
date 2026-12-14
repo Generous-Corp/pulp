@@ -1887,6 +1887,15 @@ Two things worth keeping straight when reading that lane:
   pass, so ASan excludes those labels and UBSan keeps them. A consumer script
   must pass the producer's build type, `PULP_PARENT_INSTRUMENTATION_*` flags and
   sanitizer to its configure, or the link fails on missing runtime symbols.
+- **A Python-only selftest that overruns its budget leaves the lane, it does not
+  get a longer TIMEOUT.** The UBSan lane runs the suite at `-j<ncpu>` on a
+  3-core hosted runner, so `deps-audit-vellum-drift-selftest`,
+  `clean-lane-builds-selftest` and `format-core-public-headers-ui-free-closure`
+  (50 to 90 s on an idle fast host) overran 120 s every run. A per-test
+  `TIMEOUT` above 120 also applies on the required `macos` gate, which
+  `ctest_label_exclusion_guard` rejects; and UBSan instruments none of what they
+  run. Exclude them by name in the lane, as the two timer cases skip themselves
+  when a raw run-loop timer wakes more than 15 ms late.
 - **A wall-clock deadline test needs a name exclusion.**
   `graph-paced-timing-matrix-selftest` is unlabelled; its zero-miss control
   fails under instrumentation, so both lanes exclude it by name.
