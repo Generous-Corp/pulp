@@ -10233,6 +10233,51 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_vellum_mode_ledger_audit"
+paths = ["tools/scripts/test_vellum_mode_ledger_audit.py"]
+tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-mode-ledger-windows-audit",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_vellum_resolve"
 paths = ["tools/scripts/test_vellum_resolve.py"]
 tests = [
@@ -11765,6 +11810,7 @@ tests = [
   "drift-fast-selftest",
   "example-validation-paths",
   "executable-keys-selftest",
+  "flake-same-sha-selftest",
   "format-core-public-headers-ui-free-closure",
   "framework-neutrality",
   "framework-neutrality-selftest",
@@ -12331,6 +12377,7 @@ paths = [
   "tools/scripts/test_vellum_expansion_watch_check.py",
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
+  "tools/scripts/test_vellum_mode_ledger_audit.py",
   "tools/scripts/test_vellum_product_smoke.py",
   "tools/scripts/test_vellum_receipt_drift.py",
   "tools/scripts/test_vellum_resolve.py",
@@ -13010,6 +13057,7 @@ paths = [
   "tools/scripts/test_vellum_expansion_watch_check.py",
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
+  "tools/scripts/test_vellum_mode_ledger_audit.py",
   "tools/scripts/test_vellum_product_smoke.py",
   "tools/scripts/test_vellum_receipt_drift.py",
   "tools/scripts/test_vellum_resolve.py",

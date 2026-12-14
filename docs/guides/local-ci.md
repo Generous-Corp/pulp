@@ -1915,7 +1915,13 @@ labelled `ci:flake` and `flake-quarantine`, carrying a
 `pulp-flake-quarantine/v1` marker with a 14-day expiry. The `macos` gate
 (`Resolve flake quarantine`, merge groups and full-suite pull-request runs)
 excludes active quarantines from ctest, keeping a test the change touches, and
-`Quarantined flaky tests (advisory)` runs them without gating. At expiry the
+`Quarantined flaky tests (advisory)` runs them without gating. The resolve step
+runs the base's `flake_quarantine.py` from a `git archive` of the base's
+`tools/ci` and `tools/scripts`, as the merge-group gate does, so the modules it
+imports come along. When the tool cannot run (no base, an extraction or import
+failure, or the tool reporting it could not read the quarantine issues), the step sets `applied=false`, prints a warning
+and a job-summary line saying the quarantine did not run, and leaves `count`
+unset; it stays advisory, so every test then runs in the gate. At expiry the
 sweep removes the label and the test is back in the required lane; closing the
 issue or removing the label ends a quarantine early. Only excusals after a
 test's latest quarantine began count toward the next one.

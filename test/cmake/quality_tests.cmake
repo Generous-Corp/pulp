@@ -1059,6 +1059,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME flake-quarantine-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_quarantine.py")
         set_tests_properties(flake-quarantine-selftest PROPERTIES TIMEOUT 120)
+        # Same-SHA rerun evidence: the base's build identity read from its own
+        # reuse record, ours hashed from disk, and bounded, isolated reruns.
+        add_test(NAME flake-same-sha-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_same_sha.py")
+        set_tests_properties(flake-same-sha-selftest PROPERTIES TIMEOUT 120)
         # Advance notice on the gate before the A2T history-window guard fails.
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")

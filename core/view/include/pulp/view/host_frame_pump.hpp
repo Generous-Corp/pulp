@@ -63,6 +63,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <utility>
 
 #include <pulp/view/continuous_frames.hpp>
 #include <pulp/view/frame_clock.hpp>
@@ -230,5 +233,60 @@ inline bool host_frame_composites(const HostFrameTick& tick, bool damaged) noexc
 /// widget types cannot drift per platform. Called by `advance_host_frame`;
 /// public for hosts that drive widgets without a FrameClock.
 void advance_widget_animations(View* view, float dt);
+
+/// Holds a host's idle callback and makes replacing it from inside itself safe.
+///
+/// A scripted close (screenshot, audio probe, key sequence) runs from the idle
+/// callback and ends in a window-close handler that clears that same callback.
+/// Assigning over a `std::function` that is mid-call destroys the callable (and
+/// everything it captured) while its `operator()` is still on the stack. While
+/// the callback runs, a replacement is parked and installed once the call has
+/// returned, so the running callable is never destroyed under itself.
+/// Main-thread only; the host keeps any cross-thread "has callback" flag itself.
+class IdleCallbackSlot {
+  public:
+    void set(std::function<void()> cb) {
+        if (state_->running) {
+            state_->pending = std::move(cb);
+            state_->has_pending = true;
+            return;
+        }
+        state_->cb = std::move(cb);
+    }
+
+    /// Runs the callback if one is installed; returns whether it ran. The state
+    /// is shared with the call in flight, so the slot (and the host that owns
+    /// it) may be destroyed from inside the callback without pulling the
+    /// callable out from under itself.
+    bool invoke() {
+        auto st = state_;
+        if (!st->cb)
+            return false;
+        st->running = true;
+        st->cb();
+        st->running = false;
+        if (st->has_pending) {
+            st->cb = std::move(st->pending);
+            st->pending = nullptr;
+            st->has_pending = false;
+        }
+        return true;
+    }
+
+    /// The callback as the host should see it: a pending replacement wins.
+    explicit operator bool() const {
+        return state_->has_pending ? static_cast<bool>(state_->pending)
+                                   : static_cast<bool>(state_->cb);
+    }
+
+  private:
+    struct State {
+        std::function<void()> cb;
+        std::function<void()> pending;
+        bool running = false;
+        bool has_pending = false;
+    };
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+};
 
 } // namespace pulp::view

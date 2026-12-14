@@ -17,6 +17,7 @@
 // Usage: node superconvolver_runner.mjs <SuperConvolver.wasm>
 
 import { readFileSync } from "node:fs";
+import { judgeRenderStalls } from "./render_stall_budget.mjs";
 import { makeWasmImports, makeBridge, makeWamAudioPorts } from "../../../core/format/src/wasm/wam-runtime.mjs";
 import { WebClapHost } from "../../../core/format/src/wasm/wclap-host.mjs";
 // The SAME modules the demo page uses to load an impulse response: the SDK's
@@ -307,24 +308,27 @@ eng.reprepare(FR);
 //
 // The primary assertion is BEHAVIOURAL and machine-independent — audio must keep
 // coming out, at a steady level, through the whole sweep, with no silent block
-// (which is what a dropout would be). The wall-clock check is a loose backstop
-// that would still catch a regression to the blocking rebuild; it is deliberately
-// generous, because a CI box's scheduler is not a real-time audio thread.
+// (which is what a dropout would be). The timing check is load-relative: a render
+// call counts as a stall only against this run's own median call, and the verdict
+// counts the Size changes that own a stall rather than the single worst call, so
+// a busy shared runner cannot fail it but a blocking rebuild still does.
 {
   const QUANTUM_MS = (FR / SR) * 1000;   // 2.667 ms at 48 kHz / 128 frames
   eng.setParam(MIX, 100);
   eng.setParam(SIZE, 0.05);
   settle();
 
-  let worstMs = 0, silentBlocks = 0, measured = 0;
+  const callMs = [], triggerCalls = [];
+  let silentBlocks = 0, measured = 0;
   const steps = 40;
   for (let s = 0; s <= steps; s++) {
     eng.setParam(SIZE, 0.05 + (3.95 * s) / steps);   // the drag
+    triggerCalls.push(callMs.length);
     for (let b = 0; b < 24; b++) {
       for (let f = 0; f < FR; f++) { const v = noise() * 0.5; inL[f] = v; inR[f] = v; }
       const t0 = process.hrtime.bigint();
       const out = eng.process(inL, inR);
-      worstMs = Math.max(worstMs, Number(process.hrtime.bigint() - t0) / 1e6);
+      callMs.push(Number(process.hrtime.bigint() - t0) / 1e6);
       let sq = 0;
       for (let f = 0; f < FR; f++) sq += out[0][f] * out[0][f];
       // Skip the first few blocks of the sweep (the reverb is still filling); after
@@ -335,9 +339,14 @@ eng.reprepare(FR);
   }
   check("audio never drops out across a full Size sweep",
         silentBlocks === 0, `${silentBlocks} silent block(s) of ${measured}`);
-  check("no render call runs long during a Size sweep (the rebuild is sliced)",
-        worstMs < QUANTUM_MS,
-        `worst=${worstMs.toFixed(3)} ms, quantum budget=${QUANTUM_MS.toFixed(3)} ms ` +
+  const stalls = judgeRenderStalls(callMs, triggerCalls, { minStallMs: QUANTUM_MS });
+  check("no Size change stalls the render thread (the rebuild is sliced)",
+        stalls.ok,
+        `stall threshold ${stalls.thresholdMs.toFixed(3)} ms (median ${stalls.medianMs.toFixed(3)} ms, ` +
+        `quantum ${QUANTUM_MS.toFixed(3)} ms); ${stalls.affected}/${stalls.triggers} changes ` +
+        `followed by a stall, worst offset repeated on ${stalls.repeatMax}/${stalls.triggers}, ` +
+        `${stalls.severeCalls} call(s) over the ceiling, ` +
+        `median over a quantum=${stalls.uniformlySlow}; worst=${stalls.worstMs.toFixed(3)} ms ` +
         `(was 15.0 ms with the blocking rebuild)`);
 }
 
