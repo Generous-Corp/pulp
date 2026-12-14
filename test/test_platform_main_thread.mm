@@ -63,20 +63,24 @@ std::chrono::milliseconds median_timer_lateness(std::chrono::milliseconds stall 
     constexpr int kSamples = 9;
     std::vector<std::chrono::milliseconds> late;
     for (int i = 0; i < kSamples; ++i) {
-        __block std::chrono::steady_clock::time_point fired{};
+        std::atomic<std::chrono::steady_clock::rep> fired_ticks{0};
         const auto due = std::chrono::steady_clock::now() + 10ms;
         CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(
             kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.010, 0, 0, 0,
-            ^(CFRunLoopTimerRef) { fired = std::chrono::steady_clock::now(); });
+            ^(CFRunLoopTimerRef) {
+                fired_ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+            });
         CFRunLoopTimerSetTolerance(t, 0);
         CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes);
         if (stall > 0ms)
             std::this_thread::sleep_for(stall);
         const bool arrived =
-            pump_until([&] { return fired != std::chrono::steady_clock::time_point{}; }, 500ms);
+            pump_until([&] { return fired_ticks.load() != 0; }, 500ms);
         CFRunLoopTimerInvalidate(t);
         CFRelease(t);
         // A timer that never fired is as late as the wait that gave up on it.
+        const std::chrono::steady_clock::time_point fired{
+            std::chrono::steady_clock::duration{fired_ticks.load()}};
         late.push_back(arrived ? std::max(0ms, std::chrono::duration_cast<std::chrono::milliseconds>(
                                                    fired - due))
                                : 500ms);
