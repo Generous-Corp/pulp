@@ -14,8 +14,11 @@ name: Test read audit (nightly)
 # undeclared read is not flagged the instrument is blind and the job fails
 # with no verdict.
 #
-# An undeclared read or listing fails the run (--fail-on-findings), so a
-# regression turns the nightly red; a probe never does.
+# Any finding, a probe included, fails the run (--fail-on-findings): the
+# exit follows the Stage 0 verdict, which the cadence check counts. A
+# scheduled run on main also keeps one tracking issue listing the findings
+# by executable, and closes it when a run is clean, so a red nightly always
+# names what to declare.
 #
 # Linux only (strace), on a GitHub-hosted runner: it shares no host with the
 # required macOS gate and gates nothing. macOS-only tests are not covered;
@@ -49,6 +52,9 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    permissions:
+      contents: read
+      issues: write
     env:
       PULP_BUILD_DIR: build-read-audit
       CCACHE_COMPILERCHECK: content
@@ -123,6 +129,45 @@ jobs:
             ${ONLY:+--only "$ONLY"} || status=$?
           [ -f read-audit.md ] && cat read-audit.md >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+      # Scheduled runs on main only: a dispatch or a PR run audits a subset
+      # or a branch, and must not open or close the issue for main.
+      - name: Maintain tracking issue
+        if: >-
+          always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+          && hashFiles('read-audit.json') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRACKING_TITLE: 'Read audit: undeclared test reads on main'
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          verdict=$(python3 tools/ci/read_audit.py issue --report read-audit.json --run-url "$RUN_URL" --out issue.md)
+          existing_json=$(gh issue list --repo "$repo" --state all --search "in:title \"${TRACKING_TITLE}\"" \
+            --json number,title,state --jq "[.[] | select(.title == \"${TRACKING_TITLE}\")] | first // {}")
+          existing=$(echo "$existing_json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('number','') or '')")
+          state=$(echo "$existing_json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('state','') or '')")
+          case "$verdict" in
+            clean)
+              if [ -n "$existing" ] && [ "$state" = "OPEN" ]; then
+                gh issue comment "$existing" --repo "$repo" --body "Scheduled run ${RUN_URL} is clean. Closing."
+                gh issue close "$existing" --repo "$repo" --reason completed
+              fi
+              ;;
+            findings)
+              if [ -z "$existing" ]; then
+                gh issue create --repo "$repo" --title "$TRACKING_TITLE" --body-file issue.md --label ci 2>&1 || \
+                  gh issue create --repo "$repo" --title "$TRACKING_TITLE" --body-file issue.md
+              else
+                gh issue edit "$existing" --repo "$repo" --body-file issue.md
+                gh issue reopen "$existing" --repo "$repo" 2>/dev/null || true
+              fi
+              ;;
+            *)
+              echo "::notice::Stage 0 verdict ${verdict}: the run cannot vouch for itself, so the issue is left as it is"
+              ;;
+          esac
 
       - name: Upload report
         if: always()

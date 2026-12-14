@@ -1643,7 +1643,12 @@ was unknown. Each run ends with one
 platform registers was audited, and no audited executable has a finding.
 `incomplete` means the run cannot vouch for itself. The nightly passes `--fail-on-findings`, so its
 exit follows that verdict: 0 for clean, 1 for findings, 2 for incomplete. A
-red nightly therefore means the streak of clean runs is broken. The streak
+red nightly therefore means the streak of clean runs is broken. A scheduled
+run on main with findings also opens or updates one tracking issue, *Read
+audit: undeclared test reads on main*, listing them by executable (reads and
+probes one per line, listings folded by top-level directory), and the next
+clean scheduled run closes it, so a red nightly always names what to declare.
+The streak
 counts clean cron days on main, and only the schedule speaks for a day: the
 counted run is that day's run with event `schedule`, and the day is the UTC
 date that run was created (GitHub fires the cron hours late, so the cron hour

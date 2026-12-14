@@ -205,9 +205,50 @@ class SummaryTests(unittest.TestCase):
                       {"path": "test/fixtures/other/b.json", "kind": "read", "program": "pulp-test-x",
                        "tests": ["reads b"]}]}}}
         text = ra.summarize(report)
-        self.assertIn("| `pulp-test-x` | declared | read | `test/fixtures/other/b.json` | reads b |", text)
+        self.assertIn("### `pulp-test-x`", text)
+        self.assertIn("| read | `test/fixtures/other/b.json` | reads b | pulp-test-x |", text)
         self.assertIn("1 manifest executables this platform does not register (macOS-only tests)", text)
         self.assertIn("3 script-driven tests", text)
+
+    WALKER = {"control": {"ok": True}, "commit": "3c5e0babdb0123456789", "stage0": {"verdict": "findings"},
+              "totals": {"findings": 4, "executables_with_findings": 2, "finding_reads": 1, "finding_listings": 3,
+                         "finding_probes": 0},
+              "executables": {
+                  "pulp-test-walk": {"data": "declared", "findings": [
+                      {"path": p, "kind": "listing", "program": "pulp-cpp", "tests": ["walks"]}
+                      for p in (".agents", ".agents/skills", "core")]},
+                  "pulp-test-clean": {"data": "none", "findings": []},
+                  "pulp-wgsl-validate": {"data": "absent", "findings": [
+                      {"path": "core/render/shaders/a.wgsl", "kind": "read", "program": "pulp-wgsl-validate",
+                       "tests": ["accepts-valid"]}]}}}
+
+    def test_findings_group_by_executable_and_fold_listings_by_top_directory(self) -> None:
+        text = "\n".join(ra.grouped_findings(self.WALKER))
+        self.assertIn("### `pulp-test-walk`", text)
+        self.assertIn("Declared data: declared. 3 listings.", text)
+        self.assertIn("Listed 3 directories: `.agents` (2), `core` (1).", text)
+        self.assertNotIn("| listing |", text)
+        self.assertIn("### `pulp-wgsl-validate`", text)
+        self.assertIn("| read | `core/render/shaders/a.wgsl` | accepts-valid | pulp-wgsl-validate |", text)
+        self.assertNotIn("pulp-test-clean", text)
+        self.assertLess(text.index("pulp-test-walk"), text.index("pulp-wgsl-validate"))
+
+    def test_the_issue_command_writes_the_body_and_prints_the_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report, out = Path(tmp) / "r.json", Path(tmp) / "issue.md"
+            for verdict in ("findings", "clean", None):
+                doc = json.loads(json.dumps(self.WALKER))
+                doc["stage0"] = {"verdict": verdict} if verdict else {}
+                report.write_text(json.dumps(doc), encoding="utf-8")
+                proc = subprocess.run([sys.executable, str(HERE / "read_audit.py"), "issue", "--report", str(report),
+                                       "--run-url", "https://example.invalid/run/1", "--out", str(out)],
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout.strip(), verdict or "incomplete")
+            body = out.read_text(encoding="utf-8")
+            self.assertIn("https://example.invalid/run/1", body)
+            self.assertIn("4 undeclared checkout accesses in 2 executables at `3c5e0babdb01`", body)
+            self.assertIn("### `pulp-test-walk`", body)
 
 
 class Stage0Tests(unittest.TestCase):
@@ -267,6 +308,18 @@ class WorkflowTests(unittest.TestCase):
         # On the audit's own command line, not only in a comment.
         run = text.split("tools/ci/read_audit.py run", 1)[1].split("|| status", 1)[0]
         self.assertIn("--fail-on-findings", run)
+
+    def test_only_a_scheduled_run_on_main_maintains_the_tracking_issue(self) -> None:
+        text = (ROOT / ".github/workflows/read-audit-nightly.yml").read_text()
+        step = text.split("- name: Maintain tracking issue", 1)[1].split("- name:", 1)[0]
+        self.assertIn("github.event_name == 'schedule'", step)
+        self.assertIn("github.ref == 'refs/heads/main'", step)
+        self.assertIn("always()", step)
+        self.assertIn("tools/ci/read_audit.py issue", step)
+        for verdict in ("clean)", "findings)", "*)"):
+            self.assertIn(verdict, step)
+        self.assertIn("issues: write", text.split("jobs:", 1)[1])
+        self.assertNotIn("issues: write", text.split("jobs:", 1)[0])
 
 
 if __name__ == "__main__":

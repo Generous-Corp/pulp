@@ -2152,6 +2152,11 @@ conclusion: before the fail-on-findings flip (2026-10-03 23:42Z) a green run
 could carry findings. GitHub fires daily crons hours late or drops them, so a
 day with no counted run is a gap, resets the streak, and is named by that
 check's tracking issue.
+A red nightly with no owner hides every later finding behind the first, so
+a scheduled run on main keeps one issue, *Read audit: undeclared test reads
+on main*, listing the findings by executable, and the next clean scheduled
+run closes it. Work from that issue. Don't treat the red as a known state to
+rerun past.
 
 ### Only a ready-to-land PR head issues a receipt
 
