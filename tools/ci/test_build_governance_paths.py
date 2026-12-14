@@ -216,6 +216,11 @@ class BuildGovernancePathTests(unittest.TestCase):
             build_lines[0], r"cmake --build[^\n]*(?:-j\S*|--parallel(?:=|\s))"
         )
 
+    def test_sanitizers_are_schedule_only(self) -> None:
+        sanitizer = read_source(".github/workflows/sanitizers.yml")
+        self.assertNotIn("  pull_request:", sanitizer)
+        self.assertIn("  schedule:", sanitizer)
+
     def test_sanitizer_workflow_builds_use_governor(self) -> None:
         source = read_source(".github/workflows/sanitizers.yml")
         build_lines = [line for line in source.splitlines() if "cmake --build" in line]

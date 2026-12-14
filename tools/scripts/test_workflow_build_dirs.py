@@ -662,11 +662,8 @@ class WorkflowBuildDirTests(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertIn(suite, regex_line)
 
-        pull_request_paths = text.split("  pull_request:", 1)[1].split(
-            "  schedule:", 1
-        )[0]
-        self.assertIn("- 'core/**'", pull_request_paths)
-        self.assertNotIn("- 'inspect/**'", pull_request_paths)
+        self.assertNotIn("  pull_request:", text)
+        self.assertIn("  schedule:", text)
 
     def test_fuzz_workflow_builds_and_runs_control_protocol_targets(self) -> None:
         text = TIMELINE_FUZZ_WORKFLOW.read_text(encoding="utf-8")
