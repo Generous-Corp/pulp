@@ -116,7 +116,11 @@ class NightlyCallableTests(unittest.TestCase):
 
     def test_tracking_issue_is_gated_on_report_issue(self):
         step = steps(self.nightly, "report")["Maintain tracking issue"]
-        self.assertEqual(step["if"], "always() && inputs.report_issue != false")
+        # Schedule and dispatch runs have a null input. Actions expressions
+        # coerce null and false both to 0, so `inputs.report_issue != false`
+        # (or `== null`) is false there and would silence the nightly's own
+        # tracker. Only a string comparison tells null from false.
+        self.assertEqual(step["if"], "always() && format('{0}', inputs.report_issue) != 'false'")
 
     def test_concurrency_group_is_not_inherited_by_a_caller(self):
         group = self.nightly["concurrency"]["group"]

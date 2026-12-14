@@ -1186,7 +1186,8 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   `result` output is the report job's verdict (a called workflow whose jobs
   all skipped still reports success, so read `result`). The `report_issue`
   input, default true, gates the tracking issue; schedule and dispatch runs
-  have no input and always report. The concurrency group carries
+  have no input and always report (the gate compares `format('{0}', ...)`,
+  because expressions treat null and false as equal). The concurrency group carries
   `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
   shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
 - **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
