@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-xml-properties-backup-no-follow",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T18:31:19Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/include/pulp/state/xml_properties_file.hpp",
+    "core/state/src/xml_properties_file.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Pulp-side fix for the XmlPropertiesFile parse-error backup writing through a symlink. Vellum's framework copy is a port of this file and gets the same bytes by re-port in vellum#1166, since no re-export carries this edit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1166",
+  "covers_commits": [
+    "2b1330cf8255112e0921e8a22e7d1cfcb13dd3e7",
+    "ba2e8fc0dbed54502671337df87f70656eb04a58"
+  ]
+}
