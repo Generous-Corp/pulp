@@ -46,18 +46,24 @@ from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
 # Per-platform leg configuration, keyed by the platform names used in
 # release_product_matrix.json. Dict order is the canonical leg order.
 BUILD_LEGS: dict[str, dict[str, str]] = {
-    "darwin-arm64": {"os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"},
-    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "OFF"},
+    "darwin-arm64": {"os": "macos-15", "artifact": "pulp"},
+    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp"},
     "linux-x64": {
         "os": "ubuntu-24.04",
         "artifact": "pulp",
         "container": "ubuntu:22.04",
-        "ui_from_vellum": "OFF",
     },
-    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
-    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
-    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp"},
+    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe"},
+    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe"},
 }
+
+# Legs whose release-cli.yml recipe can stage a Vellum SDK and build in the
+# Vellum UI mode. Each leg's ``ui_from_vellum`` policy is ON exactly when its
+# platform is in release_product_matrix.json's ``ui_from_vellum_platforms``.
+# A platform listed there before its leg has a Vellum recipe is refused here,
+# before any runner starts, instead of failing deep inside the build.
+VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64"})
 
 
 class MatrixLegError(RuntimeError):
@@ -79,12 +85,25 @@ def _legs(
             "matrix leg(s) for platforms outside the release inventory: "
             f"{sorted(unknown)}"
         )
+    ui_from_vellum = set(matrix.ui_from_vellum_platforms)
+    no_recipe = ui_from_vellum - VELLUM_UI_RECIPE_LEGS
+    if no_recipe:
+        raise MatrixLegError(
+            "ui_from_vellum_platforms lists platform(s) whose release leg has no "
+            f"Vellum UI recipe: {sorted(no_recipe)} — teach release-cli.yml to "
+            "stage that platform's Vellum SDK, then add it to "
+            f"VELLUM_UI_RECIPE_LEGS in {__file__}"
+        )
     active = set(matrix.active_platforms)
     legs = []
     for platform, config in BUILD_LEGS.items():
         if platform not in active:
             continue
-        leg = {"platform": platform, **config}
+        leg = {
+            "platform": platform,
+            **config,
+            "ui_from_vellum": "ON" if platform in ui_from_vellum else "OFF",
+        }
         if smoke:
             # The smoke job re-runs each artifact on a fresh runner; the
             # linux-x64 build container must NOT leak into it (see module

@@ -8,7 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
+from unittest import mock
+
+import release_build_matrix
+from release_artifact_contents import ContentError, DEFAULT_MATRIX_PATH, ProductMatrix
 from release_build_matrix import (
     BUILD_LEGS,
     MatrixLegError,
@@ -27,13 +30,20 @@ FULL_PLATFORMS = [
 ]
 
 
-def matrix_with(active: list[str] | None) -> ProductMatrix:
+_KEEP = object()
+
+
+def matrix_with(active: list[str] | None, ui_from_vellum: object = _KEEP) -> ProductMatrix:
     doc = json.loads(DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
     doc["platforms"] = FULL_PLATFORMS
     if active is None:
         doc.pop("active_platforms", None)
     else:
         doc["active_platforms"] = active
+    if ui_from_vellum is None:
+        doc.pop("ui_from_vellum_platforms", None)
+    elif ui_from_vellum is not _KEEP:
+        doc["ui_from_vellum_platforms"] = ui_from_vellum
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
         handle.write(json.dumps(doc))
         path = Path(handle.name)
@@ -120,6 +130,66 @@ class ActiveSubsetFiltering(unittest.TestCase):
             self.assertIn("platform", leg)
             self.assertIn("os", leg)
             self.assertIn("artifact", leg)
+
+
+class UiModePolicyFollowsTheList(unittest.TestCase):
+    """Each leg's ui_from_vellum policy comes from ui_from_vellum_platforms."""
+
+    def policies(self, matrix: ProductMatrix) -> dict[str, str]:
+        return {leg["platform"]: leg["ui_from_vellum"] for leg in build_include(matrix)}
+
+    def test_the_shipped_list_keeps_todays_legs(self) -> None:
+        # Byte-for-byte what the hardcoded table produced: only darwin-arm64
+        # is ON, and the key sits after the runner configuration.
+        build = build_include(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
+        self.assertEqual(
+            json.dumps(build),
+            json.dumps(
+                [
+                    {"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"},
+                    {"platform": "darwin-x64", "os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "OFF"},
+                    {"platform": "linux-x64", "os": "ubuntu-24.04", "artifact": "pulp", "container": "ubuntu:22.04", "ui_from_vellum": "OFF"},
+                    {"platform": "linux-arm64", "os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
+                    {"platform": "windows-x64", "os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+                    {"platform": "windows-arm64", "os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+                ]
+            ),
+        )
+
+    def test_the_repo_list_drives_the_repo_legs(self) -> None:
+        matrix = ProductMatrix.load(DEFAULT_MATRIX_PATH)
+        on = {p for p, v in self.policies(matrix).items() if v == "ON"}
+        self.assertEqual(on, set(matrix.ui_from_vellum_platforms) & set(matrix.active_platforms))
+
+    def test_an_empty_or_absent_list_turns_every_leg_off(self) -> None:
+        for ui in ([], None):
+            with self.subTest(ui=ui):
+                self.assertEqual(
+                    set(self.policies(matrix_with(FULL_PLATFORMS, ui)).values()), {"OFF"}
+                )
+
+    def test_a_platform_without_a_vellum_recipe_is_refused(self) -> None:
+        matrix = matrix_with(FULL_PLATFORMS, ["darwin-arm64", "windows-x64"])
+        with self.assertRaisesRegex(MatrixLegError, r"windows-x64.*VELLUM_UI_RECIPE_LEGS"):
+            build_include(matrix)
+        with self.assertRaises(MatrixLegError):
+            smoke_include(matrix)
+
+    def test_flipping_a_platform_with_a_recipe_is_one_list_entry(self) -> None:
+        recipes = release_build_matrix.VELLUM_UI_RECIPE_LEGS | {"windows-x64"}
+        with mock.patch.object(release_build_matrix, "VELLUM_UI_RECIPE_LEGS", recipes):
+            before = self.policies(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
+            after = self.policies(matrix_with(FULL_PLATFORMS, ["darwin-arm64", "windows-x64"]))
+        self.assertEqual(before["windows-x64"], "OFF")
+        self.assertEqual(after["windows-x64"], "ON")
+        self.assertEqual(
+            {p for p in after if after[p] != before[p]}, {"windows-x64"}
+        )
+
+    def test_the_list_must_name_inventory_platforms(self) -> None:
+        for bad in (["freebsd-x64"], [7]):
+            with self.subTest(bad=bad), self.assertRaises(ContentError):
+                matrix_with(FULL_PLATFORMS, bad)
 
 
 class GithubOutputFormat(unittest.TestCase):
