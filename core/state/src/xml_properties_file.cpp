@@ -134,8 +134,8 @@ bool create_exclusive(const std::filesystem::path& path, std::string_view bytes,
     HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
-        *already_exists = GetLastError() == ERROR_FILE_EXISTS ||
-                          GetLastError() == ERROR_ALREADY_EXISTS;
+        *already_exists =
+            GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS;
         return false;
     }
     bool ok = true;

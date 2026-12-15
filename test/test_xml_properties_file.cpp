@@ -197,7 +197,7 @@ TEST_CASE("XmlPropertiesFile writes a NUL byte as U+FFFD", "[state][xml-properti
     CHECK(bytes == canonical("  <VALUE name=\"n\" val=\"a&#65533;b\"/>\r\n"));
     const auto back = XmlPropertiesFile::parse(bytes);
     REQUIRE(back.has_value());
-    CHECK(back->at(0).second == "a\xEF\xBF\xBD" "b");
+    CHECK(back->at(0).second == std::string("a\xEF\xBF\xBD") + "b");
 }
 
 TEST_CASE("XmlPropertiesFile fails closed on a file it cannot read", "[state][xml-properties]") {
