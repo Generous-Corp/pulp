@@ -8,9 +8,9 @@
     "core/runtime/include/pulp/runtime/reload_autocaps.hpp"
   ],
   "vellum_inherits": false,
-  "rationale": "Pulp-side fix: infer_capability_names_from_js now returns names sorted as documented. Vellum's ported copy gets the same bytes by re-port in vellum#1141, since no re-export carries this edit.",
+  "rationale": "Pulp-side fix: infer_capability_names_from_js now returns names sorted as documented. Vellum's ported copy gets the same bytes by re-port in vellum#1141, since no re-export carries this edit; the ref pins Vellum main as the trusted basis until that re-port lands.",
   "vellum_needs_basis": "vellum_ref",
-  "vellum_ref": "Generous-Corp/vellum#1141",
+  "vellum_ref": "Generous-Corp/vellum@f4d82fecc0a8e9258c84fdb3f2dc547dc4bdfaf7",
   "covers_commits": [
     "7c51c69fca36fc4ac3bc362adaf908323aecf780"
   ]
