@@ -12853,6 +12853,14 @@ endings already written to the working tree. `ReleaseCliChecksOutLfBytes` in
 `tools/scripts/test_release_workflow_test_step.py` asserts both the step's
 existence and its position.
 
+`vellum-platform-closure.yml` needs the same step for a second reason. A
+windows-x64 export checked out under `autocrlf=true` records a `patch_set`
+`pulp_blob` that is the hash of the CRLF working-tree bytes, a blob Pulp never
+committed, so Vellum's mirror cannot match it to any Pulp commit. Setting
+`autocrlf=false` later, in the `toolchain_command`, only fixes the dependency
+fetches, not Pulp's own checkout. `test_closure_checkout_keeps_committed_line_endings`
+in `tools/scripts/test_workflow_lint.py` holds the order.
+
 Same failure class, already fixed once elsewhere: the Three.js runtime pin in
 `tools/cmake/PulpDependencies.cmake` (its comment states the diagnosis). If you
 hit a third instance, prefer `* text=auto eol=lf` in `.gitattributes` as the
