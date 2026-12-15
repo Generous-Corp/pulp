@@ -9,6 +9,19 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12944"></a>
+## [1.294.4] - 2026-12-14
+
+- release/version bump ([#13706](https://github.com/Generous-Corp/pulp/pull/13706))
+- fix/async menu test flake ([#13704](https://github.com/Generous-Corp/pulp/pull/13704))
+- fix/same sha enforce placement ([#13702](https://github.com/Generous-Corp/pulp/pull/13702))
+- fix/ubsan timer and timeouts ([#13700](https://github.com/Generous-Corp/pulp/pull/13700))
+- fix/ubsan hosted shared reds ([#13688](https://github.com/Generous-Corp/pulp/pull/13688))
+- feature/pu04 bracket bare editor write ([#13675](https://github.com/Generous-Corp/pulp/pull/13675))
+- backlog/pu 22 ([#13687](https://github.com/Generous-Corp/pulp/pull/13687))
+- fix/no std jthread in tests ([#13594](https://github.com/Generous-Corp/pulp/pull/13594))
+- backlog/pu test main entrypoint lint ([#13696](https://github.com/Generous-Corp/pulp/pull/13696))
+
 <a id="v12943"></a>
 ## [1.294.3] - 2026-12-14
 
@@ -14732,6 +14745,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.4
 [1.294.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.3
 [1.294.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.2
 [1.294.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.1

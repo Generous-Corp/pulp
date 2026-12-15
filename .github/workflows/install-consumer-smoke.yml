@@ -16,16 +16,9 @@ permissions:
 # failures (missing helpers, bad paths) surface here BEFORE downstream
 # users feel them.
 
+# Nightly on main plus manual dispatch: an advisory lane that has not failed on
+# a push to main gives the same verdict once a night as after every merge.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'core/**'
-      - 'tools/cmake/**'
-      - 'tools/validation/sdk-smoke/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/install-consumer-smoke.yml'
-
   schedule:
     - cron: '41 5 * * *'  # nightly de-starve safety net (see planning/fleet/2026-07-17-ci-destarve-analysis.md)
   workflow_dispatch: {}
