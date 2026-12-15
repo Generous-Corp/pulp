@@ -51,6 +51,17 @@ def policy_families(source_root: Path | None) -> list[dict[str, Any]]:
     return [f for f in families if isinstance(f, dict)]
 
 
+def local_families(source_root: Path | None) -> list[dict[str, Any]]:
+    """Use explicit policy edges without Shipyard's hosted script safety net."""
+    return [
+        family for family in policy_families(source_root)
+        if family.get("name") not in {
+            "agent-skill-docs", "script-surface-whole-tree", "script-surface-environment-bound",
+        }
+        and not str(family.get("name", "")).startswith("script-readers-")
+    ]
+
+
 def write_outputs(selection: inventory.Selection, write_dir: Path) -> None:
     write_dir.mkdir(parents=True, exist_ok=True)
     (write_dir / "selection.json").write_text(
@@ -87,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
 
     build_dir = Path(args.build_dir).resolve()
     source_root = Path(args.source_root).resolve() if args.source_root else None
-    families = [] if args.no_families else policy_families(source_root)
+    families = [] if args.no_families else local_families(source_root)
     selection = inventory.project_working_diff(
         build_dir, source_root, args.base, args.threshold, args.files,
         with_tests=not args.no_tests, families=families)

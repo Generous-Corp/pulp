@@ -45,6 +45,8 @@ NOT_BUILT_PLACEHOLDER = re.compile(
 )
 
 
+UNMAPPED_PROJECTION = "no build targets or tests map to the diff"
+
 LEGACY_FAMILIES_FILE = ".shipyard/changed-surface-families.toml"
 FAMILIES_DIR = ".shipyard/changed-surface-families"
 
@@ -853,6 +855,19 @@ def command_owners(command: Iterable[str], index: dict[str, set[str]]) -> set[st
     return owners
 
 
+_SCRIPT_INTERPRETER = re.compile(r"python(?:3(?:\.\d+)?)?|(?:ba|da|z|k)?sh")
+
+
+def source_script_command(command: list[str], model: CodeModel) -> bool:
+    """Recognize a source script invoked through a Python or shell interpreter."""
+    if len(command) < 2 or not _SCRIPT_INTERPRETER.fullmatch(os.path.basename(command[0])):
+        return False
+    script = Path(command[1])
+    return script.is_absolute() and script.is_relative_to(model.source_root) and (
+        script.suffix in {".py", ".sh", ".bash", ".zsh"}
+    ) and not any(Path(ref).is_relative_to(model.build_root) for ref in command_path_refs(command))
+
+
 @dataclass
 class Selection:
     mode: str
@@ -864,6 +879,9 @@ class Selection:
     total_tests: int
     unmapped: list[str]
     threshold: float
+    test_targets: list[str] = field(default_factory=list)
+    target_sources: list[str] = field(default_factory=list)
+    script_tests_only: bool = False
 
     @property
     def banner(self) -> str:
@@ -1730,13 +1748,15 @@ def family_projection(families: Iterable[dict[str, Any]], changed: Iterable[str]
 
 def follow_fixtures(tests: set[str], inventory: list[CTestEntry],
                     index: dict[str, set[str]]) -> tuple[set[str], set[str]]:
-    """Close ``tests`` over FIXTURES_REQUIRED; return (tests, targets building fixtures)."""
+    """Include the setup and cleanup tests and targets for required fixtures."""
     by_name: dict[str, list[CTestEntry]] = {}
-    setups: dict[str, list[CTestEntry]] = {}
+    providers: dict[str, list[CTestEntry]] = {}
     for entry in inventory:
         by_name.setdefault(entry.name, []).append(entry)
-        for fixture in _as_list(entry.properties.get("FIXTURES_SETUP")):
-            setups.setdefault(fixture, []).append(entry)
+        for prop in ("FIXTURES_SETUP", "FIXTURES_CLEANUP"):
+            for value in _as_list(entry.properties.get(prop)):
+                for fixture in value.split(";"):
+                    providers.setdefault(fixture, []).append(entry)
     result = set(tests)
     fixture_targets: set[str] = set()
     pending = list(tests)
@@ -1744,11 +1764,11 @@ def follow_fixtures(tests: set[str], inventory: list[CTestEntry],
         name = pending.pop()
         for entry in by_name.get(name, []):
             for fixture in _as_list(entry.properties.get("FIXTURES_REQUIRED")):
-                for setup in setups.get(fixture, []):
-                    fixture_targets |= command_owners(setup.command, index)
-                    if setup.name not in result:
-                        result.add(setup.name)
-                        pending.append(setup.name)
+                for provider in providers.get(fixture, []):
+                    fixture_targets |= command_owners(provider.command, index)
+                    if provider.name not in result:
+                        result.add(provider.name)
+                        pending.append(provider.name)
     return result, fixture_targets
 
 
@@ -1858,7 +1878,11 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
         unmapped.append(rel)
 
     family_tests, family_targets = family_projection(families, changed)
-    selected |= {t for t in family_targets if t in model.targets}
+    family_targets &= model.targets.keys()
+    selected |= family_targets
+    direct_targets: set[str] = set()
+    fixture_targets: set[str] = set()
+    script_tests_only = False
     selected = {t for t in selected if t in model.targets}
     if inventory is not None:
         index = artifact_index(model)
@@ -1879,12 +1903,23 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
         for name in selected:
             tests |= by_test_target.get(name, set())
         tests, fixture_targets = follow_fixtures(tests, inventory, index)
-        selected |= {t for t in fixture_targets if t in model.targets}
+        selected |= fixture_targets
+        # A test selected by a path can consume an artifact whose source did
+        # not change. The build plan must still materialize that artifact.
+        run_entries = [entry for entry in inventory if entry.name in tests]
+        direct_targets = {
+            target for entry in run_entries for target in command_owners(entry.command, index)
+        } - fixture_targets
+        script_tests_only = bool(run_entries) and all(
+            source_script_command(entry.command, model)
+            for entry in run_entries
+        )
+        selected |= direct_targets
     else:
         tests = set()
 
     if not selected and not tests and (unmapped or resolved != len(changed)):
-        return all_selection("no build targets or tests map to the diff", changed, total,
+        return all_selection(UNMAPPED_PROJECTION, changed, total,
                              total_tests, threshold, unmapped)
     if total and len(selected) > threshold * total:
         return all_selection(
@@ -1900,6 +1935,13 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
         total_tests=total_tests,
         unmapped=sorted(unmapped),
         threshold=threshold,
+        test_targets=sorted(direct_targets | fixture_targets),
+        target_sources=[source for source, present in (
+            ("family", family_targets or family_tests & tests),
+            ("fixture", fixture_targets),
+            ("artifact", direct_targets),
+        ) if present],
+        script_tests_only=script_tests_only,
     )
 
 
