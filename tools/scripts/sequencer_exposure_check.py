@@ -1437,10 +1437,10 @@ def is_sequencer_owned_path(path: str) -> bool:
 
 
 def sequencer_paths_after_dependabot_exemption(
-    base: str, head: str, changed_paths: list[str]
+    base: str, head: str, changed_paths: list[str], repo_root: Path | None = None
 ) -> list[str]:
     """Drop paths only for a proven Dependabot uses-only workflow range."""
-    if dependabot_uses_only_diff(base, head):
+    if dependabot_uses_only_diff(base, head, repo_root=repo_root):
         return []
     return changed_paths
 
@@ -2301,11 +2301,14 @@ def _validate_git(
                 comparison.resolved_head or "HEAD",
             )
             mechanical_paths |= workflow_mechanical_paths
-            if dependabot_uses_only_diff(args.base, comparison.resolved_head or "HEAD"):
+            if dependabot_uses_only_diff(
+                args.base, comparison.resolved_head or "HEAD", repo_root=repo_root
+            ):
                 # An action-only workflow bump has no sequencer semantic change,
                 # even when a workflow filename contains timeline/playback.
                 changed_paths = sequencer_paths_after_dependabot_exemption(
-                    args.base, comparison.resolved_head or "HEAD", changed_paths
+                    args.base, comparison.resolved_head or "HEAD", changed_paths,
+                    repo_root=repo_root,
                 )
                 trailer_ids, semantic_paths, mechanical_paths = [], set(), set()
                 print("sequencer exposure: Dependabot uses-only workflow diff")

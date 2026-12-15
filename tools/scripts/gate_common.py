@@ -80,11 +80,11 @@ def _run_git(*args, **kwargs):
         )
 
 
-def workflow_uses_only_diff(base: str, head: str = "HEAD") -> bool:
+def workflow_uses_only_diff(base: str, head: str = "HEAD", *, repo_root: Path | None = None) -> bool:
     """Return true for a workflow-only patch whose changed lines are ``uses:``."""
     names = _run_git(
         ["git", "diff", "--no-ext-diff", "--name-only", f"{base}...{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
     if names.returncode != 0:
         return False
@@ -95,7 +95,7 @@ def workflow_uses_only_diff(base: str, head: str = "HEAD") -> bool:
         return False
     result = _run_git(
         ["git", "diff", "--no-ext-diff", "--unified=0", f"{base}...{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
     if result.returncode != 0:
         return False
@@ -116,7 +116,10 @@ def workflow_uses_only_diff(base: str, head: str = "HEAD") -> bool:
     return saw_changed_line
 
 
-def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | None = None) -> bool:
+def dependabot_uses_only_diff(
+    base: str, head: str = "HEAD", *, actor: str | None = None,
+    repo_root: Path | None = None,
+) -> bool:
     """Allow the workflow-only shape only for a Dependabot-authored range.
 
     The actor is deliberately not authoritative: merge-group runs and
@@ -126,11 +129,11 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
     --write-tree`` for its two parents, so an evil merge that rewrites an
     action remains in the authored range and fails closed.
     """
-    if not workflow_uses_only_diff(base, head):
+    if not workflow_uses_only_diff(base, head, repo_root=repo_root):
         return False
     commits = _run_git(
         ["git", "rev-list", "--parents", f"{base}..{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
     if commits.returncode != 0:
         return False
@@ -145,11 +148,11 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
                 return False
             expected = _run_git(
                 ["git", "merge-tree", "--write-tree", record[1], record[2]],
-                capture_output=True, text=True, encoding="utf-8",
+                capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
             )
             actual = _run_git(
                 ["git", "show", "-s", "--format=%T", commit],
-                capture_output=True, text=True, encoding="utf-8",
+                capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
             )
             if expected.returncode != 0 or actual.returncode != 0:
                 return False
@@ -160,7 +163,7 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
             continue
         author = _run_git(
             ["git", "show", "-s", "--format=%an%x00%ae", commit],
-            capture_output=True, text=True, encoding="utf-8",
+            capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
         )
         if author.returncode != 0:
             return False

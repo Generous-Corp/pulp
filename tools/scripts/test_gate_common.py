@@ -757,6 +757,16 @@ class DependabotUsesOnlyDiffTests(unittest.TestCase):
         with mock.patch.object(gc.subprocess, "run", return_value=names):
             self.assertFalse(gc.workflow_uses_only_diff("origin/main"))
 
+    def test_workflow_helpers_run_git_in_the_given_repo_not_the_process_cwd(self) -> None:
+        names = subprocess.CompletedProcess(args=["git"], returncode=1, stdout="", stderr="")
+        repo = pathlib.Path("/fixture/repo")
+        with mock.patch.object(gc.subprocess, "run", return_value=names) as run:
+            gc.workflow_uses_only_diff("base", repo_root=repo)
+            gc.dependabot_uses_only_diff("base", repo_root=repo)
+        self.assertTrue(run.call_args_list)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs.get("cwd"), repo)
+
 
 if __name__ == "__main__":
     unittest.main()
