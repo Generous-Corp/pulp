@@ -126,7 +126,7 @@ class NightlyBudgetTests(unittest.TestCase):
                 "CTEST_SHARD=1 CTEST_SHARDS=2 BUILD_DIR=b", "jobs=2", block])
             env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "ROOT": str(ROOT), "FAKE_LOG": ctest_log,
                    "FAKE_RC": str(ctest_rc), "HOME": tmp}
-            proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, cwd=tmp)
+            proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, encoding="utf-8", cwd=tmp)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             return proc.stdout.strip().splitlines()[-1]
 
