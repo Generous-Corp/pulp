@@ -1370,31 +1370,13 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
             "scope-touching walk returned no revisions: the checkout has no "
             "connected history, so this guard measured nothing",
         )
-        if scope_touched:
-            self.assertLessEqual(
-                headroom["count"], headroom["budget"],
-                f"A2T scope-touching history is at {headroom['count']} revisions of "
-                f"a {headroom['limit']} limit, past the "
-                f"{MODULE.A2T_SCOPE_HEADROOM_RATIO:.0%} mark. Re-pin "
-                "A2T_SCOPE_HISTORY_BASE to a protected-main first-parent commit, "
-                "retaining roughly 25% of the window. Do not move A2T_SCOPE_BASE "
-                "or raise A2T_SCOPE_HISTORY_LIMIT to re-arm this timer.",
-            )
-
-    def test_unrelated_pr_does_not_enforce_history_budget(self):
-        head = MODULE._git_text(ROOT, "rev-parse", "HEAD")
-        manifest = MODULE._load_a2t_scope_manifest(ROOT, head)
-        with mock.patch.dict(
-            os.environ,
-            {
-                "GITHUB_EVENT_NAME": "pull_request",
-                "PULP_A2T_SCOPE_DIFF_BASE": head,
-            },
-            clear=False,
-        ):
-            self.assertFalse(
-                MODULE.a2t_scope_touched_by_event(ROOT, head, set(manifest["scope_paths"]))
-            )
+        failure = MODULE.a2t_history_budget_failure(headroom, scope_touched)
+        self.assertIsNone(
+            failure,
+            f"{failure}. Re-pin A2T_SCOPE_HISTORY_BASE to a protected-main "
+            "first-parent commit, retaining roughly 25% of the window. Do not "
+            "move A2T_SCOPE_BASE or raise A2T_SCOPE_HISTORY_LIMIT to re-arm this timer.",
+        )
 
     def test_scope_path_count_keeps_headroom_under_its_limit(self):
         """The scope-path limit must be raised before surfaces reach it.
@@ -1711,6 +1693,80 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "unclassified product producer"):
                 MODULE.classify_non_a2t_product_producers(ROOT, head, {path})
+
+
+class A2TBudgetEventTests(unittest.TestCase):
+    """The soft history budget against real base and head trees."""
+
+    SCOPE = {"scoped/file.txt"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        (self.repo / "scoped").mkdir()
+        (self.repo / "scoped/file.txt").write_text("a\n")
+        (self.repo / "other.txt").write_text("a\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.base = self.git("rev-parse", "HEAD")
+
+    def git(self, *args):
+        return MODULE._git_text(self.repo, *args)
+
+    def merge_with(self, path, text):
+        self.git("checkout", "-q", "-b", "pr-" + path.replace("/", "-"), self.base)
+        (self.repo / path).write_text(text)
+        self.git("commit", "-q", "-am", "change")
+        head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", head)
+        return self.git("rev-parse", "HEAD")
+
+    def touched(self, merge, base=None, event="pull_request"):
+        env = {"GITHUB_EVENT_NAME": event, "PULP_A2T_SCOPE_DIFF_BASE": self.base if base is None else base}
+        with mock.patch.dict(os.environ, env, clear=False):
+            return MODULE.a2t_scope_touched_by_event(self.repo, merge, self.SCOPE)
+
+    def over_budget(self, count=450):
+        return {"count": count, "limit": 512, "headroom": 512 - count, "budget": 384}
+
+    def failure(self, merge, **kwargs):
+        return MODULE.a2t_history_budget_failure(self.over_budget(), self.touched(merge, **kwargs))
+
+    def test_an_unrelated_change_above_the_soft_budget_passes(self):
+        self.assertIsNone(self.failure(self.merge_with("other.txt", "b\n")))
+
+    def test_a_scoped_change_above_the_soft_budget_fails(self):
+        self.assertIn("soft budget", self.failure(self.merge_with("scoped/file.txt", "b\n")))
+
+    def test_the_hard_limit_still_fails_an_unrelated_change(self):
+        merge = self.merge_with("other.txt", "b\n")
+        failure = MODULE.a2t_history_budget_failure(self.over_budget(513), self.touched(merge))
+        self.assertIn("hard limit", failure)
+
+    def test_merge_group_and_verified_dispatch_use_the_same_binding(self):
+        merge = self.merge_with("other.txt", "b\n")
+        for event in ("merge_group", "workflow_dispatch"):
+            self.assertFalse(self.touched(merge, event=event), event)
+
+    def test_a_base_that_is_not_the_merge_trees_first_parent_keeps_enforcing(self):
+        merge = self.merge_with("other.txt", "b\n")
+        # The head's own second parent resolves, yet it is not the event's base.
+        self.assertTrue(self.touched(merge, base=self.git("rev-parse", merge + "^2")))
+
+    def test_a_revision_name_or_empty_base_keeps_enforcing(self):
+        merge = self.merge_with("other.txt", "b\n")
+        for base in ("", "HEAD", "main", self.base[:12], self.base.upper()):
+            self.assertTrue(self.touched(merge, base=base), base)
+
+    def test_other_events_keep_enforcing(self):
+        merge = self.merge_with("other.txt", "b\n")
+        self.assertTrue(self.touched(merge, event="push"))
+
 
 
 if __name__ == "__main__":

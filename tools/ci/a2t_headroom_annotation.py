@@ -3,9 +3,11 @@
 
 `test_scope_touching_history_keeps_headroom_under_its_limit` (ctest
 `gpu-trace-overhead-acceptance-selftest`, on the required `macos` gate) fails
-once the scope-touching revision count passes 75% of
-`A2T_SCOPE_HISTORY_LIMIT`, and from then on every gate run is red until
-`A2T_SCOPE_HISTORY_BASE` is re-pinned (decisions contract row 22). The count
+a run that may change an A2T scope path once the scope-touching revision count
+passes 75% of `A2T_SCOPE_HISTORY_LIMIT`, and fails every run past the limit
+itself. Pull requests and merge groups proven not to touch the scope are waived
+between the two. Until `A2T_SCOPE_HISTORY_BASE` is re-pinned (decisions
+contract row 22) scoped changes are blocked. The count
 climbs with ordinary traffic, so that failure is a date, not a surprise, but
 only if someone sees the climb.
 
@@ -63,13 +65,14 @@ def annotation(measurement: dict) -> str:
     count, limit, budget = (int(measurement[k]) for k in ("count", "limit", "budget"))
     level = classify(count, limit, budget)
     summary = (f"{count} scope-touching revisions of a {limit} limit "
-               f"({count / limit:.0%}); the gate fails past {budget}")
+               f"({count / limit:.0%}); the soft budget is {budget}")
     if level == "over" and measurement.get("scope_touched") is False:
-        return (f"::warning title={TITLE}::{summary}. This PR does not change an A2T "
-                "scope path, so the history budget is advisory for this run. "
-                f"{REPIN}.")
+        return (f"::warning title={TITLE}::{summary}. This pull request or merge group does "
+                "not change an A2T scope path, so the soft budget is advisory for this "
+                f"run, but a change that does is blocked: {REPIN}.")
     if level == "over":
-        return f"::warning title={TITLE}::{summary}. The required gate is failing now: {REPIN}."
+        return (f"::warning title={TITLE}::{summary}. A change to an A2T scope path "
+                f"fails the required gate now: {REPIN}.")
     if level == "early":
         return (f"::warning title={TITLE}::{summary}, {budget - count} revisions from now. "
                 f"Schedule the re-pin: {REPIN}.")
@@ -99,8 +102,9 @@ def issue_body(measurement: dict) -> str:
     count, limit, budget = (int(measurement[k]) for k in ("count", "limit", "budget"))
     return (f"The A2T scope-history window holds **{count}** scope-touching revisions of a "
             f"**{limit}** limit ({count / limit:.0%}). `gpu-trace-overhead-acceptance-selftest` "
-            f"fails every gate run once the count passes **{budget}**, "
-            f"{max(budget - count, 0)} revisions from now.\n\n"
+            f"fails a pull request or merge group that changes an A2T scope path once the "
+            f"count passes **{budget}**, {max(budget - count, 0)} revisions from now, "
+            f"and fails every run past **{limit}**.\n\n"
             f"Fix: {REPIN}. Pick the commit with the selftest's own counting "
             "(`_a2t_scope_touching_revision_ids` in "
             "`tools/scripts/gpu_trace_overhead_acceptance.py`) and do not move "

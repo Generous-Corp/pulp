@@ -60,7 +60,7 @@ class CliTests(unittest.TestCase):
     def test_past_the_guard_says_the_gate_is_failing(self) -> None:
         proc = self.measure(390)
         self.assertIn("::warning", proc.stdout)
-        self.assertIn("failing now", proc.stdout)
+        self.assertIn("fails the required gate now", proc.stdout)
 
     def test_unrelated_pr_canary_warns_at_86_percent_without_pr_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,7 +70,7 @@ class CliTests(unittest.TestCase):
             proc = run(str(p))
         self.assertEqual(proc.returncode, 0)
         self.assertIn("::warning", proc.stdout)
-        self.assertIn("history budget is advisory", proc.stdout)
+        self.assertIn("soft budget is advisory", proc.stdout)
 
     def test_a_missing_or_broken_measurement_is_loud_not_silent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,8 +219,25 @@ class WiringTests(unittest.TestCase):
         self.assertIn("PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json", test_step)
         step = workflow.split("      - name: Announce A2T scope-history headroom\n", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("steps.ctest.outcome != 'skipped'", step)
+        # A guard-only pull-request run writes the measurement without the full step.
+        self.assertIn("steps.pr_guard_tests.outcome != 'skipped'", step)
         self.assertIn("continue-on-error: true", step)
         self.assertIn('python3 tools/ci/a2t_headroom_annotation.py "$RUNNER_TEMP/a2t-scope-headroom.json"', step)
+
+    def test_the_scope_base_reaches_every_measuring_step_for_all_three_routes(self) -> None:
+        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        steps = {
+            "full": workflow.split("      - name: Test (non-Windows)\n", 1)[1].split("\n      - name:", 1)[0],
+            "guard": workflow.split("      - name: Test merge-queue ejection guards (pull request head)\n", 1)[1]
+            .split("\n      - name:", 1)[0],
+        }
+        for name, step in steps.items():
+            line = next(l for l in step.splitlines() if l.strip().startswith("PULP_A2T_SCOPE_DIFF_BASE:"))
+            for source in ("github.event.pull_request.base.sha", "github.event.merge_group.base_sha",
+                           "inputs.pr_number != ''", "steps.tested.outputs.merged_base"):
+                self.assertIn(source, line, f"{name} step lacks {source}")
+        push = workflow.split("      - name: Measure A2T scope-history headroom (push without the full suite)\n", 1)[1]
+        self.assertNotIn("PULP_A2T_SCOPE_DIFF_BASE", push.split("\n      - name:", 1)[0])
 
     def test_a_push_to_main_keeps_the_tracking_issue(self) -> None:
         workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
@@ -245,7 +262,7 @@ class WiringTests(unittest.TestCase):
         guard = guard.split("\n    def ", 1)[0]
         self.assertIn('os.environ.get("PULP_A2T_HEADROOM_OUT")', guard)
         # Written before the assertions, so a failing guard still reports its count.
-        self.assertLess(guard.index("PULP_A2T_HEADROOM_OUT"), guard.index("assertLessEqual"))
+        self.assertLess(guard.index("PULP_A2T_HEADROOM_OUT"), guard.index("a2t_history_budget_failure"))
 
 
 if __name__ == "__main__":

@@ -3476,7 +3476,12 @@ jobs:
         shell: bash
         env:
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
-          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+          # The soft A2T history budget is waived only for a run whose diff is proven
+          # not to touch the scope. The base comes from the event (pull request,
+          # merge group) or from the verified merge commit of a `pr_number`
+          # dispatch; the guard also requires it to be the checked-out merge's
+          # first parent and keeps enforcing when it is not.
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && steps.tested.outputs.merged_base) || '' }}
         run: |
           set -euo pipefail
           ctest --test-dir "$PULP_BUILD_DIR" --output-on-failure -C Release \
@@ -3690,6 +3695,12 @@ jobs:
           # The A2T history-window guard test writes its measurement here; the
           # step after this one announces it before the guard fails.
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
+          # The soft A2T history budget is waived only for a run whose diff is proven
+          # not to touch the scope. The base comes from the event (pull request,
+          # merge group) or from the verified merge commit of a `pr_number`
+          # dispatch; the guard also requires it to be the checked-out merge's
+          # first parent and keeps enforcing when it is not.
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && steps.tested.outputs.merged_base) || '' }}
           # Flake exoneration of a failed merge-group run reads other runs'
           # artifacts and main's gate report. It acts only when the repository
           # variable is `enforce`; unset or `shadow` annotates only
@@ -3933,13 +3944,17 @@ jobs:
             echo "::notice title=flake-quarantine::quarantined tests passed (advisory)"
           fi
 
-      # Advance notice for a required-gate failure that is a date, not a defect:
-      # the A2T scope-history window fills with ordinary traffic, and
-      # gpu-trace-overhead-acceptance-selftest fails every run once it passes
-      # 75% of its limit. From 60% this warns with the count and the re-pin
-      # (decisions contract row 22); below it, a notice with the numbers.
+      # Advance notice for a gate failure that is a date, not a defect: the A2T
+      # scope-history window fills with ordinary traffic. Past 75% of its limit
+      # gpu-trace-overhead-acceptance-selftest fails a pull request or merge group
+      # that may change an A2T scope path, and every run past the hard limit. From
+      # 60% this warns with the count and the re-pin (decisions contract row 22);
+      # below it, a notice with the numbers. It runs when either the full suite or
+      # the pull-request guard step produced the measurement.
       - name: Announce A2T scope-history headroom
-        if: always() && runner.os == 'macOS' && steps.ctest.outcome != 'skipped'
+        if: >-
+          always() && runner.os == 'macOS'
+          && (steps.ctest.outcome != 'skipped' || steps.pr_guard_tests.outcome != 'skipped')
         continue-on-error: true
         shell: bash
         run: python3 tools/ci/a2t_headroom_annotation.py "$RUNNER_TEMP/a2t-scope-headroom.json"
@@ -3960,7 +3975,6 @@ jobs:
         shell: bash
         env:
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
-          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
         run: |
           set -euo pipefail
           ctest --test-dir "$PULP_BUILD_DIR" --output-on-failure -C Release \
