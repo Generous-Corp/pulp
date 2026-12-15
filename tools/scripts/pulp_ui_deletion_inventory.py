@@ -20,10 +20,10 @@ import subprocess
 import sys
 import textwrap
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
+from pulp_ui_render_boundary import RENDER_2D, RENDER_HOLD, RenderBoundary
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
@@ -111,58 +111,7 @@ DESKTOP = ("darwin-arm64", "darwin-x64", *HOST_PLATFORMS["win"], *HOST_PLATFORMS
 
 # Keep the scope explicit: pulp-render also compiles code that outlives the 2D
 # renderer. In particular, a pulp/render include is not necessarily a UI edge.
-RENDER_2D = set("""
-    atlas_inventory dirty_tracker gpu_capabilities graphite_image_provider
-    headless_surface render_loop render_loop_android render_loop_apple
-    render_loop_emscripten render_loop_state render_pass sdl3_surface
-    skia_surface skia_surface_ganesh skp_capture texture_atlas
-""".split())
-GPU_PASS_STEMS = frozenset("""
-    draco_decoder gpu_pass gpu_pass_internal gpu_readback gpu_readback_layout
-    ktx2_decoder
-""".split())
-RENDERER3D_STEMS = frozenset({"renderer3d", "renderer3d_internal", "renderer3d_probe", "renderer3d_scene"})
-WGSL_STEMS = frozenset({"wgsl_compile", "wgsl_diagnostics"})
-RENDER_HOLD = GPU_PASS_STEMS | RENDERER3D_STEMS | WGSL_STEMS
-RENDERER3D_PROBES = {"pulp-renderer3d-probe", "pulp-scene3d-inspect-native"}
-RENDER_HOLD_TARGETS = RENDERER3D_PROBES | {"pulp-wgsl-validate"}
 RENDER_HOLD_REASON = "Resolve the retained GPU-pass, 3D or shared shader path before removing its renderer dependency."
-RENDER_MARKERS = ".github/pulp-ui-deletion"
-
-
-@dataclass(frozen=True)
-class RenderBoundary:
-    deletion_stems: set[str]
-    held_stems: frozenset[str]
-    held_targets: set[str]
-    ported_stems: frozenset[str]
-    relocated_stems: frozenset[str]
-    relocated_targets: set[str]
-
-    @classmethod
-    def from_tree(cls, root: Path, paths: set[str]) -> RenderBoundary:
-        # An export declaration records inheritance intent. Require explicit
-        # confirmation of the merged Vellum port and the Pulp WGSL relocation.
-        def verified(name: str) -> bool:
-            marker = f"{RENDER_MARKERS}/{name}"
-            if marker not in paths:
-                return False
-            path = root / marker
-            if path.is_symlink() or not path.is_file() or path.read_bytes() != b"verified\n":
-                raise SystemExit(f"inventory error: invalid render boundary marker {marker}")
-            return True
-
-        ported = GPU_PASS_STEMS if verified("gpu-pass-ported") else frozenset()
-        relocated = WGSL_STEMS if verified("wgsl-relocated") else frozenset()
-        targets = {"pulp-wgsl-validate"} if relocated else set()
-        # The last marker confirms the consumers use pulp-vellum-renderer3d.
-        renderer3d = verified("renderer3d-consumers-relocated")
-        legacy_3d = RENDERER3D_STEMS if renderer3d and ported and relocated else frozenset()
-        if legacy_3d:
-            targets |= RENDERER3D_PROBES
-        relocated |= legacy_3d
-        return cls(RENDER_2D | ported | legacy_3d, RENDER_HOLD - ported - relocated,
-                   RENDER_HOLD_TARGETS - targets, ported, relocated, targets)
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
                    ".inc", ".m", ".mm", ".inl", ".ipp", ".tpp"}
@@ -578,11 +527,11 @@ def classify_dependencies(texts, links, inputs, source_targets) -> dict:
 
 def inventory(root: Path) -> dict:
     paths = tracked_files(root)
-    render = RenderBoundary.from_tree(root, paths)
     texts = {
         path: (root / path).read_text(encoding="utf-8", errors="replace")
         for path in sorted(paths)
         if path not in {"tools/scripts/pulp_ui_deletion_inventory.py",
+                        "tools/scripts/pulp_ui_render_boundary.py",
                         "tools/scripts/test_pulp_ui_deletion_inventory.py"}
         and (not path.startswith("docs/") or path == "docs/status/cli-commands.yaml")
         and not path.startswith(".github/vellum-export-receipt/")
@@ -599,6 +548,7 @@ def inventory(root: Path) -> dict:
                 parsed[path] = cmake_calls(path, source)
             except ValueError as exc:
                 unparsed[path] = str(exc)
+    render = RenderBoundary.from_build(parsed)
 
     # Host references also belong to core/view's legacy platform cutover.
     render_stems = render.deletion_stems | render.held_stems
