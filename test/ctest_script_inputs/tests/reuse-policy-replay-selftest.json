@@ -95,6 +95,7 @@
    "tools/scripts/generated_version_bump_check.py",
    "tools/scripts/protected_merge_receipt.py",
    "tools/scripts/resolve_classify_base.py",
+   "tools/scripts/reuse_identity.py",
    "tools/scripts/reuse_policy_replay.py",
    "tools/scripts/reuse_replay_collect.py",
    "tools/scripts/script_inputs_store.py",
@@ -106,6 +107,7 @@
    "tools/scripts/test_wide_non_native.py",
    "tools/scripts/text_encoding_baseline.json",
    "tools/scripts/wide_non_native.py",
+   "tools/templates",
    "tools/testing"
   ],
   "kind": "python"

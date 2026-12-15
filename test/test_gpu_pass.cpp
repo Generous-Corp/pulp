@@ -15,6 +15,7 @@
 #include <pulp/render/skia_surface.hpp>
 
 #if defined(PULP_HAS_SKIA)
+#include "gpu_readback.hpp"
 #include "webgpu/webgpu_cpp.h"
 #endif
 
@@ -313,6 +314,50 @@ TEST_CASE("Fullscreen triangle renders a known pixel into an offscreen target",
         CHECK(p[3] == 255);
     }
 }
+
+#if defined(PULP_HAS_SKIA)
+// A map that resolves after read_padded_buffer gives up must not leave the
+// buffer mapped: the caller may copy into it and read it again.
+TEST_CASE("A timed-out readback leaves its buffer reusable", "[render][gpu][gpu-pass][readback]") {
+    auto rig = make_rig(true);
+    if (!rig)
+        SKIP(kNoDawn);
+    // The surface hands out pointers to its wgpu:: wrappers.
+    wgpu::Instance instance = *static_cast<wgpu::Instance*>(rig->surface->dawn_instance_handle());
+    wgpu::Device device = *static_cast<wgpu::Device*>(rig->surface->dawn_device_handle());
+    REQUIRE(instance);
+    REQUIRE(device);
+
+    const auto layout = detail::padded_row_layout(8, 2, 4);
+    wgpu::BufferDescriptor desc{};
+    desc.size = layout.buffer_size;
+    desc.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
+    desc.label = "reused readback";
+    auto buffer = device.CreateBuffer(&desc);
+    REQUIRE(buffer);
+
+    // A zero timeout gives up before the event loop runs, with the map pending.
+    std::string error;
+    CHECK_FALSE(
+        detail::read_padded_buffer(instance, buffer, layout, std::chrono::milliseconds(0), error));
+    CHECK(error == "readback map timed out");
+
+    // Let the abandoned map resolve, however it resolves.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (buffer.GetMapState() == wgpu::BufferMapState::Pending &&
+           std::chrono::steady_clock::now() < deadline)
+        instance.ProcessEvents();
+    CHECK(buffer.GetMapState() == wgpu::BufferMapState::Unmapped);
+
+    error.clear();
+    auto bytes =
+        detail::read_padded_buffer(instance, buffer, layout, std::chrono::seconds(2), error);
+    INFO(error);
+    REQUIRE(bytes);
+    CHECK(bytes->size() == std::size_t{8} * 2 * 4);
+    CHECK(buffer.GetMapState() == wgpu::BufferMapState::Unmapped);
+}
+#endif
 
 TEST_CASE("Position-dependent pass reads back with top-left origin",
           "[render][gpu][gpu-pass][headless]") {

@@ -5,6 +5,7 @@
   "inputs": [
    ".github/workflows",
    ".github/workflows/build.yml",
+   ".github/workflows/version-skill-check.yml",
    "tools/cli",
    "tools/cli/cmd_doctor.cpp",
    "tools/scripts",

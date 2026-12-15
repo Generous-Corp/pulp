@@ -33,7 +33,7 @@
       "reason": "Hosted macos-15 overflow is disabled for cost and control (CLAUDE.md 'Runner priority'); the sentinel keeps saturated required work on the local JIT pool.",
       "revert_condition": "Hosted overflow is re-approved, or local gate capacity proves insufficient under measured queue age.",
       "since": "2026-09-05",
-      "expires": "2026-12-04"
+      "expires": "2027-01-15"
     }
   ],
   "_note_overrides": "An override is a reviewed, dated exception, not a lane. `since` is when the lane was contracted to this value (git log -S on this file); `expires` forces a re-decision rather than letting a temporary state become permanent by silence. Renewing is an edit of `expires` with a reason in the commit.",

@@ -173,6 +173,9 @@
         add_executable(pulp-test-gpu-pass test_gpu_pass.cpp)
         target_link_libraries(pulp-test-gpu-pass PRIVATE
             pulp::render pulp::canvas Catch2::Catch2WithMain)
+        # The readback case calls the shared detail::read_padded_buffer helper.
+        target_include_directories(pulp-test-gpu-pass PRIVATE
+            ${PROJECT_SOURCE_DIR}/core/render/src)
         if(PULP_HAS_SKIA)
             target_include_directories(pulp-test-gpu-pass PRIVATE ${SKIA_INCLUDE_DIRS})
             if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")

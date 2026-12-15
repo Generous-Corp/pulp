@@ -458,6 +458,9 @@ class ProductMatrix:
     # Pulp's own UI archives, which an SDK whose UI comes from Vellum does not
     # build and must not ship. Matrices from before that mode list none.
     ui_from_vellum_absent_library_stems: frozenset[str] = frozenset()
+    # Platforms whose release builds their UI from Vellum. Matrices from
+    # before that mode list none.
+    ui_from_vellum_platforms: tuple[str, ...] = ()
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
@@ -590,6 +593,9 @@ class ProductMatrix:
                 ui_from_vellum_absent_library_stems=frozenset(
                     doc.get("ui_from_vellum_absent_library_stems", ())
                 ),
+                ui_from_vellum_platforms=tuple(
+                    doc.get("ui_from_vellum_platforms", ())
+                ),
             )
         except (KeyError, TypeError, ValueError, OSError) as exc:
             raise ContentError(f"invalid release product matrix {path}: {exc}") from exc
@@ -609,6 +615,17 @@ class ProductMatrix:
         if unknown:
             raise ContentError(
                 f"invalid release product matrix {path}: active_platforms "
+                f"{sorted(unknown)} not in the platform inventory"
+            )
+        if not all(isinstance(p, str) for p in matrix.ui_from_vellum_platforms):
+            raise ContentError(
+                f"invalid release product matrix {path}: ui_from_vellum_platforms "
+                "must be a list of platform names"
+            )
+        unknown = set(matrix.ui_from_vellum_platforms) - set(matrix.platforms)
+        if unknown:
+            raise ContentError(
+                f"invalid release product matrix {path}: ui_from_vellum_platforms "
                 f"{sorted(unknown)} not in the platform inventory"
             )
         if (
