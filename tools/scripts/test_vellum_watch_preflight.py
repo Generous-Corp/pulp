@@ -10,6 +10,7 @@ network, no build, and no dependency on this checkout's branch state.
 
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import os
 import re
@@ -1343,6 +1344,73 @@ class EntrypointPlacementTest(unittest.TestCase):
         self.assertIn("test_an_interpreter_without_yaml_is_listed_not_checked", done.stderr)
         self.assertEqual(done.returncode, 0, msg=done.stderr)
 
+    def test_parallel_runner_propagates_a_child_failure(self) -> None:
+        from unittest import mock
+        failed = subprocess.CompletedProcess([], 7, "", "")
+        with mock.patch(__name__ + ".subprocess.run", return_value=failed):
+            self.assertEqual(_run_parallel(), 1)
+
+    def test_parallel_runner_refuses_a_child_killed_by_a_signal(self) -> None:
+        from unittest import mock
+        results = iter([subprocess.CompletedProcess([], 0, "", ""),
+                        subprocess.CompletedProcess([], -9, "", "")])
+        with mock.patch(__name__ + ".subprocess.run",
+                        side_effect=lambda *a, **k: next(results, subprocess.CompletedProcess([], 0, "", ""))):
+            self.assertEqual(_run_parallel(), 1)
+
+    def test_parallel_shards_cover_every_discovered_test(self) -> None:
+        def flatten(suite):
+            for item in suite:
+                if isinstance(item, unittest.TestSuite):
+                    yield from flatten(item)
+                else:
+                    yield item.id()
+
+        suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
+        uncovered = []
+        for test_id in flatten(suite):
+            short = test_id.split(".", 1)[1]
+            if not any(short == shard or short.startswith(shard + ".") for shard in PARALLEL_TESTS):
+                uncovered.append(short)
+        self.assertEqual(uncovered, [], "tests missing from PARALLEL_TESTS never run with --parallel")
+
+
+PARALLEL_TESTS = (
+    "VellumWatchPreflightTest",
+    "VellumFreezePreflightTest",
+    "UnitHeaderListTests",
+    "ExportEventTests",
+    "ExportEventRealCheckerTests.test_an_exported_edit_is_refused_then_accepted_once_the_event_is_committed",
+    "ExportEventRealCheckerTests.test_the_cli_writes_the_claim_as_a_basis_and_refuses_none_after_the_transfer",
+    "ExportEventRealCheckerTests.test_enforce_reports_a_committed_malformed_claim",
+    "ExportEventRealCheckerTests.test_inheritance_after_transfer_is_refused_and_pulp_only_restores_success",
+    "ExportEventRealCheckerTests.test_the_fixture_clone_has_its_own_compact_object_store",
+    "ExportEventRealCheckerTests.test_the_fixture_clone_never_runs_auto_maintenance",
+    "SuggestedTestSelectorTest",
+    "YamlMissingGateTest",
+    "EntrypointPlacementTest",
+)
+
+
+def _run_parallel() -> int:
+    """Run independent fixture suites concurrently so the ctest budget covers wall time."""
+    command = [sys.executable, str(Path(__file__))]
+
+    def run(test_name: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(command + [test_name], capture_output=True, text=True,
+                              encoding="utf-8", check=False)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(PARALLEL_TESTS)) as pool:
+        results = list(pool.map(run, PARALLEL_TESTS))
+    for result in results:
+        sys.stdout.write(result.stdout)
+        sys.stderr.write(result.stderr)
+    # A child killed by a signal reports a negative code that max() would hide.
+    return next((1 for result in results if result.returncode != 0), 0)
+
 
 if __name__ == "__main__":
+    if "--parallel" in sys.argv:
+        sys.argv.remove("--parallel")
+        raise SystemExit(_run_parallel())
     unittest.main()
