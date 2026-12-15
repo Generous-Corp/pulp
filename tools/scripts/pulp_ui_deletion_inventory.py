@@ -124,7 +124,8 @@ GPU_PASS_STEMS = frozenset("""
 RENDERER3D_STEMS = frozenset({"renderer3d", "renderer3d_internal", "renderer3d_probe", "renderer3d_scene"})
 WGSL_STEMS = frozenset({"wgsl_compile", "wgsl_diagnostics"})
 RENDER_HOLD = GPU_PASS_STEMS | RENDERER3D_STEMS | WGSL_STEMS
-RENDER_HOLD_TARGETS = {"pulp-renderer3d-probe", "pulp-scene3d-inspect-native", "pulp-wgsl-validate"}
+RENDERER3D_PROBES = {"pulp-renderer3d-probe", "pulp-scene3d-inspect-native"}
+RENDER_HOLD_TARGETS = RENDERER3D_PROBES | {"pulp-wgsl-validate"}
 RENDER_HOLD_REASON = "Resolve the retained GPU-pass, 3D or shared shader path before removing its renderer dependency."
 RENDER_MARKERS = ".github/pulp-ui-deletion"
 
@@ -154,7 +155,13 @@ class RenderBoundary:
         ported = GPU_PASS_STEMS if verified("gpu-pass-ported") else frozenset()
         relocated = WGSL_STEMS if verified("wgsl-relocated") else frozenset()
         targets = {"pulp-wgsl-validate"} if relocated else set()
-        return cls(RENDER_2D | ported, RENDER_HOLD - ported - relocated,
+        # The last marker confirms the consumers use pulp-vellum-renderer3d.
+        renderer3d = verified("renderer3d-consumers-relocated")
+        legacy_3d = RENDERER3D_STEMS if renderer3d and ported and relocated else frozenset()
+        if legacy_3d:
+            targets |= RENDERER3D_PROBES
+        relocated |= legacy_3d
+        return cls(RENDER_2D | ported | legacy_3d, RENDER_HOLD - ported - relocated,
                    RENDER_HOLD_TARGETS - targets, ported, relocated, targets)
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
@@ -367,7 +374,7 @@ def disposition(path: str, target: str, references: set[str], retirement: set[st
         return ("unclassified", (), "Resolve the bare render filename before assigning a source boundary.")
     if stems & render.ported_stems:
         return ("moves_to_vellum", (), "Use the ported GPU pass, readback or decoder support.")
-    if stems & render.relocated_stems or target in render.relocated_targets:
+    if stems & render.relocated_stems or (references | {target}) & render.relocated_targets:
         return ("kept_in_pulp", (), "Use the relocated Pulp implementation.")
     owner = subsystem(path, ORIGINAL_SUBSYSTEMS)
     if owner == "core/timeline_view":
@@ -866,8 +873,8 @@ def inventory(root: Path) -> dict:
             "and is not proof of a live dependency.",
             "CMake variables use file-local literal alternatives and standard directory anchors. Computed targets, "
             "generated files, downstream repositories and configured transitive closures need host verification.",
-            "deletion_paths lists tracked source candidates. Core/render lists only the explicit "
-            "2D set, with retained shader, 3D and GPU-pass paths called out separately.",
+            "deletion_paths lists tracked source candidates. Core/render includes 2D sources and "
+            "legacy copies with a verified replacement. Held paths are listed separately.",
             "legacy_host_deletion_paths lists platform-specific removal candidates after their cutover. "
             "Shared host build and test files still need review.",
             "Dispositions describe the action for the cited dependency. A forwarder keeps the "

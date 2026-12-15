@@ -290,6 +290,20 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
             self.assertIn(f"{header_dir}/gpu_pass.hpp", document["deletion_paths"]["core/render"])
             self.assertNotIn(f"{header_dir}/wgsl_diagnostics.hpp",
                              document["deletion_paths"]["core/render"])
+            renderer_marker = "renderer3d-consumers-relocated"
+            stage_marker(renderer_marker)
+            document = check_counts(5, 0)
+            self.assertIn(f"{header_dir}/renderer3d.hpp", document["deletion_paths"]["core/render"])
+            probes = [row["disposition"] for row in document["subsystems"]["core/render"]
+                      if row.get("target") in {"pulp-renderer3d-probe", "pulp-scene3d-inspect-native"}]
+            self.assertEqual(probes, ["kept_in_pulp", "kept_in_pulp"])
+
+            subprocess.run(["git", "rm", "--cached", "--", str(markers / "gpu-pass-ported")],
+                           cwd=root, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["git", "rm", "--cached", "--", str(markers / "wgsl-relocated")],
+                           cwd=root, check=True, stdout=subprocess.DEVNULL)
+            check_counts(72, 67)
+            stage_marker("gpu-pass-ported")
             (markers / "gpu-pass-ported").write_bytes(b"pending\n")
             with self.assertRaisesRegex(SystemExit, "invalid render boundary marker"):
                 inventory(root)

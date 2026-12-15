@@ -17,6 +17,7 @@
    "core/native-components",
    "core/render",
    "core/render/CMakeLists.txt",
+   "core/render/include/pulp/render",
    "core/render/include/pulp/render/gpu_compute.hpp",
    "core/render/include/pulp/render/skia_surface.hpp",
    "core/render/src/gpu_pass.cpp",
