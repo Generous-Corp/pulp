@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -999,7 +1000,8 @@ class DirectEdgeTests(unittest.TestCase):
     def test_an_unowned_file_is_set_aside_and_the_rest_projected(self) -> None:
         calls: list[list[str]] = []
 
-        def project_affected(model, changed, *rest):
+        def project_affected(model, changed, *rest, hosted):
+            self.assertTrue(hosted)
             calls.append(list(changed))
             if "core/new.cpp" in changed:
                 return selection("all", [], "source not owned by any configured target: core/new.cpp")
@@ -1446,89 +1448,191 @@ class ExitCodeTests(unittest.TestCase):
 
 
 class UnbuiltPrerequisiteTests(unittest.TestCase):
-    """A missing build artifact is NOT CHECKED locally; a real failure still fails."""
-
-    def _junit(self, directory: Path, name: str, text: str) -> None:
-        (directory / "batch-0.xml").write_text(
-            '<testsuite><testcase name="%s"><failure message="Failed">%s</failure></testcase></testsuite>'
-            % (name, text), encoding="utf-8")
-
-    def _main(self, tmp: Path, failed: list[str], *, flag: bool = True) -> int:
-        plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
-                "tests": failed, "merge_only": []}
-        results = {"passed": [], "failed": list(failed), "skipped": [], "notrun": [],
-                   "excluded_or_absent": [], "seconds": 1.0}
-        out = io.StringIO()
-        argv = ["--build-dir", str(tmp / "build"), "--junit-dir", str(tmp / "junit")]
-        with mock.patch.object(step, "diff_paths", return_value=["x.py"]), \
-                mock.patch.object(step, "inventory_tests", return_value={}), \
-                mock.patch.object(step, "select", return_value=plan), \
-                mock.patch.object(step, "run_budgeted", return_value=results), \
-                mock.patch.object(step, "label_base_failures", return_value={}), \
-                contextlib.redirect_stdout(out):
-            code = step.main(argv + (["--unbuilt-not-checked"] if flag else []))
-        self.output = out.getvalue()
-        return code
+    """A declared, missing build artifact is NOT CHECKED locally; a real failure still fails."""
 
     def _tree(self, tmp: str) -> Path:
-        root = Path(tmp)
+        root = Path(tmp).resolve()
         (root / "build").mkdir()
         (root / "junit").mkdir()
         return root
 
-    def test_a_missing_library_is_not_checked_not_a_failure(self) -> None:
+    def _declared(self, root: Path, *names: str) -> frozenset[str]:
+        return frozenset(str(root / "build" / name) for name in names)
+
+    # The classifier on its own.
+
+    def test_a_declared_missing_artifact_named_on_a_missing_line_is_unbuilt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = self._tree(tmp)
-            missing = f"{root.resolve() / 'build'}/_deps/mbedtls-build/libeverest.a"
-            self._junit(root / "junit", "cmake-pulp-install-layout",
-                        f'file INSTALL cannot find "{missing}": No such file or directory.')
-            self.assertEqual(self._main(root, ["cmake-pulp-install-layout"]), step.NOT_CHECKED)
-            self.assertIn("NOT CHECKED (unbuilt prerequisite): cmake-pulp-install-layout needs", self.output)
+            declared = self._declared(root, "_deps/mbedtls-build/libeverest.a")
+            found = step.unbuilt_prerequisite(
+                f'file INSTALL cannot find "{root}/build/_deps/mbedtls-build/libeverest.a": No such file.',
+                declared)
+            self.assertEqual(found, f"{root}/build/_deps/mbedtls-build/libeverest.a")
+
+    def test_control_a_path_the_build_does_not_declare_stays_a_failure(self) -> None:
+        # An install script that looks for the wrong library filename meets the
+        # missing-file phrase and an absent path under the build tree.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            declared = self._declared(root, "lib/libreal.a")
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f'file INSTALL cannot find "{root}/build/lib/libwrong.a": No such file.', declared))
+
+    def test_control_a_declared_artifact_that_exists_stays_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            (root / "build" / "lib").mkdir()
+            (root / "build" / "lib" / "libreal.a").write_text("", encoding="utf-8")
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"cannot find {root}/build/lib/libreal.a",
+                self._declared(root, "lib/libreal.a")))
+
+    def test_the_whole_path_is_matched_not_a_prefix_cut_at_a_space_or_comma(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            declared = self._declared(root, "out dir/lib a,b.a")
+            self.assertEqual(step.unbuilt_prerequisite(
+                f'cannot find "{root}/build/out dir/lib a,b.a"', declared),
+                f"{root}/build/out dir/lib a,b.a")
+            # A declared name that is only the front of a longer, undeclared one.
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"cannot find {root}/build/out dir/lib a,b.a.orig", declared))
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"cannot find {root}/build/out dir/lib a", self._declared(root, "out dir/lib a,b.a")))
+
+    def test_a_declared_path_without_a_missing_phrase_is_not_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"assertion failed for {root}/build/lib/libreal.a",
+                self._declared(root, "lib/libreal.a")))
+
+    # The real CTest report layout, through run_budgeted.
+
+    def _ctest_tree(self, root: Path, commands: dict[str, str]) -> Path:
+        source = root / "src"
+        source.mkdir()
+        lines = ["cmake_minimum_required(VERSION 3.20)", "project(P NONE)", "enable_testing()"]
+        for name, path in commands.items():
+            lines.append(f"add_test(NAME {name} COMMAND ${{CMAKE_COMMAND}} -E cat {path})")
+        (source / "CMakeLists.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        build = root / "ctest-build"
+        subprocess.run(["cmake", "-S", str(source), "-B", str(build)], check=True,
+                       capture_output=True)
+        return build
+
+    def test_a_real_ctest_report_is_classified_from_its_system_out(self) -> None:
+        if shutil.which("ctest") is None or shutil.which("cmake") is None:
+            self.skipTest("needs cmake and ctest")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            built = root / "ctest-build"
+            declared_missing = built / "lib" / "libdeclared.a"
+            wrong = built / "lib" / "libwrong.a"
+            build = self._ctest_tree(root, {"needs-artifact": str(declared_missing),
+                                            "wrong-name": str(wrong)})
+            results = step.run_budgeted(build, ["needs-artifact", "wrong-name"], 60, 1, "",
+                                        root / "junit", 8,
+                                        declared_artifacts=frozenset({str(declared_missing)}))
+            self.assertEqual(results["unbuilt"], {"needs-artifact": str(declared_missing)})
+            self.assertEqual(results["failed"], ["wrong-name"])
+
+    def test_a_leftover_batch_report_never_reclassifies_a_current_failure(self) -> None:
+        if shutil.which("ctest") is None or shutil.which("cmake") is None:
+            self.skipTest("needs cmake and ctest")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            built = root / "ctest-build"
+            missing = built / "lib" / "libdeclared.a"
+            # Earlier run: "t" sat in batch 1 and reported the declared artifact missing.
+            (root / "junit" / "batch-1.xml").write_text(
+                '<testsuite><testcase name="t"><failure message="Failed"/>'
+                f"<system-out>cannot find {missing}</system-out></testcase></testsuite>",
+                encoding="utf-8")
+            # Now "t" runs first and fails for a different reason.
+            build = self._ctest_tree(root, {"t": str(built / "lib" / "other.a")})
+            results = step.run_budgeted(build, ["t"], 60, 1, "", root / "junit", 8,
+                                        declared_artifacts=frozenset({str(missing)}))
+            self.assertEqual(results["failed"], ["t"])
+            self.assertEqual(results["unbuilt"], {})
+
+    def test_a_report_left_in_a_reused_directory_is_not_this_batchs_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            stale = root / "junit" / "batch-0.xml"
+            stale.write_text('<testsuite><testcase name="t"><failure message="Failed"/>'
+                             "</testcase></testsuite>", encoding="utf-8")
+            with mock.patch.object(step.subprocess, "run"):  # ctest writes nothing
+                results = step.run_budgeted(root / "build", ["t"], 60, 1, "", root / "junit", 8)
+            self.assertEqual(results["failed"], [])
+            self.assertEqual(results["excluded_or_absent"], ["t"])
+
+    # main()
+
+    def _main(self, tmp: Path, results: dict, *, flag: bool = True,
+              required: list[str] | None = None) -> int:
+        tests = results["failed"] + list(results.get("unbuilt", {}))
+        plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
+                "tests": tests, "merge_only": [], "required_input_tests": required or []}
+        results = {"passed": [], "skipped": [], "notrun": [], "excluded_or_absent": [],
+                   "seconds": 1.0, **results}
+        out = io.StringIO()
+        argv = ["--build-dir", str(tmp / "build"), "--junit-dir", str(tmp / "junit")]
+        with mock.patch.object(step, "diff_paths", return_value=["x.py"]), \
+                mock.patch.object(step, "inventory_tests", return_value={t: {} for t in tests}), \
+                mock.patch.object(step, "select", return_value=plan), \
+                mock.patch.object(step, "run_budgeted", return_value=results) as run, \
+                mock.patch.object(step, "declared_build_artifacts", return_value=frozenset({"/x"})), \
+                mock.patch.object(step, "label_base_failures", return_value={}), \
+                contextlib.redirect_stdout(out):
+            code = step.main(argv + (["--unbuilt-not-checked"] if flag else []))
+        self.output = out.getvalue()
+        self.run_args = run.call_args
+        return code
+
+    def test_an_unbuilt_test_alone_exits_not_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self.assertEqual(self._main(root, {"failed": [], "unbuilt": {"a": "/b/lib/x.a"}}),
+                             step.NOT_CHECKED)
+            self.assertIn("NOT CHECKED (unbuilt prerequisite): a needs /b/lib/x.a", self.output)
             self.assertIn('"unbuilt_not_checked": 1', self.output)
             self.assertNotIn("CTEST_FAILURE", self.output)
-
-    def test_a_missing_binary_traceback_is_not_checked(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = self._tree(tmp)
-            missing = f"{root.resolve() / 'build'}/tools/cli/pulp-cpp"
-            self._junit(root / "junit", "bench-report-schema-shellout",
-                        f"FileNotFoundError: [Errno 2] No such file or directory: '{missing}'")
-            self.assertEqual(self._main(root, ["bench-report-schema-shellout"]), step.NOT_CHECKED)
-
-    def test_control_a_failure_with_its_artifact_present_still_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = self._tree(tmp)
-            present = root.resolve() / "build" / "tools" / "cli"
-            present.mkdir(parents=True)
-            (present / "pulp-cpp").write_text("", encoding="utf-8")
-            self._junit(root / "junit", "bench-report-schema-shellout",
-                        f"FileNotFoundError: No such file or directory: '{present / 'pulp-cpp'}'")
-            self.assertEqual(self._main(root, ["bench-report-schema-shellout"]), 1)
-            self.assertIn("CTEST_FAILURE", self.output)
-
-    def test_control_an_ordinary_failure_still_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = self._tree(tmp)
-            self._junit(root / "junit", "unit-a", "assertion failed: 1 != 2")
-            self.assertEqual(self._main(root, ["unit-a"]), 1)
 
     def test_a_real_failure_beside_an_unbuilt_one_still_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = self._tree(tmp)
-            missing = f"{root.resolve() / 'build'}/lib/libx.a"
-            (root / "junit" / "batch-0.xml").write_text(
-                '<testsuite><testcase name="a"><failure>cannot find "%s"</failure></testcase>'
-                '<testcase name="b"><failure>boom</failure></testcase></testsuite>' % missing,
-                encoding="utf-8")
-            self.assertEqual(self._main(root, ["a", "b"]), 1)
+            self.assertEqual(self._main(root, {"failed": ["b"], "unbuilt": {"a": "/b/lib/x.a"}}), 1)
             self.assertIn("NOT CHECKED (unbuilt prerequisite): a needs", self.output)
+            self.assertIn("CTEST_FAILURE", self.output)
 
-    def test_ci_without_the_flag_keeps_the_failure(self) -> None:
+    def test_an_unbuilt_required_check_is_not_checked_and_not_also_unexecuted(self) -> None:
+        # The diagnostics and the exit code agree: no "did not execute" error
+        # beside NOT CHECKED, and 77 rather than 1.
         with tempfile.TemporaryDirectory() as tmp:
             root = self._tree(tmp)
-            missing = f"{root.resolve() / 'build'}/lib/libx.a"
-            self._junit(root / "junit", "a", f'cannot find "{missing}"')
-            self.assertEqual(self._main(root, ["a"], flag=False), 1)
+            code = self._main(root, {"failed": [], "unbuilt": {"req": "/b/lib/x.a"}},
+                              required=["req"])
+            self.assertEqual(code, step.NOT_CHECKED)
+            self.assertNotIn("did not execute", self.output)
+            self.assertIn('"required_input_not_executed": []', self.output)
+
+    def test_control_a_required_check_that_never_ran_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            code = self._main(root, {"failed": [], "unbuilt": {"a": "/b/lib/x.a"}},
+                              required=["req"])
+            self.assertEqual(code, 1)
+
+    def test_the_flag_alone_hands_run_budgeted_the_declared_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self._main(root, {"failed": ["a"]}, flag=True)
+            self.assertEqual(self.run_args.args[-1], frozenset({"/x"}))
+            self._main(root, {"failed": ["a"]}, flag=False)
+            self.assertEqual(self.run_args.args[-1], frozenset())
+            self.assertEqual(self.run_args.kwargs, {})
 
 
 class AdmissionTests(unittest.TestCase):

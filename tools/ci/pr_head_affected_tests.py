@@ -57,7 +57,10 @@ selected merge-only check was skipped for budget, a required path family
 reached by the diff selected no test, or a test such a family selected did
 not run (excluded by label or absent); 0 otherwise (including when
 nothing was selected or only ordinary affected tests were deferred), 2 when an
-input could not be read.
+input could not be read. With `--unbuilt-not-checked` (the local pre-push mode;
+CI never sets it) a failure whose own batch report says a build artifact the
+build graph declares is missing is NOT CHECKED, not a failure: exit 77 when
+nothing else failed, 1 as before otherwise.
 """
 
 from __future__ import annotations
@@ -665,7 +668,7 @@ def project(build: Path, root: Path, paths: list[str]) -> inventory.Selection:
     while True:
         selection = inventory.project_affected(
             model, changed, deleted, deps_db, tests,
-            inventory.DEFAULT_PROJECTION_THRESHOLD, [], families)
+            inventory.DEFAULT_PROJECTION_THRESHOLD, [], families, hosted=True)
         unowned = _UNOWNED.match(selection.reason) if selection.mode == "all" else None
         if not unowned or unowned.group(1) not in changed or len(set_aside) >= 200:
             break
@@ -835,35 +838,71 @@ def junit_failure_evidence(path: Path) -> dict[str, str]:
 
 
 _MISSING_MARKERS = ("cannot find", "no such file", "not found", "does not exist")
+_PATH_CHARS = r"\w./+@%=,-"
 
 
-def unbuilt_prerequisites(junit_dir: Path, build: Path, failed: list[str]) -> dict[str, str]:
-    """Failed tests whose output names a missing path under the build tree.
+def junit_case_output(case: ET.Element) -> str:
+    """Everything one testcase reported: CTest puts the output in system-out/err
+    beside an empty failure element, so the failure text alone is not enough."""
+    parts = []
+    for tag in ("failure", "error", "system-out", "system-err"):
+        for node in case.findall(tag):
+            parts.append(node.text or "")
+    return "\n".join(parts)
+
+
+def junit_case_outputs(path: Path) -> dict[str, str]:
+    """Output of each failed testcase in one batch report."""
+    outputs: dict[str, str] = {}
+    if not path.is_file():
+        return outputs
+    for case in ET.parse(path).getroot().iter("testcase"):
+        if case.find("failure") is not None or case.find("error") is not None:
+            outputs[case.get("name", "")] = junit_case_output(case)
+    return outputs
+
+
+def declared_build_artifacts(build: Path) -> frozenset[str]:
+    """Normalized absolute paths the build graph declares it produces.
+
+    Empty when the file-API reply cannot be read: with no declaration there is
+    no evidence, so no failure is ever called an unbuilt prerequisite.
+    """
+    try:
+        model = inventory.load_codemodel_targets(build)
+    except (OSError, ValueError, inventory.InventoryError):
+        return frozenset()
+    root = os.path.normpath(os.path.abspath(build))
+    paths = set()
+    for target in model.targets.values():
+        for artifact in target.artifacts:
+            path = os.path.normpath(os.path.join(root, artifact))
+            if path.startswith(root + os.sep):
+                paths.add(path)
+    return frozenset(paths)
+
+
+def unbuilt_prerequisite(output: str, declared: frozenset[str]) -> str | None:
+    """The declared build artifact, missing on disk, that this output says is missing.
 
     A configured but unbuilt tree lacks artifacts a selected test installs or
-    runs (a static library, a CLI binary). That test did not fail on the change:
-    it could not run. Only a failure whose own output both names a path under
-    ``build`` that does not exist and says it is missing counts; a test that
-    fails with its artifact present stays a failure.
+    runs. Such a test could not run; it did not fail on the change. Three things
+    must hold together: the complete normalized path is one the build graph
+    declares, it does not exist, and the same line says something is missing.
+    A path the graph does not declare (a wrong library filename in an install
+    script, say) is never matched, so a real regression stays a failure, and
+    matching whole declared paths cannot cut a name at a space or comma.
     """
-    wanted = set(failed)
-    found: dict[str, str] = {}
-    prefix = re.escape(str(build))
-    for report in sorted(p for p in junit_dir.iterdir() if p.name.startswith("batch-") and p.suffix == ".xml"):
-        for case in ET.parse(report).getroot().iter("testcase"):
-            name = case.get("name", "")
-            node = case.find("failure")
-            if node is None:
-                node = case.find("error")
-            if name not in wanted or node is None:
+    for line in output.splitlines():
+        lowered = line.lower()
+        if not any(marker in lowered for marker in _MISSING_MARKERS):
+            continue
+        for path in sorted(declared):
+            if os.path.lexists(path):
                 continue
-            for line in (node.text or "").splitlines():
-                if not any(marker in line.lower() for marker in _MISSING_MARKERS):
-                    continue
-                for token in re.findall(prefix + r"/[^\s'\"():,]+", line):
-                    if not Path(token).exists():
-                        found.setdefault(name, token)
-    return found
+            if re.search(rf"(?<![{_PATH_CHARS}])" + re.escape(path) + rf"(?![{_PATH_CHARS}])", line):
+                return path
+    return None
 
 
 def annotation_escape(value: str) -> str:
@@ -873,13 +912,19 @@ def annotation_escape(value: str) -> str:
 
 def run_budgeted(build: Path, tests: list[str], budget: float, jobs: int,
                  label_exclude: str, junit_dir: Path, chunk: int,
-                 priority_count: int = 0) -> dict:
-    """Run one priority batch, then fixed-size ordinary batches."""
+                 priority_count: int = 0,
+                 declared_artifacts: frozenset[str] = frozenset()) -> dict:
+    """Run one priority batch, then fixed-size ordinary batches.
+
+    ``declared_artifacts`` (the build graph's outputs) lets a failure whose own
+    batch report names a declared, missing artifact be returned under
+    ``unbuilt`` instead of ``failed``; empty means every failure stays one.
+    """
     start = time.monotonic()
     deadline = start + budget
     deadline_wall = time.time() + budget
     results = {"passed": [], "failed": [], "skipped": [], "notrun": [],
-               "excluded_or_absent": [], "failure_evidence": {}}
+               "excluded_or_absent": [], "failure_evidence": {}, "unbuilt": {}}
     index = min(priority_count, len(tests)) if priority_count > 0 else 0
     batches = []
     if priority_count > 0:
@@ -893,6 +938,9 @@ def run_budgeted(build: Path, tests: list[str], budget: float, jobs: int,
         listing = junit_dir / f"batch-{batch_index}.txt"
         listing.write_text("".join(f"{t}\n" for t in batch), encoding="utf-8")
         junit = junit_dir / f"batch-{batch_index}.xml"
+        # A report left by an earlier run in a reused directory is not this
+        # batch's result: remove it so only what this ctest wrote is read.
+        junit.unlink(missing_ok=True)
         stop_time = time.strftime("%H:%M:%S", time.localtime(deadline_wall + 0.999))
         command = ["ctest", "--test-dir", str(build), "--tests-from-file", str(listing),
                    "--output-on-failure", "-C", "Release", "--timeout", "120",
@@ -907,12 +955,17 @@ def run_budgeted(build: Path, tests: list[str], budget: float, jobs: int,
         timeout_tests = junit_timeout_tests(junit, batch_started, batch_ended)
         budget_timeout = batch_ended >= deadline
         results["failure_evidence"].update(junit_failure_evidence(junit))
+        outputs = junit_case_outputs(junit) if declared_artifacts else {}
         for test in batch:
             state = outcomes.get(test)
             if state == "fail" and budget_timeout and test in timeout_tests:
                 results["skipped"].append(test)
             elif state == "fail":
-                results["failed"].append(test)
+                artifact = unbuilt_prerequisite(outputs.get(test, ""), declared_artifacts)
+                if artifact:
+                    results["unbuilt"][test] = artifact
+                else:
+                    results["failed"].append(test)
             elif state == "run":
                 results["passed"].append(test)
             elif state == "notrun":
@@ -1224,14 +1277,13 @@ def main(argv: list[str] | None = None) -> int:
         chunk = args.chunk or max(8 * args.jobs, 16)
         critical = priority_count(plan, plan["tests"])
         results = run_budgeted(build, plan["tests"], budget, args.jobs,
-                               args.label_exclude, junit_dir, chunk, critical)
-    unbuilt: dict[str, str] = {}
-    if args.unbuilt_not_checked and results["failed"] and plan["tests"]:
-        unbuilt = unbuilt_prerequisites(junit_dir, build, results["failed"])
-        results["failed"] = [t for t in results["failed"] if t not in unbuilt]
-        for test, artifact in sorted(unbuilt.items()):
-            print(f"pr-head-affected-tests: NOT CHECKED (unbuilt prerequisite): {test} needs "
-                  f"{artifact}, which this tree has not built; build it or let CI run it.")
+                               args.label_exclude, junit_dir, chunk, critical,
+                               declared_build_artifacts(build) if args.unbuilt_not_checked
+                               else frozenset())
+    unbuilt: dict[str, str] = dict(results.get("unbuilt", {}))
+    for test, artifact in sorted(unbuilt.items()):
+        print(f"pr-head-affected-tests: NOT CHECKED (unbuilt prerequisite): {test} needs "
+              f"{artifact}, which this tree has not built; build it or let CI run it.")
     pre_existing: list[str] = []
     if results["failed"]:
         try:
@@ -1264,7 +1316,10 @@ def main(argv: list[str] | None = None) -> int:
     executed = (set(results["passed"]) | set(results["failed"]) | set(pre_existing)
                 | set(dropped) | set(blocking))
     executed |= fast_lane_executed(build, set(required_inputs), args.fast_junit)
-    unexecuted_required = [t for t in required_inputs if t in names and t not in executed]
+    # An unbuilt test is reported NOT CHECKED above, so it is neither executed
+    # nor "unexecuted": the exit code (77, not 1) and the diagnostics agree.
+    unexecuted_required = [t for t in required_inputs
+                           if t in names and t not in executed and t not in unbuilt]
     summary = {
         "schema": SCHEMA, "mode": plan["mode"], "reason": plan["reason"],
         "changed_files": plan["changed"], "families": plan["families"],
