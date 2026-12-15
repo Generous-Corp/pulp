@@ -40,6 +40,8 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       mode: ${{ steps.matrix.outputs.mode }}
+      vellum_run_id: ${{ steps.matrix.outputs.vellum_run_id }}
+      vellum_artifact: ${{ steps.matrix.outputs.vellum_artifact }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -142,8 +144,9 @@ jobs:
           retention-days: 14
 
   # The Pulp ledger in Vellum mode against a Vellum CI build, with no release.
-  # Green means the mode configures (a stale or unknown retirement entry fails
-  # the configure), builds, and its registered tests pass.
+  # A pass means the mode configures (a stale or unknown retirement entry fails
+  # the configure), builds, and the selected tests pass. CTest counts a skipped
+  # test as passed, so the job summary lists every skipped case.
   ledger:
     name: Vellum-mode ledger (${{ matrix.platform }})
     needs: select-platform
@@ -157,8 +160,8 @@ jobs:
       LEDGER_PLATFORM: ${{ matrix.platform }}
       LEDGER_BUILD: build-vellum-ledger
       LEDGER_EVIDENCE: vellum-ledger-evidence
-      VELLUM_RUN_ID: ${{ inputs.vellum_run_id }}
-      VELLUM_ARTIFACT: ${{ inputs.vellum_artifact }}
+      VELLUM_RUN_ID: ${{ needs.select-platform.outputs.vellum_run_id }}
+      VELLUM_ARTIFACT: ${{ needs.select-platform.outputs.vellum_artifact }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -188,22 +191,28 @@ jobs:
         shell: bash
         run: python3 tools/scripts/fetch_skia_for_release.py "$LEDGER_PLATFORM" --dest external/skia-build
 
-      - name: Read the Vellum run's head commit
+      # Only a successful run of the Vellum workflow that publishes this
+      # platform's SDK, built from Vellum's main, may replace the pinned SDK.
+      - name: Verify the Vellum producer run and its artifact
         id: run
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha="$(gh api "repos/Generous-Corp/vellum/actions/runs/$VELLUM_RUN_ID" --jq .head_sha)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh api "repos/Generous-Corp/vellum/actions/runs/$VELLUM_RUN_ID" > "$RUNNER_TEMP/vellum-run.json"
+          gh api "repos/Generous-Corp/vellum/actions/runs/$VELLUM_RUN_ID/artifacts?per_page=100" \
+            > "$RUNNER_TEMP/vellum-artifacts.json"
+          python3 tools/ci/vellum_product_smoke.py producer-run "$RUNNER_TEMP/vellum-run.json" \
+            "$RUNNER_TEMP/vellum-artifacts.json" "$LEDGER_PLATFORM" "$VELLUM_RUN_ID"
 
       - name: Download the Vellum SDK artifact
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.vellum_artifact }}
+          artifact-ids: ${{ steps.run.outputs.artifact_id }}
+          merge-multiple: true
           repository: Generous-Corp/vellum
-          run-id: ${{ inputs.vellum_run_id }}
+          run-id: ${{ needs.select-platform.outputs.vellum_run_id }}
           github-token: ${{ github.token }}
           path: vellum-sdk
 
@@ -246,6 +255,11 @@ jobs:
           ctest --test-dir "$LEDGER_BUILD" -C Release --output-on-failure --no-tests=error \
             -LE 'validation|slow|performance|bench|quality-lab' --timeout 300 \
             --output-junit "$GITHUB_WORKSPACE/$LEDGER_EVIDENCE/ctest.xml"
+
+      - name: Report the ledger's tests and skips
+        if: ${{ !cancelled() && hashFiles('vellum-ledger-evidence/ctest.xml') != '' }}
+        shell: bash
+        run: python3 tools/ci/vellum_product_smoke.py ledger-report "$LEDGER_EVIDENCE/ctest.xml"
 
       - name: Upload ledger evidence
         if: ${{ !cancelled() }}

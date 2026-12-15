@@ -732,6 +732,8 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
         self.assertEqual(selector["outputs"], {
             "matrix": "${{ steps.matrix.outputs.matrix }}",
             "mode": "${{ steps.matrix.outputs.mode }}",
+            "vellum_run_id": "${{ steps.matrix.outputs.vellum_run_id }}",
+            "vellum_artifact": "${{ steps.matrix.outputs.vellum_artifact }}",
         })
         checkout = {
             "uses": "actions/checkout@v7.0.1",
@@ -775,7 +777,7 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
     def test_ledger_job_checks_the_artifact_before_it_configures(self) -> None:
         steps = self.read_smoke_workflow()["jobs"]["ledger"]["steps"]
         names = [step.get("name") for step in steps]
-        order = ["Read the Vellum run's head commit", "Download the Vellum SDK artifact",
+        order = ["Verify the Vellum producer run and its artifact", "Download the Vellum SDK artifact",
                  "Check the artifact is the requested platform and commit",
                  "Configure Pulp in Vellum mode", "Build", "Run the ledger's tests"]
         self.assertEqual([names.index(name) for name in order],
@@ -783,7 +785,21 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
         by_name = {step["name"]: step for step in steps if "name" in step}
         download = by_name["Download the Vellum SDK artifact"]["with"]
         self.assertEqual(download["repository"], "Generous-Corp/vellum")
-        self.assertEqual(download["run-id"], "${{ inputs.vellum_run_id }}")
+        self.assertEqual(download["run-id"], "${{ needs.select-platform.outputs.vellum_run_id }}")
+        # The download names the one artifact the producer check verified, by ID.
+        self.assertEqual(download["artifact-ids"], "${{ steps.run.outputs.artifact_id }}")
+        self.assertNotIn("name", download)
+        producer = by_name["Verify the Vellum producer run and its artifact"]
+        self.assertEqual(producer["id"], "run")
+        self.assertIn("vellum_product_smoke.py producer-run", producer["run"])
+        self.assertNotIn("${{", producer["run"])
+        # The jobs use the selector's checked values, never the raw dispatch inputs.
+        ledger_env = self.read_smoke_workflow()["jobs"]["ledger"]["env"]
+        self.assertEqual(ledger_env["VELLUM_RUN_ID"], "${{ needs.select-platform.outputs.vellum_run_id }}")
+        self.assertEqual(ledger_env["VELLUM_ARTIFACT"],
+                         "${{ needs.select-platform.outputs.vellum_artifact }}")
+        report = by_name["Report the ledger's tests and skips"]
+        self.assertIn("vellum_product_smoke.py ledger-report", report["run"])
         check = by_name["Check the artifact is the requested platform and commit"]
         self.assertIn("vellum_product_smoke.py artifact-sdk vellum-sdk", check["run"])
         self.assertNotIn("${{", check["run"])

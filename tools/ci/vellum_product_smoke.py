@@ -48,6 +48,16 @@ ARTIFACT_NAME_PREFIX = "vellum-ci-sdk-"
 ARTIFACT_PROVENANCE = "vellum-artifact.json"
 ARTIFACT_SCHEMA = "vellum.ci-sdk-artifact.v1"
 SHA = re.compile(r"[0-9a-f]{40}")
+RUN_ID = re.compile(r"[1-9][0-9]*", re.ASCII)
+VELLUM_REPO = "Generous-Corp/vellum"
+# The Vellum workflow that publishes each platform's vellum-ci-sdk-<platform>.
+ARTIFACT_PRODUCERS = {
+    "windows-x64": ".github/workflows/windows.yml",
+    "windows-arm64": ".github/workflows/windows.yml",
+    "linux-x64": ".github/workflows/linux.yml",
+}
+# Events that build Vellum's own main: a push, its nightly schedule, or a dispatch.
+TRUSTED_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 SOFTWARE_NAMES = ("warp", "basic render", "llvmpipe", "lavapipe", "swiftshader")
 
 
@@ -55,15 +65,19 @@ def select_platform() -> None:
     platform = os.environ.get("PLATFORM", "")
     if platform not in NATIVE_RUNNERS:
         raise ValueError("Unsupported or missing smoke platform")
-    run_id = os.environ.get("VELLUM_RUN_ID", "").strip()
-    artifact = os.environ.get("VELLUM_ARTIFACT", "").strip()
+    # The jobs read these values from this selector's outputs, so they are
+    # checked exactly as given: no trimming, and ASCII digits only.
+    run_id = os.environ.get("VELLUM_RUN_ID", "")
+    artifact = os.environ.get("VELLUM_ARTIFACT", "")
     if run_id or artifact:
         # An unreleased Vellum build: the SDK comes from a Vellum CI run, so the
         # pulp.lock pin does not apply. Both inputs name it, or neither does.
-        if not run_id.isdigit() or artifact != f"{ARTIFACT_NAME_PREFIX}{platform}":
+        if not RUN_ID.fullmatch(run_id) or artifact != f"{ARTIFACT_NAME_PREFIX}{platform}":
             raise ValueError(
                 "an artifact run needs a numeric VELLUM_RUN_ID and VELLUM_ARTIFACT "
                 f"{ARTIFACT_NAME_PREFIX}{platform}")
+        if platform not in ARTIFACT_PRODUCERS:
+            raise ValueError(f"no Vellum workflow publishes a CI SDK artifact for {platform}")
         mode = "artifact"
     else:
         # Refuse an unpinned platform here, on the cheap selector, before a native runner starts.
@@ -73,6 +87,59 @@ def select_platform() -> None:
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         print(f"matrix={json.dumps(matrix)}", file=output)
         print(f"mode={mode}", file=output)
+        print(f"vellum_run_id={run_id}", file=output)
+        print(f"vellum_artifact={artifact}", file=output)
+
+
+def producer_run(run: dict, artifacts: dict, platform: str, run_id: str) -> tuple[str, int]:
+    """Return the head SHA and artifact ID of an eligible Vellum run, or refuse it.
+
+    A head SHA alone does not make a run trustworthy: a fork's pull request, a
+    failed run or another workflow at the same commit can carry an artifact of
+    the same name. Only a successful run of the workflow that publishes this
+    platform's SDK, in Generous-Corp/vellum, built from main by a trusted event,
+    may stand in for the pinned SDK, and only its one artifact of that name."""
+    if platform not in ARTIFACT_PRODUCERS:
+        raise ValueError(f"no Vellum workflow publishes a CI SDK artifact for {platform}")
+    expected = {
+        "run id": (str(run.get("id")), run_id),
+        "repository": ((run.get("repository") or {}).get("full_name"), VELLUM_REPO),
+        "head repository": ((run.get("head_repository") or {}).get("full_name"), VELLUM_REPO),
+        "workflow": (run.get("path"), ARTIFACT_PRODUCERS[platform]),
+        "branch": (run.get("head_branch"), "main"),
+        "status": (run.get("status"), "completed"),
+        "conclusion": (run.get("conclusion"), "success"),
+    }
+    for field, (found, wanted) in expected.items():
+        if found != wanted:
+            raise ValueError(f"Vellum run {run_id}: {field} is {found!r}, not {wanted!r}")
+    if run.get("event") not in TRUSTED_EVENTS:
+        raise ValueError(f"Vellum run {run_id}: event {run.get('event')!r} does not build main")
+    sha = run.get("head_sha")
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        raise ValueError(f"Vellum run {run_id}: head {sha!r} is not a full commit SHA")
+    name = f"{ARTIFACT_NAME_PREFIX}{platform}"
+    named = [entry for entry in artifacts.get("artifacts", [])
+             if isinstance(entry, dict) and entry.get("name") == name]
+    if len(named) != 1:
+        raise ValueError(f"Vellum run {run_id} has {len(named)} artifacts named {name}, not one")
+    artifact = named[0]
+    origin = artifact.get("workflow_run") or {}
+    if str(origin.get("id")) != run_id or origin.get("head_sha") != sha:
+        raise ValueError(f"artifact {name} does not belong to Vellum run {run_id} at {sha}")
+    if artifact.get("expired") is not False:
+        raise ValueError(f"artifact {name} of Vellum run {run_id} has expired")
+    artifact_id = artifact.get("id")
+    if type(artifact_id) is not int or artifact_id <= 0:
+        raise ValueError(f"artifact {name} of Vellum run {run_id} has no valid ID")
+    return sha, artifact_id
+
+
+def check_producer(run: Path, artifacts: Path, platform: str, run_id: str) -> None:
+    sha, artifact_id = producer_run(load_json(run), load_json(artifacts), platform, run_id)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"sha={sha}", file=output)
+        print(f"artifact_id={artifact_id}", file=output)
 
 
 def artifact_sdk(root: Path, platform: str, run_sha: str, lock: dict) -> Path:
@@ -266,6 +333,27 @@ def check_gpu_tests(junit: Path) -> None:
         raise ValueError("GPU audio CTest selection had missing, failed or skipped cases")
 
 
+def ledger_report(junit: Path) -> list[str]:
+    """Summarize the ledger's CTest report and name every skipped case.
+
+    A ledger pass means the selected tests passed, and a skipped test passes
+    CTest, so the skips are listed where a reader of the run will see them."""
+    cases = ET.parse(junit).findall(".//testcase")
+    if not cases:
+        raise ValueError(f"{junit} records no test cases")
+    skipped = sorted(case.attrib["name"] for case in cases
+                     if case.get("status") == "notrun" or case.find("skipped") is not None)
+    failed = sum(1 for case in cases
+                 if any(case.find(tag) is not None for tag in ("failure", "error")))
+    summary(f"Vellum-mode ledger: {len(cases)} selected tests, {failed} failed, "
+            f"{len(skipped)} skipped")
+    for name in skipped:
+        summary(f"- skipped: {name}")
+    if skipped:
+        print(f"::warning::{len(skipped)} ledger tests were skipped; see the job summary")
+    return skipped
+
+
 def target_paths(build: Path) -> tuple[Path, Path, Path, Path]:
     clap, editor, render, cli = (
         Path(line).resolve() for line in
@@ -446,6 +534,13 @@ def main() -> int:
     artifact.add_argument("root", type=Path)
     artifact.add_argument("platform", choices=PLATFORMS)
     artifact.add_argument("run_sha")
+    producer = commands.add_parser("producer-run")
+    producer.add_argument("run", type=Path)
+    producer.add_argument("artifacts", type=Path)
+    producer.add_argument("platform", choices=PLATFORMS)
+    producer.add_argument("run_id")
+    report = commands.add_parser("ledger-report")
+    report.add_argument("junit", type=Path)
     for command in ("product", "gpu"):
         step = commands.add_parser(command)
         step.add_argument("build", type=Path)
@@ -458,6 +553,10 @@ def main() -> int:
             return check_preflight(args.platform)
         elif args.command == "artifact-sdk":
             check_artifact(args.root, args.platform, args.run_sha)
+        elif args.command == "producer-run":
+            check_producer(args.run, args.artifacts, args.platform, args.run_id)
+        elif args.command == "ledger-report":
+            ledger_report(args.junit)
         else:
             check = check_product if args.command == "product" else check_gpu
             check(args.build, args.evidence.resolve())
