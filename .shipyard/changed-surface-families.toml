@@ -4054,6 +4054,7 @@ risk_class = "low"
 name = "script-readers-test_compile_input_census"
 paths = ["tools/scripts/test_compile_input_census.py"]
 tests = [
+  "a2t-repin-selftest",
   "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
