@@ -9550,10 +9550,12 @@ it, and a dispatch with a `pr_number` always keeps the macOS leg because it is
 that pull request's required `macos` gate. On a Linux-only dispatch the
 `macos` aliases (`macos`, `macos-cheap-first-blocked`) neither run nor take the
 `macos` name, and the run has its own concurrency group
-(`build-linux-only-<ref>`), so it cannot cancel a push build of `main` or be
+(`build-linux-only-<ref>`, only when `pr_number` is empty), so it cannot cancel a push build of `main` or be
 replaced by one.
 
-The launcher waits for the dispatched run and reports its terminal outcome
+The launcher passes a unique `correlation_id`, finds the run by the
+`dispatch-correlation <id>` job that carries it (`tools/ci/bind_dispatch_run.py`,
+so a concurrent dispatch is never mistaken for it), waits for that run and reports its terminal outcome
 through `offgate-report.yml`: a failed, cancelled or never-started Linux run
 opens the `off-gate red: linux-nightly` issue, and the lane is registered in
 `tools/ci/offgate-lanes.json` (36 hours) so `offgate-heartbeat.yml` reports it

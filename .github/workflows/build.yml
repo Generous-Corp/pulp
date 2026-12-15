@@ -68,6 +68,11 @@ on:
         required: false
         default: false
         type: boolean
+      correlation_id:
+        description: "Opaque id from linux-nightly.yml. Names the dispatch-correlation job so the launcher can find exactly this run; nothing else reads it"
+        required: false
+        default: ""
+        type: string
       run_macos:
         description: "Include the macOS leg of a dispatch. Disable for a scheduled Linux-only run so it does not take a macOS build VM; pull_request, merge_group and push runs ignore it"
         required: false
@@ -115,12 +120,12 @@ concurrency:
   # build-<ref> domain byte-for-byte for every non-proof event. A label event
   # does nothing unless gating is on and it is `macos-ci` applied by the fleet
   # App, so every other one gets its own domain too: sharing build-<ref> would
-  # cancel the pull request's real run. A dispatch with run_macos=false
-  # (the daily linux-nightly.yml child) gets its own domain
+  # cancel the pull request's real run. A Linux-only dispatch (run_macos=false with
+  # no pr_number, the daily linux-nightly.yml child) gets its own domain
   # for the same reason: cancel-in-progress on the shared build-<ref> group
   # would let it kill a main push build before that build publishes the caches,
   # and a push would replace a pending nightly.
-  group: build-${{ inputs.local_proof && format('local-proof-{0}', github.run_id) || (github.event.action == 'labeled' && (vars.PULP_MACOS_PR_GATING != 'true' || github.event.label.name != 'macos-ci' || github.event.sender.login != 'shipyard-local[bot]')) && format('label-noop-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && !inputs.run_macos) && format('linux-only-{0}', github.ref) || github.ref }}
+  group: build-${{ inputs.local_proof && format('local-proof-{0}', github.run_id) || (github.event.action == 'labeled' && (vars.PULP_MACOS_PR_GATING != 'true' || github.event.label.name != 'macos-ci' || github.event.sender.login != 'shipyard-local[bot]')) && format('label-noop-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && !inputs.run_macos && inputs.pr_number == '') && format('linux-only-{0}', github.ref) || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' && !inputs.local_proof }}
 
 # Every job here that has no block of its own runs with exactly these, and
@@ -2111,6 +2116,19 @@ jobs:
           )"
           git fetch --no-tags --depth=1 origin "$source_revision"
           python3 tools/scripts/a2t_structural_verification_ci.py --verify-only
+
+  # Names this run for the dispatcher. linux-nightly.yml passes a unique
+  # correlation_id and finds the run by this job's name
+  # (tools/ci/bind_dispatch_run.py), so its outcome report is bound to the exact
+  # run it started. It runs nothing else and gates nothing.
+  dispatch-correlation:
+    name: ${{ inputs.correlation_id != '' && format('dispatch-correlation {0}', inputs.correlation_id) || 'dispatch-correlation' }}
+    needs: [resolve-provider]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number == '' && inputs.correlation_id != '' && inputs.local_proof != true && inputs.local_proof != 'true' }}
+    runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - run: echo "dispatch correlation recorded"
 
   # Cheap first: the native matrix (the ~40-minute required `macos` gate VM)
   # starts only after `drift-fast` and `Enforce version & skill sync` have

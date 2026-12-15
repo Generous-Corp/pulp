@@ -1043,7 +1043,7 @@ class MacosApprovalGateTest(unittest.TestCase):
             with self.subTest(context=context):
                 # The Linux-only dispatch clause is dispatch-only; it is evaluated
                 # in test_build_pr_dispatch.LinuxOnlyDispatchTest.
-                value = (group.replace("(github.event_name == 'workflow_dispatch' && !inputs.run_macos)"
+                value = (group.replace("(github.event_name == 'workflow_dispatch' && !inputs.run_macos && inputs.pr_number == '')"
                                        " && format('linux-only-{0}', github.ref) || ", "")
                          .replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
                          .replace("format('local-proof-{0}', github.run_id)", "'local-proof-42'"))

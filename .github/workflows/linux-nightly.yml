@@ -37,6 +37,14 @@ jobs:
       conclusion: ${{ steps.watch.outputs.conclusion }}
       run_url: ${{ steps.watch.outputs.run_url }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci/bind_dispatch_run.py
+          sparse-checkout-cone-mode: false
       - name: Dispatch build.yml on main (Linux only) and wait for its outcome
         id: watch
         env:
@@ -45,30 +53,27 @@ jobs:
         run: |
           set -euo pipefail
           started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          nonce="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(date -u +%s)"
           echo "conclusion=missing" >> "$GITHUB_OUTPUT"
           gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            -f run_windows=false -f run_macos=false
-          run_id=""
-          for _ in $(seq 1 30); do
-            run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
-              --event workflow_dispatch --branch main --limit 20 \
-              --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$started\")] | sort_by(.createdAt) | .[0].databaseId // empty")"
-            [ -n "$run_id" ] && break
-            sleep 10
-          done
-          if [ -z "$run_id" ]; then
-            echo "::error title=linux-nightly::build.yml was dispatched but no run appeared within 5 minutes"
+            -f run_windows=false -f run_macos=false -f "correlation_id=$nonce"
+          # The run is found by the correlation id this dispatch carries, never
+          # by "the newest dispatch": a person or another dispatch can start a
+          # run in the same minute.
+          if ! bound="$(python3 tools/ci/bind_dispatch_run.py --repo "$GITHUB_REPOSITORY" \
+              --nonce "$nonce" --started "$started")"; then
+            echo "::error title=linux-nightly::build.yml was dispatched but no run named dispatch-correlation $nonce appeared within 10 minutes"
             exit 1
           fi
+          run_id="${bound%% *}"
+          created_at="${bound#* }"
           run_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id"
           echo "run_url=$run_url" >> "$GITHUB_OUTPUT"
-          echo "Watching $run_url" >> "$GITHUB_STEP_SUMMARY"
-          # A concurrent dispatch could be matched here; the run is still a
-          # Linux-only main build, so its outcome is a fair signal.
+          echo "Watching $run_url (created $created_at, correlation $nonce)" >> "$GITHUB_STEP_SUMMARY"
           gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 60 >/dev/null || true
           conclusion="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json conclusion --jq '.conclusion')"
           echo "conclusion=${conclusion:-missing}" >> "$GITHUB_OUTPUT"
-          echo "Linux-only build concluded: ${conclusion:-unknown}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Linux-only build concluded: ${conclusion:-missing}" >> "$GITHUB_STEP_SUMMARY"
           [ "$conclusion" = "success" ]
 
   # Off the required gate: one tracking issue per lane (offgate-report.yml).

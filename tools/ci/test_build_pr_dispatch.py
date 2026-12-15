@@ -647,7 +647,10 @@ class TrustAndIsolationTest(unittest.TestCase):
         # cancel either.
         group = self.workflow["concurrency"]["group"]
         self.assertTrue(group.startswith("build-${{") and group.rstrip().endswith("|| github.ref }}"), group)
-        self.assertNotIn("pr_number", group)
+        # pr_number appears only to EXCLUDE a bound PR dispatch from the Linux-only
+        # group (LinuxOnlyDispatchTest checks every case); it is never a discriminator.
+        self.assertEqual(group.count("pr_number"), 1)
+        self.assertIn("inputs.pr_number == ''", group)
         refs = {"dispatch": "refs/heads/topic", "pull_request": "refs/pull/7/merge",
                 "merge_group": "refs/heads/gh-readonly-queue/main/pr-7-" + "c" * 40}
         self.assertEqual(len({f"build-{ref}" for ref in refs.values()}), 3)
@@ -1148,6 +1151,9 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         self.assertEqual(groups["plain_dispatch"], "build-refs/heads/main")
         self.assertEqual(groups["linux_only"], "build-linux-only-refs/heads/main")
         self.assertEqual(groups["pr_dispatch"], "build-refs/heads/main")
+        # A pr_number dispatch is the required PR gate: it keeps its usual group
+        # whatever run_macos says, so a Linux-only group can never cancel it.
+        self.assertEqual(groups["pr_dispatch_no_macos"], groups["pr_dispatch"])
         # Both arrival orders: the push and the nightly never share a group, so
         # neither can cancel nor replace the other.
         self.assertNotEqual(groups["push"], groups["linux_only"])
@@ -1186,12 +1192,43 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         self.assertEqual(launcher[True]["schedule"], [{"cron": "7 10 * * *"}])
         job = launcher["jobs"]["dispatch"]
         self.assertEqual(job["if"], "github.repository == 'Generous-Corp/pulp'")
-        script = " ".join(job["steps"][0]["run"].replace("\\\n", " ").split())
+        watch = next(step for step in job["steps"] if step.get("id") == "watch")
+        script = " ".join(watch["run"].replace("\\\n", " ").split())
         self.assertIn('gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main '
-                      "-f run_windows=false -f run_macos=false", script)
+                      '-f run_windows=false -f run_macos=false -f "correlation_id=$nonce"', script)
         self.assertNotIn("pr_number", script)
+        # The run is bound by its correlation id, never "the newest dispatch".
+        self.assertIn('python3 tools/ci/bind_dispatch_run.py --repo "$GITHUB_REPOSITORY" '
+                      '--nonce "$nonce" --started "$started"', script)
+        self.assertNotIn("gh run list", script)
         # The resolver turns exactly this input set into a Linux-only matrix.
         self.assertEqual(self_legs(), ["linux"])
+
+    def test_the_dispatch_correlation_job_names_the_run_for_the_binder(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bind_dispatch_run", ROOT / "tools/ci/bind_dispatch_run.py")
+        binder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(binder)
+        job = workflow()["jobs"]["dispatch-correlation"]
+        # The job's evaluated name is the binder's prefix plus the id.
+        facts = {**_EVENTS["linux_only"], "inputs.correlation_id": "n1"}
+        self.assertEqual(_eval(job["name"], facts), binder.JOB_PREFIX + "n1")
+        # It runs only on a plain dispatch that carries an id.
+        self.assertTrue(_truthy(_eval(job["if"], facts)))
+        for event in ("push", "pull_request", "merge_group", "pr_dispatch", "pr_dispatch_no_macos"):
+            with self.subTest(event=event):
+                self.assertFalse(_truthy(_eval(job["if"], {**_EVENTS[event], "inputs.correlation_id": "n1"})))
+        # Two concurrent dispatches: each nonce binds only its own run, whichever
+        # run is newer or listed first, and an id with no run yet binds nothing.
+        names = {1: ["resolve-provider", binder.JOB_PREFIX + "nonce-a"],
+                 2: ["resolve-provider", binder.JOB_PREFIX + "nonce-b"],
+                 3: ["resolve-provider"]}
+        for runs in ([{"id": 1}, {"id": 2}, {"id": 3}], [{"id": 3}, {"id": 2}, {"id": 1}]):
+            self.assertEqual(binder.bind(runs, names.__getitem__, "nonce-a")["id"], 1)
+            self.assertEqual(binder.bind(runs, names.__getitem__, "nonce-b")["id"], 2)
+            self.assertIsNone(binder.bind(runs, names.__getitem__, "nonce-c"))
+        # A nonce that is a prefix of another never matches it.
+        self.assertIsNone(binder.bind([{"id": 1}], names.__getitem__, "nonce"))
 
     def test_the_launcher_reports_the_linux_runs_outcome_and_the_lane_is_registered(self) -> None:
         launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
@@ -1201,7 +1238,8 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         self.assertIn("always()", report["if"])
         self.assertEqual(report["with"]["lane"], "linux-nightly")
         self.assertIn("needs.dispatch.outputs.conclusion", report["with"]["conclusion"])
-        script = launcher["jobs"]["dispatch"]["steps"][0]["run"]
+        script = next(step for step in launcher["jobs"]["dispatch"]["steps"]
+                      if step.get("id") == "watch")["run"]
         # A run that never appears or never concludes is red ("missing"), and
         # only a success conclusion makes the launcher green.
         self.assertIn('echo "conclusion=missing" >> "$GITHUB_OUTPUT"', script)
