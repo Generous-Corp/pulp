@@ -14,7 +14,6 @@
    "tools/scripts/agent_capability_registry_types.py",
    "tools/scripts/hotspot_edit_guard.json",
    "tools/scripts/hotspot_edit_guard.py",
-   "tools/scripts/review_items_capable_pins.json",
    "tools/scripts/test_hotspot_edit_guard.py"
   ],
   "kind": "python"

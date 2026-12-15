@@ -1,5 +1,0 @@
-{
- "_comment": "Shipyard revisions whose review_verdict_status.py decides review items (Shipyard docs/review-verdict-status.md, 'Review items'). tools/scripts/hotspot_edit_guard.py treats review items as enforced only when review-verdict.yml pins one of these, read from origin/main. The change that bumps the pin to an items-capable release adds it here; v0.407.0 (44721a9f) predates items and is deliberately absent.",
- "schema": "pulp-review-items-capable-pins/v1",
- "pins": []
-}

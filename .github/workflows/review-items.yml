@@ -29,7 +29,7 @@ name: Review items
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, reopened, synchronize]
+    types: [opened, reopened, synchronize, edited]
 
 permissions:
   contents: read
@@ -37,7 +37,11 @@ permissions:
 jobs:
   review-items:
     name: review-items
-    if: github.workflow_ref == format('{0}/.github/workflows/review-items.yml@refs/heads/main', github.repository)
+    # An `edited` event is a retarget into main only when the payload carries a
+    # base change; a title or body edit has no effect on the list.
+    if: >-
+      github.workflow_ref == format('{0}/.github/workflows/review-items.yml@refs/heads/main', github.repository)
+      && (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

@@ -9,13 +9,6 @@
 # from a pinned Shipyard commit, never from the pull request's code, on
 # triggers that all run the default branch's definition of this file. See
 # Shipyard's docs/review-verdict-status.md.
-#
-# Review items are part of that one decision once the base sets
-# `[auto_merge] review_items_check` and `review_items_workflow`: the rule reads
-# the `review-items` annotation from the head's Review items run
-# (.github/workflows/review-items.yml), and an allowed head's APPROVE must
-# accept every id. That run finishes after the push, so its completion re-runs
-# this workflow below; the reader needs `checks: read` and `actions: read`.
 name: Review verdict
 
 on:
@@ -24,7 +17,7 @@ on:
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    workflows: [Review verdict trigger, Review items]
+    workflows: [Review verdict trigger]
     types: [completed]
   # Backfill: judge every open pull request, so landing or changing this
   # workflow (or running it by hand) gives each one a current status.
@@ -43,8 +36,6 @@ permissions:
   # The script re-runs the head's own run when a comment or review changes the
   # verdict, so the head's check run follows it without a new push.
   actions: write
-  # The review-items annotation lives on the items job's check run.
-  checks: read
 
 # One group per pull request on every path, so a review's run and a comment's
 # run queue behind each other; a fork's review lists no pull request and
@@ -69,13 +60,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: danielraffel/Shipyard
-          # Shipyard v0.407.0: the same approval rule as v0.384.0 (an App APPROVE
-          # counts only from a session listed in `[auto_merge]
-          # reviewer_stamp_sessions`; a HOLD from any session still counts; the
-          # author's own approval never counts; nothing carries to a new head). The
-          # commit status is `pending`, not `failure`, while a head only awaits its
-          # reviewer; the job still fails until the head is allowed.
-          ref: 44721a9f214e7836073165f66aa7bd9d26ec014d
+          # Shipyard v0.514.0: an App APPROVE counts only from a session listed in
+          # `[auto_merge] reviewer_stamp_sessions`; a HOLD from any session still
+          # counts; the author's own approval never counts. An approval is carried
+          # to a new head only when the guard proves the carry (the merge-only
+          # and rebase carries, including the review-base line a merge-queue base
+          # merge now needs); v0.407.0 carried stale approvals across such a merge.
+          # The commit status is `pending`, not `failure`, while a head only awaits
+          # its reviewer; the job still fails until the head is allowed.
+          ref: acb0339c294cbf7f4cd427c98b05dd35640b02b4
           persist-credentials: false
       - name: Set up Python
         id: python
@@ -101,16 +94,13 @@ jobs:
       contents: read
       pull-requests: read
       statuses: write
-      # Read the head's Review items run and its annotation.
-      actions: read
-      checks: read
     steps:
       - name: Check out the pinned rule
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: danielraffel/Shipyard
           # Same pinned commit as the review-verdict job.
-          ref: 44721a9f214e7836073165f66aa7bd9d26ec014d
+          ref: acb0339c294cbf7f4cd427c98b05dd35640b02b4
           persist-credentials: false
       - name: Set up Python
         id: python

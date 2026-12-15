@@ -18,27 +18,16 @@ GIT_ENV = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": "/n
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 AGGREGATE = "test/ctest_script_inputs.json"
+# Every file that looks like an activated review-item gate. The guard must
+# ignore all of it: nothing in this repo enforces items yet.
 ENFORCED_CONFIG = """[auto_merge]
-reviewer_signers = ["pulp-review"]
-review_items_check = "review-items"   # the items job
+review_items_check = "review-items"
 review_items_workflow = ".github/workflows/review-items.yml"
-
-[auto_merge.reviewer_signer_identities]
 
 [governance]
 required_status_checks = ["macos", "review-verdict"]
 """
 PIN = "44721a9f214e7836073165f66aa7bd9d26ec014d"
-ITEMS_WORKFLOW = "jobs:\n  review-items:\n    name: review-items\n"
-VERDICT_YML = ("steps:\n  - uses: actions/checkout@v7\n    with:\n"
-               "      repository: danielraffel/Shipyard\n      # pinned\n      ref: " + PIN + "\n")
-
-
-def enable_gate(repo, pins=(PIN,), verdict=VERDICT_YML, items=ITEMS_WORKFLOW) -> None:
-    """The files that make review-item enforcement verifiable at a revision."""
-    repo.write(".github/workflows/review-items.yml", items)
-    repo.write(".github/workflows/review-verdict.yml", verdict)
-    repo.write("tools/scripts/review_items_capable_pins.json", json.dumps({"pins": list(pins)}))
 FRAGMENT = "test/ctest_script_inputs/tests/alpha.json"
 
 
@@ -237,15 +226,12 @@ class GuardTests(unittest.TestCase):
                             "register a hotspot only once its fragments exist")
             self.assertFalse((root / spot["path"]).exists(), f"{spot['path']} is back beside its fragments")
 
-    def _serialized_repo(self, tmp: str, enforced: bool = True) -> tuple[Repo, str, Path]:
+    def _serialized_repo(self, tmp: str) -> tuple[Repo, str, Path]:
         """A base with one serialized hotspot; `enforced` sets the base's
         review-item keys, so Shipyard's rule (not this guard) enforces items."""
         repo = Repo(Path(tmp))
         serialized = "docs/status/consumption-profiles.json"
         repo.write(serialized, "{}\n")
-        repo.write(".shipyard/config.toml", ENFORCED_CONFIG if enforced else "[auto_merge]\n")
-        if enforced:
-            enable_gate(repo)
         repo.commit("base", ".")
         repo.git("branch", "base-ref")
         registry = Path(tmp) / "registry.json"
@@ -258,83 +244,68 @@ class GuardTests(unittest.TestCase):
         }), encoding="utf-8")
         return repo, serialized, registry
 
-    def _items(self, repo: Repo, registry: Path, env: dict | None = None,
-               policy_ref: str = "base-ref", base: str = "base-ref"
-               ) -> tuple[subprocess.CompletedProcess, list[dict]]:
+    def _items(self, repo: Repo, registry: Path, env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[dict]]:
         out = repo.root.parent / "review-items.json"
-        res = repo.run("--base", base, "--policy-ref", policy_ref, "--registry", str(registry),
+        res = repo.run("--base", "base-ref", "--registry", str(registry),
                        "--review-items-json", str(out), env=env)
         items = json.loads(out.read_text(encoding="utf-8"))["items"] if out.exists() else []
         return res, items
 
-    def test_serialized_hotspot_without_a_trailer_is_a_review_item_not_a_failure(self) -> None:
+    def test_serialized_hotspot_without_a_trailer_fails_like_main(self) -> None:
+        for event in ({}, {"GITHUB_EVENT_NAME": "merge_group"}, {"GITHUB_EVENT_NAME": "pull_request"}):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
+                repo, serialized, registry = self._serialized_repo(tmp)
+                repo.write(serialized, "{\"changed\": true}\n")
+                repo.commit("regenerate", serialized)
+                res, items = self._items(repo, registry, env=event)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("SERIALIZED_HOTSPOT_EDIT", res.stdout)
+                self.assertIn("Serialized-Hotspot: " + serialized, res.stdout)
+                self.assertNotIn("accepted", res.stdout)
+                # The producer's list is still written.
+                self.assertEqual([(i["id"], i["change"]) for i in items],
+                                 [("hotspot:" + serialized, "changed")])
+
+    def test_no_activation_evidence_changes_the_guard(self) -> None:
+        # Nothing reads review items yet, so a base that carries every file of an
+        # activated gate (keys, required check, items workflow, pinned reader)
+        # still refuses a serialized change, and a trailer is the only exception.
         with tempfile.TemporaryDirectory() as tmp:
             repo, serialized, registry = self._serialized_repo(tmp)
+            repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
+            repo.write(".github/workflows/review-items.yml", "jobs:\n  review-items:\n    name: review-items\n")
+            repo.write(".github/workflows/review-verdict.yml", "ref: " + PIN + "\n")
+            repo.commit("activate", ".")
+            repo.git("branch", "-f", "base-ref")
             repo.write(serialized, "{\"changed\": true}\n")
             repo.commit("regenerate", serialized)
-            res, items = self._items(repo, registry)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertIn("SERIALIZED_HOTSPOT_EDIT", res.stdout)
-            self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
-            self.assertIn("accept-review-item: hotspot:" + serialized, res.stdout)
-            self.assertEqual([(i["id"], i["change"], i["author_note"]) for i in items],
-                             [("hotspot:" + serialized, "changed", None)])
-            self.assertNotIn("accepted_by", items[0])
-            # A process env var is invisible to CI and to a reviewer; it changes nothing.
-            _, env_items = self._items(repo, registry, env={"PULP_ALLOW_SERIALIZED_HOTSPOT": "1"})
-            self.assertEqual(env_items, items)
+            for event in ({}, {"GITHUB_EVENT_NAME": "merge_group"}):
+                res, _ = self._items(repo, registry, env=event)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            repo.git("commit", "-q", "--amend", "-m", "regenerate\n\nSerialized-Hotspot: " + serialized
+                     + " reason=census owner")
+            # The trailer exception works in a pull request and in a merge group.
+            for event in ({}, {"GITHUB_EVENT_NAME": "pull_request"}, {"GITHUB_EVENT_NAME": "merge_group"}):
+                res, _ = self._items(repo, registry, env=event)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("reason=census owner; accepted", res.stdout)
 
-    def test_deleting_a_serialized_hotspot_is_a_review_item(self) -> None:
+    def test_deleting_or_renaming_a_serialized_hotspot_is_refused(self) -> None:
         # Unlike a fragment-mode aggregate, whose deletion is its migration, a
         # serialized aggregate has one writer: removing it is a change to it.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp)
-            repo.git("rm", "-q", serialized)
-            repo.git("commit", "-q", "-m", "drop the census")
-            res, items = self._items(repo, registry)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertIn("change=deleted", res.stdout)
-            self.assertEqual([(i["id"], i["change"]) for i in items],
-                             [("hotspot:" + serialized, "deleted")])
-
-    def test_renaming_a_serialized_hotspot_away_is_a_review_item(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp)
-            repo.git("mv", serialized, "docs/status/elsewhere.json")
-            repo.git("commit", "-q", "-m", "move the census")
-            _, items = self._items(repo, registry)
-            self.assertEqual([(i["id"], i["change"]) for i in items],
-                             [("hotspot:" + serialized, "deleted")])
-
-    def test_a_fragment_hotspot_edit_still_fails_beside_a_serialized_item(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp)
-            spots = json.loads(registry.read_text(encoding="utf-8"))
-            spots["hotspots"].append({"path": AGGREGATE, "fragments": "test/ctest_script_inputs/",
-                                      "writer": "w"})
-            registry.write_text(json.dumps(spots), encoding="utf-8")
-            repo.write(serialized, "{\"changed\": true}\n")
-            repo.write(AGGREGATE, "{}\n")
-            repo.commit("regenerate and hand edit", serialized, AGGREGATE)
-            res, items = self._items(repo, registry)
-            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-            self.assertIn("HOTSPOT_AGGREGATE_EDIT", res.stdout)
-            self.assertEqual([i["id"] for i in items], ["hotspot:" + serialized])
-
-    def test_a_serialized_hotspot_trailer_is_context_not_an_acceptance(self) -> None:
-        # Commit text is written by the author; only the reviewer accepts an item.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp)
-            repo.write(serialized, "{\"changed\": true}\n")
-            repo.commit("regenerate census\n\nSerialized-Hotspot: " + serialized
-                        + " reason=single writer for the census refresh", serialized)
-            res, items = self._items(repo, registry)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertIn("author_note=single writer for the census refresh", res.stdout)
-            self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
-            self.assertIn("accept-review-item: hotspot:" + serialized, res.stdout)
-            self.assertEqual([(i["id"], i["author_note"]) for i in items],
-                             [("hotspot:" + serialized, "single writer for the census refresh")])
+        for how in ("rm", "mv"):
+            with self.subTest(how), tempfile.TemporaryDirectory() as tmp:
+                repo, serialized, registry = self._serialized_repo(tmp)
+                if how == "rm":
+                    repo.git("rm", "-q", serialized)
+                else:
+                    repo.git("mv", serialized, "docs/status/elsewhere.json")
+                repo.git("commit", "-q", "-m", "drop the census")
+                res, items = self._items(repo, registry)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("change=deleted", res.stdout)
+                self.assertEqual([(i["id"], i["change"]) for i in items],
+                                 [("hotspot:" + serialized, "deleted")])
 
     def test_a_serialized_hotspot_note_needs_a_reason_and_the_exact_path(self) -> None:
         for trailer in ("Serialized-Hotspot: docs/status/consumption-profiles.json",
@@ -344,7 +315,8 @@ class GuardTests(unittest.TestCase):
                 repo, serialized, registry = self._serialized_repo(tmp)
                 repo.write(serialized, "{\"changed\": true}\n")
                 repo.commit("regenerate\n\n" + trailer, serialized)
-                _, items = self._items(repo, registry)
+                res, items = self._items(repo, registry)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
                 self.assertEqual([i["author_note"] for i in items], [None])
 
     def test_a_serialized_hotspot_note_on_the_base_side_is_not_read(self) -> None:
@@ -356,183 +328,23 @@ class GuardTests(unittest.TestCase):
             repo.git("checkout", "-q", "-b", "topic", "HEAD~1")
             repo.write(serialized, "{\"changed\": true}\n")
             repo.commit("regenerate", serialized)
-            _, items = self._items(repo, registry)
-            self.assertEqual([i["author_note"] for i in items], [None])
-
-    def test_without_the_base_keys_a_serialized_change_still_fails(self) -> None:
-        # Nothing enforces an item until the base sets both keys, so the guard
-        # keeps refusing the change rather than passing an unread item.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
-            repo.write(serialized, "{\"changed\": true}\n")
-            repo.commit("regenerate", serialized)
             res, items = self._items(repo, registry)
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-            self.assertIn("Serialized-Hotspot: " + serialized, res.stdout)
-            self.assertNotIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
-            self.assertEqual([i["id"] for i in items], ["hotspot:" + serialized])
+            self.assertEqual([i["author_note"] for i in items], [None])
 
-    def test_without_the_base_keys_the_writer_line_admits_the_change(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
-            repo.write(serialized, "{\"changed\": true}\n")
-            repo.commit("regenerate\n\nSerialized-Hotspot: " + serialized + " reason=census owner",
-                        serialized)
-            res, _ = self._items(repo, registry)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertIn("reason=census owner; accepted", res.stdout)
-
-    def test_a_branch_cannot_turn_enforcement_on_in_its_own_config(self) -> None:
-        # The switch is read from the base revision: a branch that adds the keys
-        # to its own copy would otherwise pass an item nothing reads.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
-            repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
-            repo.write(serialized, "{\"changed\": true}\n")
-            repo.commit("regenerate and enable items", serialized, ".shipyard/config.toml")
-            res, _ = self._items(repo, registry)
-            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-
-    def test_enforcement_needs_both_keys_set_in_the_auto_merge_table(self) -> None:
-        cases = {
-            "both": (ENFORCED_CONFIG, True),
-            "one key": ('[auto_merge]\nreview_items_check = "review-items"\n', False),
-            "empty value": ('[auto_merge]\nreview_items_check = ""\n'
-                            'review_items_workflow = ".github/workflows/review-items.yml"\n', False),
-            "other table": ('[auto_merge]\n[other]\nreview_items_check = "review-items"\n'
-                            'review_items_workflow = ".github/workflows/review-items.yml"\n', False),
-            "commented out": ('[auto_merge]\n# review_items_check = "review-items"\n'
-                              'review_items_workflow = ".github/workflows/review-items.yml"\n', False),
-        }
-        for name, (config, expected) in cases.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo = Repo(Path(tmp))
-                repo.write(".shipyard/config.toml", config)
-                enable_gate(repo)
-                repo.commit("base", ".")
-                self.assertIs(guard.review_items_enforced(repo.root, "HEAD"), expected)
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Repo(Path(tmp))
-            repo.commit("no config", ".")
-            self.assertFalse(guard.review_items_enforced(repo.root, "HEAD"))
-
-    def test_policy_states_separate_unreadable_from_pre_activation(self) -> None:
-        cases = {
-            "enforced": (ENFORCED_CONFIG, guard.ENFORCED),
-            "keys absent": ("[auto_merge]\n", guard.PRE_ACTIVATION),
-            "no table": ('[other]\nx = 1\n', guard.PRE_ACTIVATION),
-            "invalid toml": ('[auto_merge\nreview_items_check = "a"\n', guard.UNREADABLE),
-            "wrong type": ('[auto_merge]\nreview_items_check = 1\n'
-                           'review_items_workflow = "w"\n', guard.UNREADABLE),
-            "table is a string": ('auto_merge = "x"\n', guard.UNREADABLE),
-            "key text inside a value": ('[auto_merge]\nnote = """\nreview_items_check = "a"\n'
-                                        'review_items_workflow = "b"\n"""\n', guard.PRE_ACTIVATION),
-        }
-        for name, (config, expected) in cases.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo = Repo(Path(tmp))
-                repo.write(".shipyard/config.toml", config)
-                enable_gate(repo)
-                repo.commit("base", ".")
-                self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), expected)
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Repo(Path(tmp))
-            repo.commit("no config", ".")
-            self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.UNREADABLE)
-            self.assertEqual(guard.review_items_policy(repo.root, "no-such-ref"), guard.UNREADABLE)
-
-    def test_keys_alone_do_not_activate_enforcement(self) -> None:
-        # r3-f2: two keys are not proof that a gate decides items. Each missing
-        # piece of the gate keeps the policy pre-activation (the hard guard).
-        gates = {
-            "pin predates items": dict(pins=()),
-            "pin differs": dict(pins=("0" * 40,)),
-            "verdict workflow has no pin": dict(verdict="steps: []\n"),
-            "items job missing": dict(items="jobs:\n  other:\n    name: other\n"),
-        }
-        for name, kw in gates.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo = Repo(Path(tmp))
-                repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
-                enable_gate(repo, **kw)
-                repo.commit("base", ".")
-                self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.PRE_ACTIVATION)
-        with self.subTest("not required"), tempfile.TemporaryDirectory() as tmp:
-            repo = Repo(Path(tmp))
-            repo.write(".shipyard/config.toml",
-                       ENFORCED_CONFIG.replace('["macos", "review-verdict"]', '["macos"]'))
-            enable_gate(repo)
-            repo.commit("base", ".")
-            self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.PRE_ACTIVATION)
-        with self.subTest("no pins file"), tempfile.TemporaryDirectory() as tmp:
-            repo = Repo(Path(tmp))
-            repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
-            enable_gate(repo)
-            (repo.root / "tools/scripts/review_items_capable_pins.json").unlink()
-            repo.commit("base", ".")
-            self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.PRE_ACTIVATION)
-
-    def test_a_merge_group_that_registers_and_edits_a_path_fails_closed(self) -> None:
-        # r3-f3: the items job runs on pull requests only, so a batch that adds
-        # a path to the registry and edits it is covered by no entry's item.
+    def test_a_fragment_hotspot_edit_fails_beside_a_serialized_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, serialized, registry = self._serialized_repo(tmp)
-            repo.git("branch", "-f", "base-ref")
-            base_registry = json.loads((repo.root / guard.REGISTRY).read_text(encoding="utf-8"))
-            (repo.root / guard.REGISTRY).write_text(json.dumps(
-                {"schema": guard.SCHEMA, "hotspots": [{"mode": "serialized", "path": serialized,
-                                                      "writer": "w"}]}), encoding="utf-8")
-            repo.commit("base registry", guard.REGISTRY.as_posix())
-            repo.git("branch", "-f", "base-ref")
-            new = "docs/status/new-aggregate.json"
-            repo.write(new, "{}\n")
-            repo.commit("add file", new)
-            repo.git("branch", "-f", "base-ref")
-            doc = json.loads((repo.root / guard.REGISTRY).read_text(encoding="utf-8"))
-            doc["hotspots"].append({"mode": "serialized", "path": new, "writer": "w"})
-            (repo.root / guard.REGISTRY).write_text(json.dumps(doc), encoding="utf-8")
-            repo.write(new, "{\"edited\": 1}\n")
-            repo.commit("register and edit", guard.REGISTRY.as_posix(), new)
-            args = ("--base", "base-ref", "--policy-ref", "base-ref")
-            res = repo.run(*args, env={"GITHUB_EVENT_NAME": "merge_group"})
-            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-            self.assertIn("MERGE_GROUP_REGISTRY_CONFLICT", res.stdout)
-            # As a pull request the same range is a review item, not a failure.
-            res = repo.run(*args)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
-    def test_an_unreadable_policy_is_refused_and_no_trailer_clears_it(self) -> None:
-        # r2-f3: a failed policy read is unknown, not disabled; a trailer the
-        # author writes must not turn it into success.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
+            spots = json.loads(registry.read_text(encoding="utf-8"))
+            spots["hotspots"].append({"path": AGGREGATE, "fragments": "test/ctest_script_inputs/", "writer": "w"})
+            registry.write_text(json.dumps(spots), encoding="utf-8")
             repo.write(serialized, "{\"changed\": true}\n")
-            repo.commit("regenerate\n\nSerialized-Hotspot: " + serialized + " reason=census owner",
-                        serialized)
-            for ref in ("no-such-ref",):
-                res, items = self._items(repo, registry, policy_ref=ref)
-                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-                self.assertIn("POLICY_UNREADABLE", res.stdout)
-                self.assertNotIn("accepted", res.stdout)
-                self.assertEqual([i["id"] for i in items], ["hotspot:" + serialized])
-            # The confirmed pre-activation policy still admits the writer line.
-            res, _ = self._items(repo, registry)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
-    def test_the_policy_comes_from_the_protected_ref_not_the_diff_base(self) -> None:
-        # r2-f7: the diff base can be a topic base or a queue entry's base that
-        # disagrees with protected main on whether items are enforced.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
-            repo.git("branch", "protected")
-            repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
-            repo.commit("topic base enables items", ".shipyard/config.toml")
-            repo.git("branch", "topic-base")
-            repo.write(serialized, "{\"changed\": true}\n")
-            repo.commit("regenerate", serialized)
-            res, _ = self._items(repo, registry, base="topic-base", policy_ref="protected")
+            repo.write(AGGREGATE, "{}\n")
+            repo.commit("regenerate and hand edit", serialized, AGGREGATE)
+            res, items = self._items(repo, registry)
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-            self.assertNotIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
+            self.assertIn("HOTSPOT_AGGREGATE_EDIT", res.stdout)
+            self.assertEqual([i["id"] for i in items], ["hotspot:" + serialized])
 
     def test_a_serialized_hotspot_cannot_have_an_added_line_pattern(self) -> None:
         # r2-f8: the pattern branch skips deletion and rename-away, so the

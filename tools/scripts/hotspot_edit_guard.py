@@ -69,7 +69,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Callable
 
@@ -191,77 +190,6 @@ def serialized_author_notes(root: Path, base: str, head: str) -> dict[str, str]:
 REVIEW_ITEM_KEYS = ("review_items_check", "review_items_workflow")
 
 
-POLICY_REF = "origin/main"
-PRE_ACTIVATION, ENFORCED, UNREADABLE = "pre-activation", "enforced", "unreadable"
-PINS_FILE = "tools/scripts/review_items_capable_pins.json"
-VERDICT_WORKFLOW = ".github/workflows/review-verdict.yml"
-VERDICT_CONTEXT = "review-verdict"
-SHIPYARD_REPO = "danielraffel/Shipyard"
-
-
-def _show(root: Path, ref: str, path: str) -> str | None:
-    res = _git(root, "show", f"{ref}:{path}")
-    return res.stdout if res.returncode == 0 else None
-
-
-def _gate_verified(root: Path, ref: str, config: dict, check: str, workflow: str) -> bool:
-    """Whether `ref` carries a gate that can decide review items: the context
-    is a required status check, the items workflow defines the named job, and
-    the review-verdict workflow pins a Shipyard revision listed in the
-    capable-pins file (added by the change that bumps the pin, so a revision
-    that predates review items can never activate enforcement)."""
-    required = config.get("governance", {}).get("required_status_checks")
-    if not isinstance(required, list) or VERDICT_CONTEXT not in required:
-        return False
-    items_yml = _show(root, ref, workflow)
-    if items_yml is None or not re.search(
-            rf"(?m)^  [\w-]+:\n    name: {re.escape(check)}[ \t]*$", items_yml):
-        return False
-    pins_text, verdict = _show(root, ref, PINS_FILE), _show(root, ref, VERDICT_WORKFLOW)
-    if pins_text is None or verdict is None:
-        return False
-    try:
-        pins = set(json.loads(pins_text).get("pins", []))
-    except (ValueError, AttributeError, TypeError):
-        return False
-    used = set(re.findall(
-        rf"(?m)^[ \t]+repository: {re.escape(SHIPYARD_REPO)}\n(?:[ \t]+#.*\n)*[ \t]+ref: ([0-9a-f]{{40}})\b",
-        verdict))
-    return bool(used) and used <= pins
-
-
-def review_items_policy(root: Path, ref: str) -> str:
-    """The review-item policy of the protected revision `ref`.
-
-    ENFORCED: its `.shipyard/config.toml` parses, sets both `[auto_merge]`
-    review-item keys, and the gate that would decide items is verified to
-    exist and be required (`_gate_verified`). PRE_ACTIVATION: it parses and the
-    keys are absent, or set without a verified gate (nothing enforces an item).
-    UNREADABLE: anything else (no such revision, no config, invalid TOML, a key
-    of the wrong type); an unknown policy is never read as a disabled one."""
-    text = _show(root, ref, ".shipyard/config.toml")
-    if text is None:
-        return UNREADABLE
-    try:
-        import tomllib
-        config = tomllib.loads(text)
-    except (ImportError, ValueError):
-        return UNREADABLE
-    table = config.get("auto_merge", {})
-    if not isinstance(table, dict):
-        return UNREADABLE
-    values = [table.get(key) for key in REVIEW_ITEM_KEYS]
-    if any(v is not None and not isinstance(v, str) for v in values):
-        return UNREADABLE
-    if not all(values):
-        return PRE_ACTIVATION
-    return ENFORCED if _gate_verified(root, ref, config, values[0], values[1]) else PRE_ACTIVATION
-
-
-def review_items_enforced(root: Path, ref: str) -> bool:
-    return review_items_policy(root, ref) == ENFORCED
-
-
 def refused_statuses(spot: dict) -> tuple[str, ...]:
     """The diff statuses that count as a change to a whole-file hotspot.
 
@@ -293,24 +221,6 @@ def violations(hotspots: list[dict], changed: dict[str, str],
                     and added is not None and any(regex.search(line) for line in added(path)):
                 found.append(({**spot, "path": path}, "L"))
     return found
-
-
-def merge_group_registry_conflicts(root: Path, base: str, head: str, hotspots: list[dict]) -> list[str]:
-    """Serialized paths a merge-group range changes that the base registry did
-    not register. Each entry was admitted under the previous registry, so a
-    batch that registers a path (a ledger change) and edits it (another entry)
-    is covered by no entry's review item."""
-    old_text = _show(root, base, REGISTRY.as_posix())
-    if old_text is None:
-        raise RuntimeError(f"cannot read {REGISTRY.as_posix()} at {base}")
-    old_file = Path(tempfile.mkdtemp(prefix="hotspot-base-")) / "registry.json"
-    old_file.write_text(old_text, encoding="utf-8")
-    old = load_registry(root, old_file)
-    changed = changes(root, base, head)
-    def serialized_paths(spots: list[dict]) -> set[str]:
-        return {spot["path"] for spot, _ in violations(spots, changed)
-                if spot.get("mode", "fragment") == "serialized"}
-    return sorted(serialized_paths(hotspots) - serialized_paths(old))
 
 
 def review_item_id(path: str) -> str:
@@ -362,9 +272,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     ap.add_argument("--base", default=None)
     ap.add_argument("--head", default="HEAD")
-    ap.add_argument("--policy-ref", default=POLICY_REF,
-                    help="protected revision whose .shipyard/config.toml decides whether review "
-                         f"items are enforced, never the diff base (default {POLICY_REF})")
     ap.add_argument("--registry", default=None, help=f"default {REGISTRY}")
     ap.add_argument("--review-items-json", default=None,
                     help="write every review item (accepted or not) to this JSON file")
@@ -408,61 +315,29 @@ def main(argv: list[str]) -> int:
     except RuntimeError as exc:
         print(f"hotspot-edit-guard: ERROR: {exc}", file=sys.stderr)
         return 2
-    items = serialized_review_items(serialized, notes)
-    write_review_items(a.review_items_json, items)
+    write_review_items(a.review_items_json, serialized_review_items(serialized, notes))
     print(f"hotspot-edit-guard: {len(bad)} registered hotspot aggregate(s) edited directly "
           f"(against {base}):")
     refused = False
-    if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
-        # The items job runs on pull requests only, so a queue entry is judged
-        # by each member's receipt under the registry it was admitted with.
-        # A group that changes the registry fails closed for the paths the
-        # base registry did not cover.
-        try:
-            conflicts = merge_group_registry_conflicts(root, base, a.head, hotspots)
-        except (RuntimeError, ValueError, OSError) as exc:
-            print(f"hotspot-edit-guard: ERROR: merge group registry check: {exc}", file=sys.stderr)
-            return 2
-        for path in conflicts:
-            print(f"  file={path}; cause_class=MERGE_GROUP_REGISTRY_CONFLICT; evidence=this merge group "
-                  "registers the path and changes it, so no entry's review item covered the edit; "
-                  "fix=land the registry change on its own, then re-queue; safe_to_auto_apply=no")
-            refused = True
-    policy = review_items_policy(root, a.policy_ref)
-    enforced = policy == ENFORCED
-    for item in items:
-        note = f"author_note={item['author_note']}; " if item["author_note"] else ""
-        head = (f"  file={item['path']}; review_item={item['id']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
-                f"change={item['change']}; ")
-        if policy == UNREADABLE:
-            # An unknown policy is not a disabled one, so no commit line clears it.
-            print(f"{head}cause_class=POLICY_UNREADABLE; evidence=cannot read the review-item policy "
-                  f"from {a.policy_ref}:.shipyard/config.toml; fix=fetch {a.policy_ref} and make "
-                  "sure its config parses; safe_to_auto_apply=no")
-            refused = True
-            continue
-        if not enforced:
-            # Nothing reads the item yet, so the commit line is what admits the change.
-            if item["author_note"]:
-                print(f"{head}override=Serialized-Hotspot commit line on this branch; "
-                      f"reason={item['author_note']}; accepted")
-                continue
-            print(f"{head}fix=coordinate the single writer ({item['writer']}) and add the line "
-                  f"`Serialized-Hotspot: {item['path']} reason=<why this branch is the writer>` "
-                  "to a commit on this branch; safe_to_auto_apply=no")
-            refused = True
-            continue
-        print(f"{head}{note}status=NEEDS REVIEWER ACKNOWLEDGEMENT (not a failure here); "
-              f"writer={item['writer']}; the exact-head APPROVE accepts it with the line "
-              f"`accept-review-item: {item['id']}`, and the review-verdict status waits "
-              "until it does (tools/scripts/review_items.py)")
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            print(f"::notice title=Review item::{item['id']} needs the standing reviewer's "
-                  "acknowledgement in its exact-head verdict")
+    # No configuration, trailer-free path or event can make a serialized change
+    # pass here beyond main's own rule: the author's `Serialized-Hotspot:` line.
+    # Review items are listed for the producer (review_items.py) only; enforcing
+    # them is deferred until the consumer side exists (see the tracking issue).
     for spot, status in bad:
         if spot.get("mode", "fragment") == "serialized":
+            if spot["path"] in notes:
+                print(f"  file={spot['path']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
+                      f"override=Serialized-Hotspot commit line on this branch; "
+                      f"reason={notes[spot['path']]}; accepted")
+                continue
+            print(f"  file={spot['path']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
+                  f"change={'deleted' if status == 'D' else 'changed'}; "
+                  f"fix=coordinate the single writer ({spot['writer']}) and add the line "
+                  f"`Serialized-Hotspot: {spot['path']} reason=<why this branch is the writer>` "
+                  "to a commit on this branch; safe_to_auto_apply=no")
             if spot.get("why"):
                 print(f"    why: {spot['why']}")
+            refused = True
             continue
         if status == "L":
             print(f"  file={spot['path']}; cause_class=HOTSPOT_LITERAL_EDIT; evidence=adds a line matching "

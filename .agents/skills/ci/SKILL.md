@@ -916,58 +916,42 @@ three review-verdict workflows, or a manual `workflow_dispatch`, runs
 non-draft PR targeting main, so existing PRs get a current status without a
 push. A refusal is a warning there, not a failed run.
 
-## Review items: the reviewer accepts a guard's exception, not the author
+## Review items: the producer is inert until the consumer side exists
 
-`hotspot_edit_guard.py` reports a change to a `serialized` hotspot (an edit,
-a deletion, or a rename away) as a **review item** instead of failing. A change
-to its registry is one too:
+`review_items.py` lists the exceptions a guard could leave for the standing
+reviewer, as **review items**. A change to a `serialized` hotspot (an edit, a
+deletion, or a rename away) and a change to its registry are items:
 
 | id | raised when |
 |---|---|
 | `hotspot:<registered path>` | a serialized hotspot (today `docs/status/consumption-profiles.json`) changed or was removed |
 | `ledger:<ledger path>` | the range changed the hotspot registry `hotspot_edit_guard.json` |
 
-Once the protected default branch's (`origin/main`, `--policy-ref`) `.shipyard/config.toml` sets both keys below, the
-hotspot guard (pre-push, `gates.sh`, `drift-fast`, `Enforce version & skill
-sync`) prints the id as `NEEDS REVIEWER ACKNOWLEDGEMENT` and passes, because
-no verdict exists before the push. Until then nothing reads an item, so a
-serialized change still fails unless a `Serialized-Hotspot:` line names it, and
-only when that config is readable and does not enforce items (enforcement also needs `review-verdict` in `[governance] required_status_checks`, the items job in the named workflow, and a Shipyard pin in `review-verdict.yml` listed in `tools/scripts/review_items_capable_pins.json`; the pin bump adds it): an unreadable
-policy (no `origin/main`, no config, invalid TOML) always fails. The guard parses
-the protected branch's copy, never the diff base's, so neither a branch nor a topic
-or queue base can flip the switch. In a merge group the guard also fails closed when the group registers a serialized path and changes it (`MERGE_GROUP_REGISTRY_CONFLICT`). The items workflow runs only for pull requests into `main` and only as main's copy of the file. A fragment-mode hotspot edit fails everywhere. The header fan-out guard is unchanged: growth
-past a ceiling fails, and a `Fanout-Grow:` trailer is still its bypass.
+**Nothing enforces them yet.** The hotspot guard (pre-push, `gates.sh`,
+`drift-fast`, `Enforce version & skill sync`) behaves as it did before items: a
+serialized change fails unless a `Serialized-Hotspot:` commit line names the
+path, in a pull request and in a merge group alike, whatever
+`.shipyard/config.toml`, the workflows or any pin say. It also writes the item
+list (`--review-items-json`) for the producer. A fragment-mode hotspot edit
+fails everywhere. The header fan-out guard is unchanged.
 
-**The decision is Shipyard's.** The required `review-verdict` status comes
-from one place, the pinned Shipyard script, and review items are part of that
-one decision (Shipyard's `docs/review-verdict-status.md`, "Review items"),
-once `.shipyard/config.toml` sets `[auto_merge] review_items_check =
-"review-items"` and `review_items_workflow =
-".github/workflows/review-items.yml"`. Pulp's own workflows post no
-`review-verdict` status. The list comes only from the `review-items` job of
-`review-items.yml` on the exact head. That job runs on `pull_request_target`,
-fetches only `github.event.pull_request.head.sha` as git objects, and runs
-`review_items.py items --base HEAD` from the default-branch checkout, so the
-checker, both ledgers and the merge-base come from one revision. It prints one
-`review-items` annotation and nothing head-derived.
+**The producer** is the `review-items` job of `review-items.yml`. It runs on
+`pull_request_target` for pull requests into `main` (opened, reopened, a new
+head, and a retarget, which is an `edited` event whose payload carries a base
+change), only as main's copy of the file, fetches only
+`github.event.pull_request.head.sha` as git objects, and runs `review_items.py
+items --base HEAD` from the default-branch checkout. It prints one
+`review-items` annotation and nothing head-derived. `review-verdict.yml` is
+unchanged; no Pulp workflow reads the annotation.
 
-**Acceptance.** Only the exact-head APPROVE that decides the head accepts
-items, with a trailer of `accept-review-item: <id>` lines (column 0) directly
-above its `reviewer:` line. The fleet's verdict sender writes it from a
-structured field of the reviewer's verdict. A missing accept keeps the head
-`pending` with the unaccepted ids named; must-review lists such a head again.
-`python3 tools/scripts/review_items.py items --base origin/main --head <sha>`
-prints the lines a head needs.
-
-**With the keys set, a commit trailer accepts nothing.** `Serialized-Hotspot:
-<path> reason=...` is written by the pull request's author, so it is review
-context only: the item carries it as `author_note`.
-
-**Costs to know.** An acceptance never carries: a merge-only or rebase carry
-keeps the approval, but a head with items needs a new verdict that accepts
-them. Editing a verdict counts for nothing; post a new one. A head opened
-before `review-items.yml` existed has no items run and stays `pending` until
-it is pushed or reopened; a dispatched run does not count.
+**Before items can be enforced** (tracked in the follow-up issue): the reader
+must verify the producer's workflow revision and match the receipt to the
+analysed head; a receipt must be rejected when the policy it was computed under
+is superseded, and recomputed; the status writers must be serialized per pull
+request; a merge group must be judged by each member's receipt under the
+policy that applies in the queue; and enforcement must be activated by a
+verified, required, functioning gate, not by configuration text. Until then,
+`review_items.py items --base origin/main --head <sha>` prints the list.
 
 ## Dependabot PRs are adopted by the steward, never by bot identity
 

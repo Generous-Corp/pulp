@@ -223,11 +223,20 @@ class WorkflowShape(unittest.TestCase):
         # Any `statuses/` write here would be a second writer racing it.
         self.assertNotIn("statuses/", code(workflow("review-verdict.yml")))
 
-    def test_review_verdict_re_judges_when_the_items_run_completes(self) -> None:
+    def test_review_verdict_workflow_is_mains(self) -> None:
+        # Nothing reads review items yet, so the consumer workflow takes no new
+        # trigger and no new permission (no completion event, no second writer).
         text = workflow("review-verdict.yml")
-        self.assertRegex(text, r"workflow_run:\n\s+workflows: \[[^\]]*\bReview items\b[^\]]*\]")
-        self.assertEqual(len(re.findall(r"^\s+checks: read$", text, re.M)), 2)
+        self.assertNotRegex(text, r"workflows: \[[^\]]*Review items")
+        self.assertNotRegex(text, r"(?m)^\s+checks: read$")
         self.assertRegex(workflow("review-items.yml"), r"(?m)^name: Review items$")
+
+    def test_a_retarget_without_a_head_change_regenerates_the_receipt(self) -> None:
+        # r4-f1: an edited event carries a base change only for a retarget.
+        text = code(workflow("review-items.yml"))
+        on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertRegex(on, r"types: \[[^\]]*\bedited\b[^\]]*\]")
+        self.assertIn("github.event.action != 'edited' || github.event.changes.base != null", text)
 
     def test_the_items_job_runs_only_on_pull_request_target(self) -> None:
         text = workflow("review-items.yml")
