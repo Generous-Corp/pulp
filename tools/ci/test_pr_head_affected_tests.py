@@ -999,7 +999,8 @@ class DirectEdgeTests(unittest.TestCase):
     def test_an_unowned_file_is_set_aside_and_the_rest_projected(self) -> None:
         calls: list[list[str]] = []
 
-        def project_affected(model, changed, *rest):
+        def project_affected(model, changed, *rest, hosted):
+            self.assertTrue(hosted)
             calls.append(list(changed))
             if "core/new.cpp" in changed:
                 return selection("all", [], "source not owned by any configured target: core/new.cpp")

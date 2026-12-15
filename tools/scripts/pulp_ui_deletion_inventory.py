@@ -26,10 +26,77 @@ from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
-SUBSYSTEMS = (
+ORIGINAL_SUBSYSTEMS = (
     "core/canvas", "core/render", "core/view", "core/view/js",
     "core/timeline_view", "tools/import-design", "tools/design-ab", "tools/design",
 )
+# Whole-subsystem boundaries with a dedicated target or tool entry point.
+SCOPED_PATHS = {
+    "core/timeline_editor": ("kept_in_pulp", "The editor kernel links timeline and timebase. Its floor excludes view and canvas."),
+    "core/timeline_agent_view": ("kept_in_pulp", "The timeline CLI uses this projection over timeline and runtime."),
+    "core/native-components": ("kept_in_pulp", "The host and format targets use the native component ABI."),
+    "core/editor_bridge": ("kept_in_pulp", "The dispatch core links runtime. View attachments live in view-tooling."),
+    "core/authoring_capsule": ("kept_in_pulp", "The capsule target links runtime and audio for canonical PCM."),
+    "core/scene": ("blocks_deletion", "The scene library and glTF tools share the pending renderer3d boundary."),
+    "tools/scene3d": ("blocks_deletion", "The scene3d tools share the pending renderer3d boundary."),
+    "inspect": ("unclassified", "Inspect shares files across its UI and headless targets."),
+    "integrations/pulp-native": ("blocks_deletion", "The native surface and input target has platform users, including X11."),
+    "apple": ("unclassified", "The Swift package compiles UI and audio bindings together."),
+    "tools/figma-plugin": ("moves_to_vellum", "The Figma plugin exports UI design inputs."),
+    "tools/import-validation": ("moves_to_vellum", "The import validators check design and rendering output."),
+    "tools/ui-build": ("moves_to_vellum", "The UI build package bundles and lints editor assets."),
+    "tools/harness/visual": ("moves_to_vellum", "The visual harness compares Skia and Vellum rendering output."),
+    "examples": ("becomes_forwarder", "Editor examples must use Vellum while preserving their processor code."),
+    "integrations/legacy-platform-hosts": ("deleted_with_it", "Remove each legacy host after its platform cutover."),
+    "integrations/pulp-vellum": ("kept_in_pulp", "The bridge links the Vellum SDK into Pulp."),
+}
+SUBSYSTEMS = ORIGINAL_SUBSYSTEMS + tuple(SCOPED_PATHS)
+# Exact link inputs and prefixes of imported target namespaces.
+DEPENDENCIES = {
+    "Skia": ("skia::skia",),
+    "Skia-bundled ICU": ("skia::skia",),
+    "Skia-bundled Dawn": ("skia::dawn",),
+    "V8": ("v8::v8",),
+    "QuickJS": (),
+    "Yoga": ("yogacore", "Pulp::yogacore"),
+    "SheenBidi": ("SheenBidi::SheenBidi",),
+    "msdfgen": ("msdfgen", "msdfgen::"),
+    "nanosvg": (),
+    "Brotli": ("brotlidec", "brotlicommon"),
+    "WOFF2": ("woff2dec", "woff2common"),
+    "fonts": ("pulp-bundled-fonts",),
+    "SDL3": ("SDL3::SDL3", "SDL3::SDL3-static", "Pulp::sdl3-static"),
+    "React": (),
+    "react-reconciler": (),
+    "Babel": (),
+    "esbuild": (),
+    "css-tree": (),
+    "TypeScript": (),
+    "Remotion": (),
+    "three.js": (),
+    "DRACO": ("draco::draco", "draco"),
+    "fastgltf": ("fastgltf::fastgltf",),
+    "KTX2 decoder": (),
+    "wgpu-native": ("webgpu", "Pulp::webgpu"),
+    "WebGPU-distribution": ("webgpu", "Pulp::webgpu"),
+    "vellum-sdk": ("Vellum::",),
+    "vellum-gpu-runtime": ("VellumGpuRuntime::",),
+    "vellum-rmlui-sdk": ("VellumRmlUi::",),
+}
+JS_PACKAGES = {
+    "React": "react", "react-reconciler": "react-reconciler", "Babel": "@babel/",
+    "esbuild": "esbuild", "css-tree": "css-tree", "TypeScript": "typescript",
+    "Remotion": "remotion", "three.js": "three",
+}
+COMPILED_INPUTS = {
+    "Brotli": "${PULP_BROTLI_SOURCE_DIR}/", "WOFF2": "${PULP_WOFF2_SOURCE_DIR}/",
+    "KTX2 decoder": "src/ktx2_decoder.cpp", "nanosvg": "/external/nanosvg",
+    "fonts": "/external/fonts/", "three.js": "${threejs_SOURCE_DIR}",
+}
+UI_SCOPES = {"core/canvas", "core/render", "core/view", "core/view/js",
+             "core/timeline_view"}
+GPU_TARGETS = {"pulp-gpu-audio", "pulp-gpu-device", "pulp-gpu-device-api", "pulp-gpu-compute"}
+
 LEDGER = "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake"
 HOST_ROOT = "integrations/legacy-platform-hosts/"
 HOST_PLATFORMS = {
@@ -110,8 +177,8 @@ def tracked_files(root: Path) -> set[str]:
     return {path.decode() for path in listing.split(b"\0") if path}
 
 
-def subsystem(path: str) -> str | None:
-    for prefix in reversed(SUBSYSTEMS):
+def subsystem(path: str, scopes=SUBSYSTEMS) -> str | None:
+    for prefix in reversed(scopes):
         if not path.startswith(prefix + "/"):
             continue
         if prefix != "core/render" or PurePosixPath(path).stem in RENDER_2D | RENDER_HOLD:
@@ -121,7 +188,7 @@ def subsystem(path: str) -> str | None:
 
 def deletion_candidate(path: str, owner: str | None) -> bool:
     """True when `path` is a source candidate deleted together with `owner`."""
-    return bool(owner) and path.startswith(owner + "/") and (
+    return owner in ORIGINAL_SUBSYSTEMS and path.startswith(owner + "/") and (
         (owner != "core/render" or PurePosixPath(path).stem in RENDER_2D)
         and (owner != "core/view" or not path.startswith("core/view/js/"))
         and PurePosixPath(path).stem != "script_inspector_bridge")
@@ -261,7 +328,7 @@ def disposition(path: str, target: str, references: set[str], retirement: set[st
                 "Resolve the retained GPU-pass, 3D or shared shader path before removing its renderer dependency.")
     if retirement and retirement <= {"retired", "container", "default-only"}:
         return ("deleted_with_it", (), "The in-tree Vellum test ledger identifies a legacy-only test or group.")
-    owner = subsystem(path)
+    owner = subsystem(path, ORIGINAL_SUBSYSTEMS)
     if owner == "core/timeline_view":
         return ("moves_to_vellum", (), "Move the view layer while retaining the Pulp timeline kernel.")
     if owner and owner.startswith("core/"):
@@ -270,6 +337,195 @@ def disposition(path: str, target: str, references: set[str], retirement: set[st
         return ("moves_to_vellum", (), "Move the design implementation behind the Pulp command forwarder.")
     return ("becomes_forwarder", (),
             "Keep the consumer and route this dependency through the Vellum API, tool or build adapter.")
+
+
+def example_root(path: str) -> str | None:
+    parts = path.split("/")
+    depth = 3 if path.startswith("examples/web-demos/") else 2
+    return "/".join(parts[:depth]) if len(parts) > depth and parts[0] == "examples" else None
+
+
+def example_editor(command: str, args: list[str]) -> bool:
+    if command == "pulp_add_web_ui":
+        return True
+    if command not in {"pulp_add_app", "pulp_add_plugin", "pulp_add_plugin_bundle"}:
+        return False
+    flags = set(args[1:])
+    if flags & {"NO_EDITOR", "AAX_HEADLESS"}:
+        return False
+    if "UI" in flags:
+        index = args.index("UI") + 1
+        return index < len(args) and args[index].lower() != "none" and "$" not in args[index]
+    return bool(flags & {"NATIVE_UI", "LITE_EDITOR", "GPU_UI", "FULL_EDITOR", "UI_SCRIPT"})
+
+
+def link_items(value: str) -> list[str]:
+    value = re.sub(r"\$<(?:TARGET_EXISTS|BOOL|PLATFORM_ID|CONFIG):[^<>]*>", "", value)
+    return re.findall(r"[\w.+-]+(?:::[\w.+-]+)*", value)
+
+
+def attachment_only_include(path: str, kind: str, refs: set[str], texts: dict[str, str]) -> bool:
+    # The tooling target opts into this header through its public compile definition.
+    return (
+        kind == "include" and path == "core/editor_bridge/include/pulp/view/editor_bridge.hpp"
+        and refs == {"pulp/view/editor_bridge_attach.hpp"}
+        and re.search(
+            r"^#if defined\(PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS\) && PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS\n"
+            r"#include <pulp/view/editor_bridge_attach.hpp>\n#endif\b", texts[path], re.M
+        ) is not None
+    )
+
+
+def classify_paths(paths, texts, links, aliases, source_targets, entries, ui_examples) -> dict:
+    inspect_targets = {
+        target for target, declarations in links.items()
+        if any(path == "inspect/CMakeLists.txt" for path, _ in declarations)
+    }
+    inspect_ui = {
+        target for target in inspect_targets if target != "pulp-inspect-standalone-runtime"
+        and any(aliases.get(item, item) in {"pulp-view", "pulp-render"}
+                or item in {"pulp::view", "pulp::render"}
+                for _, value in links[target] for item in link_items(value))
+    }
+    groups = {owner: defaultdict(list) for owner in SCOPED_PATHS}
+    scope_links = defaultdict(set)
+    for target, declarations in links.items():
+        for path, value in declarations:
+            owner = subsystem(path)
+            if owner in SCOPED_PATHS:
+                scope_links[owner].update((path, target, item) for item in link_items(value)
+                                          if item.startswith(("pulp::", "Pulp::", "Vellum::")))
+    witnessed = {
+        "core/timeline_editor": {"pulp::timeline", "pulp::timebase"},
+        "core/timeline_agent_view": {"pulp::timeline", "pulp::runtime"},
+        "core/editor_bridge": {"pulp::runtime"},
+        "core/authoring_capsule": {"pulp::audio", "pulp::runtime"},
+    }
+    ui_consumers = {subsystem(path) for (owner, path, kind, _), refs in entries.items()
+                    if owner in UI_SCOPES and kind in {"include", "cmake_link"}
+                    and not attachment_only_include(path, kind, refs, texts)}
+    for path in sorted(paths):
+        owner = subsystem(path)
+        if owner not in groups:
+            continue
+        category, _ = SCOPED_PATHS[owner]
+        if owner in witnessed and (owner in ui_consumers
+                                   or witnessed[owner] != {item for _, _, item in scope_links[owner]}):
+            category = "unclassified"
+        if owner == "examples" and example_root(path) not in ui_examples:
+            continue
+        if owner == "apple":
+            source = texts.get(path, "")
+            if re.search(r"^import SwiftUI\b", source, re.M) and re.search(r":\s*(?:View|ViewModifier)\s*\{", source):
+                category = "moves_to_vellum"
+            elif re.search(r"^import (?:AVFoundation|CoreMotion)\b|#include <pulp/format/|"
+                           r"\b(?:pulp_(?:param|swift)_|PulpBridge\.)", source, re.M) and "import SwiftUI" not in source:
+                category = "kept_in_pulp"
+        if owner == "inspect":
+            targets = source_targets[path]
+            if targets and targets <= inspect_ui:
+                category = "moves_to_vellum"
+            elif targets and not targets & (inspect_ui | {"pulp-inspect-standalone-runtime"}) and targets <= inspect_targets:
+                category = "kept_in_pulp"
+        groups[owner][category].append(path)
+    result = {
+        owner: {
+            "reason": reason, "paths_by_class": dict(groups[owner]),
+            "cmake_links": [{"path": path, "target": target, "input": item}
+                            for path, target, item in sorted(scope_links[owner])],
+        }
+        for owner, (_, reason) in SCOPED_PATHS.items()
+    }
+    for owner in SCOPED_PATHS:
+        if groups[owner].get("unclassified"):
+            result[owner]["unclassified_reason"] = (SCOPED_PATHS[owner][1] if owner in {"apple", "inspect"}
+                                                    else "The observed links or includes differ from the expected portable target boundary.")
+    result["inspect"]["ui_targets"] = sorted(inspect_ui)
+    result["examples"]["editor_evidence"] = {
+        root: sorted(evidence) for root, evidence in sorted(ui_examples.items())
+    }
+    return result
+
+
+def classify_dependencies(texts, links, inputs, source_targets) -> dict:
+    evidence = defaultdict(set)
+    names = defaultdict(set)
+    for name, tokens in DEPENDENCIES.items():
+        for token in tokens:
+            names[token].add(name)
+    namespaces = [token for token in names if token.endswith("::")]
+    for target, declarations in links.items():
+        for path, value in declarations:
+            for token in link_items(value):
+                keys = [token, *(key for key in namespaces if token.startswith(key))]
+                for key in keys:
+                    for name in names.get(key, ()):
+                        evidence[name].add((path, target, "cmake_link", token))
+    for target, declarations in inputs.items():
+        for path, value in declarations:
+            for name, marker in COMPILED_INPUTS.items():
+                if marker in value:
+                    evidence[name].add((path, target, "cmake_input", value))
+    for path, source in texts.items():
+        if path.endswith("/package.json"):
+            try:
+                manifest = json.loads(source)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(manifest, dict):
+                continue
+            for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+                packages = manifest.get(section)
+                if isinstance(packages, dict):
+                    for name, package in JS_PACKAGES.items():
+                        for key in packages:
+                            if key == package or (package.endswith("/") and key.startswith(package)):
+                                evidence[name].add((path, "", section, key))
+        if PurePosixPath(path).suffix in SOURCE_SUFFIXES and "choc_javascript_QuickJS.h" in source:
+            for header in INCLUDE.findall(C_COMMENT.sub(lambda m: m["literal"] or "", source)):
+                if header == "choc/javascript/choc_javascript_QuickJS.h":
+                    for target in source_targets[path] or {""}:
+                        evidence["QuickJS"].add((path, target, "include", header))
+
+    result = {}
+    for name in DEPENDENCIES:
+        records = evidence[name]
+        targets = {target for _, target, kind, _ in records if target and kind == "cmake_link"}
+        if not records:
+            category, reason = "unclassified", "No matching link, build input, include or package declaration."
+        elif name in {"Skia", "Skia-bundled Dawn", "Skia-bundled ICU"} and targets & GPU_TARGETS:
+            category = "blocks_deletion"
+            reason = "GPU targets still have a conditional Skia provider link. Verify the provider per platform."
+            if name == "Skia-bundled ICU":
+                reason = "Skia link users inherit the bundled archive. Direct ICU symbol use varies by target."
+        elif name in {"wgpu-native", "WebGPU-distribution", "vellum-sdk", "vellum-gpu-runtime",
+                      "vellum-rmlui-sdk"} and targets:
+            category = "kept_in_pulp"
+            reason = "Preserve the linked GPU provider or SDK where the listed targets use it."
+        elif name in {"DRACO", "fastgltf", "KTX2 decoder"}:
+            category = "blocks_deletion"
+            reason = "The listed inputs belong to the renderer3d or glTF build boundary."
+        elif name == "SDL3" and targets & {"pulp-standalone", "pulp-standalone-native"}:
+            category = "unclassified"
+            reason = "The desktop standalone shell and UI link SDL3. Verify the audio-only closure before removal."
+        elif name == "msdfgen":
+            category, reason = "unclassified", "A link declaration needs a verified consumer boundary."
+        elif all(subsystem(path) in UI_SCOPES | {"tools/figma-plugin", "tools/import-design"}
+                 or target in {"pulp-view-script", "pulp-quickjs-bytecode",
+                               "pulp-standalone", "pulp-standalone-native"}
+                 or path in {"tools/cmake/PulpWebUi.cmake", "tools/cmake/PulpV8Windows.cmake"}
+                 or path.startswith(("packages/pulp-react/", "packages/pulp-import-ir/"))
+                 for path, target, _, _ in records):
+            category, reason = "moves_to_vellum", "The observed consumers are UI builds or design packages."
+        else:
+            category = "unclassified"
+            reason = "The listed consumers include shared tooling or targets outside the known UI scope."
+        result[name] = {
+            "class": category, "reason": reason,
+            "consumers": [{"path": path, "target": target, "kind": kind, "input": item}
+                          for path, target, kind, item in sorted(records)],
+        }
+    return result
 
 
 def inventory(root: Path) -> dict:
@@ -295,7 +551,8 @@ def inventory(root: Path) -> dict:
             except ValueError as exc:
                 unparsed[path] = str(exc)
 
-    owned_paths = {path: subsystem(path) for path in texts}
+    # Host references also belong to core/view's legacy platform cutover.
+    owned_paths = {path: None if path.startswith(HOST_ROOT) else subsystem(path) for path in texts}
     targets = defaultdict(set)
     target_owners = {}
     for path, calls in parsed.items():
@@ -307,7 +564,7 @@ def inventory(root: Path) -> dict:
             owner = owned_paths[path]
             if path == "core/render/CMakeLists.txt" and target == "pulp-render":
                 owner = "core/render"
-            if owner and not target.startswith("$"):
+            if owner and owner != "examples" and not target.startswith("$"):
                 target_owners[target] = owner
 
     # Pulp's installed namespace uses the same leaf as its build-tree alias.
@@ -345,7 +602,7 @@ def inventory(root: Path) -> dict:
             headers[header[1]] = owner
             file_tokens[header[1]] = owner
         name = PurePosixPath(path).name
-        if basenames[name] == 1 and name != "CMakeLists.txt":
+        if owner != "examples" and basenames[name] == 1 and name != "CMakeLists.txt":
             file_tokens[name] = owner
     for owner in SUBSYSTEMS:
         if owner != "core/render":
@@ -377,6 +634,12 @@ def inventory(root: Path) -> dict:
     # Resolved source path -> retirement category of each consuming target
     # (None for a live consumer). A source retires only if all of them do.
     source_consumers = defaultdict(list)
+    source_targets = defaultdict(set)
+    links = defaultdict(set)
+    inputs = defaultdict(set)
+    ui_examples = defaultdict(set)
+    aliases = {args[0]: args[2] for calls in parsed.values() for command, args in calls
+               if command == "add_library" and len(args) == 3 and args[1] == "ALIAS"}
 
     def add(owner: str, path: str, kind: str, target: str, reference: str) -> None:
         # A consumer that is itself deleted with the same subsystem is not a
@@ -387,6 +650,8 @@ def inventory(root: Path) -> dict:
             if kind != "reference":
                 structured[owner, path].add(reference)
 
+    standalone_targets = {args[0] for calls in parsed.values() for name, args in calls
+                          if name == "_pulp_configure_standalone_target" and args}
     web_ui_targets = {args[0] for calls in parsed.values() for name, args in calls
                       if name == "pulp_add_web_ui" and args}
     for path, calls in parsed.items():
@@ -404,6 +669,9 @@ def inventory(root: Path) -> dict:
         for command, args in calls:
             if not args:
                 continue
+            example = example_root(path)
+            if example and example_editor(command, args):
+                ui_examples[example].add(path)
             if command in TARGET_DEFINITIONS or command == "target_sources":
                 test = target_name(command, args)
                 retired = retirements.get(test)
@@ -416,6 +684,14 @@ def inventory(root: Path) -> dict:
                     resolved = resolve_source(name, source_dir, paths, basenames)
                     if resolved:
                         source_consumers[resolved].append(retired)
+                        source_targets[resolved].update(expand(test, values))
+            if command in {"target_sources", "target_include_directories", "add_library",
+                           "target_compile_definitions", "pulp_add_binary_data"}:
+                for argument in args[1:]:
+                    inputs[args[0]].update(
+                        (path, value) for value in {argument, *expand(argument, values)}
+                        if any(marker in value for marker in COMPILED_INPUTS.values())
+                    )
             if command == "target_link_libraries" or command in HELPER_LINKS:
                 kind, consumers, dependencies = "cmake_link", expand(args[0], values), args[1:]
             elif command in {"set_property", "set_target_properties"} and any(
@@ -451,6 +727,14 @@ def inventory(root: Path) -> dict:
                     for consumer in consumers:
                         if consumer == "TARGET" or consumer in matches:
                             continue
+                        if kind == "cmake_link":
+                            link_consumers = (standalone_targets if path == "CMakeLists.txt"
+                                              and consumer == "${target}" else {consumer})
+                            for link_consumer in link_consumers:
+                                if "$" not in link_consumer:
+                                    links[link_consumer].add((path, value))
+                            if example and set(matches.values()) & UI_SCOPES:
+                                ui_examples[example].add(path)
                         for reference, owner in matches.items():
                             if target_tokens.get(consumer) != owner:
                                 add(owner, path, kind, consumer, reference)
@@ -462,6 +746,9 @@ def inventory(root: Path) -> dict:
             source = C_COMMENT.sub(lambda m: m["literal"] or ("\n" * m[0].count("\n")), source)
             for name in INCLUDE.findall(source):
                 owner = headers.get(name) or file_tokens.get(name)
+                example = example_root(path)
+                if example and owner in UI_SCOPES:
+                    ui_examples[example].add(path)
                 if owner:
                     add(owner, path, "include", "", name)
                     if name in legacy_spellings:
@@ -500,6 +787,10 @@ def inventory(root: Path) -> dict:
 
     result = {owner: [] for owner in SUBSYSTEMS}
     for (owner, path, kind, target), refs in sorted(entries.items()):
+        if owner == "examples":
+            refs = {ref for ref in refs if example_root(ref) in ui_examples}
+        if not refs:
+            continue
         retirement = {retirements[target]} if target in retirements else set()
         if not retirement and path_kind(path) == "test":
             consumers = source_consumers.get(path, [])
@@ -517,10 +808,13 @@ def inventory(root: Path) -> dict:
         row["references"] = sorted(refs)
         result[owner].append(row)
 
+    scope = classify_paths(paths, texts, links, aliases, source_targets, entries, ui_examples)
     return {
         "schema_version": 1,
         "regenerate": COMMAND,
         "scope": [
+            "Path classifications describe the source boundary. Dependency classifications cite "
+            "direct links, compiled inputs, includes or package declarations where available.",
             "Static direct edges and operational references in tracked checkout files. "
             "Conditional CMake branches are a union of possible configurations.",
             "cmake_link is a target link declaration or a link helper invocation; cmake_use "
@@ -548,8 +842,11 @@ def inventory(root: Path) -> dict:
             path for path in paths if path.startswith("core/view/")
             and PurePosixPath(path).stem == "script_inspector_bridge"),
         "unparsed_cmake": unparsed,
+        "path_classification": scope,
+        "dependencies": classify_dependencies(texts, links, inputs, source_targets),
         "deletion_paths": {
-            owner: sorted(path for path in paths if deletion_candidate(path, owner))
+            owner: (scope[owner]["paths_by_class"].get("moves_to_vellum", [])
+                    if owner in scope else sorted(path for path in paths if deletion_candidate(path, owner)))
             for owner in SUBSYSTEMS
         },
         "legacy_host_deletion_paths": {
@@ -603,6 +900,14 @@ def render_summary(document: dict, full_inventory: bytes) -> str:
             for platform in group
         },
     }
+    summary["path_classification"] = {
+        owner: {category: len(paths) for category, paths in row["paths_by_class"].items()}
+        for owner, row in document["path_classification"].items()
+    }
+    summary["path_classification"]["core/render (retained)"] = {
+        "blocks_deletion": len(document["retained_render_boundary"]["renderer_paths_under_review"]),
+    }
+    summary["dependencies"] = {name: row["class"] for name, row in document["dependencies"].items()}
     return json.dumps(summary, indent=2, sort_keys=True) + "\n"
 
 
