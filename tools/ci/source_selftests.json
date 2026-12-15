@@ -104,6 +104,12 @@
       ]
     },
     {
+      "name": "toolchain-guard-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_toolchain_guard.py"
+      ]
+    },
+    {
       "name": "build-speed-scorecard-selftest",
       "argv": [
         "-m",
