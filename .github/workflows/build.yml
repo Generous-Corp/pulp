@@ -1096,8 +1096,13 @@ jobs:
                   "the required ubuntu check)",
                   file=sys.stderr,
               )
-          if macos_only:
-              print("resolve-provider: label event — Linux leg omitted (macOS-only run)",
+          # A merge group runs only the required macOS leg. Its Linux leg was
+          # advisory (continue-on-error) and failed 86 of 86 completed runs on
+          # 2026-12-14..15, while the same suite's pull_request leg passed.
+          # The pull_request run still carries the Linux leg and `linux`
+          # alias; see the PARKED/linux issue for the merge-group failures.
+          if macos_only or EVENT_NAME == "merge_group":
+              print("resolve-provider: Linux leg omitted (label event or merge group)",
                     file=sys.stderr)
           else:
               include.append({
@@ -3923,6 +3928,47 @@ jobs:
           fi
           exit "$ctest_exit"
 
+      - name: Measure per-test receipts on pull-request head (shadow)
+        if: >-
+          always() && github.event_name == 'pull_request' && runner.os == 'macOS'
+          && matrix.key == 'macos' && steps.ctest.outcome != 'skipped'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # The pull_request checkout is the synthetic merge commit (GITHUB_SHA):
+          # that is the tree CTest ran, so the keys and the CMake control diff
+          # (merge commit against its first parent, the base) come from it, not
+          # from the PR head, which omits changes that entered through the base.
+          tested_sha=$(git rev-parse HEAD)
+          if [ "$tested_sha" != "$GITHUB_SHA" ]; then
+            echo "::warning title=test-receipts-shadow::checked out $tested_sha, not the merge commit $GITHUB_SHA; no measurement"
+            exit 0
+          fi
+          python3 tools/ci/test_receipts_shadow.py run \
+            --build-dir "$PULP_BUILD_DIR" --source-root "$GITHUB_WORKSPACE" \
+            --repository "$GITHUB_REPOSITORY" --merge-sha "$GITHUB_SHA" \
+            --junit "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/ctest.junit.xml" \
+            --selected-json "$RUNNER_TEMP/ctest-evidence/selected.json" \
+            --run-id "$GITHUB_RUN_ID" --event pull_request --pr-number "$PR_NUMBER" \
+            --receipts-out "$RUNNER_TEMP/test-receipts-pr/test-receipts.json" \
+            --lookup deferred --eval-inputs-out "$RUNNER_TEMP/test-receipts-pr/test-receipts-eval.json" \
+            --identity-json "$RUNNER_TEMP/merge-group-shadows/our-identity.json" || true
+
+      - name: Upload pull-request receipt measurement (shadow)
+        if: >-
+          always() && github.event_name == 'pull_request' && runner.os == 'macOS'
+          && matrix.key == 'macos' && steps.ctest.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-receipts-eval-macos-pr
+          path: ${{ runner.temp }}/test-receipts-pr/test-receipts-eval.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
+
       # Every excusal is logged: this record is what flake-quarantine.yml counts
       # toward quarantine. Not continue-on-error: an excusal that cannot be
       # logged fails the job instead of passing unrecorded.
@@ -5397,7 +5443,7 @@ jobs:
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
-      && github.event_name == 'merge_group'
+      && (github.event_name == 'merge_group' || github.event_name == 'pull_request')
     # GitHub-hosted: API reads only, and it must never take a gate slot.
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -5413,10 +5459,18 @@ jobs:
             tools/scripts
           sparse-checkout-cone-mode: true
       - name: Download the macOS receipt measurement
+        if: github.event_name == 'merge_group'
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: test-receipts-eval-macos
+          path: ${{ runner.temp }}/test-receipts-eval
+      - name: Download the pull-request receipt measurement
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: test-receipts-eval-macos-pr
           path: ${{ runner.temp }}/test-receipts-eval
       - name: Per-test receipts lookup (shadow)
         continue-on-error: true
