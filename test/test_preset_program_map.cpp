@@ -113,6 +113,96 @@ TEST_CASE("banks can be named and renumbered but not onto an existing number",
     REQUIRE(map.banks().front().number == 9); // kept sorted
 }
 
+TEST_CASE("renumbering a bank to its own number is a no-op, not a collision",
+          "[state][preset][program]") {
+    ProgramMap map;
+    map.assign({4, 0}, "k1");
+    map.assign({9, 0}, "k2");
+    const auto before = map;
+    REQUIRE(map.renumber_bank(4, 4));
+    REQUIRE(map == before);
+    REQUIRE_FALSE(map.renumber_bank(5, 5));  // no such bank, even to itself
+    REQUIRE_FALSE(map.renumber_bank(4, 9));  // a different occupied destination
+    REQUIRE(map == before);
+}
+
+TEST_CASE("arguments that reference the map's own strings survive the mutation",
+          "[state][preset][program]") {
+    {
+        // assign() erases the slot the key reference points at.
+        ProgramMap map;
+        map.assign({0, 3}, "factory:A");
+        const std::string& slot = map.banks()[0].slots.at(3);
+        REQUIRE(map.assign({2, 9}, slot));
+        REQUIRE(map.position_of("factory:A") == BankProgram{2, 9});
+        REQUIRE_FALSE(map.key_at({0, 3}).has_value());
+    }
+    {
+        // Adding a bank before an existing one shifts the bank the key reference points at.
+        ProgramMap map;
+        map.assign({9, 0}, "user:x");
+        REQUIRE(map.set_bank_name(9, "Leads"));
+        const std::string& name = map.banks()[0].name;
+        REQUIRE(map.assign({2, 0}, name));
+        REQUIRE(map.key_at({2, 0}) == "Leads");
+    }
+    {
+        // rekey() rewrites the slot string old_key references, then retires old_key's seen mark.
+        ProgramMap map;
+        map.pin_defaults({{"factory:", "Factory", {"factory:A"}}});
+        const std::string& slot = map.banks()[0].slots.at(0);
+        REQUIRE(map.rekey(slot, "factory:Z"));
+        REQUIRE(map.position_of("factory:Z") == BankProgram{0, 0});
+        REQUIRE_FALSE(map.position_of("factory:A").has_value());
+        // Z is a seen key: pinning does not hand it a second slot.
+        REQUIRE_FALSE(map.pin_defaults({{"factory:", "Factory", {"factory:Z"}}}));
+    }
+}
+
+TEST_CASE("bank:program text parses and formats at its boundaries", "[state][preset][program]") {
+    REQUIRE(parse_bank_program("3:12") == BankProgram{3, 12});
+    REQUIRE(parse_bank_program(" 3 : 12 ") == BankProgram{3, 12});
+    REQUIRE(parse_bank_program("12") == BankProgram{0, 12}); // bare program means bank 0
+    REQUIRE(parse_bank_program("0:0") == BankProgram{0, 0});
+    REQUIRE(parse_bank_program("16383:127") == BankProgram{kMaxProgramBank, 127});
+    REQUIRE_FALSE(parse_bank_program("16384:0").has_value());
+    REQUIRE_FALSE(parse_bank_program("0:128").has_value());
+    REQUIRE_FALSE(parse_bank_program("128").has_value());
+    REQUIRE_FALSE(parse_bank_program("-1:0").has_value());
+    REQUIRE_FALSE(parse_bank_program("").has_value());
+    REQUIRE_FALSE(parse_bank_program(":").has_value());
+    REQUIRE_FALSE(parse_bank_program("3:").has_value());
+    REQUIRE_FALSE(parse_bank_program(":4").has_value());
+    REQUIRE_FALSE(parse_bank_program("a:1").has_value());
+    REQUIRE_FALSE(parse_bank_program("1:2:3").has_value());
+    REQUIRE(format_bank_program({0, 0}) == "0:0");
+    REQUIRE(format_bank_program({kMaxProgramBank, 127}) == "16383:127");
+    REQUIRE(parse_bank_program(format_bank_program({321, 45})) == BankProgram{321, 45});
+}
+
+TEST_CASE("pinning stops when every bank number is taken", "[state][preset][program]") {
+    ProgramMap map;
+    for (int bank = 0; bank <= kMaxProgramBank; ++bank)
+        REQUIRE(map.assign({static_cast<std::uint16_t>(bank), 0}, "held:" + std::to_string(bank)));
+    REQUIRE_FALSE(map.pin_defaults({{"pack:", "Pack", {"pack:A"}}})); // no free bank, no change
+    REQUIRE_FALSE(map.position_of("pack:A").has_value());
+    REQUIRE_FALSE(map.pin_defaults({{"pack:", "Pack", {"pack:A"}}})); // stays a no-op
+}
+
+TEST_CASE("a cleared key stays unassigned across reload and repinning", "[state][preset][program]") {
+    ProgramMap map;
+    ProgramPinGroup group{"factory:", "Factory", {"factory:A", "factory:B"}};
+    REQUIRE(map.pin_defaults({group}));
+    REQUIRE(map.clear({0, 0}));
+    auto again = ProgramMap::from_json(map.to_json());
+    REQUIRE(again.has_value());
+    REQUIRE(*again == map);
+    REQUIRE_FALSE(again->position_of("factory:A").has_value());
+    REQUIRE_FALSE(again->pin_defaults({group})); // A was seen before the reload: not given a slot
+    REQUIRE_FALSE(again->position_of("factory:A").has_value());
+    REQUIRE(again->position_of("factory:B") == BankProgram{0, 1});
+}
+
 TEST_CASE("pinning gives new keys free slots and never moves existing ones",
           "[state][preset][program]") {
     ProgramMap map;
