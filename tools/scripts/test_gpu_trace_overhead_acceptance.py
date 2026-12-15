@@ -1708,8 +1708,8 @@ class A2TBudgetEventTests(unittest.TestCase):
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
         (self.repo / "scoped").mkdir()
-        (self.repo / "scoped/file.txt").write_text("a\n")
-        (self.repo / "other.txt").write_text("a\n")
+        (self.repo / "scoped/file.txt").write_text("a\n", encoding="utf-8")
+        (self.repo / "other.txt").write_text("a\n", encoding="utf-8")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "base")
         self.base = self.git("rev-parse", "HEAD")
@@ -1719,7 +1719,7 @@ class A2TBudgetEventTests(unittest.TestCase):
 
     def merge_with(self, path, text):
         self.git("checkout", "-q", "-b", "pr-" + path.replace("/", "-"), self.base)
-        (self.repo / path).write_text(text)
+        (self.repo / path).write_text(text, encoding="utf-8")
         self.git("commit", "-q", "-am", "change")
         head = self.git("rev-parse", "HEAD")
         self.git("checkout", "-q", "--detach", self.base)
