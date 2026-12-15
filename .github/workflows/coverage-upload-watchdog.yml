@@ -64,6 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           # Coverage refreshes every 8h and can run for several hours. Keep the
           # alarm beyond one healthy cadence while still paging within a day.
           MAX_AGE_HOURS: ${{ github.event.inputs.max_age_hours || '14' }}

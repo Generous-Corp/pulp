@@ -40,10 +40,20 @@ def body(workflow: str, error_line: str, run_url: str) -> str:
 def reconcile(workflow: str, state: str, error_line: str, run_url: str,
               repo: str, api: Api = gh_api) -> str:
     config = OWNERS[workflow]
-    found = api(["-X", "GET", f"/repos/{repo}/issues", "-f", "state=all",
-                 "-f", "per_page=100"], None) or []
-    tracked = [issue for issue in found if marker(workflow) in (issue.get("body") or "")]
-    issue = next(iter(sorted(tracked, key=lambda x: x.get("number", 0))), None)
+    pages = api(["-X", "GET", "--paginate", "--slurp", f"/repos/{repo}/issues",
+                 "-f", "state=all", "-f", "labels=ci",
+                 "-f", "per_page=100"], None)
+    if not isinstance(pages, list) or not pages or any(not isinstance(page, list) for page in pages):
+        raise RuntimeError("Expected pages of repository issues")
+    tracked = [
+        issue for page in pages for issue in page
+        if "pull_request" not in issue
+        and (issue.get("user") or {}).get("login") == "github-actions[bot]"
+        and (issue.get("body") or "").split("\n", 1)[0] == marker(workflow)
+    ]
+    if len(tracked) > 1:
+        raise RuntimeError(f"Multiple tracking issues for {workflow}")
+    issue = tracked[0] if tracked else None
     if state == "ok":
         if issue and issue.get("state") == "open":
             api(["-X", "PATCH", f"/repos/{repo}/issues/{issue['number']}",
@@ -51,7 +61,7 @@ def reconcile(workflow: str, state: str, error_line: str, run_url: str,
             return f"closed #{issue['number']}"
         return "none"
     payload = {"title": config["title"], "body": body(workflow, error_line, run_url),
-               "labels": ["ci", config["label"]]}
+               "labels": ["ci"]}
     if issue:
         api(["-X", "PATCH", f"/repos/{repo}/issues/{issue['number']}", "--input", "-"],
             json.dumps({**payload, "state": "open"}))

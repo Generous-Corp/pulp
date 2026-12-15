@@ -1510,6 +1510,9 @@ if(Python3_Interpreter_FOUND)
     # by the hourly sweep, never by a ctest that would redden unrelated PRs.
     add_test(NAME runner-topology-static-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_runner_topology_static.py")
+    add_test(NAME bookkeeping-issue-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_bookkeeping_issue.py")
+    set_tests_properties(bookkeeping-issue-selftest PROPERTIES TIMEOUT 60)
     # Snapshot regeneration/freshness against a fake tartci checkout: profiles
     # are discovered by glob, so adding or removing a machine needs no edit here.
     add_test(NAME fleet-snapshot-selftest COMMAND ${Python3_EXECUTABLE}

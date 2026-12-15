@@ -4697,7 +4697,8 @@ could rewrite those. It refuses a head with no counted record bound to its
 
 - **Trigger:** `workflow_run` when a Build and Test run completes. It runs from
   main, with no checkout, for same-repository `pull_request` and
-  `workflow_dispatch` runs only.
+  `workflow_dispatch` runs only. A separate job opens or updates the tracking
+  issue on publisher failure and closes it when the publisher succeeds.
 - **The tiered job's own token:** the guard also reads the `macos` job's
   `GITHUB_TOKEN Permissions` log group and refuses if `Checks` is `write`.
   `build.yml` grants `checks: read` explicitly, which satisfies that.
@@ -5777,6 +5778,12 @@ tartci's profiles or from observed runner names.
    runners.
 
 ### Routing overrides
+
+For an override with seven days or less remaining, the topology report emits
+an `override-expiring` warning with its ID, owner, and revert condition. The
+warning leaves the check green. When the check fails, the hourly workflow
+opens or updates “Runner topology check failed on main,” which names the
+owner. The next green run closes the issue.
 
 A lane whose contracted value is a deliberate temporary state cites an entry in
 `runner_topology.json`'s `overrides` array by `override_id`. Each override

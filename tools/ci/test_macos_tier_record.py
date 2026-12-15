@@ -369,7 +369,22 @@ class WorkflowContractTest(Harness):
         triggers = self.workflow.get("on", self.workflow.get(True, {}))
         self.assertEqual(triggers, {"workflow_run": {"workflows": ["Build and Test"],
                                                      "types": ["completed"]}})
-        self.assertNotIn("actions/checkout", json.dumps(self.workflow))
+        self.assertNotIn("actions/checkout", json.dumps(self.job))
+
+    def test_tracking_issue_uses_the_default_branch_and_job_result(self) -> None:
+        job = self.workflow["jobs"]["bookkeeping"]
+        self.assertEqual(job["needs"], "tier-record")
+        self.assertEqual(job["permissions"], {"contents": "read", "issues": "write"})
+        self.assertNotIn("environment", job)
+        checkout, issue = job["steps"]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"], {"ref": "${{ github.sha }}", "persist-credentials": False})
+        self.assertIn("needs.tier-record.result == 'failure'", job["if"])
+        self.assertIn("needs.tier-record.result == 'success'", job["if"])
+        self.assertEqual(issue["env"]["BOOKKEEPING_STATE"],
+                         "${{ needs.tier-record.result == 'success' && 'ok' || 'failed' }}")
+        self.assertEqual(issue["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertIn('bookkeeping_issue.py macos-tier-record --state "$BOOKKEEPING_STATE"', issue["run"])
 
     def test_its_own_token_is_read_only(self) -> None:
         # The record is written with the App's token; GITHUB_TOKEN only reads.

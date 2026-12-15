@@ -177,6 +177,8 @@ jobs:
         if: env.DRY_RUN != 'true'
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BOOKKEEPING_STATE: ${{ steps.reconcile.outputs.rc == '0' && 'ok' || 'failed' }}
         run: |
           set -euo pipefail
