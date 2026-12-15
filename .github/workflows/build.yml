@@ -1086,8 +1086,13 @@ jobs:
                   "the required ubuntu check)",
                   file=sys.stderr,
               )
-          if macos_only:
-              print("resolve-provider: label event — Linux leg omitted (macOS-only run)",
+          # A merge group runs only the required macOS leg. Its Linux leg was
+          # advisory (continue-on-error) and failed 86 of 86 completed runs on
+          # 2026-12-14..15, while the same suite's pull_request leg passed.
+          # The pull_request run still carries the Linux leg and `linux`
+          # alias; see the PARKED/linux issue for the merge-group failures.
+          if macos_only or EVENT_NAME == "merge_group":
+              print("resolve-provider: Linux leg omitted (label event or merge group)",
                     file=sys.stderr)
           else:
               include.append({
