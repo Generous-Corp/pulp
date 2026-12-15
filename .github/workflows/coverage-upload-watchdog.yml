@@ -68,8 +68,6 @@ jobs:
           # alarm beyond one healthy cadence while still paging within a day.
           MAX_AGE_HOURS: ${{ github.event.inputs.max_age_hours || '14' }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
-          MARKER: '<!-- coverage-upload-watchdog -->'
-          TITLE: 'Coverage uploads stalled — main has no recent successful Coverage run'
         run: |
           set -euo pipefail
           # shellcheck disable=SC2016  # printf format strings are intentionally
@@ -229,9 +227,6 @@ jobs:
             fi
             echo "Run ${rid} lacks exact current Codecov receipts (${receipt_counts}) — not counting it as fresh coverage."
           done
-          recent_summary="$(printf '%s' "$runs_json" \
-            | jq -r 'sort_by(.created_at) | reverse | .[0:6][] | "  - \(.created_at)  \(.status)/\(.conclusion // "-")  \(.html_url)"')"
-
           if [ "${scan_incomplete}" -ne 0 ]; then
             echo "Coverage receipt scan incomplete; leaving watchdog issue state unchanged."
             exit 0
@@ -267,37 +262,18 @@ jobs:
             exit 0
           fi
 
-          # Find an existing open watchdog issue by marker.
-          issue_num="$(gh api -X GET "repos/${REPO}/issues" \
-            -f state=open -f labels=coverage,ci -f per_page=50 \
-            --jq "[.[] | select(.body != null and (.body | contains(\"${MARKER}\")))] | first | .number // empty" || true)"
-
           if [ "${age_h}" -ge "${MAX_AGE_HOURS}" ]; then
-            body="$(printf '%s\n\n**main has had no complete exact-attempt required receipt set processed by Codecov in ~%sh** (threshold %sh). A run may conclude success while a report, transport upload, or Codecov processing was skipped, so the dashboard can silently degrade. Windows remains explicitly monitored but best-effort while its bounded suite can exceed the job cap.\n\nLast processed upload set: %s (SHA %s; current-main lag %s)\n\nMost recent Coverage runs on main:\n%s\n\nLikely causes (check in order):\n1. A Linux or macOS native build/report verification failed before upload.\n2. Python, Swift, Android, or React coverage failed independently.\n3. The instrumented suite hit its internal time budget and intentionally dropped the report.\n4. Codecov transport or exact-run processing failed after local report verification.\n5. CI dispatch throttling cancelled the run before required uploads.\n6. A rerun failed to reproduce receipts from its current attempt.\n\nAuto-closes when a fresh Coverage run produces every required upload receipt and Codecov reports each required exact-run flag merged.' \
-              "${MARKER}" "${age_h}" "${MAX_AGE_HOURS}" "${last_success_at:-<none>}" "${last_success_sha:-<none>}" "${coverage_lag}" "${recent_summary}")"
-            if [ "${DRY_RUN}" = "true" ]; then
-              echo "::warning::[dry-run] would open/update coverage-upload watchdog issue"
-              echo "${body}"
-            elif [ -n "${issue_num}" ]; then
-              echo "Updating existing issue #${issue_num}"
-              gh api -X PATCH "repos/${REPO}/issues/${issue_num}" -f body="${body}" >/dev/null
-              gh api -X POST "repos/${REPO}/issues/${issue_num}/comments" -f body="Still stalled at $(date -u +%FT%TZ) — last success ~${age_h}h ago." >/dev/null
-            else
-              echo "Opening new coverage-upload watchdog issue"
-              gh api -X POST "repos/${REPO}/issues" \
-                -f title="${TITLE}" -f body="${body}" \
-                -f 'labels[]=coverage' -f 'labels[]=ci' -f 'labels[]=P1-important' >/dev/null
-            fi
-            echo "::error::Coverage uploads stalled: no successful main Coverage run in ~${age_h}h (threshold ${MAX_AGE_HOURS}h)."
+            error_line="::error::Coverage uploads stalled: no successful main Coverage run in ~${age_h}h (threshold ${MAX_AGE_HOURS}h)."
+            printf '%s\n' "$error_line" > "$RUNNER_TEMP/pulp-bookkeeping-error"
+            echo "$error_line"
             if [ "${DRY_RUN}" != "true" ]; then
+              python3 tools/ci/bookkeeping_issue.py coverage-upload-watchdog --state failed \
+                --error-file "$RUNNER_TEMP/pulp-bookkeeping-error"
               exit 1
             fi
           else
             echo "Coverage uploads healthy within the configured freshness SLO (last Codecov-processed success ~${age_h}h ago; current-main lag ${coverage_lag})."
-            if [ -n "${issue_num}" ] && [ "${DRY_RUN}" != "true" ]; then
-              echo "Recovered — closing issue #${issue_num}"
-              gh api -X POST "repos/${REPO}/issues/${issue_num}/comments" \
-                -f body="Recovered: Codecov processed a complete exact-SHA receipt set from main (${last_success_at}, ${last_success_sha}; current-main lag ${coverage_lag}). Auto-closing." >/dev/null
-              gh api -X PATCH "repos/${REPO}/issues/${issue_num}" -f state=closed >/dev/null
+            if [ "${DRY_RUN}" != "true" ]; then
+              python3 tools/ci/bookkeeping_issue.py coverage-upload-watchdog --state ok
             fi
           fi

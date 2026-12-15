@@ -527,6 +527,27 @@ class Overrides(unittest.TestCase):
         self.assertFalse(any(f.level == gate.ERROR for f in ok))
         self.assertTrue(any(f.kind == "override" for f in ok))
 
+    def test_override_expiring_within_seven_days_warns(self):
+        expires = date.fromisoformat(self.override["expires"])
+        today = date.fromordinal(expires.toordinal() - 5)
+        findings = gate.override_findings(self.contract, today)
+        warning = next(f for f in findings if f.kind == "override-expiring")
+        self.assertEqual(warning.level, gate.WARN)
+        self.assertIn(self.override["id"], warning.detail)
+        self.assertIn(self.override["owner"], warning.detail)
+        self.assertIn(self.override["revert_condition"], warning.detail)
+
+    def test_cli_clock_canary_warns_five_days_before_expiry(self):
+        expires = date.fromisoformat(self.override["expires"])
+        today = date.fromordinal(expires.toordinal() - 5).isoformat()
+        proc = subprocess.run(
+            [sys.executable, str(CHECKER), "--mode=static", "--today", today],
+            capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("WARN [override-expiring]", proc.stdout)
+        self.assertIn(self.override["owner"], proc.stdout)
+        self.assertIn(self.override["revert_condition"], proc.stdout)
+
     def test_unknown_subject_is_a_finding(self):
         raw = copy.deepcopy(self.raw)
         raw["overrides"].append(dict(self.override, id="ghost",

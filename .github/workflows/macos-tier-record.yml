@@ -55,7 +55,7 @@ on:
 
 permissions:
   actions: read
-  issues: read
+  issues: write
   pull-requests: read
 
 concurrency:
@@ -76,13 +76,14 @@ jobs:
     # this job and to no job on a pull request branch.
     environment: tier-record
     steps:
+      - uses: actions/checkout@v7.0.1
       - name: Require the tier-record App's secrets
         env:
           APP_ID: ${{ secrets.TIER_RECORD_APP_ID }}
           HAS_KEY: ${{ secrets.TIER_RECORD_APP_KEY != '' }}
         run: |
           if [ -z "$APP_ID" ] || [ "$HAS_KEY" != true ]; then
-            echo "::error title=no tier record::TIER_RECORD_APP_ID and TIER_RECORD_APP_KEY must be secrets of the tier-record environment (main only); no record was published, so the arm guard refuses this head"
+            echo "::error title=no tier record::TIER_RECORD_APP_ID and TIER_RECORD_APP_KEY must be secrets of the tier-record environment (main only); no record was published, so the arm guard refuses this head" | tee "$RUNNER_TEMP/pulp-bookkeeping-error"
             exit 1
           fi
 
@@ -118,12 +119,12 @@ jobs:
             exit 0
           fi
           if [ "$count" -ne 1 ]; then
-            echo "::error title=no tier record::run $RUN_ID attempt $RUN_ATTEMPT has $count jobs named macos, so none can be bound; no record, which the guard refuses"
+            echo "::error title=no tier record::run $RUN_ID attempt $RUN_ATTEMPT has $count jobs named macos, so none can be bound; no record, which the guard refuses" | tee "$RUNNER_TEMP/pulp-bookkeeping-error"
             exit 1
           fi
           job=$(jq -c '.[0]' <<< "$macos")
           if [ "$(jq -r '.head_sha' <<< "$job")" != "$HEAD_SHA" ]; then
-            echo "::error title=no tier record::the macos job of run $RUN_ID is not for $HEAD_SHA; no record, which the guard refuses"
+            echo "::error title=no tier record::the macos job of run $RUN_ID is not for $HEAD_SHA; no record, which the guard refuses" | tee "$RUNNER_TEMP/pulp-bookkeeping-error"
             exit 1
           fi
           # A step's conclusion as the runner recorded it, or `absent`.
@@ -142,7 +143,7 @@ jobs:
             if [ "$bootstrap" = success ]; then steps_tier=not-required; else steps_tier=deferred; fi
             selector=none
           elif [ "$build" = absent ]; then
-            echo "::error title=no tier record::the macos job of run $RUN_ID has neither a Build step nor the bootstrap step, so its lane cannot be read; no record, which the guard refuses"
+            echo "::error title=no tier record::the macos job of run $RUN_ID has neither a Build step nor the bootstrap step, so its lane cannot be read; no record, which the guard refuses" | tee "$RUNNER_TEMP/pulp-bookkeeping-error"
             exit 1
           elif ran "$build"; then
             if ran "$full_suite"; then
@@ -260,3 +261,11 @@ jobs:
             -f status=completed -f conclusion=neutral \
             -f "output[title]=$TIER" -f "output[summary]=$SUMMARY" >/dev/null
           echo "published shipyard-test-tier/macos on $HEAD_SHA: $SUMMARY"
+      - name: Maintain bookkeeping issue
+        if: always()
+        env:
+          BOOKKEEPING_STATE: ${{ job.status == 'success' && 'ok' || 'failed' }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/bookkeeping_issue.py macos-tier-record \
+            --state "$BOOKKEEPING_STATE" --error-file "$RUNNER_TEMP/pulp-bookkeeping-error"

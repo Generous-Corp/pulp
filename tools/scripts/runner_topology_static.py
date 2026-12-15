@@ -520,14 +520,17 @@ def render_table(rows: list[Row], snapshot: Snapshot, statuses: list[OverrideSta
     else:
         out.append("Active routing overrides: none")
     for kind, subject, detail in override_findings:
-        out.append(f"  ERROR [{kind}] {subject}: {detail}")
+        level = "WARN" if kind == "override-expiring" else "ERROR"
+        out.append(f"  {level} [{kind}] {subject}: {detail}")
     blocking = [row for row in rows if row.blocking]
     fallback = [row for row in rows if row.verdict == UNSERVED and not row.blocking]
     riding = [row for row in rows if row.verdict == OPPORTUNISTIC]
     out.append("")
-    if blocking or override_findings:
+    hard_override_findings = [item for item in override_findings
+                              if item[0] != "override-expiring"]
+    if blocking or hard_override_findings:
         out.append(f"runner-topology static: FAIL — {len(blocking)} required lane "
-                   f"row(s) UNSERVED, {len(override_findings)} override finding(s).")
+                   f"row(s) UNSERVED, {len(hard_override_findings)} override finding(s).")
     else:
         notes = []
         if riding:
@@ -561,7 +564,9 @@ def rows_json(rows: list[Row], statuses: list[OverrideStatus],
 
 
 def exit_code(rows: list[Row], override_findings: list[tuple[str, str, str]]) -> int:
-    return 1 if any(row.blocking for row in rows) or override_findings else 0
+    hard_findings = [finding for finding in override_findings
+                     if finding[0] != "override-expiring"]
+    return 1 if any(row.blocking for row in rows) or hard_findings else 0
 
 
 # ── Observed supply ─────────────────────────────────────────────────────
