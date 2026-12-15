@@ -9,6 +9,22 @@ on:
         type: choice
         options:
           - darwin-arm64
+          - windows-x64
+          - windows-arm64
+          - linux-x64
+          - linux-arm64
+      vellum_run_id:
+        description: >-
+          Vellum CI run whose SDK artifact replaces the pulp.lock pin, so the
+          Pulp ledger runs against an unreleased Vellum build. Empty: the pinned SDK.
+        required: false
+        type: string
+        default: ''
+      vellum_artifact:
+        description: Name of that run's SDK artifact (an install tree with vellum-artifact.json)
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -23,6 +39,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      mode: ${{ steps.matrix.outputs.mode }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -33,11 +50,14 @@ jobs:
         shell: bash
         env:
           PLATFORM: ${{ inputs.platform }}
+          VELLUM_RUN_ID: ${{ inputs.vellum_run_id }}
+          VELLUM_ARTIFACT: ${{ inputs.vellum_artifact }}
         run: python3 tools/ci/vellum_product_smoke.py select-platform
 
   smoke:
     name: PulpTone Vellum smoke (${{ matrix.platform }})
     needs: select-platform
+    if: needs.select-platform.outputs.mode == 'pinned'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -118,5 +138,114 @@ jobs:
         with:
           name: vellum-product-smoke-${{ matrix.platform }}
           path: vellum-product-smoke-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The Pulp ledger in Vellum mode against a Vellum CI build, with no release.
+  # Green means the mode configures (a stale or unknown retirement entry fails
+  # the configure), builds, and its registered tests pass.
+  ledger:
+    name: Vellum-mode ledger (${{ matrix.platform }})
+    needs: select-platform
+    if: needs.select-platform.outputs.mode == 'artifact'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select-platform.outputs.matrix) }}
+    env:
+      LEDGER_PLATFORM: ${{ matrix.platform }}
+      LEDGER_BUILD: build-vellum-ledger
+      LEDGER_EVIDENCE: vellum-ledger-evidence
+      VELLUM_RUN_ID: ${{ inputs.vellum_run_id }}
+      VELLUM_ARTIFACT: ${{ inputs.vellum_artifact }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install Linux build and capture dependencies
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-linux-build-deps
+        with:
+          extra-packages: xvfb xauth mesa-vulkan-drivers libvulkan1
+
+      - name: Bootstrap dependencies
+        shell: bash
+        run: ./setup.sh --ci --deps-only
+
+      - name: Fetch pinned Skia and Dawn
+        shell: bash
+        run: python3 tools/scripts/fetch_skia_for_release.py "$LEDGER_PLATFORM" --dest external/skia-build
+
+      - name: Read the Vellum run's head commit
+        id: run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(gh api "repos/Generous-Corp/vellum/actions/runs/$VELLUM_RUN_ID" --jq .head_sha)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Download the Vellum SDK artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.vellum_artifact }}
+          repository: Generous-Corp/vellum
+          run-id: ${{ inputs.vellum_run_id }}
+          github-token: ${{ github.token }}
+          path: vellum-sdk
+
+      - name: Check the artifact is the requested platform and commit
+        id: vellum
+        shell: bash
+        env:
+          VELLUM_RUN_SHA: ${{ steps.run.outputs.sha }}
+        run: python3 tools/ci/vellum_product_smoke.py artifact-sdk vellum-sdk "$LEDGER_PLATFORM" "$VELLUM_RUN_SHA"
+
+      - name: Configure Pulp in Vellum mode
+        shell: bash
+        env:
+          VS_ARCH: ${{ matrix.vs-arch }}
+          VELLUM_DIR: ${{ steps.vellum.outputs.vellum_dir }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$LEDGER_EVIDENCE"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            generator=(-G "Visual Studio 17 2022" -A "$VS_ARCH")
+          else
+            generator=(-G Ninja)
+          fi
+          cmake -S . -B "$LEDGER_BUILD" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DSKIA_DIR="$GITHUB_WORKSPACE/external/skia-build" \
+            -DPULP_BUILD_EXAMPLES=OFF -DPULP_BUILD_TESTS=ON -DPULP_ENABLE_GPU=ON \
+            -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON \
+            -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON \
+            -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON \
+            -DVellum_DIR="$VELLUM_DIR" \
+            2>&1 | tee "$LEDGER_EVIDENCE/configure.log"
+
+      - name: Build
+        shell: bash
+        run: tools/ci/governed-build.sh cmake --build "$LEDGER_BUILD" --config Release
+
+      - name: Run the ledger's tests
+        shell: bash
+        run: |
+          ctest --test-dir "$LEDGER_BUILD" -C Release --output-on-failure --no-tests=error \
+            -LE 'validation|slow|performance|bench|quality-lab' --timeout 300 \
+            --output-junit "$GITHUB_WORKSPACE/$LEDGER_EVIDENCE/ctest.xml"
+
+      - name: Upload ledger evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vellum-ledger-${{ matrix.platform }}
+          path: vellum-ledger-evidence/
           if-no-files-found: ignore
           retention-days: 14

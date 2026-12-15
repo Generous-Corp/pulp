@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -43,6 +44,10 @@ GPU_TESTS = (
     "GpuStft analyze magnitude matches CPU windowed FFT",
     "GpuStft analyze/synthesize overlap-add reconstructs (COLA)",
 )
+ARTIFACT_NAME = re.compile(r"[A-Za-z0-9._-]+")
+ARTIFACT_PROVENANCE = "vellum-artifact.json"
+ARTIFACT_SCHEMA = "vellum.ci-sdk-artifact.v1"
+SHA = re.compile(r"[0-9a-f]{40}")
 SOFTWARE_NAMES = ("warp", "basic render", "llvmpipe", "lavapipe", "swiftshader")
 
 
@@ -50,11 +55,62 @@ def select_platform() -> None:
     platform = os.environ.get("PLATFORM", "")
     if platform not in NATIVE_RUNNERS:
         raise ValueError("Unsupported or missing smoke platform")
-    # Refuse an unpinned platform here, on the cheap selector, before a native runner starts.
-    require_sdk(load_json(ROOT / "pulp.lock"), platform)
+    run_id = os.environ.get("VELLUM_RUN_ID", "").strip()
+    artifact = os.environ.get("VELLUM_ARTIFACT", "").strip()
+    if run_id or artifact:
+        # An unreleased Vellum build: the SDK comes from a Vellum CI run, so the
+        # pulp.lock pin does not apply. Both inputs name it, or neither does.
+        if not run_id.isdigit() or not ARTIFACT_NAME.fullmatch(artifact):
+            raise ValueError("an artifact run needs a numeric VELLUM_RUN_ID and a VELLUM_ARTIFACT name")
+        mode = "artifact"
+    else:
+        # Refuse an unpinned platform here, on the cheap selector, before a native runner starts.
+        require_sdk(load_json(ROOT / "pulp.lock"), platform)
+        mode = "pinned"
     matrix = {"include": [{"platform": platform, **NATIVE_RUNNERS[platform]}]}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         print(f"matrix={json.dumps(matrix)}", file=output)
+        print(f"mode={mode}", file=output)
+
+
+def artifact_sdk(root: Path, platform: str, run_sha: str, lock: dict) -> Path:
+    """Return the Vellum_DIR of a Vellum CI SDK artifact, or refuse it.
+
+    The artifact is an install tree with `vellum-artifact.json` at its root
+    naming the platform and Vellum commit it was built from. Refused: a tree
+    built for another platform, from another commit than the run asked for, with
+    no package config, or at another major version than pulp.lock's pin."""
+    if not SHA.fullmatch(run_sha):
+        raise ValueError(f"the Vellum run head '{run_sha}' is not a full commit SHA")
+    provenance = load_json(root / ARTIFACT_PROVENANCE)
+    if provenance.get("schema") != ARTIFACT_SCHEMA:
+        raise ValueError(f"{ARTIFACT_PROVENANCE} is not a {ARTIFACT_SCHEMA} record")
+    if provenance.get("platform") != platform:
+        raise ValueError(
+            f"the Vellum artifact was built for {provenance.get('platform')}, not {platform}")
+    if provenance.get("vellum_sha") != run_sha:
+        raise ValueError(
+            f"the Vellum artifact was built from {provenance.get('vellum_sha')}, "
+            f"not the requested run's {run_sha}")
+    vellum_dir = root / "lib/cmake/Vellum"
+    if not (vellum_dir / "VellumConfig.cmake").is_file():
+        raise ValueError("the Vellum artifact has no lib/cmake/Vellum/VellumConfig.cmake")
+    found = re.search(r'set\(PACKAGE_VERSION\s+"([^"]+)"\)',
+                      (vellum_dir / "VellumConfigVersion.cmake").read_text(encoding="utf-8"))
+    pinned = str(lock["vellum"]["tag"]).removeprefix("v")
+    if not found:
+        raise ValueError("the Vellum artifact's VellumConfigVersion.cmake names no version")
+    if found.group(1).split(".")[0] != pinned.split(".")[0]:
+        raise ValueError(
+            f"the Vellum artifact is version {found.group(1)}; pulp.lock pins {pinned}, "
+            f"so this Pulp needs Vellum {pinned.split('.')[0]}.x")
+    return vellum_dir.resolve()
+
+
+def check_artifact(root: Path, platform: str, run_sha: str) -> None:
+    vellum_dir = artifact_sdk(root, platform, run_sha, load_json(ROOT / "pulp.lock"))
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"vellum_dir={vellum_dir.as_posix()}", file=output)
 
 
 def check_preflight(platform: str) -> int:
@@ -384,6 +440,10 @@ def main() -> int:
     commands.add_parser("select-platform")
     preflight = commands.add_parser("preflight")
     preflight.add_argument("platform", choices=PLATFORMS)
+    artifact = commands.add_parser("artifact-sdk")
+    artifact.add_argument("root", type=Path)
+    artifact.add_argument("platform", choices=PLATFORMS)
+    artifact.add_argument("run_sha")
     for command in ("product", "gpu"):
         step = commands.add_parser(command)
         step.add_argument("build", type=Path)
@@ -394,6 +454,8 @@ def main() -> int:
             select_platform()
         elif args.command == "preflight":
             return check_preflight(args.platform)
+        elif args.command == "artifact-sdk":
+            check_artifact(args.root, args.platform, args.run_sha)
         else:
             check = check_product if args.command == "product" else check_gpu
             check(args.build, args.evidence.resolve())

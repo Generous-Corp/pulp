@@ -703,23 +703,36 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
         self.assertEqual(smoke["needs"], "select-platform")
         self.assertEqual(smoke["runs-on"], "${{ matrix.runner }}")
         self.assertEqual(smoke["env"]["SMOKE_PLATFORM"], "${{ matrix.platform }}")
-        self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke"})
+        self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke", "ledger"})
         self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
         inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(set(inputs), {"platform"})
+        self.assertEqual(set(inputs), {"platform", "vellum_run_id", "vellum_artifact"})
         choice = inputs["platform"]
         self.assertEqual(choice["type"], "choice")
         self.assertEqual(choice["required"], "true")
         self.assertNotIn("default", choice)
-        self.assertEqual(choice["options"], ["darwin-arm64"])
+        self.assertEqual(choice["options"], ["darwin-arm64", "windows-x64", "windows-arm64",
+                                             "linux-x64", "linux-arm64"])
+        for name in ("vellum_run_id", "vellum_artifact"):
+            self.assertEqual(inputs[name]["type"], "string")
+            self.assertEqual(inputs[name]["default"], "")
 
         selector = workflow["jobs"]["select-platform"]
         self.assertEqual(selector["runs-on"], "ubuntu-24.04")
         self.assertNotIn("continue-on-error", selector)
         self.assertNotIn("if", selector)
-        self.assertNotIn("if", smoke)
+        # The pinned smoke and the artifact ledger are exclusive on the selector's mode.
+        self.assertEqual(smoke["if"], "needs.select-platform.outputs.mode == 'pinned'")
+        ledger = workflow["jobs"]["ledger"]
+        self.assertEqual(ledger["if"], "needs.select-platform.outputs.mode == 'artifact'")
+        self.assertEqual(ledger["needs"], "select-platform")
+        self.assertEqual(ledger["runs-on"], "${{ matrix.runner }}")
         self.assertNotIn("continue-on-error", smoke)
-        self.assertEqual(selector["outputs"], {"matrix": "${{ steps.matrix.outputs.matrix }}"})
+        self.assertNotIn("continue-on-error", ledger)
+        self.assertEqual(selector["outputs"], {
+            "matrix": "${{ steps.matrix.outputs.matrix }}",
+            "mode": "${{ steps.matrix.outputs.mode }}",
+        })
         checkout = {
             "uses": "actions/checkout@v7.0.1",
             "with": {"persist-credentials": "false"},
@@ -728,7 +741,11 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
             "name": "Resolve the selected smoke platform",
             "id": "matrix",
             "shell": "bash",
-            "env": {"PLATFORM": "${{ inputs.platform }}"},
+            "env": {
+                "PLATFORM": "${{ inputs.platform }}",
+                "VELLUM_RUN_ID": "${{ inputs.vellum_run_id }}",
+                "VELLUM_ARTIFACT": "${{ inputs.vellum_artifact }}",
+            },
             "run": "python3 tools/ci/vellum_product_smoke.py select-platform",
         }])
         self.assertEqual(smoke["steps"][0], checkout)
@@ -754,6 +771,27 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
 
     def test_workflow_selector_and_preflight_wiring(self) -> None:
         self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+
+    def test_ledger_job_checks_the_artifact_before_it_configures(self) -> None:
+        steps = self.read_smoke_workflow()["jobs"]["ledger"]["steps"]
+        names = [step.get("name") for step in steps]
+        order = ["Read the Vellum run's head commit", "Download the Vellum SDK artifact",
+                 "Check the artifact is the requested platform and commit",
+                 "Configure Pulp in Vellum mode", "Build", "Run the ledger's tests"]
+        self.assertEqual([names.index(name) for name in order],
+                         sorted(names.index(name) for name in order))
+        by_name = {step["name"]: step for step in steps if "name" in step}
+        download = by_name["Download the Vellum SDK artifact"]["with"]
+        self.assertEqual(download["repository"], "Generous-Corp/vellum")
+        self.assertEqual(download["run-id"], "${{ inputs.vellum_run_id }}")
+        check = by_name["Check the artifact is the requested platform and commit"]
+        self.assertIn("vellum_product_smoke.py artifact-sdk vellum-sdk", check["run"])
+        self.assertNotIn("${{", check["run"])
+        configure = by_name["Configure Pulp in Vellum mode"]
+        self.assertEqual(configure["env"]["VELLUM_DIR"], "${{ steps.vellum.outputs.vellum_dir }}")
+        for flag in ('-DVellum_DIR="$VELLUM_DIR"', "-DPULP_UI_FROM_VELLUM_IN_TREE=ON",
+                     "-DPULP_BUILD_TESTS=ON"):
+            self.assertIn(flag, configure["run"])
 
     def test_inert_yaml_command_changes_are_rejected_as_data(self) -> None:
         with mock.patch.object(subprocess, "Popen") as spawn:

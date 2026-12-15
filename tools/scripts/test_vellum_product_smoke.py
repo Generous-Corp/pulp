@@ -100,17 +100,15 @@ class VellumProductSmokeTests(unittest.TestCase):
                     self.assertIn(f"{platform}: configure blocked.", result.stderr)
                     self.assertEqual(emitted, [])
 
-    def test_workflow_choices_only_offer_pinned_sdk_platforms(self) -> None:
+    def test_workflow_choices_offer_every_native_platform_and_the_selector_gates_them(self) -> None:
         workflow = yaml.load(
             (REPO_ROOT / ".github/workflows/vellum-product-smoke.yml").read_text(encoding="utf-8"),
             Loader=yaml.BaseLoader,
         )
-        lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
         choices = workflow["on"]["workflow_dispatch"]["inputs"]["platform"]["options"]
-        self.assertEqual(choices, ["darwin-arm64"])
-        self.assertEqual(set(choices), set(product_smoke.pinned_sdk_platforms(lock)))
-        for platform in ("windows-x64", "windows-arm64", "linux-x64", "linux-arm64"):
-            self.assertNotIn(platform, choices)
+        # A platform without a pulp.lock pin is only reachable with a Vellum run
+        # (test_dispatch_refuses_unpinned_platforms_before_a_native_runner).
+        self.assertEqual(choices, list(product_smoke.NATIVE_RUNNERS))
 
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         expected = self.NATIVE_RUNNERS
@@ -125,7 +123,8 @@ class VellumProductSmokeTests(unittest.TestCase):
                 result, emitted = self.select_platform(platform, lock_for(platform))
                 if platform in expected:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(len(emitted), 1, emitted)
+                    self.assertEqual(len(emitted), 2, emitted)
+                    self.assertEqual(emitted[1], "mode=pinned")
                     key, matrix = emitted[0].split("=", 1)
                     self.assertEqual(key, "matrix")
                     self.assertEqual(json.loads(matrix), {
@@ -661,6 +660,101 @@ class VellumProductSmokeTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         product_smoke.check_gpu_tests(junit)
+
+
+class VellumArtifactSdkTests(unittest.TestCase):
+    """A Vellum CI artifact stands in for the pinned SDK, so a wrong one is refused."""
+
+    SHA = "a" * 40
+    LOCK = {"vellum": {"tag": "v0.2.6"}}
+
+    @staticmethod
+    def artifact(root: Path, *, platform: str = "windows-x64", sha: str = SHA, version: str = "0.3.1",
+                 config: bool = True, schema: str = product_smoke.ARTIFACT_SCHEMA) -> Path:
+        (root / "lib/cmake/Vellum").mkdir(parents=True)
+        if config:
+            (root / "lib/cmake/Vellum/VellumConfig.cmake").write_text("", encoding="utf-8")
+        (root / "lib/cmake/Vellum/VellumConfigVersion.cmake").write_text(
+            f'set(PACKAGE_VERSION "{version}")\n', encoding="utf-8")
+        (root / product_smoke.ARTIFACT_PROVENANCE).write_text(json.dumps({
+            "schema": schema, "platform": platform, "vellum_sha": sha}), encoding="utf-8")
+        return root
+
+    def resolve(self, platform: str = "windows-x64", sha: str = SHA, **build) -> Path:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.artifact(Path(tmp), **build)
+            found = product_smoke.artifact_sdk(root, platform, sha, self.LOCK)
+            self.assertEqual(found, (root / "lib/cmake/Vellum").resolve())
+            return found
+
+    def test_resolves_the_package_directory_of_a_matching_artifact(self) -> None:
+        self.resolve(version="0.9.0")
+
+    def test_refuses_each_mismatch(self) -> None:
+        cases = {
+            "built for another platform": ({"platform": "windows-arm64"}, "windows-arm64, not windows-x64"),
+            "built from another commit": ({"sha": "b" * 40}, "not the requested run's"),
+            "no package config": ({"config": False}, "no lib/cmake/Vellum/VellumConfig.cmake"),
+            "another major version": ({"version": "1.0.0"}, "needs Vellum 0.x"),
+            "unknown record schema": ({"schema": "other.v1"}, "is not a vellum.ci-sdk-artifact.v1 record"),
+        }
+        for name, (build, message) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = self.artifact(Path(tmp), **build)
+                with self.assertRaisesRegex(ValueError, message):
+                    product_smoke.artifact_sdk(root, "windows-x64", self.SHA, self.LOCK)
+
+    def test_refuses_a_missing_record_and_a_short_run_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.artifact(Path(tmp))
+            with self.assertRaisesRegex(ValueError, "full commit SHA"):
+                product_smoke.artifact_sdk(root, "windows-x64", "abc123", self.LOCK)
+            (root / product_smoke.ARTIFACT_PROVENANCE).unlink()
+            with self.assertRaises(OSError):
+                product_smoke.artifact_sdk(root, "windows-x64", self.SHA, self.LOCK)
+
+    def run_cli(self, *args: str, env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            output.touch()
+            result = subprocess.run(
+                [sys.executable, REPO_ROOT / "tools/ci/vellum_product_smoke.py", *args],
+                env={**os.environ, "GITHUB_OUTPUT": str(output), **env},
+                capture_output=True, encoding="utf-8")
+            return result, output.read_text(encoding="utf-8").splitlines()
+
+    def test_selector_takes_the_artifact_path_instead_of_the_pin(self) -> None:
+        env = {"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "49446121949", "VELLUM_ARTIFACT": "vellum-sdk-windows-x64"}
+        result, emitted = self.run_cli("select-platform", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(emitted[1], "mode=artifact")
+        # The same platform with no run is refused, because pulp.lock pins none.
+        result, emitted = self.run_cli("select-platform", env={"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "",
+                                                               "VELLUM_ARTIFACT": ""})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(emitted, [])
+
+    def test_selector_refuses_a_half_named_or_malformed_artifact(self) -> None:
+        for run_id, name in (("49446121949", ""), ("", "vellum-sdk"), ("12x", "vellum-sdk"),
+                             ("1", "../escape"), ("1", "a b")):
+            with self.subTest(run_id=run_id, name=name):
+                result, emitted = self.run_cli("select-platform", env={
+                    "PLATFORM": "windows-x64", "VELLUM_RUN_ID": run_id, "VELLUM_ARTIFACT": name})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("needs a numeric VELLUM_RUN_ID", result.stderr)
+                self.assertEqual(emitted, [])
+
+    def test_cli_publishes_vellum_dir_and_refuses_a_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.artifact(Path(tmp) / "good", version="0.2.9")
+            # Compared with the real pulp.lock, whose pin is major 0.
+            result, emitted = self.run_cli("artifact-sdk", str(root), "windows-x64", self.SHA, env={})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(emitted, [f"vellum_dir={(root / 'lib/cmake/Vellum').resolve().as_posix()}"])
+            result, emitted = self.run_cli("artifact-sdk", str(root), "windows-arm64", self.SHA, env={})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("built for windows-x64, not windows-arm64", result.stderr)
+            self.assertEqual(emitted, [])
 
 
 if __name__ == "__main__":
