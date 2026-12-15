@@ -270,6 +270,19 @@ class WgpuNativeDiagnosticWorkflowTest(unittest.TestCase):
 
 
 class ProtectedReceiptWorkflowTest(unittest.TestCase):
+    def test_pr_head_receipt_measurement_never_uploads_trusted_receipts(self) -> None:
+        self.assertIn("name: Upload pull-request receipt measurement (shadow)", WORKFLOW)
+        pr = WORKFLOW.split("name: Upload pull-request receipt measurement (shadow)", 1)[1].split(
+            "      # Every excusal", 1
+        )[0]
+        self.assertIn("name: test-receipts-eval-macos-pr", pr)
+        self.assertIn("retention-days: 3", pr)
+        self.assertNotIn("name: test-receipts-macos", pr)
+        trusted = WORKFLOW.split("name: Record per-test receipts (shadow)", 1)[1].split(
+            "      # The receipts instrument", 1
+        )[0]
+        self.assertIn("github.event_name == 'merge_group'", trusted)
+
     def test_verifier_comes_from_exact_protected_base(self) -> None:
         self.assertIn(
             'git show "$base:tools/scripts/protected_merge_receipt.py"', WORKFLOW

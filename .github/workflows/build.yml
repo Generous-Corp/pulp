@@ -3891,6 +3891,39 @@ jobs:
           fi
           exit "$ctest_exit"
 
+      - name: Measure per-test receipts on pull-request head (shadow)
+        if: >-
+          always() && github.event_name == 'pull_request' && runner.os == 'macOS'
+          && matrix.key == 'macos' && steps.ctest.outcome != 'skipped'
+        continue-on-error: true
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 tools/ci/test_receipts_shadow.py run \
+            --build-dir "$PULP_BUILD_DIR" --source-root "$GITHUB_WORKSPACE" \
+            --repository "$GITHUB_REPOSITORY" --merge-sha "$HEAD_SHA" \
+            --junit "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/ctest.junit.xml" \
+            --selected-json "$RUNNER_TEMP/ctest-evidence/selected.json" \
+            --run-id "$GITHUB_RUN_ID" --event pull_request --pr-number "$PR_NUMBER" \
+            --receipts-out "$RUNNER_TEMP/test-receipts-pr/test-receipts.json" \
+            --lookup deferred --eval-inputs-out "$RUNNER_TEMP/test-receipts-pr/test-receipts-eval.json" \
+            --identity-json "$RUNNER_TEMP/merge-group-shadows/our-identity.json" || true
+
+      - name: Upload pull-request receipt measurement (shadow)
+        if: >-
+          always() && github.event_name == 'pull_request' && runner.os == 'macOS'
+          && matrix.key == 'macos' && steps.ctest.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-receipts-eval-macos-pr
+          path: ${{ runner.temp }}/test-receipts-pr/test-receipts-eval.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
+
       # Every excusal is logged: this record is what flake-quarantine.yml counts
       # toward quarantine. Not continue-on-error: an excusal that cannot be
       # logged fails the job instead of passing unrecorded.
@@ -5361,7 +5394,7 @@ jobs:
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
-      && github.event_name == 'merge_group'
+      && (github.event_name == 'merge_group' || github.event_name == 'pull_request')
     # GitHub-hosted: API reads only, and it must never take a gate slot.
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -5377,10 +5410,18 @@ jobs:
             tools/scripts
           sparse-checkout-cone-mode: true
       - name: Download the macOS receipt measurement
+        if: github.event_name == 'merge_group'
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: test-receipts-eval-macos
+          path: ${{ runner.temp }}/test-receipts-eval
+      - name: Download the pull-request receipt measurement
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: test-receipts-eval-macos-pr
           path: ${{ runner.temp }}/test-receipts-eval
       - name: Per-test receipts lookup (shadow)
         continue-on-error: true
