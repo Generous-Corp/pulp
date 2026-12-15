@@ -1,0 +1,11 @@
+{
+ "name": "compile-input-census-selftest",
+ "record": {
+  "entry": "tools/scripts/test_compile_input_census.py",
+  "inputs": [
+   "tools/scripts/compile_input_census.py",
+   "tools/scripts/test_compile_input_census.py"
+  ],
+  "kind": "python"
+ }
+}

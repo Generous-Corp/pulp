@@ -1,0 +1,14 @@
+{
+  "now": "2026-12-20T00:00:00Z",
+  "manifest": {
+    "schema": 1,
+    "lanes": [
+      {"lane": "weekly-bench", "workflow": "weekly-bench.yml", "job": "offgate-report", "severity": "advisory", "platform": "macos", "max_hours": 192},
+      {"lane": "weekly-release-check", "workflow": "weekly-release-check.yml", "job": "offgate-report", "severity": "release", "platform": "macos", "max_hours": 192},
+      {"lane": "weekly-audit", "workflow": "weekly-audit.yml", "job": "offgate-report", "severity": "advisory", "platform": "any", "max_hours": 192},
+      {"lane": "manual-only", "workflow": "manual-only.yml", "job": "offgate-report", "severity": "advisory", "platform": "macos", "max_hours": null}
+    ]
+  },
+  "latest_run": {"weekly-bench.yml": "2026-12-05T09:17:00Z", "weekly-release-check.yml": "2026-12-19T12:00:00Z", "weekly-audit.yml": null, "manual-only.yml": null},
+  "open_issues": []
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-encode-binary-data-lf",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T10:50:56Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "tools/cmake/scripts/encode_binary_data.py"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Pulp-only edit: encode_binary_data.py wrote CRLF generated sources on Windows; it now writes LF bytes on every host. Vellum framework copy already does.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum framework copy already writes LF bytes",
+  "covers_commits": [
+    "2aa475bb30f53e0744fd006d6fd9db15e74df116"
+  ]
+}
