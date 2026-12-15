@@ -867,7 +867,7 @@ prefix) to match a glob, so only the scheduled standing pass approves; a HOLD
 from any session still counts. A reviewer tab outside that pass needs its
 session listed. The key only takes effect through the Shipyard commit pinned in
 `.github/workflows/review-verdict.yml`, so keep that pin at a version that reads it.
-The pin is Shipyard v0.407.0 (`44721a9f`): since v0.386.0 the commit status
+The pin is Shipyard v0.514.0 (`acb0339c`): since v0.386.0 the commit status
 is `pending` (`awaiting reviewer verdict for head <sha>`), not `failure`, while
 a head only awaits its reviewer; `failure` means a counted HOLD or an
 unreadable review. The check run itself stays red in both cases, so a pending
@@ -2159,6 +2159,11 @@ conclusion: before the fail-on-findings flip (2026-10-03 23:42Z) a green run
 could carry findings. GitHub fires daily crons hours late or drops them, so a
 day with no counted run is a gap, resets the streak, and is named by that
 check's tracking issue.
+A red nightly with no owner hides every later finding behind the first, so
+a scheduled run on main keeps one issue, *Read audit: undeclared test reads
+on main*, listing the findings by executable, and the next clean scheduled
+run closes it. Work from that issue. Don't treat the red as a known state to
+rerun past.
 
 ### Only a ready-to-land PR head issues a receipt
 
@@ -4046,9 +4051,10 @@ regeneration too.
 
 The merge-group and full-suite `macos` jobs carry one
 `a2t-scope-history-headroom` annotation (`tools/ci/a2t_headroom_annotation.py`,
-fed by the guard test via `PULP_A2T_HEADROOM_OUT`). A `::warning` from 60% of
-`A2T_SCOPE_HISTORY_LIMIT` is advance notice; past 75% the required gate is
-already red on every PR for a reason unrelated to any change. Re-pin only
+fed by the guard test via `PULP_A2T_HEADROOM_OUT`). The warning starts at 60%
+of `A2T_SCOPE_HISTORY_LIMIT`. Past 75%, the headroom check is advisory for
+PRs and merge groups whose diff touches no A2T scope path. The history walk
+still fails if the count exceeds the hard limit. Re-pin only
 `A2T_SCOPE_HISTORY_BASE` on protected main (contract row 22), choosing the base
 from a full-history checkout: m3's primary checkout is shallow and a blob:none
 partial clone, so a local walk there can miscount. Do not re-pin the GPU
@@ -4061,7 +4067,14 @@ The same warning also exists as an issue. Each push to main runs the advisory
 by the Linux leg's `a2t-scope-headroom` artifact). It keeps ONE open issue
 titled `a2t-scope-history-headroom: <count>/<limit> ...` from the 60% mark, and
 closes it on the first push after a re-pin. When that issue is open, the re-pin
-is due: do it then. Do not wait for the guard to go red. The job finds its issue by a
+is due: do it then. `tools/ci/a2t_repin.py` does it for you: from the same 60% mark it opens ONE
+re-pin PR (branch `chore/a2t-history-repin-*`, through `shipyard pr --base main
+--no-arm`, changing only `A2T_SCOPE_HISTORY_BASE` to the first-parent commit that
+leaves 25% of the window), opens none while one is already open, and comments
+once on the open PR from 70%. Run it where `shipyard` is authenticated and the
+checkout has full first-parent history (`--repo-path`, `--repo`, and `--open-pr
+--workdir <new worktree path>`; without `--open-pr` it only reports the plan).
+Review and land that PR like any other; never arm it from the script. Do not wait for the guard to go red. The job finds its issue by a
 hidden marker. Closing the issue by hand does nothing useful, because the next
 push reopens it while the count stays high.
 
@@ -12795,6 +12808,14 @@ endings already written to the working tree. `ReleaseCliChecksOutLfBytes` in
 `tools/scripts/test_release_workflow_test_step.py` asserts both the step's
 existence and its position.
 
+`vellum-platform-closure.yml` needs the same step for a second reason. A
+windows-x64 export checked out under `autocrlf=true` records a `patch_set`
+`pulp_blob` that is the hash of the CRLF working-tree bytes, a blob Pulp never
+committed, so Vellum's mirror cannot match it to any Pulp commit. Setting
+`autocrlf=false` later, in the `toolchain_command`, only fixes the dependency
+fetches, not Pulp's own checkout. `test_closure_checkout_keeps_committed_line_endings`
+in `tools/scripts/test_workflow_lint.py` holds the order.
+
 Same failure class, already fixed once elsewhere: the Three.js runtime pin in
 `tools/cmake/PulpDependencies.cmake` (its comment states the diagnosis). If you
 hit a third instance, prefer `* text=auto eol=lf` in `.gitattributes` as the
@@ -14505,6 +14526,12 @@ render-stall verdict used by `superconvolver_runner.mjs`) before the
 SuperConvolver runner, so a change to that verdict is proven on synthetic
 timings rather than on a runner's scheduler.
 
+
+## Off-gate lanes report through one workflow
+
+A lane that runs nightly, postsubmit or by dispatch calls `.github/workflows/offgate-report.yml` from a final `offgate-report` job (`needs: [<lane jobs>]`, `if: always()`, `permissions: contents: read, issues: write`, `conclusion: ${{ needs.<job>.result }}`). `tools/ci/offgate_report.py` keeps ONE open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<main-broken|release|advisory>`, plus `PARKED/<platform>` for linux or windows): a red, cancelled, startup_failure or timed_out run opens it or comments on it, the next green run comments and closes it, and `skipped` writes nothing. Writes happen only when `report_issue` is true and `github.ref` is `refs/heads/main`, never on the event name, and every write is best effort so the report cannot turn a lane red. Never make the report job a required check.
+
+Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severity, `max_hours` between runs). `offgate-heartbeat.yml` reads it every 6 hours and reports a lane whose newest run on main is older than `max_hours`, which is how a disabled schedule or a `startup_failure` (no jobs, so no report job) is noticed. `tools/ci/test_offgate_report.py` fails if a manifest lane's job does not call the reusable workflow. Dry-run the issue logic with `python3 tools/ci/offgate_report.py plan <recorded.json>`. A lane that already keeps its own tracker (nightly full build, nightly intel, iOS compile gate, debug-O0, software GPU proof, cross-platform check) moves onto this one when its owning change next touches it.
 
 ## Python test entrypoint last
 

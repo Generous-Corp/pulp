@@ -1227,9 +1227,13 @@ fi
 if [ -f "$SEQ_EXPOSURE" ]; then
     echo "" >&2
     echo "▸ sequencer-exposure ledger (schema, evidence, append-only tombstones)" >&2
-    if ! "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"; then
-        gate_fail "sequencer-exposure ledger"
-    fi
+    "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"
+    seq_exposure_rc=$?
+    case "$seq_exposure_rc" in
+        0) ;;
+        3) echo "[sequencer-exposure] NOT CHECKED (timeout; CI runs it)" >>"$not_checked_log" ;;
+        *) gate_fail "sequencer-exposure ledger" ;;
+    esac
 fi
 
 # ── 18. negative-capability registry ───────────────────────────────────────

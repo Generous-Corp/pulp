@@ -663,7 +663,7 @@ def project(build: Path, root: Path, paths: list[str]) -> inventory.Selection:
     while True:
         selection = inventory.project_affected(
             model, changed, deleted, deps_db, tests,
-            inventory.DEFAULT_PROJECTION_THRESHOLD, [], families)
+            inventory.DEFAULT_PROJECTION_THRESHOLD, [], families, hosted=True)
         unowned = _UNOWNED.match(selection.reason) if selection.mode == "all" else None
         if not unowned or unowned.group(1) not in changed or len(set_aside) >= 200:
             break
