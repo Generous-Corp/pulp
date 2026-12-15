@@ -50,6 +50,16 @@
       ]
     },
     {
+      "name": "agent-capability-store-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_agent_capability_store.py"
+      ],
+      "timeout": 120.0,
+      "resource_lock": [
+        "agent-capability-manifest-source"
+      ]
+    },
+    {
       "name": "agent-panel-gate-classifier-selftest",
       "argv": [
         "{repo}/tools/import-validation/test_check_agent_panel_invariants.py"
@@ -64,6 +74,33 @@
       "timeout": 120.0
     },
     {
+      "name": "android-fixture-marker-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_android_fixture_marker.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "android-jni-exports-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_check_android_jni_exports.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "android-surface-runtime-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_android_surface_runtime_contract.py"
+      ],
+      "timeout": 30.0
+    },
+    {
+      "name": "apt-install-retry-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_apt_install_retry.py"
+      ]
+    },
+    {
       "name": "auval-helper-worker-selftest",
       "argv": [
         "{repo}/tools/ci/test_run_auval_component.py"
@@ -75,6 +112,12 @@
         "{repo}/tools/ci/test_base_poison_detector.py"
       ],
       "timeout": 120.0
+    },
+    {
+      "name": "bench-schema-contract",
+      "argv": [
+        "{repo}/test/test_bench_schema.py"
+      ]
     },
     {
       "name": "build-dir-lock-selftest",
@@ -124,10 +167,44 @@
       "timeout": 120.0
     },
     {
+      "name": "bump-fastpath-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_bump_fastpath.py"
+      ]
+    },
+    {
       "name": "canvas-path-flush-lint-selftest",
       "argv": [
         "{repo}/tools/scripts/test_check_canvas_path_flush.py"
       ]
+    },
+    {
+      "name": "catch-test-name-guard",
+      "argv": [
+        "{repo}/tools/scripts/catch_test_name_guard.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "catch-test-name-guard-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_catch_test_name_guard.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "ccache-job-delta-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_ccache_job_delta.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "ccache-remote-storage-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_ccache_remote_storage.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "changed-surface-policy-selftest",
@@ -136,11 +213,50 @@
       ]
     },
     {
+      "name": "changed-surface-registration-projection-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_changed_surface_registration_projection.py"
+      ]
+    },
+    {
+      "name": "changed-surface-runner-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_run_changed_surface_tests.py"
+      ]
+    },
+    {
+      "name": "changed-surface-script-families-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_changed_surface_script_families.py"
+      ],
+      "timeout": 300.0
+    },
+    {
+      "name": "changed-surface-shadow-plans-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_changed_surface_shadow_plans.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "cheap-first-gate-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_cheap_first_gate.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "checkout-location-guard-selftest",
       "argv": [
         "{repo}/tools/ci/test_checkout_location_guard.py"
       ],
       "timeout": 120.0
+    },
+    {
+      "name": "ci-cause-notices-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_ci_cause_notices.py"
+      ]
     },
     {
       "name": "ci-python-selector-selftest",
@@ -235,6 +351,26 @@
       ]
     },
     {
+      "name": "clock-in-tests-lint-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_clock_in_tests_lint.py"
+      ]
+    },
+    {
+      "name": "clock-only-temp-key-guard",
+      "argv": [
+        "{repo}/tools/scripts/clock_only_temp_key_guard.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "clock-only-temp-key-guard-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_clock_only_temp_key_guard.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "cmake-link-floor-selftest",
       "argv": [
         "{repo}/tools/scripts/link_floor_selftest.py",
@@ -250,9 +386,22 @@
       "timeout": 180.0
     },
     {
+      "name": "codemodel-digest-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_codemodel_digest.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "commit-bound-labels-selftest",
       "argv": [
         "{repo}/tools/ci/test_commit_bound_labels.py"
+      ]
+    },
+    {
+      "name": "configure-only-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_configure_only.py"
       ]
     },
     {
@@ -263,6 +412,27 @@
         "test_confirm_failure_driver_link"
       ],
       "cwd": "{repo}/tools/scripts",
+      "timeout": 60.0
+    },
+    {
+      "name": "control-profile-downgrade-announced",
+      "argv": [
+        "{repo}/tools/scripts/test_control_profile_downgrade_is_announced.py"
+      ]
+    },
+    {
+      "name": "convolver-crossover-table",
+      "argv": [
+        "{repo}/tools/scripts/convolver_crossover_check.py",
+        "--repo-root",
+        "{repo}"
+      ]
+    },
+    {
+      "name": "create-templates-verify",
+      "argv": [
+        "{repo}/tools/scripts/test_verify_create_templates.py"
+      ],
       "timeout": 60.0
     },
     {
@@ -294,6 +464,18 @@
       ]
     },
     {
+      "name": "date-sensitive-selftests-tz-matrix",
+      "argv": [
+        "{repo}/tools/scripts/date_sensitive_selftests_tz_matrix.py"
+      ]
+    },
+    {
+      "name": "date-sensitive-selftests-tz-matrix-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_date_sensitive_selftests_tz_matrix.py"
+      ]
+    },
+    {
       "name": "dead-test-guard",
       "argv": [
         "{repo}/tools/scripts/dead_test_guard.py"
@@ -321,6 +503,40 @@
       "timeout": 60.0
     },
     {
+      "name": "dependency-request-recorder-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_dependency_request_check.py"
+      ]
+    },
+    {
+      "name": "deps-audit-extra-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_audit_extra.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "deps-audit-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_audit.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "deps-cmake-commands-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_cmake_commands.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "deps-notices-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_notices.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "deps-patches-selftest",
       "argv": [
         "{repo}/tools/deps/test_check_patches.py"
@@ -333,6 +549,12 @@
         "{repo}/tools/deps/check_patches.py"
       ],
       "timeout": 120.0
+    },
+    {
+      "name": "design-unit-boundary-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_design_unit_boundary_check.py"
+      ]
     },
     {
       "name": "diff-cover-targets-selftest",
@@ -373,6 +595,19 @@
       "argv": [
         "{repo}/tools/test_dsp_vocabulary.py"
       ]
+    },
+    {
+      "name": "dspx07-projection-installed-sdk-selftest",
+      "argv": [
+        "{repo}/tools/validation/test_dspx07_projection_installed_sdk.py"
+      ]
+    },
+    {
+      "name": "editor-ab-gates",
+      "argv": [
+        "{repo}/tools/editor-open/test_editor_ab.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "embed-wgsl-selftest",
@@ -431,6 +666,40 @@
       "timeout": 120.0
     },
     {
+      "name": "executable-selection-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_executable_selection.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "findskia-windows-arm64-slice-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_findskia_windows_arm64_slice.py"
+      ]
+    },
+    {
+      "name": "flake-exoneration-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_flake_exoneration.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "flake-exoneration-shadow-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_flake_exoneration_shadow.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "flake-quarantine-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_flake_quarantine.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "fleet-remote-probe-selftest",
       "argv": [
         "{repo}/tools/fleet/test_probe_remote.py"
@@ -467,6 +736,29 @@
       ]
     },
     {
+      "name": "format-header-view-boundary-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_format_header_view_boundary.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "foundation-include-lint",
+      "argv": [
+        "{repo}/tools/scripts/foundation_include_lint.py",
+        "--root",
+        "{repo}"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "foundation-include-lint-negative-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_foundation_include_lint.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "framework-neutrality-selftest",
       "argv": [
         "{repo}/tools/scripts/framework_neutrality_check.py",
@@ -496,9 +788,28 @@
       "timeout": 120.0
     },
     {
+      "name": "gates-named-failures-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_gates_named_failures.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "gates-sh-fail-flag-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_gates_lint_blocks.py"
+      ]
+    },
+    {
       "name": "git-read-memo-selftest",
       "argv": [
         "{repo}/tools/scripts/test_git_read_memo.py"
+      ]
+    },
+    {
+      "name": "git-stdin-pipe-deadlock-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_git_stdin_pipe_deadlock.py"
       ]
     },
     {
@@ -520,6 +831,26 @@
         "{repo}/tools/validation/test_verify_gpu_audio_daw_continuity_receipt_v2.py"
       ],
       "timeout": 300.0
+    },
+    {
+      "name": "gpu-audio-header-vocabulary-guard",
+      "argv": [
+        "{repo}/tools/scripts/gpu_audio_header_vocabulary_guard.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "gpu-audio-header-vocabulary-guard-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_gpu_audio_header_vocabulary_guard.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "gpu-audio-p2-host-preflight-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_gpu_audio_p2_host_preflight.py"
+      ]
     },
     {
       "name": "gpu-audio-p4-evidence-selftest",
@@ -551,6 +882,13 @@
       "argv": [
         "{repo}/tools/scripts/test_connected_git_history.py"
       ]
+    },
+    {
+      "name": "gpu-device-link-closure-rules",
+      "argv": [
+        "{repo}/tools/scripts/test_gpu_device_link_closure_check.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "gpu-dpr-experiment-contract-selftest",
@@ -701,6 +1039,124 @@
       "timeout": 120.0
     },
     {
+      "name": "graphql-filtered-count-guard",
+      "argv": [
+        "{repo}/tools/scripts/test_graphql_filtered_count_guard.py"
+      ]
+    },
+    {
+      "name": "harness-adapters-base-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_adapters_base.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-auto-discover-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_auto_discover.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-canvas2d-adapter-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_canvas2d_adapter.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-canvas2d-adapter-shim-files-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_canvas2d_adapter_shim_files.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-css-adapter-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_css_adapter.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-evidence-check-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_evidence_check.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-html-adapter-element-events-union-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_html_adapter_element_events_union.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-html-adapter-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_html_adapter.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-rn-adapter-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_rn_adapter.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-status-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_status.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-validate-test-ref-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_validate_test_ref.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-verifier-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_verifier.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-verify-report-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_verify_report.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "harness-yoga-adapter-selftest",
+      "argv": [
+        "{repo}/tools/harness/tests/test_yoga_adapter.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "host-adapter-tracing-contract",
+      "argv": [
+        "{repo}/tools/scripts/check_host_adapter_tracing_contract.py",
+        "--root",
+        "{repo}"
+      ]
+    },
+    {
+      "name": "host-adapter-tracing-contract-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_check_host_adapter_tracing_contract.py"
+      ]
+    },
+    {
       "name": "icu-data-subset-selftest",
       "argv": [
         "{repo}/tools/cmake/scripts/test_icu_data_subset.py"
@@ -723,16 +1179,97 @@
       "timeout": 60.0
     },
     {
+      "name": "import-project-import-ir-schema-selftest",
+      "argv": [
+        "{repo}/tools/import/test_project_import_ir_schema.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "import-realtime-contract",
+      "argv": [
+        "{repo}/tools/import-design/test_realtime_contract.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "import-validation-diff-against-reference-selftest",
+      "argv": [
+        "{repo}/tools/import-validation/test_diff_against_reference.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "import-validation-source-contract-schema-selftest",
+      "argv": [
+        "{repo}/tools/import-validation/test_source_contract_schema.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "import-vendored-runtime-staleness",
+      "argv": [
+        "{repo}/tools/import-validation/test_check_vendored_runtime.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "inspect-control-includes",
+      "argv": [
+        "{repo}/tools/scripts/inspect_control_include_check.py",
+        "--inspect-dir",
+        "{repo}/inspect"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "inspect-control-includes-rules",
+      "argv": [
+        "{repo}/tools/scripts/test_inspect_control_include_check.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "inspector-truth-check-selftest",
       "argv": [
         "{repo}/tools/scripts/test_inspector_truth_check.py"
       ]
     },
     {
+      "name": "install-sha256sums-current",
+      "argv": [
+        "{repo}/tools/scripts/test_install_sha256sums.py"
+      ],
+      "timeout": 30.0
+    },
+    {
+      "name": "integrations-boundary-check",
+      "argv": [
+        "{repo}/tools/scripts/integrations_boundary_check.py",
+        "--root",
+        "{repo}"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "integrations-boundary-check-negative-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_integrations_boundary_check.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "interchange-capability-emit-selftest",
       "argv": [
         "{repo}/core/interchange/tools/test_capability_emit.py"
       ]
+    },
+    {
+      "name": "link-closure-check-rules",
+      "argv": [
+        "{repo}/tools/scripts/test_link_closure_check.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "linux-runner-group-selftest",
@@ -767,6 +1304,13 @@
       ]
     },
     {
+      "name": "merge-group-hold-check-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_merge_group_hold_check.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "migration-note-guard-selftest",
       "argv": [
         "{repo}/tools/scripts/test_migration_note_guard.py"
@@ -779,6 +1323,18 @@
       ]
     },
     {
+      "name": "modules-yaml-dirs-check",
+      "argv": [
+        "{repo}/tools/scripts/modules_yaml_dirs_check.py"
+      ]
+    },
+    {
+      "name": "modules-yaml-dirs-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_modules_yaml_dirs_check.py"
+      ]
+    },
+    {
       "name": "native-intel-runner-group-selftest",
       "argv": [
         "{repo}/tools/ci/test_verify_native_intel_runner_group.py"
@@ -788,6 +1344,14 @@
       "name": "native-intel-runner-selftest",
       "argv": [
         "{repo}/tools/ci/test_native_intel_runner.py"
+      ]
+    },
+    {
+      "name": "nonuniform-head-table",
+      "argv": [
+        "{repo}/tools/scripts/nonuniform_head_check.py",
+        "--repo-root",
+        "{repo}"
       ]
     },
     {
@@ -824,6 +1388,13 @@
       "timeout": 60.0
     },
     {
+      "name": "pr-batch-advisor",
+      "argv": [
+        "{repo}/tools/scripts/test_pr_batch_advisor.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "pr-check-triage-selftest",
       "argv": [
         "{repo}/tools/scripts/test_pr_check_triage.py"
@@ -835,6 +1406,20 @@
         "{repo}/tools/ci/test_pr_head_affected_tests.py"
       ],
       "timeout": 120.0
+    },
+    {
+      "name": "prepush-affected-tests",
+      "argv": [
+        "{repo}/tools/scripts/test_prepush_affected_tests.py"
+      ],
+      "timeout": 30.0
+    },
+    {
+      "name": "prepush-claim-check",
+      "argv": [
+        "{repo}/tools/scripts/test_prepush_claim_check.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "prepush-gate-output",
@@ -851,9 +1436,41 @@
       "timeout": 30.0
     },
     {
+      "name": "prepush-queue-rebase-hint",
+      "argv": [
+        "{repo}/tools/scripts/test_prepush_queue_rebase_hint.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "prepush-receipt",
+      "argv": [
+        "{repo}/tools/scripts/test_prepush_receipt.py"
+      ],
+      "timeout": 180.0
+    },
+    {
+      "name": "probe-guard-lint",
+      "argv": [
+        "{repo}/tools/scripts/probe_guard_lint.py"
+      ]
+    },
+    {
+      "name": "probe-guard-lint-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_probe_guard_lint.py"
+      ]
+    },
+    {
       "name": "process-deadline-selftest",
       "argv": [
         "{repo}/tools/ci/test_run_with_deadline.py"
+      ]
+    },
+    {
+      "name": "proxmox-ephemeral-windows-runner-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_proxmox_ephemeral_runner_windows.py"
       ]
     },
     {
@@ -861,6 +1478,15 @@
       "argv": [
         "{repo}/tools/ci/test_proxmox_host_watch.py"
       ]
+    },
+    {
+      "name": "pulp-editor-bridge-contract-check",
+      "argv": [
+        "{repo}/tools/bridge/bridge_contract_check.py",
+        "--docs",
+        "{repo}/docs/reference/generated-editor-bridge-contract.md"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "pulp-editor-bridge-contract-gate-selftest",
@@ -884,6 +1510,69 @@
       "timeout": 60.0
     },
     {
+      "name": "pulp-test-data-cmake-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_pulp_test_data_cmake.py"
+      ],
+      "timeout": 300.0
+    },
+    {
+      "name": "pulp-ui-build-contracts",
+      "argv": [
+        "{repo}/tools/ui-build/test_ui_build.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "pulp-ui-clean-output-lint",
+      "argv": [
+        "{repo}/tools/ui-build/lint/clean_output_lint.py",
+        "{repo}/tools/ui-build/lint/fixtures/clean"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "pulp-ui-clean-output-lint-negative-contract",
+      "argv": [
+        "{repo}/tools/ui-build/lint/test_clean_output_lint.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "pulp-ui-deletion-inventory-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_pulp_ui_deletion_inventory.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "pulp-view-audio-carve",
+      "argv": [
+        "{repo}/tools/scripts/test_view_audio_carve.py",
+        "--root",
+        "{repo}"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "pulp-view-core-include-boundary",
+      "argv": [
+        "{repo}/tools/scripts/include_boundary.py",
+        "--boundary",
+        "view-core",
+        "--root",
+        "{repo}"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "pulp-view-core-include-boundary-negative-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_include_boundary.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "pulp-worktree-creation-selftest",
       "argv": [
         "{repo}/tools/ci/test_pulp_worktree_creation.py"
@@ -891,11 +1580,24 @@
       "timeout": 120.0
     },
     {
+      "name": "pulp.plugin-identity-contract",
+      "argv": [
+        "{repo}/tools/cmake/test_pulp_plugin_identity.py"
+      ]
+    },
+    {
       "name": "queue-batch-attribute-selftest",
       "argv": [
         "{repo}/tools/scripts/test_queue_batch_attribute.py"
       ],
       "timeout": 120.0
+    },
+    {
+      "name": "queue-breaker-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_queue_breaker.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "rack-acid-behavior",
@@ -931,6 +1633,13 @@
         "{repo}/test/../tools/rack/test_adjudicate_scenes.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "rack-archive-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_archive.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "rack-capability-lessons",
@@ -975,9 +1684,23 @@
       "timeout": 60.0
     },
     {
+      "name": "rack-download-consent-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_download_consent.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "rack-fidelity",
       "argv": [
         "{repo}/test/../tools/rack/test_fidelity.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "rack-generate-model-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_generate_model.py"
       ],
       "timeout": 120.0
     },
@@ -987,6 +1710,13 @@
         "{repo}/test/../tools/rack/test_generation_eligibility.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "rack-generation-lock-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_generation_lock.py"
+      ],
+      "timeout": 300.0
     },
     {
       "name": "rack-generator-endings",
@@ -1003,6 +1733,13 @@
       "timeout": 300.0
     },
     {
+      "name": "rack-intent-context-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_intent_context.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "rack-knowledge-admission",
       "argv": [
         "{repo}/test/../tools/rack/test_knowledge_admission.py"
@@ -1017,6 +1754,20 @@
       "timeout": 120.0
     },
     {
+      "name": "rack-long-horizon-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_long_horizon.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "rack-maker-intent-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_maker_intent.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "rack-measure-ranges",
       "argv": [
         "{repo}/test/../tools/rack/test_measure_ranges.py"
@@ -1024,11 +1775,46 @@
       "timeout": 60.0
     },
     {
+      "name": "rack-measure-ranges-install-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_measure_ranges_install.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "rack-module-activation-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_module_activation.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "rack-module-index-atomic",
+      "argv": [
+        "{repo}/test/../tools/rack/test_module_index_atomic.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "rack-pack-links-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_pack_links.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "rack-param-units",
       "argv": [
         "{repo}/test/../tools/rack/test_param_units.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "rack-patch-lang-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_patch_lang.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "rack-patch-replay",
@@ -1045,11 +1831,46 @@
       "timeout": 60.0
     },
     {
+      "name": "rack-portmap-fields-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_portmap_fields.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "rack-portmap-seed-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_portmap_seed.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "rack-prompt-handoff-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_prompt_handoff.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "rack-prove-rack-plugin-layout-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_prove_rack_plugin_layout.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "rack-recover-subset-font-pdf",
       "argv": [
         "{repo}/test/../tools/rack/test_recover_subset_font_pdf.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "rack-roles-vocabulary-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_roles_vocabulary.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "rack-run-state",
@@ -1087,10 +1908,72 @@
       ]
     },
     {
+      "name": "read-audit-cadence-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_read_audit_cadence.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "read-audit-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_read_audit.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "realtime-pool-resource-locks",
+      "argv": [
+        "{repo}/tools/scripts/test_realtime_pool_resource_locks.py"
+      ]
+    },
+    {
+      "name": "relay-contract-hosts",
+      "argv": [
+        "{repo}/tools/scripts/relay_contract_check.py"
+      ]
+    },
+    {
+      "name": "relay-contract-hosts-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_relay_contract_check.py"
+      ]
+    },
+    {
       "name": "release-trailer-guard-selftest",
       "argv": [
         "{repo}/tools/scripts/test_release_trailer_guard.py"
       ]
+    },
+    {
+      "name": "render-upward-edge-check",
+      "argv": [
+        "{repo}/tools/scripts/render_upward_edge_check.py",
+        "--repo",
+        "{repo}"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "render-upward-edge-check-rules",
+      "argv": [
+        "{repo}/tools/scripts/test_render_upward_edge_check.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "resolve-classify-base-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_resolve_classify_base.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "review-verdict-workflow-sha-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_review_verdict_workflow_sha.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "runner-topology-selftest",
@@ -1104,6 +1987,19 @@
         "{repo}/tools/scripts/test_sample_region_compat_baseline.py"
       ],
       "timeout": 120.0
+    },
+    {
+      "name": "sanitizer-gate-inventory-contract",
+      "argv": [
+        "{repo}/tools/ci/test_sanitizer_gate_inventory.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "script-argv-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_script_argv.py"
+      ]
     },
     {
       "name": "script-inputs-offline-selftest",
@@ -1137,6 +2033,22 @@
       "timeout": 120.0
     },
     {
+      "name": "shipping-macro-guard",
+      "argv": [
+        "{repo}/tools/scripts/shipping_macro_guard.py",
+        "--root",
+        "{repo}"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "shipping-macro-guard-negative-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_shipping_macro_guard.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "shipyard-merge-gate-evidence-selftest",
       "argv": [
         "{repo}/tools/scripts/test_shipyard_merge_gate_evidence.py"
@@ -1162,9 +2074,61 @@
       ]
     },
     {
+      "name": "spawn-closure-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_spawn_closure.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "status-tone-signal-lint",
+      "argv": [
+        "{repo}/tools/scripts/status_tone_signal_lint.py"
+      ]
+    },
+    {
+      "name": "status-tone-signal-lint-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_status_tone_signal_lint.py"
+      ]
+    },
+    {
+      "name": "test-file-paths-lint",
+      "argv": [
+        "{repo}/tools/scripts/check_test_file_paths.py",
+        "--root",
+        "{repo}"
+      ]
+    },
+    {
+      "name": "test-file-paths-lint-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_check_test_file_paths.py"
+      ]
+    },
+    {
       "name": "test-pch-wiring-selftest",
       "argv": [
         "{repo}/tools/scripts/test_pch_wiring_check.py"
+      ]
+    },
+    {
+      "name": "test-receipts-shadow-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_test_receipts_shadow.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "test-shared-objects-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_shared_test_objects_check.py"
+      ]
+    },
+    {
+      "name": "texture-upload-compare-selftest",
+      "argv": [
+        "{repo}/tools/testing/texture_upload_recorder/test_texture_upload_compare.py"
       ]
     },
     {
@@ -1298,10 +2262,45 @@
       ]
     },
     {
+      "name": "uia-provider-contract",
+      "argv": [
+        "{repo}/integrations/legacy-platform-hosts/tests/test_uia_provider_contract.py",
+        "{repo}/integrations/legacy-platform-hosts/win/src/accessibility_win_providers.hpp"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "unbounded-wait-lint-selftest",
       "argv": [
         "{repo}/tools/scripts/test_unbounded_wait_lint.py"
       ]
+    },
+    {
+      "name": "unregistered-tests-check-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_unregistered_tests_check.py"
+      ]
+    },
+    {
+      "name": "vellum-boundary-lint",
+      "argv": [
+        "{repo}/tools/scripts/vellum_boundary_lint.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "vellum-boundary-lint-negative-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_vellum_boundary_lint.py"
+      ],
+      "timeout": 60.0
+    },
+    {
+      "name": "vellum-inheritance-ledger-negative-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_vellum_inheritance_ledger_check.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "vellum-trusted-merge-selftest",
@@ -1318,11 +2317,25 @@
       "timeout": 120.0
     },
     {
+      "name": "vellum-view-core-pulp-kept-negative-contract",
+      "argv": [
+        "{repo}/tools/scripts/test_vellum_view_core_pulp_kept_check.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "vellum-watch-preflight-selftest",
       "argv": [
         "{repo}/tools/scripts/test_vellum_watch_preflight.py"
       ],
       "timeout": 180.0
+    },
+    {
+      "name": "vendored-lilv-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_verify_vendored_lilv.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "verify-rendered-panel-selftest",
@@ -1336,6 +2349,15 @@
         "{repo}/tools/scripts/test_version_at_land.py"
       ],
       "timeout": 180.0
+    },
+    {
+      "name": "view-audio-seam-debts",
+      "argv": [
+        "{repo}/tools/scripts/view_audio_seam_debts.py",
+        "--root",
+        "{repo}"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "visual-python-deps-selftest",
@@ -1356,6 +2378,20 @@
       "argv": [
         "{repo}/tools/scripts/test_web_timeline_source_closure_check.py"
       ]
+    },
+    {
+      "name": "windows-arm64ec-provider-validator-selftest",
+      "argv": [
+        "{repo}/tools/windows/test_validate_arm64ec_provider.py"
+      ],
+      "timeout": 30.0
+    },
+    {
+      "name": "windows-arm64ec-thunk-tool-selftest",
+      "argv": [
+        "{repo}/tools/windows/test_build_arm64ec_stl_thunks.py"
+      ],
+      "timeout": 30.0
     },
     {
       "name": "windows-vm-manifest-selftest",

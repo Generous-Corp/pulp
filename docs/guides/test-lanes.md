@@ -571,15 +571,15 @@ one may be left behind after such a finding.
 Roughly a sixth of the ctest registrations the gate configures are Python
 scripts that read nothing but the checkout: CI-tooling selftests, source lints,
 drift checks. Measured on five merge-group `macos` jobs on 2026-09-24
-(107757339345, 107743043020, 107730781122, 107729256710, 107666303648), the 137
-now in the lane cost ~580 s of the ~2,700 serial test-seconds, and five of them
+(107757339345, 107743043020, 107730781122, 107729256710, 107666303648), the
+first 137 lane members cost ~580 s of the ~2,700 serial test-seconds, and five
 (`PROCESSORS 8`, e.g. `gpu-dpr-v2-evidence-selftest`) ran alone in the serial
 tail for ~100 s per run. None of that needs the build that
 dominates the gate.
 
-So they run in the required `Enforce version & skill sync` job instead, which
-has no build, reports on `merge_group`, and takes minutes. Three pieces share one
-manifest, `tools/ci/source_selftests.json`:
+The lane now has 350 registrations. They run without a build under the
+required `Enforce version & skill sync` check on pull requests and merge groups.
+Three pieces share the manifest in `tools/ci/source_selftests.json`.
 
 - `test/cmake/source_selftest_lane_tests.cmake` labels each listed registration
   `source-selftest` (included last in `test/CMakeLists.txt`).
