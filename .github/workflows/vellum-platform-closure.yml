@@ -117,6 +117,15 @@ jobs:
     outputs:
       artifact: ${{ steps.inputs.outputs.artifact }}
     steps:
+      # Windows runner images default to core.autocrlf=true. A checkout then
+      # holds CRLF bytes, and a patch recipe that reads them (the choc patch
+      # script) writes CRLF into the patched dependency, so the recorded
+      # digest differs from the one built from committed bytes. Set it before
+      # the checkout so every platform exports from the committed bytes.
+      - name: Keep line endings as committed
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v7.0.1
         with:
           lfs: false

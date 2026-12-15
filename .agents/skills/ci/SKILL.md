@@ -286,6 +286,11 @@ discovers queries before it evaluates `CMakeLists.txt`, so the query Pulp
 writes during configure only serves subsequent runs. An embedded Pulp with
 tests off writes neither closure input.
 
+Set `core.autocrlf=false` before the checkout step. A Windows runner defaults
+to `true`, the checkout then holds CRLF bytes, and the choc patch recipe writes
+CRLF into the patched dependency, so the recorded patch identity and digests
+miss the ones Vellum builds from committed bytes.
+
 `CMAKE_BUILD_TYPE=Release` only selects a single-config generator's build
 type. Set `CMAKE_CONFIGURATION_TYPES=Release` as well for Xcode and other
 multi-config generators, and check the exported codemodel's configuration.

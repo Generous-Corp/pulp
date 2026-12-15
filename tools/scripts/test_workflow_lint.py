@@ -1052,6 +1052,13 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             with self.subTest(trigger=trigger):
                 self.assertFalse(triggers[trigger]["inputs"]["skia_platform"].get("required", False))
 
+    def test_closure_sets_committed_line_endings_before_checkout(self) -> None:
+        names = [step.get("name") or step.get("uses") for step in self.steps]
+        keep = next(step for step in self.steps if step.get("name") == "Keep line endings as committed")
+        checkout = next(step for step in self.steps if str(step.get("uses", "")).startswith("actions/checkout@"))
+        self.assertIn("git config --global core.autocrlf false", keep["run"])
+        self.assertLess(self.steps.index(keep), self.steps.index(checkout), names)
+
     def test_closure_codemodel_query_exists_before_configure(self) -> None:
         step = next(step for step in self.steps if step.get("name") == "Configure")
         commands = step["run"].splitlines()
