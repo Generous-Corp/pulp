@@ -88,11 +88,12 @@ def _emit(src: Path, namespace: str, var_name: str, out: Path, compress: str | N
     lines.append('')
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text('\n'.join(lines), encoding='utf-8')
+    # Closure manifests hash these bytes, so newline encoding must be portable.
+    out.write_bytes('\n'.join(lines).encode('utf-8'))
     # The output's mtime must advance every time `add_custom_command` reruns
     # us, otherwise the build system sees the output as still-stale relative
     # to the (just-changed) input and immediately reruns us forever.
-    # `write_text` already advances mtime, so no extra `touch()` is needed.
+    # `write_bytes` already advances mtime, so no extra `touch()` is needed.
 
 
 def main(argv: list[str]) -> int:
