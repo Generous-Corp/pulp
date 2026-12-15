@@ -319,7 +319,7 @@ class LinuxRoutingTest(unittest.TestCase):
                 return
         raise AssertionError("resolve-provider matrix step not found")
 
-    def _legs(self, event: str, run_macos: str) -> list[str]:
+    def _legs(self, event: str, run_macos: str, pr_number: str = "") -> list[str]:
         """Leg keys the resolver emits for an event with the given run_macos input."""
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("GITHUB_", "PULP_", "EXPLICIT_", "NAMESPACE_"))}
@@ -332,7 +332,7 @@ class LinuxRoutingTest(unittest.TestCase):
                 json.dumps(LOCAL_LINUX) if event == "workflow_dispatch" else "",
             "EXPLICIT_WINDOWS_RUNNER_SELECTOR_JSON": "",
             "CONFIGURED_LINUX_RUNNER_SELECTOR_JSON": json.dumps(LOCAL_LINUX),
-            "WORKFLOW_DISPATCH_LINUX_SELECTOR": "", "DISPATCH_PR_NUMBER": "",
+            "WORKFLOW_DISPATCH_LINUX_SELECTOR": "", "DISPATCH_PR_NUMBER": pr_number,
             "WORKFLOW_DISPATCH_RUN_WINDOWS": "false", "WORKFLOW_DISPATCH_RUN_MACOS": run_macos,
             "WORKFLOW_DISPATCH_MACOS_SELECTOR": "",
             "LOCAL_MACOS_RUNS_ON_JSON": json.dumps(["self-hosted", "macOS", "ARM64", "pulp-build"]),
@@ -360,6 +360,8 @@ class LinuxRoutingTest(unittest.TestCase):
         for event in ("pull_request", "merge_group"):
             with self.subTest(event=event):
                 self.assertIn("macos", self._legs(event, "false"))
+        # A pr_number dispatch is the required macOS gate and keeps the leg.
+        self.assertIn("macos", self._legs("workflow_dispatch", "false", pr_number="11053"))
 
     def _linux(self, event: str, *, pr_number: str = "", explicit: str = "",
                dispatch_selector: str = "") -> list | str:

@@ -995,11 +995,7 @@ jobs:
               EVENT_NAME == "pull_request"
               and os.environ.get("PR_EVENT_ACTION", "") == "labeled"
           )
-          dispatch_skips_macos = (
-              EVENT_NAME == "workflow_dispatch"
-              and os.environ.get("WORKFLOW_DISPATCH_RUN_MACOS", "").lower() == "false"
-          )
-          if EVENT_NAME != "push" and not dispatch_skips_macos:
+          if EVENT_NAME != "push":
               include.append({
                   "key": "macos",
                   "name": "macOS (ARM64)",
@@ -1107,6 +1103,16 @@ jobs:
                   "provider": linux_provider,
                   "route_reason": linux_route_reason,
               })
+
+          # A plain workflow_dispatch may drop the macOS leg (run_macos=false,
+          # the daily Linux-only run). A pr_number dispatch is the required
+          # `macos` gate for that pull request and always keeps it.
+          if (
+              EVENT_NAME == "workflow_dispatch"
+              and not PR_DISPATCH
+              and os.environ.get("WORKFLOW_DISPATCH_RUN_MACOS", "").lower() == "false"
+          ):
+              include = [leg for leg in include if leg["key"] != "macos"]
 
           matrix = {"include": include}
 
