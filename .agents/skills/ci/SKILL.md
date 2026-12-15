@@ -2984,6 +2984,15 @@ tools/import-design/jsx-runtime` step before CMake configure. Do not fold the
 integration file back into the unit aggregate or remove that install step: the
 former exhausts the aggregate deadline before later tests run, while the latter
 turns canonicalization into either `ERR_MODULE_NOT_FOUND` or missing coverage.
+The two `RUN_SERIAL` browser suites also run in the advisory `browser-capture`
+job on hosted `macos-15` (`tools/ci/run_browser_capture_suite.sh`). If you
+change how ctest registers them (file globs, the lifecycle file, the launcher),
+change the runner script too; `test_build_workflow.py` checks that the
+fragments match. The job's "Install pinned Chrome" step must stay
+byte-identical to the gate's, so edit both together. It stays inline in the
+workflow: moved into a `tools/ci/*.sh` script, its download becomes visible to
+`tools/deps/audit.py`, which then requires a manifest row for Chrome for
+Testing.
 Before regenerating `test/ctest_script_inputs/` or
 `.shipyard/changed-surface-families.toml`, run that same locked install and
 reconfigure from the gate profile so both materialized-runtime tests remain
