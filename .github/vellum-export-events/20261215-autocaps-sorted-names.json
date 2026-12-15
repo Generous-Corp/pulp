@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-autocaps-sorted-names",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T21:46:41Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/include/pulp/runtime/reload_autocaps.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Pulp-side fix: infer_capability_names_from_js now returns names sorted as documented. Vellum's ported copy gets the same bytes by re-port in vellum#1141, since no re-export carries this edit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1141",
+  "covers_commits": [
+    "7c51c69fca36fc4ac3bc362adaf908323aecf780"
+  ]
+}
