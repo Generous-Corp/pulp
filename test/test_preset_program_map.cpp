@@ -154,8 +154,10 @@ TEST_CASE("arguments that reference the map's own strings survive the mutation",
         REQUIRE(map.rekey(slot, "factory:Z"));
         REQUIRE(map.position_of("factory:Z") == BankProgram{0, 0});
         REQUIRE_FALSE(map.position_of("factory:A").has_value());
-        // Z is a seen key: pinning does not hand it a second slot.
+        // Z is a seen key: even with its slot cleared, pinning does not hand it a new one.
+        REQUIRE(map.clear({0, 0}));
         REQUIRE_FALSE(map.pin_defaults({{"factory:", "Factory", {"factory:Z"}}}));
+        REQUIRE_FALSE(map.position_of("factory:Z").has_value());
     }
 }
 
