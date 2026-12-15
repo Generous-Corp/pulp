@@ -129,7 +129,7 @@ class RewriteTests(unittest.TestCase):
 class DryRunCliTests(unittest.TestCase):
     def test_open_pr_requires_a_workdir(self) -> None:
         proc = subprocess.run([sys.executable, str(HERE / "a2t_repin.py"), "--repo-path", ".",
-                               "--repo", "o/r", "--open-pr"], capture_output=True, text=True, timeout=60)
+                               "--repo", "o/r", "--open-pr"], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("--workdir", proc.stderr)
 

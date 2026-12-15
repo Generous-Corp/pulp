@@ -123,7 +123,7 @@ def gh_api(args: list[str], stdin: str | None = None) -> object:
 
 
 def git(path: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=path, capture_output=True, text=True, timeout=600)
+    done = subprocess.run(["git", *args], cwd=path, capture_output=True, text=True, encoding="utf-8", timeout=600)
     if done.returncode != 0:
         raise RuntimeError(f"git {' '.join(args[:2])} failed: {done.stderr.strip()[:300]}")
     return done.stdout.strip()
