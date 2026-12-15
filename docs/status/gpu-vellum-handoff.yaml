@@ -3050,8 +3050,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "9bd676f24123305e5b50a25c6a08d1d64c848b3d",
-          "object_id": "25d2953dab5fc5b130b965244a96dcf80234c41e",
+          "revision": "dba102299e3f7ddea4bbfa1b1cb47182397ec4cb",
+          "object_id": "cfcacd511925f6631c96c1eb26c25125114863b9",
           "object_type": "blob"
         },
         {
