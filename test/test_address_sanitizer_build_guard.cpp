@@ -9,8 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("the AddressSanitizer detector matches the configured sanitizer",
-          "[sanitizer-guard]") {
+TEST_CASE("the AddressSanitizer detector matches the configured sanitizer", "[sanitizer-guard]") {
 #if defined(PULP_TEST_EXPECT_ASAN)
     REQUIRE(pulp::test::kAddressSanitizerBuild);
 #else
