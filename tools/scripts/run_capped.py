@@ -64,10 +64,38 @@ def target_niceness(current: int, requested: int) -> int:
     return max(current, requested)
 
 
-def apply_niceness(requested: int) -> None:
-    if requested:
+def apply_niceness(requested: int) -> bool:
+    """Lower this process's priority. Returns False when the host refuses.
+
+    Priority only keeps a shared host responsive; it decides no check. A sandbox
+    (an agent lane) can deny setpriority, and failing here would stop the gate
+    before the command ran. A refusal is reported once and the command runs at
+    the caller's priority; the wall-time cap and the command's own status are
+    unaffected.
+    """
+    if not requested:
+        return True
+    try:
         current = os.getpriority(os.PRIO_PROCESS, 0)
         os.setpriority(os.PRIO_PROCESS, 0, target_niceness(current, requested))
+    except OSError as exc:
+        os.write(2, f"run_capped: note: cannot lower priority ({exc.strerror}); running at the caller's priority\n".encode())
+        return False
+    return True
+
+
+def clamp_available(taskpolicy: str) -> bool:
+    """True when `taskpolicy -c utility` can run a command here.
+
+    A sandbox that denies setpriority makes taskpolicy exit non-zero without
+    running the command, which would turn a courtesy into a failed gate.
+    """
+    try:
+        probe = subprocess.run([taskpolicy, "-c", "utility", sys.executable, "-c", "pass"],
+                               capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0
 
 
 def main(argv: list[str]) -> int:
@@ -82,6 +110,9 @@ def main(argv: list[str]) -> int:
         ap.error("a command is required after --")
     shown = command[0]
     taskpolicy = shutil.which("taskpolicy") if args.background else None
+    if taskpolicy and not clamp_available(taskpolicy):
+        print("run_capped: note: taskpolicy is denied here; running without the utility clamp", file=sys.stderr)
+        taskpolicy = None
     if taskpolicy:
         command = [taskpolicy, "-c", "utility", *command]
 

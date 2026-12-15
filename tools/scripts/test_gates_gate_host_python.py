@@ -207,6 +207,42 @@ class RunCappedTests(unittest.TestCase):
             module.apply_niceness(19)
         self.assertEqual(calls, [(module.os.PRIO_PROCESS, 0, 19)])
 
+    def test_a_denied_priority_change_does_not_stop_the_command_or_its_cap(self) -> None:
+        # Agent sandboxes deny setpriority and taskpolicy. The command must still
+        # run (status passed through) and the wall-time cap must still fire.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("run_capped_denied", HERE / "run_capped.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with unittest.mock.patch.object(module.os, "setpriority", side_effect=PermissionError(1, "Operation not permitted")), \
+                unittest.mock.patch.object(module.os, "write") as write:
+            self.assertFalse(module.apply_niceness(19))
+        self.assertIn(b"cannot lower priority", write.call_args.args[1])
+        # Control: no refusal, no note.
+        with unittest.mock.patch.object(module.os, "setpriority"), unittest.mock.patch.object(module.os, "write") as write:
+            self.assertTrue(module.apply_niceness(19))
+        write.assert_not_called()
+
+        denied = ("import os, runpy, sys\n"
+                  "def deny(*a): raise PermissionError(1, 'Operation not permitted')\n"
+                  "os.setpriority = deny\n"
+                  "sys.argv = ['run_capped.py'] + sys.argv[1:]\n"
+                  f"runpy.run_path({str(HERE / 'run_capped.py')!r}, run_name='__main__')\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "taskpolicy"
+            fake.write_text("#!/bin/sh\necho 'taskpolicy: setpriority(): Operation not permitted' >&2\nexit 1\n", encoding="utf-8")
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}"}
+            run = lambda seconds, code: subprocess.run(  # noqa: E731
+                [sys.executable, "-c", denied, "--seconds", str(seconds), "--nice", "19", "--background", "--",
+                 sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=False, env=env)
+            ran = run(30, "print('ran'); raise SystemExit(7)")
+            self.assertEqual((ran.returncode, ran.stdout.strip()), (7, "ran"), ran.stderr)
+            self.assertIn("cannot lower priority", ran.stderr)
+            self.assertIn("taskpolicy is denied here", ran.stderr)
+            capped = run(1, "import time; time.sleep(60)")
+            self.assertEqual(capped.returncode, 124, capped.stderr)
+
     def run_capped(self, seconds: float, *cmd: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", str(seconds), "--", *cmd],
                               capture_output=True, text=True, encoding="utf-8", check=False)
