@@ -4343,11 +4343,11 @@ enqueued.
 
 ## The A2T scope-history window announces itself before it fails
 
-`gpu-trace-overhead-acceptance-selftest` runs on the required `macos` gate and
-fails every run once the A2T scope-touching revision count passes 75% of
-`A2T_SCOPE_HISTORY_LIMIT`. The count grows with ordinary traffic (shared docs
-are in scope), so the failure has a date. The guard test writes its measurement
-to `PULP_A2T_HEADROOM_OUT`, which the Test step sets, and the
+In `build.yml`, `gpu-trace-overhead-acceptance-selftest` enforces a headroom
+budget of 75% of `A2T_SCOPE_HISTORY_LIMIT`. On PRs and merge groups whose diff
+touches no A2T scope path, the headroom check is advisory. The history walk
+still fails if the count exceeds the hard limit. The guard test writes the
+measurement to `PULP_A2T_HEADROOM_OUT`, which the Test step sets, and the
 `Announce A2T scope-history headroom` step turns it into one annotation:
 `::warning title=a2t-scope-history-headroom` from 60% of the limit, naming the
 re-pin, a `::notice` with the numbers below that, and a warning when the
@@ -4355,10 +4355,9 @@ measurement is missing after the suite ran. The fix is always the re-pin in
 decisions contract row 22: move only `A2T_SCOPE_HISTORY_BASE` on protected
 main, never the limit.
 
-An annotation is easy to miss, and main once reached the 75% failure with the
-warning printed and unread. So every push to main also keeps one tracking
-issue. The Linux leg uploads the measurement as the `a2t-scope-headroom`
-artifact, and the advisory `a2t-headroom-issue` job runs
+On pushes to main, `build.yml` reconciles one tracking issue as the history
+window approaches its limit. The Linux leg uploads the measurement as the
+`a2t-scope-headroom` artifact, and the advisory `a2t-headroom-issue` job runs
 `tools/ci/a2t_headroom_annotation.py --reconcile-issue`. From the same 60% mark
 (headroom below 20% of the guard's budget), it opens the issue, or updates it in
 place. The title carries the check name, the count and limit, and the re-pin,
