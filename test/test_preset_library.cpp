@@ -546,3 +546,112 @@ TEST_CASE("preset digests depend on parameter values only", "[state][preset][lib
     REQUIRE(preset_digest(sandbox.root / "bad.json").rfind("raw:", 0) == 0);
     REQUIRE(preset_digest(sandbox.root / "missing.json").empty());
 }
+
+TEST_CASE("a cleared program map stays cleared across instances and unrelated writes",
+          "[state][preset][library]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-map-clear");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    PresetMetadataStore first(file);
+    PresetMetadataStore second(file);
+    first.load();
+    REQUIRE(first.set_program_map_json("{\"banks\":[]}"));
+    second.load();
+    REQUIRE_FALSE(second.program_map_json().empty());
+
+    REQUIRE(first.set_program_map_json(""));
+    second.reload_if_changed();
+    REQUIRE(second.program_map_json().empty());
+
+    // An unrelated edit must not republish the map that was cleared.
+    REQUIRE(second.set_favourite("factory:A", true, "sha256:a"));
+    PresetMetadataStore reader(file);
+    REQUIRE(reader.load());
+    REQUIRE(reader.program_map_json().empty());
+    REQUIRE(first.reload_if_changed());
+    REQUIRE(first.program_map_json().empty());
+}
+
+TEST_CASE("an edit at an erased or moved key starts from a blank record",
+          "[state][preset][library]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-revive");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    PresetMetadataStore store(file);
+    store.load();
+
+    REQUIRE(store.set_favourite("user:A", true, "sha256:a"));
+    REQUIRE(store.set_display_name("user:A", "Big Pad", "sha256:a"));
+    REQUIRE(store.erase("user:A"));
+    REQUIRE(store.add_tag("user:A", "warm", ""));
+    const auto* revived = store.find("user:A");
+    REQUIRE(revived != nullptr);
+    REQUIRE_FALSE(revived->favourite);
+    REQUIRE(revived->display_name.empty());
+    REQUIRE(revived->digest.empty());
+    REQUIRE(revived->tags_add == std::vector<std::string>{"warm"});
+
+    REQUIRE(store.set_favourite("user:B", true, "sha256:b"));
+    REQUIRE(store.set_display_name("user:B", "Lead", "sha256:b"));
+    REQUIRE(store.rekey("user:B", "user:C"));
+    REQUIRE(store.add_tag("user:B", "bright", ""));
+    const auto* old_key = store.find("user:B");
+    REQUIRE(old_key != nullptr);
+    REQUIRE_FALSE(old_key->favourite);
+    REQUIRE(old_key->display_name.empty());
+    REQUIRE(old_key->tags_add == std::vector<std::string>{"bright"});
+    REQUIRE(store.find("user:C")->display_name == "Lead");
+
+    PresetMetadataStore reader(file);
+    REQUIRE(reader.load());
+    REQUIRE_FALSE(reader.find("user:A")->favourite);
+    REQUIRE(reader.find("user:B")->display_name.empty());
+}
+
+TEST_CASE("rekey and erase see a record another instance created after this one loaded",
+          "[state][preset][library]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-stale-exists");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    PresetMetadataStore creator(file);
+    PresetMetadataStore stale(file);
+    creator.load();
+    stale.load(); // loaded before the record exists
+
+    REQUIRE(creator.set_favourite("user:A", true, "sha256:a"));
+    REQUIRE(creator.set_favourite("user:B", true, "sha256:b"));
+    REQUIRE(stale.find("user:A") == nullptr);
+
+    REQUIRE(stale.rekey("user:A", "user:A2"));
+    REQUIRE(stale.erase("user:B"));
+    REQUIRE_FALSE(stale.erase("user:never-existed"));
+    REQUIRE(stale.records().size() == 1);
+
+    PresetMetadataStore reader(file);
+    REQUIRE(reader.load());
+    REQUIRE(reader.find("user:A") == nullptr);
+    REQUIRE(reader.find("user:A2") != nullptr);
+    REQUIRE(reader.find("user:B") == nullptr);
+}
+
+TEST_CASE("a tag taken from find() survives being moved between the tag lists",
+          "[state][preset][library]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-tag-ref");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    PresetMetadataStore store(file);
+    store.load();
+
+    REQUIRE(store.add_tag("user:A", "warm", "sha256:a"));
+    REQUIRE(store.add_tag("user:A", "bright", "sha256:a"));
+    const std::string& warm = store.find("user:A")->tags_add[0];
+    REQUIRE(warm == "warm");
+    REQUIRE(store.remove_tag("user:A", warm, "sha256:a"));
+    const auto* rec = store.find("user:A");
+    REQUIRE(rec->tags_add == std::vector<std::string>{"bright"});
+    REQUIRE(rec->tags_remove == std::vector<std::string>{"warm"});
+
+    REQUIRE(store.remove_tag("user:A", "cool", "sha256:a"));
+    const std::string& removed = store.find("user:A")->tags_remove[0];
+    REQUIRE(removed == "warm");
+    REQUIRE(store.add_tag("user:A", removed, "sha256:a"));
+    rec = store.find("user:A");
+    REQUIRE(rec->tags_remove == std::vector<std::string>{"cool"});
+    REQUIRE(rec->tags_add == std::vector<std::string>{"bright", "warm"});
+}

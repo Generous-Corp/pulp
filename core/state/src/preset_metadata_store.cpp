@@ -113,6 +113,12 @@ std::int64_t as_int(const choc::value::ValueView& v) {
     return v.isInt32() ? v.getInt32() : v.getInt64();
 }
 
+// Turn a record into a tombstone that carries no payload, so a later edit at the
+// same key cannot bring back what was removed. The stamp is kept for ordering.
+void make_tombstone(PresetRecord& rec, std::int64_t stamp) {
+    rec = PresetRecord{.key = rec.key, .updated_ms = stamp, .deleted = true};
+}
+
 // Newest edit wins; on a tie the tombstone loses so a re-add is not undone.
 void merge_into(std::map<std::string, PresetRecord>& into,
                 const std::map<std::string, PresetRecord>& from) {
@@ -151,11 +157,12 @@ bool PresetMetadataStore::read_file(Disk& disk) const {
         auto records = doc["records"];
         if (!records.isArray())
             return false;
-        if (doc.hasObjectMember("program_map") && doc["program_map"].isObject()) {
+        // The stamp is decoded on its own: a cleared map persists as a stamp with
+        // no payload, and that stamp must still outrank an older map elsewhere.
+        if (doc.hasObjectMember("program_map") && doc["program_map"].isObject())
             disk.program_map_json = choc::json::toString(doc["program_map"]);
-            if (doc.hasObjectMember("program_map_updated") && is_int(doc["program_map_updated"]))
-                disk.program_map_updated_ms = as_int(doc["program_map_updated"]);
-        }
+        if (doc.hasObjectMember("program_map_updated") && is_int(doc["program_map_updated"]))
+            disk.program_map_updated_ms = as_int(doc["program_map_updated"]);
         for (std::uint32_t i = 0; i < records.size(); ++i) {
             auto r = records[i];
             if (!r.isObject() || !r.hasObjectMember("key") || !r["key"].isString())
@@ -227,8 +234,9 @@ bool PresetMetadataStore::write_file() {
     }
     out << "\n  ]";
     if (!program_map_json_.empty())
-        out << ",\n  \"program_map\": " << program_map_json_
-            << ",\n  \"program_map_updated\": " << program_map_updated_ms_;
+        out << ",\n  \"program_map\": " << program_map_json_;
+    if (program_map_updated_ms_ > 0)
+        out << ",\n  \"program_map_updated\": " << program_map_updated_ms_;
     out << "\n}\n";
 
     fs::path tmp = file_;
@@ -368,30 +376,43 @@ template <typename Edit>
 bool PresetMetadataStore::edit(const std::string& key, const std::string& digest, Edit&& apply) {
     return commit([&] {
         auto& rec = records_[key];
+        if (rec.deleted)
+            rec = PresetRecord{.updated_ms = rec.updated_ms}; // revive from a blank payload
         rec.key = key;
-        rec.deleted = false;
         apply(rec);
         if (!digest.empty())
             rec.digest = digest;
         rec.updated_ms = next_stamp(rec.updated_ms);
         if (rec.empty())
-            rec.deleted = true;
+            make_tombstone(rec, rec.updated_ms);
         return true;
     });
 }
 
-bool PresetMetadataStore::set_favourite(const std::string& key, bool favourite,
-                                        const std::string& digest) {
+// Arguments may reference a record owned by this store (for example a value
+// taken from find()), and merging the file can replace that record, so each
+// public edit copies what it was given before entering commit().
+bool PresetMetadataStore::set_favourite(const std::string& key_ref, bool favourite,
+                                        const std::string& digest_ref) {
+    const std::string key = key_ref;
+    const std::string digest = digest_ref;
     return edit(key, digest, [&](PresetRecord& r) { r.favourite = favourite; });
 }
 
-bool PresetMetadataStore::set_display_name(const std::string& key, const std::string& name,
-                                           const std::string& digest) {
+bool PresetMetadataStore::set_display_name(const std::string& key_ref,
+                                           const std::string& name_ref,
+                                           const std::string& digest_ref) {
+    const std::string key = key_ref;
+    const std::string name = name_ref;
+    const std::string digest = digest_ref;
     return edit(key, digest, [&](PresetRecord& r) { r.display_name = name; });
 }
 
-bool PresetMetadataStore::add_tag(const std::string& key, const std::string& tag,
-                                  const std::string& digest) {
+bool PresetMetadataStore::add_tag(const std::string& key_ref, const std::string& tag_ref,
+                                  const std::string& digest_ref) {
+    const std::string key = key_ref;
+    const std::string tag = tag_ref;
+    const std::string digest = digest_ref;
     return edit(key, digest, [&](PresetRecord& r) {
         drop_tag(r.tags_remove, tag);
         if (!has_tag(r.tags_add, tag))
@@ -399,8 +420,11 @@ bool PresetMetadataStore::add_tag(const std::string& key, const std::string& tag
     });
 }
 
-bool PresetMetadataStore::remove_tag(const std::string& key, const std::string& tag,
-                                     const std::string& digest) {
+bool PresetMetadataStore::remove_tag(const std::string& key_ref, const std::string& tag_ref,
+                                     const std::string& digest_ref) {
+    const std::string key = key_ref;
+    const std::string tag = tag_ref;
+    const std::string digest = digest_ref;
     return edit(key, digest, [&](PresetRecord& r) {
         drop_tag(r.tags_add, tag);
         if (!has_tag(r.tags_remove, tag))
@@ -416,14 +440,17 @@ bool PresetMetadataStore::set_program_map_json(const std::string& json) {
     });
 }
 
-bool PresetMetadataStore::rekey(const std::string& old_key, const std::string& new_key) {
-    auto it = records_.find(old_key);
-    if (it == records_.end() || it->second.deleted || old_key == new_key)
+bool PresetMetadataStore::rekey(const std::string& old_key_ref, const std::string& new_key_ref) {
+    const std::string old_key = old_key_ref;
+    const std::string new_key = new_key_ref;
+    if (old_key == new_key)
         return false;
+    // Existence is decided against the merged file inside commit(), not the
+    // local cache, which another instance may have outdated.
     return commit([&] {
         auto from = records_.find(old_key);
         if (from == records_.end() || from->second.deleted)
-            return false; // another instance removed it meanwhile
+            return false; // absent, or another instance removed it
         auto to = records_.find(new_key);
         if (to != records_.end() && !to->second.deleted)
             return false; // another instance edited the target meanwhile; keep its edits
@@ -434,24 +461,19 @@ bool PresetMetadataStore::rekey(const std::string& old_key, const std::string& n
         PresetRecord moved = from->second;
         moved.key = new_key;
         moved.updated_ms = next_stamp(seen);
-        from->second.deleted = true;
-        from->second.updated_ms = moved.updated_ms;
+        make_tombstone(from->second, moved.updated_ms);
         records_[new_key] = std::move(moved);
         return true;
     });
 }
 
-bool PresetMetadataStore::erase(const std::string& key) {
-    auto it = records_.find(key);
-    if (it == records_.end() || it->second.deleted)
-        return false;
+bool PresetMetadataStore::erase(const std::string& key_ref) {
+    const std::string key = key_ref;
     return commit([&] {
-        auto& rec = records_[key];
-        if (rec.deleted)
-            return false; // another instance removed it meanwhile
-        rec.key = key;
-        rec.updated_ms = next_stamp(rec.updated_ms);
-        rec.deleted = true;
+        auto it = records_.find(key); // no insertion: a missing key stays missing
+        if (it == records_.end() || it->second.deleted)
+            return false; // absent, or another instance removed it
+        make_tombstone(it->second, next_stamp(it->second.updated_ms));
         return true;
     });
 }
