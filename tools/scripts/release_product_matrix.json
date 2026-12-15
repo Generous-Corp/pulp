@@ -147,7 +147,8 @@
         "pulp-view-platform",
         "pulp-view-webview",
         "pulp-view-webview-backend",
-        "pulp-view-script"
+        "pulp-view-script",
+        "pulp-wgsl"
     ],
     "platform_library_stems": {
         "darwin": [

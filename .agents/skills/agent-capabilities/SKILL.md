@@ -320,6 +320,10 @@ Tracing-only archives are the exception: `pulp-perfetto` and
 `pulp-vellum-tracing` (the bridge's forwarder to the Vellum foundation's
 Perfetto) install only from a `PULP_TRACING=ON` tree, which never produces a
 release, so they stay out of `release_product_matrix.json`.
+A library whose include root is `$<BUILD_INTERFACE:...>` only, such as
+`pulp-wgsl` (`tools/wgsl/src`), installs its archive but no headers: register
+the stem, and there is no public header to classify. The consumption census
+still lists that root's headers, because it reads them from git's index.
 
 Keep both separate from the unified runtime control platform. This contract may
 describe what an SDK can design or generate; it must never contain runtime
