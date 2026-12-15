@@ -468,8 +468,8 @@ add_test(NAME cmake-installed-monitor-click-consumer
         "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
         "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
         "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
-        "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${PULP_INSTRUMENTATION_CXX_FLAGS}"
-        "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${PULP_INSTRUMENTATION_LINKER_FLAGS}"
+        "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
+        "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
         -P "${CMAKE_CURRENT_LIST_DIR}/test_installed_monitor_click_consumer.cmake")
 
 pulp_add_test_suite(pulp-test-timeline-graph-binding

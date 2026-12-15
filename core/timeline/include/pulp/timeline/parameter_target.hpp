@@ -37,6 +37,7 @@ struct DeviceParameterTarget {
 enum class TrackMixerParameter : std::uint8_t {
     Gain,
     Pan,
+    /// The track mute switch, persisted as `mute`.
     Mute,
 };
 
