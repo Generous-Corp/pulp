@@ -2268,7 +2268,7 @@ consequences worth knowing before you debug:
   platform-gated (`darwin`, `platform.system()`, `shutil.which("codesign")` and
   similar) or imports yaml/numpy/PIL: on Linux such a test skips its macOS half
   and still exits 0, which is a pass it never earned. Reproduce with
-  `python3.12 tools/ci/source_selftests.py run` after temporarily renaming
+  `python3 tools/ci/source_selftests.py run` after temporarily renaming
   `build/`, which is the lane's condition.
 - The lane is three jobs. `Version & skill sync checks` runs the shared part.
   `Exclusive source selftests 1/2` and `2/2` run the `PROCESSORS` > 1 entries,
@@ -2905,7 +2905,7 @@ still require full history; changed-path classification does not.
 
 The preamble also cannot inherit its Python contract from an interactive shell.
 macOS LaunchAgents default to `/usr/bin:/bin:/usr/sbin:/sbin`; on hosts where
-`/usr/bin/python3` is 3.9, importing the classifier fails before it can request
+`/usr/bin/python3` is 3.9, importing the classifier fails before it can request <!-- toolchain-guard: skip describes the macOS system interpreter, not a command to run -->
 the conservative full build because `.shipyard/config.toml` requires
 `tomllib`. Keep the classifier step's explicit Homebrew/user-bin PATH, resolve
 one interpreter through `tools/ci/find_python311.py`, and use that exact
@@ -10559,7 +10559,7 @@ on any V8 or choc change before landing.
 The `macOS local smoke` job resolves `runs-on` from
 `PULP_LOCAL_MACOS_RUNS_ON_JSON` first and falls back to hosted `macos-15` only
 when the local selector variable is absent. On the persistent local runner,
-this job deliberately uses the installed `python3.12` and a worktree-local venv
+this job deliberately uses the installed `python3.12` and a worktree-local venv <!-- toolchain-guard: skip names the installed interpreter on the persistent local runner -->
 instead of `actions/setup-python`, because that action defaults to GitHub's
 hosted `/Users/runner` toolcache path and can fail before tests start.
 

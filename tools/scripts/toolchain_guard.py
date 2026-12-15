@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import importlib.util
-import os
 import re
 import sys
 from pathlib import Path
@@ -31,19 +30,11 @@ ABSOLUTE_TOOL_PATH = re.compile(
 
 
 def iter_default_targets() -> list[Path]:
-    """Return the build guard's surfaces plus agent instruction files."""
-    targets = _BUILD_GUARD.iter_default_targets()
-    seen = {path.resolve() for path in targets}
-    for root, dirs, files in os.walk(REPO_ROOT):
-        dirs[:] = [name for name in dirs if name not in {".git", "build", "build-gate", "external"}]
-        for name in files:
-            if name not in {"AGENTS.md", "CLAUDE.md"}:
-                continue
-            path = Path(root) / name
-            resolved = path.resolve()
-            if resolved not in seen:
-                targets.append(path)
-                seen.add(resolved)
+    """Return the agent instruction surfaces: root CLAUDE.md/AGENTS.md and skill docs."""
+    targets = [REPO_ROOT / name for name in ("CLAUDE.md", "AGENTS.md") if (REPO_ROOT / name).is_file()]
+    skills = REPO_ROOT / ".agents" / "skills"
+    if skills.is_dir():
+        targets.extend(sorted(skills.rglob("*.md")))
     return targets
 
 

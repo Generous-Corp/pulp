@@ -50,6 +50,14 @@ class ToolchainGuardTest(unittest.TestCase):
     def test_skip_with_reason_waives_one_line(self):
         self.assertEqual(findings("Run /usr/bin/python3 toolchain-guard: skip bootstrap compatibility\n"), [])
 
+    def test_default_targets_are_instruction_docs(self):
+        targets = guard.iter_default_targets()
+        self.assertTrue(targets)
+        for path in targets:
+            rel = path.relative_to(guard.REPO_ROOT)
+            self.assertTrue(rel.name in {"CLAUDE.md", "AGENTS.md"} or rel.parts[:2] == (".agents", "skills"), rel)
+            self.assertEqual(path.suffix, ".md")
+
     def test_clean_file(self):
         self.assertEqual(findings("Run mise exec -- python3\n"), [])
 
