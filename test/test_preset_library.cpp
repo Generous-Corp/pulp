@@ -598,17 +598,118 @@ TEST_CASE("an edit at an erased or moved key starts from a blank record",
     REQUIRE_FALSE(old_key->favourite);
     REQUIRE(old_key->display_name.empty());
     REQUIRE(old_key->tags_add == std::vector<std::string>{"bright"});
-    REQUIRE(store.find("user:C")->display_name == "Lead");
+    const auto* moved_to = store.find("user:C");
+    REQUIRE(moved_to != nullptr);
+    REQUIRE(moved_to->display_name == "Lead");
 
     PresetMetadataStore reader(file);
     REQUIRE(reader.load());
-    REQUIRE_FALSE(reader.find("user:A")->favourite);
-    REQUIRE(reader.find("user:B")->display_name.empty());
+    const auto* reader_a = reader.find("user:A");
+    const auto* reader_b = reader.find("user:B");
+    REQUIRE(reader_a != nullptr);
+    REQUIRE(reader_b != nullptr);
+    REQUIRE_FALSE(reader_a->favourite);
+    REQUIRE(reader_b->display_name.empty());
 }
 
-TEST_CASE("rekey and erase see a record another instance created after this one loaded",
+namespace {
+std::string read_text(const std::filesystem::path& file) {
+    std::ifstream in(file);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The serialized record line for `key` (each record is one line in the file).
+std::string record_line(const std::string& text, const std::string& key) {
+    const std::string needle = "{\"key\": \"" + key + "\"";
+    const auto at = text.find(needle);
+    if (at == std::string::npos)
+        return {};
+    return text.substr(at, text.find('\n', at) - at);
+}
+
+bool carries_payload(const std::string& line) {
+    for (const char* field : {"\"favourite\"", "\"display_name\"", "\"tags_add\"",
+                              "\"tags_remove\"", "\"digest\""})
+        if (line.find(field) != std::string::npos)
+            return true;
+    return false;
+}
+} // namespace
+
+TEST_CASE("a tombstone is written without the payload it replaced",
           "[state][preset][library]") {
-    pulp::test::PresetTestSandbox sandbox("pulp-lib-stale-exists");
+    // The writer alone: the serialized file is read before anything revives a key.
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-tombstone-writer");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    PresetMetadataStore store(file);
+    store.load();
+
+    REQUIRE(store.set_favourite("user:erased", true, "sha256:a"));
+    REQUIRE(store.set_display_name("user:erased", "Big Pad", "sha256:a"));
+    REQUIRE(store.add_tag("user:erased", "warm", ""));
+    REQUIRE(store.set_favourite("user:moved", true, "sha256:b"));
+    REQUIRE(store.set_display_name("user:moved", "Lead", "sha256:b"));
+    REQUIRE(store.set_favourite("user:emptied", true, "sha256:c"));
+    REQUIRE(store.erase("user:erased"));
+    REQUIRE(store.rekey("user:moved", "user:target"));
+    REQUIRE(store.set_favourite("user:emptied", false, "sha256:c")); // an edit that leaves nothing
+
+    const auto text = read_text(file);
+    for (const char* key : {"user:erased", "user:moved", "user:emptied"}) {
+        const auto line = record_line(text, key);
+        INFO(key << ": " << line);
+        REQUIRE_FALSE(line.empty());
+        REQUIRE(line.find("\"deleted\": true") != std::string::npos);
+        REQUIRE_FALSE(carries_payload(line));
+    }
+    // Control: the record that took the payload keeps it.
+    const auto target = record_line(text, "user:target");
+    REQUIRE(target.find("\"display_name\": \"Lead\"") != std::string::npos);
+    REQUIRE(target.find("\"deleted\"") == std::string::npos);
+}
+
+TEST_CASE("an edit at a legacy tombstone that kept its metadata starts from a blank record",
+          "[state][preset][library]") {
+    // The revival alone: a file written by an older build, whose tombstones kept
+    // the payload they replaced. No current writer produced it.
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-tombstone-legacy");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    constexpr std::int64_t kNow = 1'800'000'000'000;
+    std::filesystem::create_directories(file.parent_path());
+    {
+        std::ofstream out(file);
+        out << "{\n  \"schema\": 1,\n  \"revision\": 7,\n  \"records\": [\n"
+            << "    {\"key\": \"user:A\", \"digest\": \"sha256:a\", \"favourite\": true, "
+               "\"display_name\": \"Big Pad\", \"tags_add\": [\"old\"], \"tags_remove\": [\"gone\"], "
+               "\"updated\": " << (kNow - 1000) << ", \"deleted\": true}\n  ]\n}\n";
+    }
+    PresetMetadataStore store(file);
+    store.set_clock([] { return kNow; });
+    REQUIRE(store.load());
+    REQUIRE(store.find("user:A") == nullptr); // a tombstone is not a record
+
+    REQUIRE(store.add_tag("user:A", "warm", ""));
+    const auto* revived = store.find("user:A");
+    REQUIRE(revived != nullptr);
+    REQUIRE_FALSE(revived->favourite);
+    REQUIRE(revived->display_name.empty());
+    REQUIRE(revived->digest.empty());
+    REQUIRE(revived->tags_add == std::vector<std::string>{"warm"});
+    REQUIRE(revived->tags_remove.empty());
+
+    PresetMetadataStore reader(file);
+    reader.set_clock([] { return kNow; });
+    REQUIRE(reader.load());
+    const auto* persisted = reader.find("user:A");
+    REQUIRE(persisted != nullptr);
+    REQUIRE_FALSE(persisted->favourite);
+    REQUIRE(persisted->display_name.empty());
+    REQUIRE(persisted->tags_remove.empty());
+}
+
+TEST_CASE("rekey sees a record another instance created after this one loaded",
+          "[state][preset][library]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-stale-rekey");
     const auto file = sandbox.root / "overlay" / "library.json";
     PresetMetadataStore creator(file);
     PresetMetadataStore stale(file);
@@ -616,19 +717,43 @@ TEST_CASE("rekey and erase see a record another instance created after this one 
     stale.load(); // loaded before the record exists
 
     REQUIRE(creator.set_favourite("user:A", true, "sha256:a"));
-    REQUIRE(creator.set_favourite("user:B", true, "sha256:b"));
-    REQUIRE(stale.find("user:A") == nullptr);
+    REQUIRE(stale.find("user:A") == nullptr); // this instance's cache does not have it
 
     REQUIRE(stale.rekey("user:A", "user:A2"));
-    REQUIRE(stale.erase("user:B"));
-    REQUIRE_FALSE(stale.erase("user:never-existed"));
-    REQUIRE(stale.records().size() == 1);
+    REQUIRE_FALSE(stale.rekey("user:never-existed", "user:other"));
 
     PresetMetadataStore reader(file);
     REQUIRE(reader.load());
     REQUIRE(reader.find("user:A") == nullptr);
     REQUIRE(reader.find("user:A2") != nullptr);
+}
+
+TEST_CASE("erase sees a record another instance created after this one loaded",
+          "[state][preset][library]") {
+    // Nothing else touches this instance first: a rekey or an edit would merge
+    // the file into its cache and hide a cache-only existence check.
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-stale-erase");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    PresetMetadataStore creator(file);
+    PresetMetadataStore stale(file);
+    creator.load();
+    stale.load(); // loaded before the record exists
+
+    REQUIRE(creator.set_favourite("user:B", true, "sha256:b"));
+    // Immediately before the call, the cache lacks B, and the file has it.
+    REQUIRE(stale.find("user:B") == nullptr);
+    PresetMetadataStore before(file);
+    REQUIRE(before.load());
+    REQUIRE(before.find("user:B") != nullptr);
+
+    REQUIRE(stale.erase("user:B"));
+    REQUIRE_FALSE(stale.erase("user:never-existed"));
+    REQUIRE(stale.find("user:never-existed") == nullptr);
+
+    PresetMetadataStore reader(file); // a fresh reader sees B removed
+    REQUIRE(reader.load());
     REQUIRE(reader.find("user:B") == nullptr);
+    REQUIRE(reader.records().size() == 0);
 }
 
 TEST_CASE("a tag taken from find() survives being moved between the tag lists",
@@ -640,20 +765,26 @@ TEST_CASE("a tag taken from find() survives being moved between the tag lists",
 
     REQUIRE(store.add_tag("user:A", "warm", "sha256:a"));
     REQUIRE(store.add_tag("user:A", "bright", "sha256:a"));
-    REQUIRE(store.find("user:A")->tags_add.size() == 2);
-    const std::string& warm = store.find("user:A")->tags_add[0];
+    const auto* both = store.find("user:A");
+    REQUIRE(both != nullptr);
+    REQUIRE(both->tags_add.size() == 2);
+    const std::string& warm = both->tags_add[0];
     REQUIRE(warm == "warm");
     REQUIRE(store.remove_tag("user:A", warm, "sha256:a"));
     const auto* rec = store.find("user:A");
+    REQUIRE(rec != nullptr);
     REQUIRE(rec->tags_add == std::vector<std::string>{"bright"});
     REQUIRE(rec->tags_remove == std::vector<std::string>{"warm"});
 
     REQUIRE(store.remove_tag("user:A", "cool", "sha256:a"));
-    REQUIRE_FALSE(store.find("user:A")->tags_remove.empty());
-    const std::string& removed = store.find("user:A")->tags_remove[0];
+    const auto* with_removed = store.find("user:A");
+    REQUIRE(with_removed != nullptr);
+    REQUIRE_FALSE(with_removed->tags_remove.empty());
+    const std::string& removed = with_removed->tags_remove[0];
     REQUIRE(removed == "warm");
     REQUIRE(store.add_tag("user:A", removed, "sha256:a"));
     rec = store.find("user:A");
+    REQUIRE(rec != nullptr);
     REQUIRE(rec->tags_remove == std::vector<std::string>{"cool"});
     REQUIRE(rec->tags_add == std::vector<std::string>{"bright", "warm"});
 }
