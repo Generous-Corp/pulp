@@ -1210,9 +1210,11 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         binder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(binder)
         job = workflow()["jobs"]["dispatch-correlation"]
-        # The job's evaluated name is the binder's prefix plus the id.
+        # The job's name is static; its step's evaluated name is the binder's
+        # prefix plus the id.
+        self.assertEqual(job["name"], "dispatch-correlation")
         facts = {**_EVENTS["linux_only"], "inputs.correlation_id": "n1"}
-        self.assertEqual(_eval(job["name"], facts), binder.JOB_PREFIX + "n1")
+        self.assertEqual(_eval(job["steps"][0]["name"], facts), binder.JOB_PREFIX + "n1")
         # It runs only on a plain dispatch that carries an id.
         self.assertTrue(_truthy(_eval(job["if"], facts)))
         for event in ("push", "pull_request", "merge_group", "pr_dispatch", "pr_dispatch_no_macos"):

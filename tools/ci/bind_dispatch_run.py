@@ -4,8 +4,8 @@
 `gh workflow run` does not say which run it created, and a push, a person or a
 second dispatch can start a run in the same second. The dispatch therefore
 passes a unique `correlation_id` input, and build.yml's `dispatch-correlation`
-job is named `dispatch-correlation <id>`, so exactly one run carries that job
-name. This looks for it among the dispatch runs created since `--started`.
+job has a step named `dispatch-correlation <id>`, so exactly one run carries that
+step name. This looks for it among the dispatch runs created since `--started`.
 
 Prints the run id and creation time as `<id> <created_at>` and exits 0 when the
 run is found, and exits 1 when it never appears before the deadline.
@@ -22,10 +22,10 @@ JOB_PREFIX = "dispatch-correlation "
 
 
 def bind(runs, job_names, nonce):
-    """Return the run (dict with ``id``) whose job list names ``nonce``, or None.
+    """Return the run (dict with ``id``) whose job steps name ``nonce``, or None.
 
-    ``runs``: candidate runs, each with ``id``. ``job_names(run_id)``: the job
-    names of that run. Only an exact `dispatch-correlation <nonce>` matches, so
+    ``runs``: candidate runs, each with ``id``. ``job_names(run_id)``: the step
+    names of that run's jobs. Only an exact `dispatch-correlation <nonce>` matches, so
     a concurrent dispatch with another id is never picked.
     """
     wanted = JOB_PREFIX + nonce
@@ -57,7 +57,7 @@ def main(argv=None) -> int:
 
     def job_names(run_id):
         out = _gh("api", f"repos/{args.repo}/actions/runs/{run_id}/jobs?per_page=100",
-                  "--jq", "[.jobs[].name]")
+                  "--jq", "[.jobs[].steps[]?.name]")
         return json.loads(out)
 
     deadline = time.monotonic() + args.timeout

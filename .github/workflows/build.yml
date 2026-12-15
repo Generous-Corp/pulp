@@ -2118,17 +2118,20 @@ jobs:
           python3 tools/scripts/a2t_structural_verification_ci.py --verify-only
 
   # Names this run for the dispatcher. linux-nightly.yml passes a unique
-  # correlation_id and finds the run by this job's name
+  # correlation_id and finds the run by the name of this job's step
   # (tools/ci/bind_dispatch_run.py), so its outcome report is bound to the exact
   # run it started. It runs nothing else and gates nothing.
   dispatch-correlation:
-    name: ${{ inputs.correlation_id != '' && format('dispatch-correlation {0}', inputs.correlation_id) || 'dispatch-correlation' }}
+    name: dispatch-correlation
     needs: [resolve-provider]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number == '' && inputs.correlation_id != '' && inputs.local_proof != true && inputs.local_proof != 'true' }}
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
-      - run: echo "dispatch correlation recorded"
+      # The id rides the step name (a job name that computes from an input would
+      # read as a possible required context to the workflow-lint registry).
+      - name: ${{ format('dispatch-correlation {0}', inputs.correlation_id) }}
+        run: echo "dispatch correlation recorded"
 
   # Cheap first: the native matrix (the ~40-minute required `macos` gate VM)
   # starts only after `drift-fast` and `Enforce version & skill sync` have

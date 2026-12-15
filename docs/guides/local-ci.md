@@ -9554,7 +9554,7 @@ that pull request's required `macos` gate. On a Linux-only dispatch the
 replaced by one.
 
 The launcher passes a unique `correlation_id`, finds the run by the
-`dispatch-correlation <id>` job that carries it (`tools/ci/bind_dispatch_run.py`,
+`dispatch-correlation <id>` step that carries it (`tools/ci/bind_dispatch_run.py`,
 so a concurrent dispatch is never mistaken for it), waits for that run and reports its terminal outcome
 through `offgate-report.yml`: a failed, cancelled or never-started Linux run
 opens the `off-gate red: linux-nightly` issue, and the lane is registered in
