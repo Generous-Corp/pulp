@@ -3571,5 +3571,51 @@ class Sha256BlobTests(unittest.TestCase):
         self.assertEqual(len(git_blob_id(data, "0" * 40)), 40)
 
 
+
+class WgslShaderClosureTests(unittest.TestCase):
+    """A PULP_ENABLE_SCENE3D=ON configure embeds renderer3d's WGSL shader into pulp-render."""
+
+    HEADER = "@build/core/render/pulp_wgsl/pulp-render/renderer3d_scene_wgsl.hpp"
+    STAMP = "core/render/pulp_wgsl/pulp-render/renderer3d_scene_wgsl.validated"
+    SHADER = "core/render/shaders/renderer3d_scene.wgsl"
+
+    def test_embedded_header_names_its_generator(self):
+        from vellum_closure import generated_producers
+        self.assertEqual(generated_producers(self.HEADER, REPO_ROOT),
+                         ["tools/cmake/PulpWgslShaders.cmake", "tools/cmake/scripts/embed_wgsl.py", self.SHADER])
+        self.assertIsNone(generated_producers(
+            "@build/core/render/pulp_wgsl/pulp-render/unknown_wgsl.hpp", REPO_ROOT))
+
+    def test_embedded_header_digest_is_the_embed_scripts_output(self):
+        from vellum_closure import generated_digest
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "renderer3d_scene_wgsl.hpp"
+            subprocess.run(["python3", str(REPO_ROOT / "tools/cmake/scripts/embed_wgsl.py"),
+                            "--src", str(REPO_ROOT / self.SHADER), "--out", str(out),
+                            "--namespace", "pulp::render::shaders", "--var", "renderer3d_scene_wgsl"], check=True)
+            expected = hashlib.sha256(out.read_bytes()).hexdigest()
+        self.assertEqual(generated_digest(self.HEADER, Path("unbuilt"), REPO_ROOT), {"sha256": expected})
+
+    def test_validator_and_its_stamp_are_not_closure_inputs(self):
+        from vellum_closure import target_manifest
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "vellum-unit-headers.txt").write_text("", encoding="utf-8")
+            render = {"name": "pulp-render", "type": "STATIC_LIBRARY",
+                      "sources": [{"path": str(build / self.STAMP)}], "sourceGroups": [{"sourceIndexes": [0]}],
+                      "compileGroups": [], "dependencies": [{"id": "validate"}, {"id": "device"}]}
+            validate = {"name": "pulp-wgsl-validate", "type": "EXECUTABLE", "sources": [], "sourceGroups": [],
+                        "compileGroups": [], "dependencies": []}
+            device = {"name": "pulp-gpu-device", "type": "STATIC_LIBRARY", "sources": [], "sourceGroups": [],
+                      "compileGroups": [], "dependencies": []}
+            targets = {"render": render, "validate": validate, "device": device}
+            with unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, targets)):
+                manifest = target_manifest(REPO_ROOT, build, ["pulp-render"])
+        self.assertEqual(manifest["targets"][0]["link_targets"], ["pulp-gpu-device"])
+        self.assertNotIn("pulp-wgsl-validate", manifest["transitive_link_targets"])
+        self.assertEqual([row["path"] for row in manifest["generated_inputs"]
+                          if row["path"].endswith(".validated")], [])
+
+
 if __name__ == "__main__":
     unittest.main()

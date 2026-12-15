@@ -1658,7 +1658,12 @@ was unknown. Each run ends with one
 platform registers was audited, and no audited executable has a finding.
 `incomplete` means the run cannot vouch for itself. The nightly passes `--fail-on-findings`, so its
 exit follows that verdict: 0 for clean, 1 for findings, 2 for incomplete. A
-red nightly therefore means the streak of clean runs is broken. The streak
+red nightly therefore means the streak of clean runs is broken. A scheduled
+run on main with findings also opens or updates one tracking issue, *Read
+audit: undeclared test reads on main*, listing them by executable (reads and
+probes one per line, listings folded by top-level directory), and the next
+clean scheduled run closes it, so a red nightly always names what to declare.
+The streak
 counts clean cron days on main, and only the schedule speaks for a day: the
 counted run is that day's run with event `schedule`, and the day is the UTC
 date that run was created (GitHub fires the cron hours late, so the cron hour
@@ -2518,14 +2523,20 @@ the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 
 ## The required macOS gate builds in the Vellum UI mode
 
-On Apple Silicon the required `macos` gate configures with
-`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it needs,
-the same way the darwin-arm64 release SDK is built. Pulp's UI target names
+`build.yml`'s Configure step maps the runner's OS and architecture to a
+release platform (`release_build_matrix.py --runner-ui-mode`) and looks it up in
+`ui_from_vellum_platforms` in `tools/scripts/release_product_matrix.json`, the
+same list that sets each release leg's UI mode. A listed platform configures
+with `PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it
+needs, the way that platform's release SDK is built. Pulp's UI target names
 (`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
 `pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
 `~/.local/share/pulp/vellum/<tag>` and verifies by digest; Pulp's own UI
-directories are not built. Vellum ships a darwin-arm64 SDK only, so Intel and
-the other platforms keep Pulp's own UI.
+directories are not built. The list holds `darwin-arm64` alone, so the
+required `macos` gate on Apple Silicon is the one leg in this mode, and Intel
+and the other platforms keep Pulp's own UI. Moving a platform into the mode is
+one entry in that list (plus its `pulp.lock` Vellum SDK pin); a runner whose
+OS or architecture maps to no release platform fails the configure.
 
 The gate's exact GPU-audio provider proof is off in this mode: it binds GPU
 audio to Pulp's own Skia/Dawn, and in the mode Dawn is Vellum's provider
@@ -5808,7 +5819,10 @@ consuming workflow before calling one of these a black hole:
   disabled for cost control, so the live value is the `local-only` sentinel: a
   documented off-switch, not a label set. `runner_topology.json` contracts that
   sentinel as this lane's `expect`, so the intended off state reads as
-  compliant rather than as drift. It previously contracted `["macos-15"]` while
+  compliant rather than as drift. The `macos-overflow-local-only` override
+  records this decision with an expiry. Because the owner rule is no paid hosted
+  runners, an expired override is renewed, not reverted, until hosted overflow
+  is re-approved. It previously contracted `["macos-15"]` while
   the variable held the sentinel, which parked a `severity: required` lane at a
   permanent `ERROR [drift]` for its own intended state — a standing red trains
   readers to skim the report, and a genuine drift then hides in the noise.
@@ -9481,6 +9495,10 @@ worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
 NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
+
+## Off-gate lane failure reporting
+
+Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write` and `contents: read`, every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's expected cadence, and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
 
 ## Commit IDs are 40 or 64 hex
 

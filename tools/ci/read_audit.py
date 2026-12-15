@@ -33,6 +33,13 @@ are executables that were not built, and script-driven tests are not audited.
 
     read_audit.py run --build-dir B --out report.json [--summary summary.md]
                       [--jobs N] [--only REGEX] [--fail-on-findings]
+    read_audit.py issue --report report.json --run-url URL --out body.md
+
+`issue` renders the body of the tracking issue the nightly keeps open while
+main has findings: one section per executable, each read and probe on its own
+line, and listings folded by top-level directory (a test that walks the tree
+lists hundreds). It prints the report's Stage 0 verdict, which decides
+whether the nightly opens, updates or closes that issue.
 """
 from __future__ import annotations
 
@@ -507,15 +514,61 @@ def summarize(report: dict) -> str:
               "register (macOS-only tests)",
               f"- {report['gaps']['script_tests']} script-driven tests (their inputs are not pulp_test_data)",
               "- a read that only happens on another platform, or on a path the run did not take", ""]
-    rows = [(exe, rec) for exe, rec in sorted(report["executables"].items()) if rec.get("findings")]
-    if rows:
-        lines += ["| executable | declared | kind | path | tests | via |", "|---|---|---|---|---|---|"]
-        for exe, rec in rows:
-            for f in rec["findings"]:
-                tests = ", ".join(f["tests"][:3]) + (" ..." if len(f["tests"]) > 3 else "")
-                lines.append(f"| `{exe}` | {rec['data']} | {f['kind']} | `{f['path']}` | {tests or '?'} | "
-                             f"{f['program']} |")
+    lines += grouped_findings(report)
     return "\n".join(lines) + "\n"
+
+
+def grouped_findings(report: dict) -> list[str]:
+    """Markdown, one section per executable with findings. Each read and
+    probe is a row naming its tests and the program that made it; listings
+    are folded by top-level directory, since a tree walk lists hundreds."""
+    lines: list[str] = []
+    for exe, rec in sorted(report["executables"].items()):
+        found = rec.get("findings") or []
+        if not found:
+            continue
+        kinds = {k: sum(f["kind"] == k for f in found) for k in ("read", "listing", "probe")}
+        lines += ["", f"### `{exe}`", "",
+                  f"Declared data: {rec.get('data')}. " + ", ".join(f"{n} {k}{'' if n == 1 else 's'}"
+                                                                  for k, n in kinds.items() if n) + ".", ""]
+        rows = [f for f in found if f["kind"] != "listing"]
+        if rows:
+            lines += ["| kind | path | tests | via |", "|---|---|---|---|"]
+            for f in rows:
+                tests = ", ".join(f["tests"][:3]) + (" ..." if len(f["tests"]) > 3 else "")
+                lines.append(f"| {f['kind']} | `{f['path']}` | {tests or '?'} | {f['program']} |")
+        listed = sorted(f["path"] for f in found if f["kind"] == "listing")
+        if listed:
+            tops: dict[str, int] = {}
+            for path in listed:
+                tops[path.split("/", 1)[0]] = tops.get(path.split("/", 1)[0], 0) + 1
+            lines.append("")
+            lines.append(f"Listed {len(listed)} director{'y' if len(listed) == 1 else 'ies'}: " + ", ".join(
+                f"`{top}` ({n})" for top, n in sorted(tops.items(), key=lambda kv: (-kv[1], kv[0]))) + ".")
+    return lines
+
+
+def issue_body(report: dict, run_url: str) -> str:
+    """The tracking issue's body for a report with findings."""
+    t = report.get("totals") or {}
+    lines = ["_Kept by `.github/workflows/read-audit-nightly.yml`; it closes this issue when a scheduled run on "
+             "main is clean._", "",
+             f"The nightly read audit ({run_url}) found {t.get('findings', 0)} undeclared checkout accesses in "
+             f"{t.get('executables_with_findings', 0)} executables at `{report.get('commit', '')[:12]}`: "
+             f"{t.get('finding_reads', 0)} reads, {t.get('finding_listings', 0)} listings and "
+             f"{t.get('finding_probes', 0)} probes. Each is a checkout path a compiled test opened, listed or "
+             "checked for at run time without declaring it, so a reuse key that trusts the declaration would "
+             "miss a change to it. Declare each with `pulp_test_data()` on the test's registration (whole "
+             "checkout for a test that walks the tree), regenerate `test/ctest_script_inputs/`, and the next "
+             "scheduled run closes this.", "", "## Findings by executable"]
+    return "\n".join(lines + grouped_findings(report)) + "\n"
+
+
+def cmd_issue(a: argparse.Namespace) -> int:
+    report = json.loads(Path(a.report).read_text(encoding="utf-8"))
+    Path(a.out).write_text(issue_body(report, a.run_url), encoding="utf-8")
+    print((report.get("stage0") or {}).get("verdict") or "incomplete")
+    return 0
 
 
 def cmd_run(a: argparse.Namespace) -> int:
@@ -619,6 +672,11 @@ def main(argv: list[str]) -> int:
     r.add_argument("--fail-on-findings", action="store_true",
                    help="exit 0 only on a clean Stage 0 verdict: 1 on any finding, 2 when incomplete")
     r.set_defaults(func=cmd_run)
+    i = sub.add_parser("issue", help="render the tracking issue body and print the Stage 0 verdict")
+    i.add_argument("--report", required=True)
+    i.add_argument("--run-url", required=True)
+    i.add_argument("--out", required=True)
+    i.set_defaults(func=cmd_issue)
     a = ap.parse_args(argv[1:])
     return a.func(a)
 

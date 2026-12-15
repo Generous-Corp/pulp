@@ -1319,6 +1319,16 @@ def generated_digest(rel: str, path: Path, source: Path) -> dict | None:
             if completed.returncode or not output.is_file():
                 return None
             return {"sha256": sha256(output)}
+    shader = wgsl_embed(rel, source)
+    if shader:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="pulp-wgsl-") as td:
+            output = Path(td) / Path(rel).name
+            completed = subprocess.run(
+                [sys.executable, str(source / WGSL_EMBED_SCRIPT), "--src", str(source / shader[1]),
+                 "--out", str(output), "--namespace", shader[2], "--var", shader[3]],
+                capture_output=True, check=False)
+            return {"sha256": sha256(output)} if completed.returncode == 0 and output.is_file() else None
     data = re.fullmatch(r"@build/core/canvas/(?P<target>pulp-bundled-[A-Za-z0-9-]+?)_data_(?P<var>[A-Za-z0-9_]+)\.cpp", rel)
     if not data:
         return None
@@ -1386,6 +1396,48 @@ def generated_producers(rel: str, source: Path) -> list[str] | None:
     if data and data.group("target") in canvas_binary_data(source):
         return ["core/canvas/CMakeLists.txt", "tools/cmake/PulpEmbedData.cmake", "tools/cmake/scripts/encode_binary_data.py",
                 *canvas_binary_data(source)[data.group("target")]]
+    shader = wgsl_embed(rel, source)
+    if shader:
+        return ["tools/cmake/PulpWgslShaders.cmake", WGSL_EMBED_SCRIPT, shader[1]]
+    return None
+
+
+WGSL_EMBED_SCRIPT = "tools/cmake/scripts/embed_wgsl.py"
+WGSL_EMBED_OUTPUT = re.compile(r"@build/(?P<dir>.+)/pulp_wgsl/(?P<target>[^/]+)/(?P<var>[A-Za-z0-9_]+)\.hpp")
+# pulp_add_wgsl_shaders' validation stamp: proof the shader compiled, never compiled or included itself.
+WGSL_VALIDATION_STAMP = re.compile(r"(?:^|/)pulp_wgsl/[^/]+/[A-Za-z0-9_]+\.validated$")
+
+
+def wgsl_shader_calls(source: Path, directory: str) -> dict[str, dict]:
+    """``pulp_add_wgsl_shaders()`` calls in one directory's CMakeLists.txt: namespace and shader files by target."""
+    try:
+        text = (source / directory / "CMakeLists.txt").read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    calls = {}
+    for match in re.finditer(r"pulp_add_wgsl_shaders\(\s*([A-Za-z0-9_.+-]+)(.*?)\)", text, re.S):
+        words, files, namespace, mode = match.group(2).split(), [], None, None
+        for word in words:
+            if word in ("FILES", "NAMESPACE", "NO_VALIDATE"):
+                mode = word
+            elif mode == "FILES":
+                files.append(word)
+            elif mode == "NAMESPACE":
+                namespace, mode = word, None
+        calls[match.group(1)] = {"namespace": namespace or c_identifier(match.group(1) + "_wgsl"),
+                                 "files": [f"{directory}/{f}" for f in files]}
+    return calls
+
+
+def wgsl_embed(rel: str, source: Path) -> tuple[str, str, str, str] | None:
+    """(directory, shader, namespace, variable) for a header ``pulp_add_wgsl_shaders`` writes, or None."""
+    match = WGSL_EMBED_OUTPUT.fullmatch(rel)
+    if not match:
+        return None
+    call = wgsl_shader_calls(source, match.group("dir")).get(match.group("target"))
+    for shader in (call or {}).get("files", []):
+        if c_identifier(Path(shader).stem + "_wgsl") == match.group("var") and (source / shader).is_file():
+            return match.group("dir"), shader, call["namespace"], match.group("var")
     return None
 
 
@@ -2190,7 +2242,8 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
                 # A custom command's ``.rule`` pseudo-source and a custom
                 # target's CMakeFiles stamp are CMake's own bookkeeping, not
                 # inputs.
-                if raw and not raw.endswith(".rule") and "/CMakeFiles/" not in raw.replace("\\", "/"):
+                if (raw and not raw.endswith(".rule") and "/CMakeFiles/" not in raw.replace("\\", "/")
+                        and not WGSL_VALIDATION_STAMP.search(raw.replace("\\", "/"))):
                     p = codemodel_path(raw, source)
                     all_files.add(p)
                     rel = normalized_path(p)
@@ -2225,6 +2278,8 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
         deps: list[str] = []
         for dep in data.get("dependencies", []):
             dep_data = targets.get(dep.get("id"))
+            if dep_data and dep_data.get("type") == "EXECUTABLE":
+                continue
             dep_name = dep_data.get("name") if dep_data else dep.get("id")
             if dep_name:
                 links.add(dep_name)
