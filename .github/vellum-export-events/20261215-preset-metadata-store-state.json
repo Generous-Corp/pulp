@@ -10,7 +10,7 @@
   "vellum_inherits": false,
   "rationale": "Fixes four state bugs in the shared preset metadata store (lost program-map clear, reuse of tombstoned metadata, stale existence check, dangling tag reference). Vellum is past its framework transfer, so it re-ports the file itself into framework/ at the merged commit.",
   "vellum_needs_basis": "vellum_ref",
-  "vellum_ref": "Generous-Corp/vellum#1144",
+  "vellum_ref": "Generous-Corp/vellum#1195",
   "covers_commits": [
     "36eaec7ac9b356793018c2a60d5c002d12ad8e39",
     "e355bf76441998e9dc33189eb8d5c845bd33d706"
