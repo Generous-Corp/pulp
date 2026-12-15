@@ -71,6 +71,9 @@ jobs:
 
     env:
       PULP_ENFORCE_PREPUSH: "1"
+      # Authenticated by GitHub, unlike commit author fields: the only thing that
+      # lets the Dependabot uses-only exemption apply (tools/scripts/gate_common.py).
+      PULP_VERIFIED_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
 
     steps:
       - name: Checkout PR head with full history
