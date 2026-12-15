@@ -250,8 +250,7 @@ jobs:
 
       - name: Header fan-out guard
         # A tracked header whose translation-unit fan-out this PR grew past its
-        # ceiling (an umbrella include) is a review item: it passes here and
-        # the review-verdict check requires the verdict to accept it.
+        # ceiling (an umbrella include) fails; `Fanout-Grow:` trailer bypass.
         run: |
           python3 tools/scripts/header_fanout_guard.py \
               --base "${{ steps.base.outputs.ref }}" \

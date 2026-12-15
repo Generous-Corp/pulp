@@ -164,30 +164,14 @@ class GuardEndToEndTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("within their fan-out ceilings", err)
 
-    def items(self, *extra: str) -> tuple[int, str, list[dict]]:
-        out = Path(self._td.name) / "review-items.json"
-        rc, err = self.repo.run_guard("--review-items-json", str(out), *extra)
-        return rc, err, json.loads(out.read_text(encoding="utf-8"))["items"]
-
-    def test_umbrella_include_is_a_review_item_and_names_the_edge(self) -> None:
+    def test_umbrella_include_fails_and_names_the_edge(self) -> None:
         write(self.repo.root, UMBRELLA, "#pragma once\n#include <pulp/a/heavy.hpp>\nstruct Umbrella {};\n")
         self.repo.commit("umbrella include")
-        rc, err, items = self.items()
-        # Not a failure before the push: the reviewer's verdict accepts it, and
-        # review-verdict enforces that (review_items.py).
-        self.assertEqual(rc, 0, err)
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
         self.assertIn(f"{HEAVY}: fan-out grew 1 -> 31 translation units", err)
         self.assertIn(f"new include {UMBRELLA} -> {HEAVY} reaches 30 of them", err)
-        self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
-        self.assertIn(f"accept-review-item: fanout:{HEAVY}:+30", err)
-        self.assertEqual([(i["id"], i["accepted_by"]) for i in items], [(f"fanout:{HEAVY}:+30", None)])
-
-    def test_review_items_for_range_matches_the_cli(self) -> None:
-        write(self.repo.root, UMBRELLA, "#pragma once\n#include <pulp/a/heavy.hpp>\n")
-        self.repo.commit("umbrella include")
-        items, failures = hfg.review_items_for_range(self.repo.root, "main", "HEAD")
-        self.assertEqual([i["id"] for i in items], [f"fanout:{HEAVY}:+30"])
-        self.assertEqual(failures, [])
+        self.assertIn("Fanout-Grow:", err)
 
     def test_edge_the_reach_does_not_depend_on_is_not_blamed(self) -> None:
         write(self.repo.root, UMBRELLA, "#pragma once\n#include <pulp/a/heavy.hpp>\n")
@@ -195,7 +179,7 @@ class GuardEndToEndTests(unittest.TestCase):
               '#include <pulp/a/umbrella.hpp>\n#include <pulp/a/heavy.hpp>\n#include "support/h.hpp"\n')
         self.repo.commit("umbrella include plus a redundant direct include")
         rc, err = self.repo.run_guard()
-        self.assertEqual(rc, 0, err)
+        self.assertEqual(rc, 1, err)
         self.assertIn(f"new include {UMBRELLA} -> {HEAVY}", err)
         self.assertNotIn("new include test/test_u0.cpp", err)
 
@@ -213,8 +197,7 @@ class GuardEndToEndTests(unittest.TestCase):
             write(self.repo.root, f"core/x/src/test_prod{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("production files named test_*")
         rc, err = self.repo.run_guard()
-        self.assertEqual(rc, 0, err)
-        self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
+        self.assertEqual(rc, 1, err)
 
     def test_new_edge_from_public_header_only_tests_include_still_fails(self) -> None:
         # in-repo only tests include this header, but downstream plugins pay for the edge
@@ -223,7 +206,7 @@ class GuardEndToEndTests(unittest.TestCase):
             write(self.repo.root, f"test/test_mod{i}.cpp", "#include <pulp/a/mod.hpp>\n")
         self.repo.commit("public header pulled in only by tests")
         base_rc, _ = self.repo.run_guard()
-        self.assertEqual(base_rc, 0)
+        self.assertEqual(base_rc, 1)
 
     def _promote_to_base(self) -> None:
         self.repo.commit("shared base")
@@ -237,8 +220,7 @@ class GuardEndToEndTests(unittest.TestCase):
         write(self.repo.root, "test/support/h.hpp", "#pragma once\n#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("test header gains the heavy include")
         rc, err = self.repo.run_guard()
-        self.assertEqual(rc, 0, err)
-        self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
+        self.assertEqual(rc, 1, err)
 
     def test_redundant_edge_in_a_header_does_not_hide_behind_new_test_tu(self) -> None:
         # every includer already includes heavy directly, so the new header edge pulls 0 TUs
@@ -251,8 +233,7 @@ class GuardEndToEndTests(unittest.TestCase):
         write(self.repo.root, "test/test_one_more.cpp", "#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("redundant header edge plus one test TU")
         rc, err = self.repo.run_guard()
-        self.assertEqual(rc, 0, err)
-        self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
+        self.assertEqual(rc, 1, err)
 
     def test_production_tu_set_not_count_decides(self) -> None:
         # one production TU leaves (renamed away) while another arrives: counts equal, sets differ
@@ -266,16 +247,14 @@ class GuardEndToEndTests(unittest.TestCase):
             write(self.repo.root, f"test/test_set{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("swap production consumer, add tests")
         rc, err = self.repo.run_guard()
-        self.assertEqual(rc, 0, err)
-        self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
+        self.assertEqual(rc, 1, err)
 
     def test_control_the_same_growth_from_production_TUs_still_fails(self) -> None:
         for i in range(15):
             write(self.repo.root, f"core/a/src/more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("many new production TUs")
         rc, err = self.repo.run_guard()
-        self.assertEqual(rc, 0, err)
-        self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
+        self.assertEqual(rc, 1, err)
         self.assertIn("fan-out grew", err)
 
     def test_one_production_tu_among_test_growth_still_fails(self) -> None:
@@ -284,8 +263,7 @@ class GuardEndToEndTests(unittest.TestCase):
         write(self.repo.root, "core/a/src/sneak.cpp", "#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("tests plus one production TU")
         rc, err = self.repo.run_guard()
-        self.assertEqual(rc, 0, err)
-        self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
+        self.assertEqual(rc, 1, err)
 
     def test_is_test_tu_classification(self) -> None:
         for path in ("test/test_a.cpp", "test/support/h.hpp"):
@@ -306,11 +284,9 @@ class GuardEndToEndTests(unittest.TestCase):
         write(self.repo.root, UMBRELLA, "#pragma once\n#include <pulp/a/heavy.hpp>\n")
         git(self.repo.root, "add", ".")
         git(self.repo.root, "commit", "-q", "-m", f"umbrella\n\nFanout-Grow: {HEAVY} reason=\"intended\"")
-        rc, err, items = self.items()
+        rc, err = self.repo.run_guard()
         self.assertEqual(rc, 0, err)
         self.assertIn("authorized by Fanout-Grow", err)
-        self.assertNotIn("NEEDS REVIEWER ACKNOWLEDGEMENT", err)
-        self.assertEqual([i["accepted_by"] for i in items], ["trailer"])
 
     def test_growth_within_ceiling_passes(self) -> None:
         write(self.repo.root, "test/test_direct.cpp", "#include <pulp/a/heavy.hpp>\n")

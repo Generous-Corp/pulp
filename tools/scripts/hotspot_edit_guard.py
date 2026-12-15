@@ -24,16 +24,19 @@ standing reviewer must accept it by id in its exact-head verdict, and the
 `review-verdict` check refuses the head until it does
 (tools/scripts/review_items.py). Here the item is reported as needing that
 acknowledgement and does not fail, because no verdict exists before the push.
-A coordinated single writer may instead declare itself in a commit on the
+Deleting a serialized aggregate, or renaming it away, is a change to it too
+and becomes the same item; only a fragment-mode aggregate may be deleted
+freely, since that deletion is the migration.
+
+A coordinated single writer can say why it is the writer in a commit on the
 branch with the line
 
   Serialized-Hotspot: <registered path> reason=<why this branch is the writer>
 
-The guard reads that line from the commits in `merge-base(base, head)..head`,
-so CI sees it on the pull request checkout and a reviewer can audit it in the
-pull request's own history. A process environment variable is not an
-override: CI cannot see an author's local environment. `--review-items-json
-PATH` writes every review item, accepted or not, as JSON.
+That line is review context only: it is copied into the item as
+`author_note` for the reviewer to read, and accepts nothing. Commit text is
+written by the pull request's author, so only the reviewer's verdict can
+accept an item. `--review-items-json PATH` writes every review item as JSON.
 
   hotspot_edit_guard.py [--base REF] [--head REV]
 
@@ -158,18 +161,30 @@ def added_lines(root: Path, base: str, head: str, path: str) -> list[str]:
     return lines
 
 
-SERIALIZED_OVERRIDE = re.compile(r"^Serialized-Hotspot:[ \t]*(\S+)[ \t]+reason=[ \t]*(\S.*?)[ \t]*$",
-                                 re.MULTILINE)
+SERIALIZED_NOTE = re.compile(r"^Serialized-Hotspot:[ \t]*(\S+)[ \t]+reason=[ \t]*(\S.*?)[ \t]*$",
+                             re.MULTILINE)
 
 
-def serialized_overrides(root: Path, base: str, head: str) -> dict[str, str]:
+def serialized_author_notes(root: Path, base: str, head: str) -> dict[str, str]:
     """{path: reason} declared by `Serialized-Hotspot:` lines in the branch's own commits."""
     mb = _git(root, "merge-base", base, head)
     anchor = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base
     res = _git(root, "log", "--format=%B%x00", f"{anchor}..{head}")
     if res.returncode != 0:
         raise RuntimeError(f"git log {anchor}..{head} failed: {res.stderr.strip()}")
-    return {m.group(1): m.group(2) for m in SERIALIZED_OVERRIDE.finditer(res.stdout)}
+    return {m.group(1): m.group(2) for m in SERIALIZED_NOTE.finditer(res.stdout)}
+
+
+def refused_statuses(spot: dict) -> tuple[str, ...]:
+    """The diff statuses that count as a change to a whole-file hotspot.
+
+    A fragment-mode aggregate may be deleted (that is the migration to its
+    fragments), so only adding or changing it is refused. A serialized
+    aggregate has one writer, so deleting it, which is also how `--no-renames`
+    shows a rename away, is a change like any other."""
+    if spot.get("mode", "fragment") == "serialized":
+        return ("A", "M", "T", "D")
+    return ("A", "M", "T")
 
 
 def violations(hotspots: list[dict], changed: dict[str, str],
@@ -182,7 +197,7 @@ def violations(hotspots: list[dict], changed: dict[str, str],
     for spot in hotspots:
         pattern = spot.get("added_line_pattern")
         if pattern is None:
-            if changed.get(spot["path"]) in ("A", "M", "T"):
+            if changed.get(spot["path"]) in refused_statuses(spot):
                 found.append((spot, changed[spot["path"]]))
             continue
         regex = re.compile(pattern)
@@ -198,21 +213,21 @@ def review_item_id(path: str) -> str:
     return f"hotspot:{path}"
 
 
-def serialized_review_items(bad: list[tuple[dict, str]], overrides: dict[str, str]) -> list[dict]:
-    """One review item per serialized hotspot edit, marked accepted when a
-    `Serialized-Hotspot:` commit line on the branch names its path."""
+def serialized_review_items(bad: list[tuple[dict, str]], notes: dict[str, str]) -> list[dict]:
+    """One review item per serialized hotspot change. A `Serialized-Hotspot:`
+    commit line naming the path is carried as `author_note`, context for the
+    reviewer; it never accepts the item."""
     items = []
-    for spot, _status in bad:
+    for spot, status in bad:
         if spot.get("mode", "fragment") != "serialized":
             continue
-        accepted = spot["path"] in overrides
         items.append({
             "id": review_item_id(spot["path"]),
             "kind": "serialized-hotspot",
             "path": spot["path"],
+            "change": "deleted" if status == "D" else "changed",
             "writer": spot["writer"],
-            "accepted_by": "trailer" if accepted else None,
-            "reason": overrides.get(spot["path"]),
+            "author_note": notes.get(spot["path"]),
         })
     return items
 
@@ -226,9 +241,9 @@ def review_items_for_range(root: Path, base: str, head: str,
     changed = changes(root, base, head)
     bad = violations(hotspots, changed, lambda path: added_lines(root, base, head, path))
     serialized = [entry for entry in bad if entry[0].get("mode", "fragment") == "serialized"]
-    overrides = serialized_overrides(root, base, head) if serialized else {}
+    notes = serialized_author_notes(root, base, head) if serialized else {}
     refusals = [entry for entry in bad if entry[0].get("mode", "fragment") != "serialized"]
-    return serialized_review_items(serialized, overrides), refusals
+    return serialized_review_items(serialized, notes), refusals
 
 
 def write_review_items(path: str | None, items: list[dict]) -> None:
@@ -281,23 +296,19 @@ def main(argv: list[str]) -> int:
         return 0
     serialized = [entry for entry in bad if entry[0].get("mode", "fragment") == "serialized"]
     try:
-        overrides = serialized_overrides(root, base, a.head) if serialized else {}
+        notes = serialized_author_notes(root, base, a.head) if serialized else {}
     except RuntimeError as exc:
         print(f"hotspot-edit-guard: ERROR: {exc}", file=sys.stderr)
         return 2
-    items = serialized_review_items(serialized, overrides)
+    items = serialized_review_items(serialized, notes)
     write_review_items(a.review_items_json, items)
     print(f"hotspot-edit-guard: {len(bad)} registered hotspot aggregate(s) edited directly "
           f"(against {base}):")
     refused = False
     for item in items:
-        if item["accepted_by"] == "trailer":
-            print(f"  file={item['path']}; review_item={item['id']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
-                  f"override=Serialized-Hotspot commit line on this branch; "
-                  f"reason={item['reason']}; accepted")
-            continue
+        note = f"author_note={item['author_note']}; " if item["author_note"] else ""
         print(f"  file={item['path']}; review_item={item['id']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
-              "status=NEEDS REVIEWER ACKNOWLEDGEMENT (not a failure here); "
+              f"change={item['change']}; {note}status=NEEDS REVIEWER ACKNOWLEDGEMENT (not a failure here); "
               f"writer={item['writer']}; the standing reviewer accepts it with the line "
               f"`accept-review-item: {item['id']}` in its exact-head verdict, and the "
               "review-verdict check refuses the head until it does "
@@ -307,7 +318,7 @@ def main(argv: list[str]) -> int:
                   "acknowledgement in its exact-head verdict")
     for spot, status in bad:
         if spot.get("mode", "fragment") == "serialized":
-            if spot.get("why") and spot["path"] not in overrides:
+            if spot.get("why"):
                 print(f"    why: {spot['why']}")
             continue
         if status == "L":

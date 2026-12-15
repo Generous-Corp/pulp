@@ -178,9 +178,8 @@ on a real PR. Do them in order.
    give its ctest targets a label that starts with `pulp-vellum` so
    `labelled-targets` selects them. Any new TU that includes a tracked core
    header (for example `pulp/host/signal_graph.hpp`) trips the header fan-out
-   guard; that growth is a review item the reviewer's verdict must accept by id
-   (see "Review items" below), so say in the PR body which legacy TU it
-   replaces.
+   guard; the package needs a `Fanout-Grow: all reason="..."` trailer naming
+   the legacy TU it replaces.
 
    The lane's `paths:` list must also name any core source or test file that a
    `pulp-vellum`-labelled test compiles from outside `integrations/`.
@@ -912,74 +911,51 @@ push. A refusal is a warning there, not a failed run.
 
 ## Review items: the reviewer accepts a guard's exception, not the author
 
-Two guards report an exception instead of failing: `hotspot_edit_guard.py` when a
-branch changes a `serialized` hotspot, and `header_fanout_guard.py` when a branch
-grows a tracked header past its ceiling. Each one is a **review item** with a
-stable id:
+`hotspot_edit_guard.py` reports a change to a `serialized` hotspot (an edit,
+a deletion, or a rename away) as a **review item** instead of failing. A change
+to either guard ledger is one too:
 
 | id | raised when |
 |---|---|
-| `hotspot:<registered path>` | a serialized hotspot (today `docs/status/consumption-profiles.json`) changed |
-| `fanout:<header path>:+<added TUs>` | the range grew a tracked header's fan-out past its `max_tus` |
-| `ledger:<ledger path>` | the range changed `hotspot_edit_guard.json` or `header_fanout_guard.json` (checked in `review-verdict` only) |
+| `hotspot:<registered path>` | a serialized hotspot (today `docs/status/consumption-profiles.json`) changed or was removed |
+| `ledger:<ledger path>` | the range changed `hotspot_edit_guard.json` or `header_fanout_guard.json` |
 
 Locally (pre-push, `gates.sh`), in `drift-fast` and in `Enforce version & skill
-sync` the guards print the id as `NEEDS REVIEWER ACKNOWLEDGEMENT` and pass,
-because no verdict exists before the push. `--review-items-json PATH` writes
-the items. Fragment-mode hotspot edits and a stale fan-out ledger still fail
-there.
+sync` the hotspot guard prints the id as `NEEDS REVIEWER ACKNOWLEDGEMENT` and
+passes, because no verdict exists before the push. A fragment-mode hotspot
+edit still fails everywhere. The header fan-out guard is unchanged: growth
+past a ceiling fails, and a `Fanout-Grow:` trailer is still its bypass.
 
-**Acceptance.** The standing reviewer accepts each id with one line in its
-exact-head verdict, above the final marker line:
+**The decision is Shipyard's.** The required `review-verdict` status comes
+from one place, the pinned Shipyard script, and review items are part of that
+one decision (Shipyard's `docs/review-verdict-status.md`, "Review items"),
+once `.shipyard/config.toml` sets `[auto_merge] review_items_check =
+"review-items"` and `review_items_workflow =
+".github/workflows/review-items.yml"`. Pulp's own workflows post no
+`review-verdict` status. The list comes only from the `review-items` job of
+`review-items.yml` on the exact head. That job runs on `pull_request_target`,
+fetches only `github.event.pull_request.head.sha` as git objects, and runs
+`review_items.py items --base HEAD` from the default-branch checkout, so the
+checker, both ledgers and the merge-base come from one revision. It prints one
+`review-items` annotation and nothing head-derived.
 
-```
-accept-review-item: fanout:core/audio/include/pulp/audio/buffer.hpp:+12
-reviewer: pulp-review
-<!-- session: <host>/fleet-pass-reviewer-... agent: pulp-review -->
-verdict: APPROVE head:<sha>
-```
+**Acceptance.** Only the exact-head APPROVE that decides the head accepts
+items, with a trailer of `accept-review-item: <id>` lines (column 0) directly
+above its `reviewer:` line. The fleet's verdict sender writes it from a
+structured field of the reviewer's verdict. A missing accept keeps the head
+`pending` with the unaccepted ids named; must-review lists such a head again.
+`python3 tools/scripts/review_items.py items --base origin/main --head <sha>`
+prints the lines a head needs.
 
-`python3 tools/scripts/review_items.py items --base origin/main --head <sha>`,
-run from a checkout of `main` with the head fetched, prints those lines.
+**A commit trailer accepts nothing.** `Serialized-Hotspot: <path> reason=...`
+is written by the pull request's author, so it is review context only: the
+item carries it as `author_note`.
 
-**Enforcement.** `.github/workflows/review-verdict.yml` runs
-`review_items.py check` after Shipyard's rule allows a head. The checker and
-`.shipyard/config.toml` come from a default-branch checkout, and the two
-ledgers are read from the base ref (`git show`), never from a working tree, so
-a branch that loosens its own ledger is still measured against main's. A guard's
-outright refusal (a fragment-mode hotspot edit, a tracked header missing at the
-head) refuses the head whatever the verdict says; removing a header together
-with its ledger entry is the `ledger:` item instead. It reads the head as git objects only and never
-checks it out or runs it. It takes acceptances only from the newest APPROVE
-comment that names the exact head and qualifies:
-- posted by `shipyard-local[bot]` with account type `Bot`;
-- a canonical `ghapp` stamp, no stamp-like variant, and a session matching
-  `[auto_merge] reviewer_stamp_sessions`;
-- a `reviewer:` line naming one of `reviewer_signers`;
-- never edited.
-
-Lines inside fenced code or `>` quotes do not count. When an id is
-unaccepted, the checker posts a `failure` `review-verdict` status over
-Shipyard's `success` (the required context has no integration binding, so a
-red check run alone is not enough). On `pull_request_target` it also fails the
-job. If the checker cannot run, the job posts the failure itself. The backfill
-job applies the same rule to every PR it judges.
-
-**Why this keeps the oversight the trailers gave.** The guards exist so that a
-hotspot regeneration or a fan-out growth is seen in review. An item still
-blocks a required check until someone accepts it. The acceptance now comes
-from the reviewer's verdict, which the PR's code cannot write: the PR's own
-runs post as `github-actions[bot]`, and an App comment from any other session
-fails the stamp-session rule. So an acceptance is as hard to forge as the
-approval itself. It is also bound to one head and names each item. A
-`Serialized-Hotspot:` or `Fanout-Grow:` commit line still accepts its item,
-for a human author.
-
-**Costs to know.** An acceptance never carries. A merge-only or rebase carry
+**Costs to know.** An acceptance never carries: a merge-only or rebase carry
 keeps the approval, but a head with items needs a new verdict that accepts
-them again. Editing a verdict to add a line does not count; post a new one. A
-`fanout` id includes the TU count, so a later push that grows the header
-further changes the id.
+them. Editing a verdict counts for nothing; post a new one. A head opened
+before `review-items.yml` existed has no items run and stays `pending` until
+it is pushed or reopened; a dispatched run does not count.
 
 ## Dependabot PRs are adopted by the steward, never by bot identity
 

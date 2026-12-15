@@ -1,0 +1,86 @@
+# Lists a pull request head's review items for Shipyard's review-verdict rule
+# (`[auto_merge] review_items_check` / `review_items_workflow` in
+# .shipyard/config.toml; Shipyard's docs/review-verdict-status.md, "Review
+# items"). The `review-items` job prints exactly one `review-items` annotation,
+# and the required review-verdict status is success only when the deciding
+# exact-head APPROVE accepts every id in it.
+#
+# Shipyard reads the newest pull_request_target run of this file on the head
+# sha without binding it to a pull request, so this job keeps three rules:
+# 1. It analyses exactly github.event.pull_request.head.sha, never a branch or
+#    refs/pull/N/head.
+# 2. The list depends only on that sha and the default branch revision this
+#    run checked out (the checker, both ledgers and the merge-base all come
+#    from that one revision). It never reads the event's base, labels, title,
+#    body or number, so a second pull request on the same head cannot produce
+#    a shorter list.
+# 3. Nothing head-derived reaches the job log: the checker's output goes to a
+#    file (uploaded as an artifact when the job fails), and the only line
+#    printed is the annotation built from registry paths and ledger names.
+# The pull request's code is fetched as git objects and never checked out or
+# run.
+name: Review items
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  review-items:
+    name: review-items
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the default branch's review-item rules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 10
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the head as git objects
+        shell: bash
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "::error::the event's head is not an object id"; exit 1; }
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=$auth" fetch --no-tags --quiet origin "$HEAD_SHA" \
+            > "$RUNNER_TEMP/fetch.log" 2>&1 || { echo "::error::could not fetch the head"; exit 1; }
+      - name: List the review items
+        shell: bash
+        timeout-minutes: 5
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          # --base HEAD: the checked-out default-branch revision, so the
+          # checker, its ledgers and the merge-base share one revision.
+          rc=0
+          python3 tools/scripts/review_items.py items --root . --base HEAD --head "$HEAD_SHA" \
+            --annotation "$RUNNER_TEMP/annotation.txt" > "$RUNNER_TEMP/items.log" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::review_items.py exited $rc (1: a guard refuses the head outright; 2: could not read); see the review-items-log artifact"
+            exit 1
+          fi
+          if [ "$(wc -l < "$RUNNER_TEMP/annotation.txt")" -ne 1 ]; then
+            echo "::error::the annotation is not exactly one line"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/annotation.txt"
+      - name: Keep the checker's output
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-items-log
+          path: |
+            ${{ runner.temp }}/items.log
+            ${{ runner.temp }}/fetch.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -250,11 +250,34 @@ class GuardTests(unittest.TestCase):
             self.assertIn("SERIALIZED_HOTSPOT_EDIT", res.stdout)
             self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
             self.assertIn("accept-review-item: hotspot:" + serialized, res.stdout)
-            self.assertEqual([(i["id"], i["accepted_by"]) for i in items],
-                             [("hotspot:" + serialized, None)])
-            # A process env var is invisible to CI and to a reviewer; it accepts nothing.
+            self.assertEqual([(i["id"], i["change"], i["author_note"]) for i in items],
+                             [("hotspot:" + serialized, "changed", None)])
+            self.assertNotIn("accepted_by", items[0])
+            # A process env var is invisible to CI and to a reviewer; it changes nothing.
             _, env_items = self._items(repo, registry, env={"PULP_ALLOW_SERIALIZED_HOTSPOT": "1"})
-            self.assertEqual([i["accepted_by"] for i in env_items], [None])
+            self.assertEqual(env_items, items)
+
+    def test_deleting_a_serialized_hotspot_is_a_review_item(self) -> None:
+        # Unlike a fragment-mode aggregate, whose deletion is its migration, a
+        # serialized aggregate has one writer: removing it is a change to it.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp)
+            repo.git("rm", "-q", serialized)
+            repo.git("commit", "-q", "-m", "drop the census")
+            res, items = self._items(repo, registry)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("change=deleted", res.stdout)
+            self.assertEqual([(i["id"], i["change"]) for i in items],
+                             [("hotspot:" + serialized, "deleted")])
+
+    def test_renaming_a_serialized_hotspot_away_is_a_review_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp)
+            repo.git("mv", serialized, "docs/status/elsewhere.json")
+            repo.git("commit", "-q", "-m", "move the census")
+            _, items = self._items(repo, registry)
+            self.assertEqual([(i["id"], i["change"]) for i in items],
+                             [("hotspot:" + serialized, "deleted")])
 
     def test_a_fragment_hotspot_edit_still_fails_beside_a_serialized_item(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -271,7 +294,8 @@ class GuardTests(unittest.TestCase):
             self.assertIn("HOTSPOT_AGGREGATE_EDIT", res.stdout)
             self.assertEqual([i["id"] for i in items], ["hotspot:" + serialized])
 
-    def test_serialized_hotspot_override_is_read_from_the_branch_commits(self) -> None:
+    def test_a_serialized_hotspot_trailer_is_context_not_an_acceptance(self) -> None:
+        # Commit text is written by the author; only the reviewer accepts an item.
         with tempfile.TemporaryDirectory() as tmp:
             repo, serialized, registry = self._serialized_repo(tmp)
             repo.write(serialized, "{\"changed\": true}\n")
@@ -279,10 +303,13 @@ class GuardTests(unittest.TestCase):
                         + " reason=single writer for the census refresh", serialized)
             res, items = self._items(repo, registry)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertIn("reason=single writer for the census refresh", res.stdout)
-            self.assertEqual([i["accepted_by"] for i in items], ["trailer"])
+            self.assertIn("author_note=single writer for the census refresh", res.stdout)
+            self.assertIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
+            self.assertIn("accept-review-item: hotspot:" + serialized, res.stdout)
+            self.assertEqual([(i["id"], i["author_note"]) for i in items],
+                             [("hotspot:" + serialized, "single writer for the census refresh")])
 
-    def test_serialized_hotspot_override_needs_a_reason_and_the_exact_path(self) -> None:
+    def test_a_serialized_hotspot_note_needs_a_reason_and_the_exact_path(self) -> None:
         for trailer in ("Serialized-Hotspot: docs/status/consumption-profiles.json",
                         "Serialized-Hotspot: docs/status/consumption-profiles.json reason=",
                         "Serialized-Hotspot: docs/status/other.json reason=wrong file"):
@@ -291,9 +318,9 @@ class GuardTests(unittest.TestCase):
                 repo.write(serialized, "{\"changed\": true}\n")
                 repo.commit("regenerate\n\n" + trailer, serialized)
                 _, items = self._items(repo, registry)
-                self.assertEqual([i["accepted_by"] for i in items], [None])
+                self.assertEqual([i["author_note"] for i in items], [None])
 
-    def test_serialized_hotspot_override_on_the_base_side_does_not_count(self) -> None:
+    def test_a_serialized_hotspot_note_on_the_base_side_is_not_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo, serialized, registry = self._serialized_repo(tmp)
             repo.git("checkout", "-q", "base-ref")
@@ -303,7 +330,7 @@ class GuardTests(unittest.TestCase):
             repo.write(serialized, "{\"changed\": true}\n")
             repo.commit("regenerate", serialized)
             _, items = self._items(repo, registry)
-            self.assertEqual([i["accepted_by"] for i in items], [None])
+            self.assertEqual([i["author_note"] for i in items], [None])
 
     def test_review_items_for_range_matches_the_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

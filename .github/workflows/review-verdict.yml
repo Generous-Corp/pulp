@@ -10,12 +10,12 @@
 # triggers that all run the default branch's definition of this file. See
 # Shipyard's docs/review-verdict-status.md.
 #
-# Once Shipyard's rule allows a head, Pulp's review-item rule runs from the
-# default branch's checkout: every review item the head carries (a serialized
-# hotspot edit, a header fan-out growth) must be accepted by id in the
-# reviewer's exact-head verdict, or it posts a `failure` status over
-# Shipyard's `success`. It reads the pull request's commits as git objects and
-# never checks them out or runs them. See tools/scripts/review_items.py.
+# Review items are part of that one decision once the base sets
+# `[auto_merge] review_items_check` and `review_items_workflow`: the rule reads
+# the `review-items` annotation from the head's Review items run
+# (.github/workflows/review-items.yml), and an allowed head's APPROVE must
+# accept every id. That run finishes after the push, so its completion re-runs
+# this workflow below; the reader needs `checks: read` and `actions: read`.
 name: Review verdict
 
 on:
@@ -24,7 +24,7 @@ on:
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
-    workflows: [Review verdict trigger]
+    workflows: [Review verdict trigger, Review items]
     types: [completed]
   # Backfill: judge every open pull request, so landing or changing this
   # workflow (or running it by hand) gives each one a current status.
@@ -43,6 +43,8 @@ permissions:
   # The script re-runs the head's own run when a comment or review changes the
   # verdict, so the head's check run follows it without a new push.
   actions: write
+  # The review-items annotation lives on the items job's check run.
+  checks: read
 
 # One group per pull request on every path, so a review's run and a comment's
 # run queue behind each other; a fork's review lists no pull request and
@@ -61,10 +63,7 @@ jobs:
       github.event_name != 'push' && github.event_name != 'workflow_dispatch'
       && (github.event_name != 'issue_comment' || github.event.issue.pull_request)
     runs-on: ubuntu-24.04
-    # Shipyard's rule takes seconds; the review-item steps below carry their
-    # own step timeouts, and this leaves room for the step that refuses the
-    # head when one of them times out.
-    timeout-minutes: 25
+    timeout-minutes: 5
     steps:
       - name: Check out the pinned rule
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,188 +83,9 @@ jobs:
         with:
           python-version: '3.12.12'
       - name: Post review-verdict
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PYTHON: ${{ steps.python.outputs.python-path }}
-        run: |
-          set -o pipefail
-          "$PYTHON" -u scripts/review_verdict_status.py | tee "$RUNNER_TEMP/review-verdict.txt"
-      - name: Find the head Shipyard's rule allowed
-        id: allowed
-        # Runs even when the posting step failed or was cancelled after Shipyard
-        # had already posted `success`: that status must still be judged.
-        if: always()
-        shell: bash
-        run: |
-          set -eu
-          out="$RUNNER_TEMP/review-verdict.txt"
-          head=""
-          prs=""
-          count=0
-          if [ -f "$out" ]; then
-            heads=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{64}|[0-9a-f]{40})$/\1/p' "$out" | sort -u)
-            count=$(printf '%s\n' "$heads" | grep -c . || true)
-            if [ "$count" -eq 1 ]; then head="$heads"; fi
-            prs=$(sed -nE 's/^review-verdict: PR #([0-9]+): allowed: .*/\1/p' "$out" | sort -u | tr '\n' ' ')
-          fi
-          echo "head=$head" >> "$GITHUB_OUTPUT"
-          echo "prs=$prs" >> "$GITHUB_OUTPUT"
-          if [ "$count" -gt 1 ]; then
-            echo "::error::review-verdict reported success on $count different heads; the refuse step judges each"
-            exit 1
-          fi
-          if [ -n "$head" ] && [ -z "$prs" ]; then
-            echo "::error::review-verdict allowed $head but named no pull request"
-            exit 1
-          fi
-          if [ -z "$head" ] && [ -f "$out" ] && grep -Eq "^review-verdict: success" "$out"; then
-            echo "::error::review-verdict reported success but no head could be read from its output"
-            exit 1
-          fi
-      - name: Hold the head while its review items are judged
-        # Shipyard has just posted `success` on this head; pending closes that
-        # window until the review-item rule below decides, on every event: a
-        # same-named status can satisfy the required context as well as a
-        # check run can.
-        if: steps.allowed.outputs.head != ''
-        shell: bash
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ steps.allowed.outputs.head }}
-        run: |
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" -f state=pending \
-            -f context=review-verdict -f "description=judging review items for head ${HEAD_SHA:0:12} (run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT})"
-      - name: Check out the default branch's review-item rules
-        if: steps.allowed.outputs.head != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 5
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: pulp-base
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Fetch the default branch's history and the head
-        # Only the default branch and the head: the merge-base and the head's
-        # commits are all the rule reads. Never checked out.
-        if: steps.allowed.outputs.head != ''
-        shell: bash
-        timeout-minutes: 10
-        working-directory: pulp-base
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ steps.allowed.outputs.head }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=$auth" fetch --no-tags --quiet --unshallow \
-            origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
-          git -c "http.https://github.com/.extraheader=$auth" fetch --no-tags --quiet origin "$HEAD_SHA"
-      - name: Require the verdict to accept every review item
-        id: items
-        if: steps.allowed.outputs.head != ''
-        shell: bash
-        timeout-minutes: 5
-        working-directory: pulp-base
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PYTHON: ${{ steps.python.outputs.python-path }}
-          HEAD_SHA: ${{ steps.allowed.outputs.head }}
-          PRS: ${{ steps.allowed.outputs.prs }}
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          # Worst result over every PR on the head: 0 accepted, 1 refused
-          # (failure status posted), 2 could not be judged.
-          rc=0
-          for pr in $PRS; do
-            r=0
-            "$PYTHON" tools/scripts/review_items.py check --root . --repo "$GITHUB_REPOSITORY" \
-              --pr "$pr" --head "$HEAD_SHA" --base "origin/$BASE_BRANCH" --post-status \
-              --posted-marker "$RUNNER_TEMP/review-items-posted" --target-url "$RUN_URL" || r=$?
-            if [ "$r" -gt "$rc" ]; then rc=$r; fi
-          done
-          if [ "$rc" -eq 1 ] && [ ! -f "$RUNNER_TEMP/review-items-posted" ]; then
-            # Exit 1 means "refused, failure status posted"; without the marker
-            # it is a crash, which must not read as a refusal.
-            echo "::error::review_items.py exited 1 without confirming a failure status"
-            rc=2
-          fi
-          if [ "$rc" -eq 0 ]; then
-            # The hold step replaced Shipyard's success with pending; the head
-            # is allowed and every item accepted, so restore it here rather
-            # than rely on the head's re-run (which may find no run to re-run).
-            # Only while the head's latest status is still this run's own
-            # pending: a HOLD posted since then has made it a failure, and
-            # restoring success over it would undo the HOLD.
-            current=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/status?per_page=100" \
-              --jq '[.statuses[] | select(.context == "review-verdict")] | first | "\(.state)|\(.description)"') || current=""
-            case "$current" in
-              "pending|judging review items for head ${HEAD_SHA:0:12} (run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT})")
-                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" -f state=success \
-                  -f context=review-verdict \
-                  -f "description=approved; every review item is accepted" \
-                  -f "target_url=${RUN_URL}" > /dev/null
-                ;;
-              "")
-                echo "::error::could not read the head's review-verdict status; leaving it pending"
-                rc=2
-                ;;
-              *)
-                echo "the head's review-verdict status changed while its items were judged ($current); not restoring success"
-                ;;
-            esac
-          fi
-          if [ "$EVENT_NAME" = pull_request_target ]; then
-            # This run's check run sits on the head: it is red unless accepted.
-            exit "$rc"
-          fi
-          # A comment's run leaves its check run on the default branch, where it
-          # gates nothing: a refusal is the posted status, an error fails the run.
-          [ "$rc" -le 1 ]
-      - name: Refuse the head when the review-item rule could not run
-        # Shipyard has posted `success` (or the hold step `pending`). If any
-        # step after it failed, timed out or was cancelled, that status must
-        # not stand, unless the rule confirmed it already posted a failure.
-        # It reads Shipyard's output itself, so it still refuses when the step
-        # that finds the head failed or was skipped.
-        if: failure() || cancelled()
-        shell: bash
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ steps.allowed.outputs.head }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          out="$RUNNER_TEMP/review-verdict.txt"
-          heads="$HEAD_SHA"
-          if [ -f "$out" ]; then
-            heads="$heads $(sed -nE 's/^review-verdict: success on ([0-9a-f]{64}|[0-9a-f]{40})$/\1/p' "$out" | tr '\n' ' ')"
-          fi
-          heads=$(printf '%s\n' "$heads" | tr ' ' '\n' | grep . | sort -u || true)
-          if [ -z "$heads" ]; then
-            if [ -f "$out" ] && grep -Eq "^review-verdict: success" "$out"; then
-              echo "::error::review-verdict reported success but no head could be read; nothing could be refused"
-              exit 1
-            fi
-            echo "Shipyard's rule allowed no head; nothing to refuse"
-            exit 0
-          fi
-          for h in $heads; do
-            if [ "$h" = "$HEAD_SHA" ] && [ -f "$RUNNER_TEMP/review-items-posted" ]; then
-              echo "the review-item rule already posted a failure status on $h"
-              continue
-            fi
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${h}" -f state=failure \
-              -f context=review-verdict \
-              -f "description=review items could not be judged; see the run" \
-              -f "target_url=${RUN_URL}" > /dev/null || echo "::error::could not post a failure status on $h"
-          done
-          exit 1
+        run: '"${{ steps.python.outputs.python-path }}" scripts/review_verdict_status.py'
 
   # Runs the same pinned script once per open, non-draft pull request that
   # targets main, as if each had just been opened. Only the status is posted;
@@ -276,13 +96,14 @@ jobs:
     name: backfill-review-verdict
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    # Per pull request: a 300 s fetch and a 300 s check, after a 10 min
-    # unshallow fetch of the default branch.
-    timeout-minutes: 120
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
       statuses: write
+      # Read the head's Review items run and its annotation.
+      actions: read
+      checks: read
     steps:
       - name: Check out the pinned rule
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -296,29 +117,10 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.12'
-      - name: Check out the default branch's review-item rules
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: pulp-base
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Fetch the default branch's history
-        timeout-minutes: 10
-        working-directory: pulp-base
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=$auth" fetch --no-tags --quiet --unshallow \
-            origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
       - name: Post review-verdict for every open pull request
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHON: ${{ steps.python.outputs.python-path }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -u
           numbers=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=main&per_page=100" \
@@ -329,9 +131,6 @@ jobs:
           unsettled=0
           for number in $numbers; do
             total=$((total + 1))
-            # Which pull request is being judged, for the cleanup step if this
-            # job is cancelled between Shipyard's success and the verdict.
-            printf '%s\n' "$number" > "$RUNNER_TEMP/backfill-inflight"
             printf '{"pull_request":{"number":%s}}' "$number" > "$dir/event.json"
             # Inline assignment: GitHub ignores a step-level env override of its
             # default GITHUB_* variables, so the script would see push or
@@ -343,121 +142,13 @@ jobs:
             if grep -Eq '^review-verdict: (success|failure) on ([0-9a-f]{64}|[0-9a-f]{40})$' "$dir/out.txt"; then
               posted=$((posted + 1))
             fi
-            # Shipyard's success is not the last word: the same review-item
-            # rule as the review-verdict job, from the default branch.
-            head=$(sed -nE 's/^review-verdict: success on ([0-9a-f]{64}|[0-9a-f]{40})$/\1/p' "$dir/out.txt" | sort -u)
-            if [ "$(printf '%s\n' "$head" | grep -c .)" -gt 1 ]; then
-              echo "::warning::PR #${number}: several success heads in one output; refusing all"
-              for h in $head; do
-                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${h}" -f state=failure -f context=review-verdict \
-                  -f "description=review items could not be judged; see the run" -f "target_url=${RUN_URL}" > /dev/null || true
-              done
-              head=""
-              rc=1
-            fi
-            if [ -n "$head" ]; then
-              printf '%s %s\n' "$number" "$head" > "$RUNNER_TEMP/backfill-inflight"
-              # Hold the head at pending while its items are judged, so
-              # Shipyard's fresh success cannot admit it in the meantime.
-              # The restore below matches this exact text, so both read one variable.
-              hold_description="judging review items for head ${head:0:12} (run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT} PR #${number})"
-              gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=pending \
-                -f context=review-verdict \
-                -f "description=${hold_description}" > /dev/null \
-                || echo "::warning::could not hold $head at pending"
-              auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-              item_rc=0
-              # An unfetched head cannot be read, and the checker then posts failure.
-              timeout 300 git -C pulp-base -c "http.https://github.com/.extraheader=$auth" \
-                fetch --no-tags --quiet origin "$head" || echo "::warning::could not fetch $head"
-              rm -f "$dir/posted"
-              (cd pulp-base && timeout 300 "$PYTHON" tools/scripts/review_items.py check --root . \
-                --repo "$GITHUB_REPOSITORY" --pr "$number" --head "$head" \
-                --base "origin/$BASE_BRANCH" --post-status --posted-marker "$dir/posted" \
-                --target-url "$RUN_URL") || item_rc=$?
-              if [ "$item_rc" -eq 1 ] && [ ! -f "$dir/posted" ]; then item_rc=2; fi
-              if [ "$item_rc" -eq 0 ]; then
-                # Allowed and every item accepted: restore the success the hold
-                # replaced, but only while the head's latest status is still this
-                # run's own pending (a HOLD since then made it a failure).
-                current=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${head}/status?per_page=100" \
-                  --jq '[.statuses[] | select(.context == "review-verdict")] | first | "\(.state)|\(.description)"') || current=""
-                case "$current" in
-                  "pending|${hold_description}")
-                    gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=success \
-                      -f context=review-verdict \
-                      -f "description=approved; every review item is accepted" \
-                      -f "target_url=${RUN_URL}" > /dev/null || item_rc=2
-                    ;;
-                  "") item_rc=2 ;;
-                  *) echo "::warning::PR #${number}: the head's review-verdict status changed while judging ($current); not restoring success" ;;
-                esac
-              fi
-              if [ "$item_rc" -ne 0 ] && [ ! -f "$dir/posted" ]; then
-                # Refused, killed or timed out without a confirmed failure
-                # status: refuse the head here, retrying a failed post.
-                refused=0
-                for attempt in 1 2 3; do
-                  if gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=failure \
-                    -f context=review-verdict \
-                    -f "description=review items could not be judged; see the run" \
-                    -f "target_url=${RUN_URL}" > /dev/null; then refused=1; break; fi
-                  sleep $((attempt * 5))
-                done
-                if [ "$refused" -ne 1 ]; then
-                  echo "::error::could not refuse $head after three attempts; its success may stand"
-                  posted=-1
-                fi
-              fi
-              if [ "$item_rc" -ne 0 ]; then
-                echo "::warning::PR #${number} has review items its verdict does not accept, or they could not be judged"
-                rc=1
-              fi
-            fi
-            if [ -z "$head" ] && grep -Eq "^review-verdict: success" "$dir/out.txt"; then
-              # Success with no readable head: refuse the pull request's live head.
-              live=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .head.sha || true)
-              echo "::error::PR #${number}: success with no readable head; refusing ${live:-its live head}"
-              if [ -n "$live" ]; then
-                gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${live}" -f state=failure -f context=review-verdict \
-                  -f "description=review items could not be judged; see the run" -f "target_url=${RUN_URL}" > /dev/null || posted=-1
-              else
-                posted=-1
-              fi
-              rc=1
-            fi
             if [ "$rc" -ne 0 ]; then
               echo "::warning::review-verdict for PR #${number} is refused or could not be posted"
               unsettled=$((unsettled + 1))
             fi
-            rm -f "$RUNNER_TEMP/backfill-inflight"
           done
           echo "found ${total} open pull requests; posted ${posted} statuses (${unsettled} refused or errored)"
           if [ "$total" -gt 0 ] && [ "$posted" -ne "$total" ]; then
             echo "::error::posted ${posted} statuses for ${total} open pull requests"
             exit 1
           fi
-      - name: Leave a cancelled backfill's head pending
-        # A cancel between Shipyard's `success` and the review-item verdict
-        # must not leave that success standing.
-        if: cancelled()
-        shell: bash
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          [ -f "$RUNNER_TEMP/backfill-inflight" ] || exit 0
-          read -r number head < "$RUNNER_TEMP/backfill-inflight" || true
-          number=$(printf '%s' "$number" | tr -dc '0-9')
-          [ -n "$number" ] || exit 0
-          # The head recorded when Shipyard allowed it; the pull request's live
-          # head only when the cancel came before one was known.
-          case "${head:-}" in
-            [0-9a-f]*) ;;
-            *) head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .head.sha) ;;
-          esac
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${head}" -f state=pending \
-            -f context=review-verdict \
-            -f "description=backfill cancelled while judging this head; see the run" \
-            -f "target_url=${RUN_URL}"
