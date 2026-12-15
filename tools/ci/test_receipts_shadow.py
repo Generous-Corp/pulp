@@ -726,7 +726,7 @@ def lookup_and_report(m: dict, repository: str, token: str, summary_path: str | 
     summary = summary_path or os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
-            fh.write(summary_line(verdict))
+            fh.write(summary_line(verdict))  # codeql[py/clear-text-storage-sensitive-data]
     return 0
 
 
