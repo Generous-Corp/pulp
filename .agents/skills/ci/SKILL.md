@@ -927,13 +927,15 @@ to its registry is one too:
 | `hotspot:<registered path>` | a serialized hotspot (today `docs/status/consumption-profiles.json`) changed or was removed |
 | `ledger:<ledger path>` | the range changed the hotspot registry `hotspot_edit_guard.json` |
 
-Once the base revision's `.shipyard/config.toml` sets both keys below, the
+Once the protected default branch's (`origin/main`, `--policy-ref`) `.shipyard/config.toml` sets both keys below, the
 hotspot guard (pre-push, `gates.sh`, `drift-fast`, `Enforce version & skill
 sync`) prints the id as `NEEDS REVIEWER ACKNOWLEDGEMENT` and passes, because
 no verdict exists before the push. Until then nothing reads an item, so a
-serialized change still fails unless a `Serialized-Hotspot:` line names it.
-The guard reads the base's copy, so a branch cannot flip the switch for
-itself. A fragment-mode hotspot edit fails everywhere. The header fan-out guard is unchanged: growth
+serialized change still fails unless a `Serialized-Hotspot:` line names it, and
+only when that config is readable and confirmed to lack the keys: an unreadable
+policy (no `origin/main`, no config, invalid TOML) always fails. The guard parses
+the protected branch's copy, never the diff base's, so neither a branch nor a topic
+or queue base can flip the switch. A fragment-mode hotspot edit fails everywhere. The header fan-out guard is unchanged: growth
 past a ceiling fails, and a `Fanout-Grow:` trailer is still its bypass.
 
 **The decision is Shipyard's.** The required `review-verdict` status comes

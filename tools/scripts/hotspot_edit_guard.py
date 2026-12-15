@@ -100,6 +100,12 @@ def load_registry(root: Path, path: Path | None = None) -> list[dict]:
                 raise ValueError(f"{path}: hotspot {spot!r} has no {key}")
         pattern = spot.get("added_line_pattern")
         if pattern is not None:
+            if mode == "serialized":
+                # The pattern branch only judges added lines of changed files, so a
+                # serialized entry with one would let its deletion or rename-away
+                # skip the serialized classifier.
+                raise ValueError(f"{path}: hotspot {spot['path']!r} is serialized and cannot "
+                                 "have an added_line_pattern")
             if not isinstance(pattern, str) or not pattern:
                 raise ValueError(f"{path}: hotspot {spot['path']!r} has an empty added_line_pattern")
             try:
@@ -184,17 +190,36 @@ def serialized_author_notes(root: Path, base: str, head: str) -> dict[str, str]:
 REVIEW_ITEM_KEYS = ("review_items_check", "review_items_workflow")
 
 
-def review_items_enforced(root: Path, base: str) -> bool:
-    """Whether the base revision's `.shipyard/config.toml` sets both
-    `[auto_merge]` review-item keys to a non-empty string, so Shipyard's
-    review-verdict rule enforces review items."""
-    res = _git(root, "show", f"{base}:.shipyard/config.toml")
+POLICY_REF = "origin/main"
+PRE_ACTIVATION, ENFORCED, UNREADABLE = "pre-activation", "enforced", "unreadable"
+
+
+def review_items_policy(root: Path, ref: str) -> str:
+    """The review-item policy of the protected revision `ref`.
+
+    ENFORCED: its `.shipyard/config.toml` parses and sets both `[auto_merge]`
+    review-item keys to a non-empty string. PRE_ACTIVATION: it parses and the
+    keys are confirmed absent. UNREADABLE: anything else (no such revision, no
+    config, invalid TOML, a key of the wrong type); an unknown policy is never
+    read as a disabled one."""
+    res = _git(root, "show", f"{ref}:.shipyard/config.toml")
     if res.returncode != 0:
-        return False
-    table = re.search(r"(?ms)^\[auto_merge\][ \t]*$(.*?)(?=^\[|\Z)", res.stdout)
-    return table is not None and all(
-        re.search(rf'(?m)^{key}[ \t]*=[ \t]*"[^"\s][^"]*"[ \t]*(?:#.*)?$', table.group(1))
-        for key in REVIEW_ITEM_KEYS)
+        return UNREADABLE
+    try:
+        import tomllib
+        table = tomllib.loads(res.stdout).get("auto_merge", {})
+    except (ImportError, ValueError):
+        return UNREADABLE
+    if not isinstance(table, dict):
+        return UNREADABLE
+    values = [table.get(key) for key in REVIEW_ITEM_KEYS]
+    if any(v is not None and not isinstance(v, str) for v in values):
+        return UNREADABLE
+    return ENFORCED if all(values) else PRE_ACTIVATION
+
+
+def review_items_enforced(root: Path, ref: str) -> bool:
+    return review_items_policy(root, ref) == ENFORCED
 
 
 def refused_statuses(spot: dict) -> tuple[str, ...]:
@@ -279,6 +304,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     ap.add_argument("--base", default=None)
     ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--policy-ref", default=POLICY_REF,
+                    help="protected revision whose .shipyard/config.toml decides whether review "
+                         f"items are enforced, never the diff base (default {POLICY_REF})")
     ap.add_argument("--registry", default=None, help=f"default {REGISTRY}")
     ap.add_argument("--review-items-json", default=None,
                     help="write every review item (accepted or not) to this JSON file")
@@ -327,11 +355,19 @@ def main(argv: list[str]) -> int:
     print(f"hotspot-edit-guard: {len(bad)} registered hotspot aggregate(s) edited directly "
           f"(against {base}):")
     refused = False
-    enforced = review_items_enforced(root, base)
+    policy = review_items_policy(root, a.policy_ref)
+    enforced = policy == ENFORCED
     for item in items:
         note = f"author_note={item['author_note']}; " if item["author_note"] else ""
         head = (f"  file={item['path']}; review_item={item['id']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
                 f"change={item['change']}; ")
+        if policy == UNREADABLE:
+            # An unknown policy is not a disabled one, so no commit line clears it.
+            print(f"{head}cause_class=POLICY_UNREADABLE; evidence=cannot read the review-item policy "
+                  f"from {a.policy_ref}:.shipyard/config.toml; fix=fetch {a.policy_ref} and make "
+                  "sure its config parses; safe_to_auto_apply=no")
+            refused = True
+            continue
         if not enforced:
             # Nothing reads the item yet, so the commit line is what admits the change.
             if item["author_note"]:

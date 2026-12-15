@@ -242,10 +242,11 @@ class GuardTests(unittest.TestCase):
         }), encoding="utf-8")
         return repo, serialized, registry
 
-    def _items(self, repo: Repo, registry: Path, env: dict | None = None
+    def _items(self, repo: Repo, registry: Path, env: dict | None = None,
+               policy_ref: str = "base-ref", base: str = "base-ref"
                ) -> tuple[subprocess.CompletedProcess, list[dict]]:
         out = repo.root.parent / "review-items.json"
-        res = repo.run("--base", "base-ref", "--registry", str(registry),
+        res = repo.run("--base", base, "--policy-ref", policy_ref, "--registry", str(registry),
                        "--review-items-json", str(out), env=env)
         items = json.loads(out.read_text(encoding="utf-8"))["items"] if out.exists() else []
         return res, items
@@ -397,6 +398,79 @@ class GuardTests(unittest.TestCase):
             repo = Repo(Path(tmp))
             repo.commit("no config", ".")
             self.assertFalse(guard.review_items_enforced(repo.root, "HEAD"))
+
+    def test_policy_states_separate_unreadable_from_pre_activation(self) -> None:
+        cases = {
+            "enforced": (ENFORCED_CONFIG, guard.ENFORCED),
+            "keys absent": ("[auto_merge]\n", guard.PRE_ACTIVATION),
+            "no table": ('[other]\nx = 1\n', guard.PRE_ACTIVATION),
+            "invalid toml": ('[auto_merge\nreview_items_check = "a"\n', guard.UNREADABLE),
+            "wrong type": ('[auto_merge]\nreview_items_check = 1\n'
+                           'review_items_workflow = "w"\n', guard.UNREADABLE),
+            "table is a string": ('auto_merge = "x"\n', guard.UNREADABLE),
+            "key text inside a value": ('[auto_merge]\nnote = """\nreview_items_check = "a"\n'
+                                        'review_items_workflow = "b"\n"""\n', guard.PRE_ACTIVATION),
+        }
+        for name, (config, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo = Repo(Path(tmp))
+                repo.write(".shipyard/config.toml", config)
+                repo.commit("base", ".")
+                self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            repo.commit("no config", ".")
+            self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.UNREADABLE)
+            self.assertEqual(guard.review_items_policy(repo.root, "no-such-ref"), guard.UNREADABLE)
+
+    def test_an_unreadable_policy_is_refused_and_no_trailer_clears_it(self) -> None:
+        # r2-f3: a failed policy read is unknown, not disabled; a trailer the
+        # author writes must not turn it into success.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
+            repo.write(serialized, "{\"changed\": true}\n")
+            repo.commit("regenerate\n\nSerialized-Hotspot: " + serialized + " reason=census owner",
+                        serialized)
+            for ref in ("no-such-ref",):
+                res, items = self._items(repo, registry, policy_ref=ref)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("POLICY_UNREADABLE", res.stdout)
+                self.assertNotIn("accepted", res.stdout)
+                self.assertEqual([i["id"] for i in items], ["hotspot:" + serialized])
+            # The confirmed pre-activation policy still admits the writer line.
+            res, _ = self._items(repo, registry)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_the_policy_comes_from_the_protected_ref_not_the_diff_base(self) -> None:
+        # r2-f7: the diff base can be a topic base or a queue entry's base that
+        # disagrees with protected main on whether items are enforced.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
+            repo.git("branch", "protected")
+            repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
+            repo.commit("topic base enables items", ".shipyard/config.toml")
+            repo.git("branch", "topic-base")
+            repo.write(serialized, "{\"changed\": true}\n")
+            repo.commit("regenerate", serialized)
+            res, _ = self._items(repo, registry, base="topic-base", policy_ref="protected")
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertNotIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
+
+    def test_a_serialized_hotspot_cannot_have_an_added_line_pattern(self) -> None:
+        # r2-f8: the pattern branch skips deletion and rename-away, so the
+        # registry shape is rejected rather than half-enforced.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp)
+            doc = json.loads(registry.read_text(encoding="utf-8"))
+            doc["hotspots"][0]["path"] = "docs/status/*.json"
+            doc["hotspots"][0]["added_line_pattern"] = "x"
+            registry.write_text(json.dumps(doc), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                guard.load_registry(repo.root, registry)
+            repo.git("rm", "-q", serialized)
+            repo.git("commit", "-q", "-m", "drop")
+            res, _ = self._items(repo, registry)
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
 
     def test_review_items_for_range_matches_the_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
