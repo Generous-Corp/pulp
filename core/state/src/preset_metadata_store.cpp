@@ -399,8 +399,7 @@ bool PresetMetadataStore::set_favourite(const std::string& key_ref, bool favouri
     return edit(key, digest, [&](PresetRecord& r) { r.favourite = favourite; });
 }
 
-bool PresetMetadataStore::set_display_name(const std::string& key_ref,
-                                           const std::string& name_ref,
+bool PresetMetadataStore::set_display_name(const std::string& key_ref, const std::string& name_ref,
                                            const std::string& digest_ref) {
     const std::string key = key_ref;
     const std::string name = name_ref;
