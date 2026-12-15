@@ -92,7 +92,8 @@ public:
     }
     void on_mouse_up(Point) override {
         ++ups;
-        if (throw_on_up) throw std::runtime_error("release callback threw");
+        if (throw_on_up)
+            throw std::runtime_error("release callback threw");
     }
     void on_mouse_cancel(Point) override { ++cancels; }
     void on_mouse_drag(Point) override { ++drags; }

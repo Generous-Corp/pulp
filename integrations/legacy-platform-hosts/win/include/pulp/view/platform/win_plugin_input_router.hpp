@@ -494,8 +494,7 @@ public:
     /// generation; otherwise this falls back to a fresh terminalize().
     void cancel_gesture(const PointerSession::Terminal* owned = nullptr) noexcept {
         const auto terminal =
-            (owned && owned->owns_terminal &&
-             session_.phase() == PointerSession::Phase::terminal &&
+            (owned && owned->owns_terminal && session_.phase() == PointerSession::Phase::terminal &&
              session_.generation() == owned->generation)
                 ? *owned
                 : session_.terminalize();
