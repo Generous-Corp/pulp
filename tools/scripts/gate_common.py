@@ -45,29 +45,26 @@ from typing import BinaryIO, Iterable, Iterator, Literal
 _USES_DIFF_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*\S+(?:\s+#.*)?\s*$")
 
 _GIT_PROBE_TIMEOUT_SECONDS = 10.0
-_GIT_PROBE_DEADLINE: float | None = None
+_GIT_PROBE_RUNNER = None
 
 
-def set_git_probe_deadline(deadline: float | None) -> None:
-    """Bound all shared Git probes participating in one checker run."""
-    global _GIT_PROBE_DEADLINE
-    _GIT_PROBE_DEADLINE = deadline
+@contextmanager
+def git_probe_runner(runner):
+    """Apply the caller's Git timeout policy to shared probes."""
+    global _GIT_PROBE_RUNNER
+    previous = _GIT_PROBE_RUNNER
+    _GIT_PROBE_RUNNER = runner
+    try:
+        yield
+    finally:
+        _GIT_PROBE_RUNNER = previous
 
 
 def _run_git(*args, **kwargs):
+    if _GIT_PROBE_RUNNER is not None:
+        return _GIT_PROBE_RUNNER(*args, **kwargs)
     timeout = kwargs.pop("timeout", _GIT_PROBE_TIMEOUT_SECONDS)
     check = kwargs.get("check", False)
-    if _GIT_PROBE_DEADLINE is not None:
-        remaining = _GIT_PROBE_DEADLINE - time.monotonic()
-        if remaining <= 0:
-            if check:
-                raise subprocess.CalledProcessError(
-                    124, args[0], output="", stderr="git validation timed out"
-                )
-            return subprocess.CompletedProcess(
-                args[0], 124, stdout="", stderr="git validation timed out"
-            )
-        timeout = min(timeout, remaining)
     try:
         return subprocess.run(*args, timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired as expired:

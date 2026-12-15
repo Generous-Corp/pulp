@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import shutil
@@ -11,8 +12,8 @@ import stat
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
-from unittest import mock
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from unittest import TestCase, mock
 from pathlib import Path
 
 from sequencer_exposure_check import (
@@ -453,17 +454,88 @@ def spool_deadline_controls(root: Path) -> None:
                  mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
                      ["git"], 0, stdout=output, stderr=output,
                  )) as launched:
-                result = wrapper(root, "cat-file", "--batch-check", timeout_seconds=limit, **kwargs)
-            if limit < clock or (deadline is not None and deadline < clock):
-                if result.returncode != 124 or launched.called:
-                    raise AssertionError(f"{wrapper.__name__} launched Git after its spool deadline")
-                _CHECK_TALLY["calibrated"] += 1
-            elif result.returncode or not launched.called or not (
-                0.019 <= launched.call_args.kwargs["timeout"] <= 0.021
-            ):
-                raise AssertionError(f"{wrapper.__name__} did not pass the remaining timeout to Git")
+                if limit < 0.06 or (deadline is not None and deadline < 0.06):
+                    with TestCase().assertRaises(subprocess.TimeoutExpired):
+                        wrapper(root, "cat-file", "--batch-check", timeout_seconds=limit, **kwargs)
+                    if launched.called:
+                        raise AssertionError(f"{wrapper.__name__} launched Git after its spool deadline")
+                    _CHECK_TALLY["calibrated"] += 1
+                else:
+                    result = wrapper(root, "cat-file", "--batch-check", timeout_seconds=limit, **kwargs)
+                    if result.returncode or not launched.called or not (
+                        0.019 <= launched.call_args.kwargs["timeout"] <= 0.021
+                    ):
+                        raise AssertionError(f"{wrapper.__name__} did not pass the remaining timeout to Git")
+                    _CHECK_TALLY["clean"] += 1
+
+
+def git_timeout_controls(root: Path, valid: dict) -> None:
+    schema = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+    ledger = root / LEDGER_PATH
+    write(root, LEDGER_PATH, json.dumps(valid))
+    git(root, "add", LEDGER_PATH)
+    git(root, "commit", "-qm", "Record fixture ledger")
+    args = ["--repo-root", str(root), "--schema", str(schema), "--base", "HEAD"]
+    real_run = subprocess.run
+    for probe in (("rev-parse", "--verify", "HEAD^{commit}"), ("cat-file", "--batch-check")):
+        for timeouts, expected in ((1, 0), (2, 3)):
+            attempts = 0
+
+            def run(command, **kwargs):
+                nonlocal attempts
+                if tuple(command[1:1 + len(probe)]) == probe or tuple(
+                    command[3:3 + len(probe)]
+                ) == probe:
+                    attempts += 1
+                    if attempts <= timeouts:
+                        if (stream := kwargs.get("stdin")) is not None:
+                            stream.read()
+                        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+                return real_run(command, **kwargs)
+
+            out = io.StringIO()
+            with mock.patch.object(subprocess, "run", side_effect=run), \
+                 redirect_stdout(out), redirect_stderr(out):
+                rc = sequencer_exposure_check.main(args)
+            message = out.getvalue()
+            assert rc == expected, (probe, timeouts, rc, message)
+            assert attempts >= 2, (probe, attempts)
+            if expected == 3:
+                assert attempts == 2 and "NOT CHECKED (timeout)" in message, message
+                assert "FAILED" not in message and "check: OK" not in message, message
             else:
-                _CHECK_TALLY["clean"] += 1
+                assert "check: OK" in message, message
+
+    out = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main([*args, "--base", "missing-base-ref"])
+    assert rc == 1 and "history unavailable" in out.getvalue(), out.getvalue()
+
+    invalid = copy.deepcopy(valid)
+    del invalid["rows"][0]["classification"]
+    ledger.write_text(json.dumps(invalid), encoding="utf-8")
+    with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(["git"], 30)), \
+         redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main(args)
+    assert rc == 1 and "missing fields: classification" in out.getvalue(), out.getvalue()
+    ledger.write_text(json.dumps(valid), encoding="utf-8")
+
+
+def retry_deadline_control() -> None:
+    clock = 0.0
+    limits = []
+
+    def timeout(command, *, timeout, **kwargs):
+        nonlocal clock
+        limits.append(timeout)
+        clock += timeout
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    with mock.patch.object(sequencer_exposure_check.time, "monotonic", side_effect=lambda: clock), \
+         mock.patch.object(subprocess, "run", side_effect=timeout):
+        with TestCase().assertRaises(subprocess.TimeoutExpired):
+            sequencer_exposure_check._run_git_with_retry(["git"], deadline=35)
+    assert limits == [30, 5], limits
 
 
 def main() -> int:
@@ -614,9 +686,8 @@ def main() -> int:
             command[:2] == ("cat-file", "--batch-check") for command in calls
         ):
             raise AssertionError(f"provenance facts were not batched: {calls}")
-        timeout_errors = validate_git_provenance(valid, root, timeout_seconds=0.0)
-        if not timeout_errors or "git provenance validation timed out" not in timeout_errors[0]:
-            raise AssertionError(f"provenance timeout lacked actionable receipt: {timeout_errors}")
+        with TestCase().assertRaises(subprocess.TimeoutExpired):
+            validate_git_provenance(valid, root, timeout_seconds=0.0)
         release_calls: list[tuple[str, ...]] = []
         real_git_bytes = sequencer_exposure_check._git_bytes
 
@@ -648,9 +719,8 @@ def main() -> int:
             batch_errors = validate_release_evidence(valid, root)
         if not batch_errors or "release evidence validation failed" not in batch_errors[0]:
             raise AssertionError(f"malformed commit batch was not a structured failure: {batch_errors}")
-        release_timeout = validate_release_evidence(valid, root, timeout_seconds=0.0)
-        if not release_timeout or "release evidence validation timed out" not in release_timeout[0]:
-            raise AssertionError(f"release evidence timeout lacked receipt: {release_timeout}")
+        with TestCase().assertRaises(subprocess.TimeoutExpired):
+            validate_release_evidence(valid, root, timeout_seconds=0.0)
         with mock.patch.dict(
             sequencer_exposure_check.os.environ,
             {"PULP_SEQUENCER_PROVENANCE_TIMEOUT_SECONDS": "abc"},
@@ -658,14 +728,6 @@ def main() -> int:
             configured, config_error = _configured_provenance_timeout()
         if configured != 120.0 or not config_error or "positive number" not in config_error:
             raise AssertionError(f"malformed timeout was not fail-closed: {configured}, {config_error}")
-        with mock.patch.object(
-            sequencer_exposure_check.subprocess,
-            "run",
-            side_effect=subprocess.TimeoutExpired(["git"], 0.01),
-        ):
-            timed_git = sequencer_exposure_check._git(root, "log", "-1")
-        if timed_git.returncode != 124 or "timed out" not in timed_git.stderr:
-            raise AssertionError(f"generic git timeout lacked bounded receipt: {timed_git}")
         with mock.patch.object(
             gate_common.subprocess,
             "run",
@@ -694,6 +756,7 @@ def main() -> int:
         commit_batch_controls(root, squash_valid)
         commit_missing_reply_controls(root, squash_valid)
         spool_deadline_controls(root)
+        retry_deadline_control()
         frozen_provenance_errors = validate_git_provenance(
             squash_valid, root, merge_sha
         )
@@ -773,6 +836,7 @@ def main() -> int:
         shutil.rmtree(remote)
 
         schema_path = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+        git_timeout_controls(root, valid)
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         schema_errors = validate_schema_contract(schema)
         if schema_errors:

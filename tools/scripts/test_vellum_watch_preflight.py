@@ -1053,10 +1053,12 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         self.base = _git(ROOT, "rev-parse", "HEAD")
         _git(self.clone, "config", "user.email", "fixture@example.invalid")
         _git(self.clone, "config", "user.name", "Fixture")
+        # Receipt checks need the full history and only a few working-tree paths.
+        fixture_dirs = ("tools/scripts", ".github", ".agents/skills/pulp-vellum-change-routing",
+                        "docs/contracts")
+        _git(self.clone, "sparse-checkout", "set", "--no-cone",
+             *(f"/{path}/" for path in fixture_dirs), f"/{self.EXPORTED_PATH}")
         _git(self.clone, "checkout", "-q", "-b", "topic", self.base)
-        _git(self.clone, "checkout", "-q", self.base, "--", "tools/scripts", ".github",
-             ".agents/skills/pulp-vellum-change-routing", "docs/contracts")
-        _git(self.clone, "reset", "-q", "--soft", self.base)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -1075,6 +1077,9 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         return code, out.getvalue()
 
     def test_an_exported_edit_is_refused_then_accepted_once_the_event_is_committed(self) -> None:
+        unrelated = "CLAUDE.md"
+        _git(self.clone, "cat-file", "-e", f"HEAD:{unrelated}")
+        self.assertFalse((self.clone / unrelated).exists())
         original = (self.clone / self.EXPORTED_PATH).read_text(encoding="utf-8")
         self._commit({self.EXPORTED_PATH: original + "// probe\n"}, "edit an exported path")
         code, output = self._run()

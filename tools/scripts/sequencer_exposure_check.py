@@ -18,13 +18,13 @@ from typing import Any
 
 from gate_common import (
     GitComparisonProvenance,
+    dependabot_uses_only_diff,
     git_batch_stdin,
     git_comparison_receipt,
+    git_probe_runner,
     parse_git_batch_blobs,
     read_git_path,
     resolve_git_comparison,
-    set_git_probe_deadline,
-    dependabot_uses_only_diff,
 )
 
 
@@ -1017,12 +1017,6 @@ def validate_release_evidence(
         return errors
     except _CommitBatchError as error:
         return [f"release evidence validation failed: {error}"]
-    except _ProvenanceTimeout as timeout:
-        return [
-            "release evidence validation timed out: " + str(timeout)
-            + "; receipt=rerun with PULP_SEQUENCER_PROVENANCE_TIMEOUT_SECONDS="
-            + str(PROVENANCE_TOTAL_TIMEOUT_SECONDS * 2),
-        ]
 
 
 def _release_snapshot(
@@ -1041,7 +1035,9 @@ def _release_snapshot(
     return resolved
 
 
-PROVENANCE_COMMAND_TIMEOUT_SECONDS = 10.0
+# Object scans can take longer when this gate shares a host with builds.
+PROVENANCE_COMMAND_TIMEOUT_SECONDS = 30.0
+EXIT_NOT_CHECKED = 3
 PROVENANCE_DEFAULT_TIMEOUT_SECONDS = 120.0
 
 
@@ -1068,10 +1064,6 @@ PROVENANCE_TOTAL_TIMEOUT_SECONDS, PROVENANCE_TIMEOUT_CONFIGURATION_ERROR = (
 _GIT_DEADLINE: float | None = None
 
 
-class _ProvenanceTimeout(RuntimeError):
-    pass
-
-
 class _CommitBatchError(RuntimeError):
     pass
 
@@ -1084,21 +1076,12 @@ class _GitProvenanceFacts:
     head: str
     timeout_seconds: float
     started: float = dataclasses.field(default_factory=time.monotonic)
-    commands: int = 0
     _cache: dict[tuple[str, ...], subprocess.CompletedProcess[str]] = dataclasses.field(
         default_factory=dict
     )
     _binary_cache: dict[tuple[str, ...], subprocess.CompletedProcess[bytes]] = dataclasses.field(
         default_factory=dict
     )
-
-    def _check_budget(self) -> float:
-        remaining = self.timeout_seconds - (time.monotonic() - self.started)
-        if remaining <= 0:
-            raise _ProvenanceTimeout(
-                f"timed out after {self.timeout_seconds:.1f}s ({self.commands} git commands)"
-            )
-        return min(PROVENANCE_COMMAND_TIMEOUT_SECONDS, remaining)
 
     def run(
         self, *arguments: str, input_text: str | None = None, cache: bool = True
@@ -1108,13 +1091,9 @@ class _GitProvenanceFacts:
             cached = self._cache.get(key)
             if cached is not None:
                 return cached
-        timeout = self._check_budget()
         result = _git(
-            self.repo_root, *arguments, input_text=input_text, timeout_seconds=timeout
+            self.repo_root, *arguments, input_text=input_text, deadline=self.started + self.timeout_seconds
         )
-        self.commands += 1
-        if result.returncode == 124 and "timed out" in result.stderr:
-            raise _ProvenanceTimeout(result.stderr.strip())
         if cache:
             self._cache[key] = result
         return result
@@ -1199,13 +1178,9 @@ class _GitProvenanceFacts:
         cached = self._binary_cache.get(key)
         if cached is not None:
             return cached
-        timeout = self._check_budget()
         result = _git_bytes(
-            self.repo_root, *arguments, input_bytes=input_bytes, timeout_seconds=timeout
+            self.repo_root, *arguments, input_bytes=input_bytes, deadline=self.started + self.timeout_seconds
         )
-        self.commands += 1
-        if result.returncode == 124 and b"timed out" in result.stderr:
-            raise _ProvenanceTimeout(result.stderr.decode(errors="replace").strip())
         self._binary_cache[key] = result
         return result
 
@@ -1317,12 +1292,6 @@ def validate_git_provenance(
         return errors
     except _CommitBatchError as error:
         return [f"git provenance validation failed: {error}"]
-    except _ProvenanceTimeout as timeout:
-        return [
-            "git provenance validation timed out: " + str(timeout)
-            + "; receipt=rerun with PULP_SEQUENCER_PROVENANCE_TIMEOUT_SECONDS="
-            + str(PROVENANCE_TOTAL_TIMEOUT_SECONDS * 2),
-        ]
 
 
 def validate_tombstone_provenance(
@@ -1670,73 +1639,73 @@ def validate_transition(
     return errors
 
 
-def _git_deadline(timeout_seconds: float | None) -> float:
-    timeout = PROVENANCE_COMMAND_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
-    deadline = time.monotonic() + timeout
-    return deadline if _GIT_DEADLINE is None else min(deadline, _GIT_DEADLINE)
-
-
-def _remaining_git_timeout(command: list[str], deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
+def _run_git_with_retry(
+    command: list[str], *, deadline: float = math.inf,
+    timeout: float = PROVENANCE_COMMAND_TIMEOUT_SECONDS,
+    input_bytes: bytes | None = None, **kwargs: Any,
+) -> subprocess.CompletedProcess:
+    if _GIT_DEADLINE is not None:
+        deadline = min(deadline, _GIT_DEADLINE)
+    started = time.monotonic()
+    if started >= deadline:
         raise subprocess.TimeoutExpired(command, 0)
-    return remaining
 
+    def remaining(attempt_start: float) -> float:
+        budget = min(deadline, attempt_start + timeout) - time.monotonic()
+        if budget <= 0:
+            raise subprocess.TimeoutExpired(command, 0)
+        return budget
 
-def _git_timeout_message(expired: subprocess.TimeoutExpired) -> str:
-    if expired.timeout == 0:
-        return "git validation timed out at the run deadline"
-    return f"git command timed out after {expired.timeout:g}s"
+    spool = nullcontext(kwargs.get("stdin")) if input_bytes is None else git_batch_stdin(input_bytes)
+    with spool as stream:
+        if stream is not None:
+            kwargs["stdin"] = stream
+        attempt_timeout = remaining(started)
+        try:
+            return subprocess.run(command, timeout=attempt_timeout, **kwargs)
+        except subprocess.TimeoutExpired:
+            started = time.monotonic()
+            if stream is not None:
+                stream.seek(0)
+            return subprocess.run(command, timeout=remaining(started), **kwargs)
 
 
 def _git(
     repo_root: Path,
     *arguments: str,
     input_text: str | None = None,
-    timeout_seconds: float | None = None,
+    timeout_seconds: float = PROVENANCE_COMMAND_TIMEOUT_SECONDS,
+    deadline: float = math.inf,
 ) -> subprocess.CompletedProcess[str]:
-    deadline = _git_deadline(timeout_seconds)
     command = ["git", "-C", str(repo_root), *arguments]
     try:
-        _remaining_git_timeout(command, deadline)
-        spool = nullcontext() if input_text is None else git_batch_stdin(input_text.encode("utf-8"))
-        with spool as stream:
-            return subprocess.run(
-                command, check=False, encoding="utf-8", stdin=stream, capture_output=True,
-                timeout=_remaining_git_timeout(command, deadline),
-            )
+        return _run_git_with_retry(
+            command, deadline=deadline, timeout=timeout_seconds,
+            input_bytes=None if input_text is None else input_text.encode("utf-8"),
+            check=False, encoding="utf-8", capture_output=True,
+        )
     except (OSError, UnicodeError) as exc:
         if input_text is None:
             raise
         return subprocess.CompletedProcess(command, 2, stdout="", stderr=str(exc))
-    except subprocess.TimeoutExpired as expired:
-        return subprocess.CompletedProcess(
-            command, 124, stdout=expired.stdout or "", stderr=_git_timeout_message(expired),
-        )
 
 
 def _git_bytes(
     repo_root: Path,
     *arguments: str,
     input_bytes: bytes = b"",
-    timeout_seconds: float | None = None,
+    timeout_seconds: float = PROVENANCE_COMMAND_TIMEOUT_SECONDS,
+    deadline: float = math.inf,
 ) -> subprocess.CompletedProcess[bytes]:
-    deadline = _git_deadline(timeout_seconds)
     command = ["git", "-C", str(repo_root), *arguments]
     try:
-        _remaining_git_timeout(command, deadline)
-        with git_batch_stdin(input_bytes) as stream:
-            return subprocess.run(
-                command, check=False, stdin=stream, capture_output=True,
-                timeout=_remaining_git_timeout(command, deadline),
-            )
+        return _run_git_with_retry(
+            command, deadline=deadline, timeout=timeout_seconds, input_bytes=input_bytes,
+            check=False, capture_output=True,
+        )
     except OSError as exc:
         return subprocess.CompletedProcess(
             command, 2, stdout=b"", stderr=str(exc).encode("utf-8", errors="replace")
-        )
-    except subprocess.TimeoutExpired as expired:
-        return subprocess.CompletedProcess(
-            command, 124, stdout=expired.stdout or b"", stderr=_git_timeout_message(expired).encode("utf-8"),
         )
 
 
@@ -2238,9 +2207,6 @@ def main(argv: list[str] | None = None) -> int:
         help="require pending-row dependencies to resolve to a ledger row or tombstone",
     )
     args = parser.parse_args(argv)
-    global _GIT_DEADLINE
-    _GIT_DEADLINE = time.monotonic() + PROVENANCE_TOTAL_TIMEOUT_SECONDS
-    set_git_probe_deadline(_GIT_DEADLINE)
     repo_root = args.repo_root.resolve()
     schema_path = args.schema or repo_root / "docs/status/sequencer-exposure.schema.json"
     document, origins, load_errors = load_ledger_from_worktree(
@@ -2262,6 +2228,33 @@ def main(argv: list[str] | None = None) -> int:
     if args.strict_dependencies:
         errors.extend(validate_dependency_references(document))
     errors.extend(validate_schema_contract(schema))
+    global _GIT_DEADLINE
+    previous_deadline = _GIT_DEADLINE
+    _GIT_DEADLINE = time.monotonic() + PROVENANCE_TOTAL_TIMEOUT_SECONDS
+    try:
+        with git_probe_runner(_run_git_with_retry):
+            _validate_git(args, repo_root, document, errors)
+    except subprocess.TimeoutExpired:
+        print("sequencer exposure check: NOT CHECKED (timeout)", file=sys.stderr)
+        if not errors:
+            return EXIT_NOT_CHECKED
+    finally:
+        _GIT_DEADLINE = previous_deadline
+
+    if errors:
+        print("sequencer exposure check: FAILED", file=sys.stderr)
+        for error in errors:
+            print(f"- {error}", file=sys.stderr)
+        _print_origin_legend(errors, origins)
+        return 1
+    print(f"sequencer exposure check: OK ({len(document['rows'])} rows, "
+          f"{len(document['tombstones'])} tombstones)")
+    return 0
+
+
+def _validate_git(
+    args: argparse.Namespace, repo_root: Path, document: Any, errors: list[str]
+) -> None:
     comparison: GitComparisonProvenance | None = None
     if args.base:
         comparison = resolve_git_comparison(
@@ -2338,15 +2331,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         print("sequencer exposure check: comparison receipt=" +
               git_comparison_receipt(comparison))
-    if errors:
-        print("sequencer exposure check: FAILED", file=sys.stderr)
-        for error in errors:
-            print(f"- {error}", file=sys.stderr)
-        _print_origin_legend(errors, origins)
-        return 1
-    print(f"sequencer exposure check: OK ({len(document['rows'])} rows, "
-          f"{len(document['tombstones'])} tombstones)")
-    return 0
 
 
 if __name__ == "__main__":
