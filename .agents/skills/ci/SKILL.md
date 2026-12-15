@@ -432,7 +432,14 @@ graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 so the full build compiles and links the GPU-audio hardware-evidence binaries
 against the pinned Dawn. `build.yml`'s required arm64 gate builds in the Vellum
 UI mode (`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options,
-with the pinned Vellum SDK fetched and verified at configure). The mode refuses
+with the pinned Vellum SDK fetched and verified at configure). Which runners
+build in the mode is not written in `build.yml`: its Configure step asks
+`release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
+reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
+that also sets each release leg's mode, and exports the answer as
+`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. Do not reintroduce a
+`RUNNER_ARCH` test for the mode; a runner OS or architecture with no release
+platform fails the configure. The mode refuses
 the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn
 is Vellum's provider library, so the gate configures it OFF and its allowlist
 step expects no gpu-proof test at all, read from the build's own cache. Their ctest
