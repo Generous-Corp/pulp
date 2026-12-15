@@ -1502,6 +1502,20 @@ EOF
     twice="$(cat "$v8h" "$jsonh" "$watchh" | cksum)"
     check "$twice" "$once" "a second configure leaves the patched headers unchanged"
 
+    # A header an earlier Windows configure wrote with CRLF must migrate to LF
+    # on the next configure instead of stopping at an anchor that no longer matches.
+    for crlf_header in "$v8h" "$jsonh" "$watchh"; do
+        awk '{printf "%s\r\n", $0}' "$crlf_header" > "$crlf_header.crlf" && mv "$crlf_header.crlf" "$crlf_header"
+    done
+    check "$(LC_ALL=C cat "$v8h" "$jsonh" "$watchh" | LC_ALL=C grep -c $'\r')" "$(cat "$v8h" "$jsonh" "$watchh" | wc -l | tr -d ' ')" \
+        "the patched headers now carry CRLF line endings"
+    cmake -P "$tmp/good/patch.cmake" >/dev/null 2>&1
+    check "$?" "0" "a configure over CRLF-patched headers succeeds"
+    check "$(LC_ALL=C cat "$v8h" "$jsonh" "$watchh" | LC_ALL=C grep -c $'\r')" "0" \
+        "a configure over CRLF-patched headers rewrites them with LF"
+    check "$(cat "$v8h" "$jsonh" "$watchh" | cksum)" "$once" \
+        "the migrated headers match the bytes a fresh configure writes"
+
     # Each anchor removed on its own must stop the configure and name its patch.
     # The pattern deletes one line that only that anchor contains.
     for case in \
@@ -1554,6 +1568,14 @@ echo "== configure-time patches write dependency headers byte for byte"
     # platforms record. A configure-time patch file must write through its
     # binary-mode helper. A raw file(WRITE) or file(APPEND) still produces LF
     # on macOS and Linux, so this check reads the patch source, not the output.
+    scan_raw_writes() {
+        python3 -I -c '
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+text = "\n".join(re.sub(r"(?<!\\)#.*", "", line) for line in text.splitlines())
+print(len(re.findall(r"\bfile\s*\(\s*(?:WRITE|APPEND)\b", text, re.IGNORECASE)))
+' "$1"
+    }
     patch_files="$(python3 -I -c '
 import json, sys
 seen = set()
@@ -1573,9 +1595,13 @@ print("\n".join(sorted(seen)))
     check "$(printf '%s\n' "$patch_files" | grep -c -x -F tools/cmake/PulpPatchChoc.cmake)" "1" \
         "patches.json names the CHOC configure-time patch file"
     for rel in $patch_files; do
-        raw="$(grep -v -E '^[[:space:]]*#' "$REPO_ROOT/$rel" | grep -c -i -E 'file[[:space:]]*\([[:space:]]*(WRITE|APPEND)([[:space:]]|$)')"
-        check "$raw" "0" "$rel writes no dependency source through file(WRITE) or file(APPEND)"
+        check "$(scan_raw_writes "$REPO_ROOT/$rel")" "0" \
+            "$rel writes no dependency source through file(WRITE) or file(APPEND)"
     done
+    # The scan must see a command split across lines, and ignore a comment.
+    printf 'file(\n  WRITE x y)\n# file(WRITE a b)\nfile( APPEND\n  c d)\n' > "$tmp/multiline.cmake"
+    check "$(scan_raw_writes "$tmp/multiline.cmake")" "2" \
+        "the write scan finds file(WRITE) and file(APPEND) split across lines and skips comments"
 
     # The helper must not transform what it writes: no @VAR@ or ${VAR}
     # expansion, no #cmakedefine handling, no line-ending change.

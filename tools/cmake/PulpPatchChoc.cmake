@@ -21,6 +21,24 @@ function(_pulp_choc_write_header path text)
     file(CONFIGURE OUTPUT "${path}" CONTENT "@_pulp_choc_body@" @ONLY NEWLINE_STYLE UNIX)
 endfunction()
 
+# Reads a header into <text_var> and sets <crlf_var> when the file on disk
+# carries CRLF line endings. file(READ) folds CRLF to LF, so the text alone
+# cannot tell a header an earlier Windows configure wrote through a text-mode
+# stream from one with LF endings; the patches use the flag to rewrite such a
+# header with LF even when every replacement is already applied.
+function(_pulp_choc_read_header path text_var crlf_var)
+    file(READ "${path}" _pulp_choc_read_text)
+    file(SIZE "${path}" _pulp_choc_read_bytes)
+    string(LENGTH "${_pulp_choc_read_text}" _pulp_choc_read_chars)
+    set(_pulp_choc_read_flag FALSE)
+    if(_pulp_choc_read_bytes GREATER _pulp_choc_read_chars)
+        set(_pulp_choc_read_flag TRUE)
+    endif()
+    string(REPLACE "\r\n" "\n" _pulp_choc_read_text "${_pulp_choc_read_text}")
+    set(${text_var} "${_pulp_choc_read_text}" PARENT_SCOPE)
+    set(${crlf_var} ${_pulp_choc_read_flag} PARENT_SCOPE)
+endfunction()
+
 # Applies one reviewed replacement to the header text held in <text_var>.
 # Text that already carries the replacement is accepted unchanged, so a second
 # configure is a no-op; text that carries neither form stops the configure,
@@ -48,7 +66,7 @@ function(pulp_patch_choc_v8 choc_source_dir)
         message(FATAL_ERROR "Pulp: CHOC V8 header not found for compatibility patch: ${_pulp_choc_v8_header}")
     endif()
 
-    file(READ "${_pulp_choc_v8_header}" _pulp_choc_v8)
+    _pulp_choc_read_header("${_pulp_choc_v8_header}" _pulp_choc_v8 _pulp_choc_v8_crlf)
     set(_pulp_choc_v8_original "${_pulp_choc_v8}")
 
     _pulp_choc_apply_patch(_pulp_choc_v8 "V8 version include"
@@ -134,7 +152,7 @@ function(pulp_patch_choc_v8 choc_source_dir)
                         iterator (key.ToLocalChecked());
                 }")
 
-    if(NOT _pulp_choc_v8 STREQUAL _pulp_choc_v8_original)
+    if(_pulp_choc_v8_crlf OR NOT _pulp_choc_v8 STREQUAL _pulp_choc_v8_original)
         _pulp_choc_write_header("${_pulp_choc_v8_header}" "${_pulp_choc_v8}")
         message(STATUS "Pulp: applied CHOC V8 compatibility patch")
     endif()
@@ -148,7 +166,7 @@ function(pulp_patch_choc_json_number_exponent choc_source_dir)
             "Pulp: CHOC JSON header not found for standards patch: ${_pulp_choc_json_header}")
     endif()
 
-    file(READ "${_pulp_choc_json_header}" _pulp_choc_json)
+    _pulp_choc_read_header("${_pulp_choc_json_header}" _pulp_choc_json _pulp_choc_json_crlf_exp)
     set(_pulp_choc_json_original
 "                    hadExponent = true;
                     popIf ('-');
@@ -162,6 +180,9 @@ function(pulp_patch_choc_json_number_exponent choc_source_dir)
     string(FIND "${_pulp_choc_json}" "${_pulp_choc_json_patched}"
         _pulp_choc_json_patched_position)
     if(NOT _pulp_choc_json_patched_position EQUAL -1)
+        if(_pulp_choc_json_crlf_exp)
+            _pulp_choc_write_header("${_pulp_choc_json_header}" "${_pulp_choc_json}")
+        endif()
         return()
     endif()
 
@@ -183,7 +204,7 @@ function(pulp_patch_choc_json_number_token_hook choc_source_dir)
     if(NOT EXISTS "${_pulp_choc_json_header}")
         message(FATAL_ERROR "Pulp: CHOC JSON header not found for numeric token hook")
     endif()
-    file(READ "${_pulp_choc_json_header}" _pulp_choc_json)
+    _pulp_choc_read_header("${_pulp_choc_json_header}" _pulp_choc_json _pulp_choc_json_crlf)
     set(_pulp_choc_json_before "${_pulp_choc_json}")
 
     _pulp_choc_apply_patch(_pulp_choc_json "JSON numeric token declaration"
@@ -243,7 +264,7 @@ inline value::Value parseWithNumberTokenParser (std::string_view text, NumberTok
     return parseWithNumberTokenParser (text::UTF8Pointer (terminated.c_str()), false, parser);
 }]==])
 
-    if(NOT _pulp_choc_json STREQUAL _pulp_choc_json_before)
+    if(_pulp_choc_json_crlf OR NOT _pulp_choc_json STREQUAL _pulp_choc_json_before)
         _pulp_choc_write_header("${_pulp_choc_json_header}" "${_pulp_choc_json}")
         message(STATUS "Pulp: applied CHOC exact numeric token hook")
     endif()
@@ -260,7 +281,7 @@ function(pulp_patch_choc_quickjs_msvc_stack_check choc_source_dir)
     if(NOT EXISTS "${_pulp_choc_qjs_header}")
         message(FATAL_ERROR "Pulp: CHOC QuickJS header not found for the MSVC stack-check patch")
     endif()
-    file(READ "${_pulp_choc_qjs_header}" _pulp_choc_qjs)
+    _pulp_choc_read_header("${_pulp_choc_qjs_header}" _pulp_choc_qjs _pulp_choc_qjs_crlf)
     set(_pulp_choc_qjs_before "${_pulp_choc_qjs}")
 
     _pulp_choc_apply_patch(_pulp_choc_qjs "QuickJS MSVC intrinsic include"
@@ -284,7 +305,7 @@ function(pulp_patch_choc_quickjs_msvc_stack_check choc_source_dir)
     return (uintptr_t)__builtin_frame_address(0);
 #endif]==])
 
-    if(NOT _pulp_choc_qjs STREQUAL _pulp_choc_qjs_before)
+    if(_pulp_choc_qjs_crlf OR NOT _pulp_choc_qjs STREQUAL _pulp_choc_qjs_before)
         _pulp_choc_write_header("${_pulp_choc_qjs_header}" "${_pulp_choc_qjs}")
         message(STATUS "Pulp: applied CHOC QuickJS MSVC stack-check patch")
     endif()
@@ -305,7 +326,7 @@ function(pulp_patch_choc_file_watcher choc_source_dir)
             "Pulp: CHOC file watcher header not found for lifetime patch: ${_pulp_choc_watcher_header}")
     endif()
 
-    file(READ "${_pulp_choc_watcher_header}" _pulp_choc_watcher)
+    _pulp_choc_read_header("${_pulp_choc_watcher_header}" _pulp_choc_watcher _pulp_choc_watcher_crlf)
     set(_pulp_choc_watcher_original "${_pulp_choc_watcher}")
 
     _pulp_choc_apply_patch(_pulp_choc_watcher "file watcher queue tag"
@@ -330,7 +351,7 @@ function(pulp_patch_choc_file_watcher choc_source_dir)
                 dispatch_sync_f (dispatchQueue, nullptr, [] (void*) {});
             FSEventStreamRelease (eventStream);]==])
 
-    if(NOT _pulp_choc_watcher STREQUAL _pulp_choc_watcher_original)
+    if(_pulp_choc_watcher_crlf OR NOT _pulp_choc_watcher STREQUAL _pulp_choc_watcher_original)
         _pulp_choc_write_header("${_pulp_choc_watcher_header}" "${_pulp_choc_watcher}")
         message(STATUS "Pulp: applied CHOC file watcher lifetime patch")
     endif()
@@ -358,7 +379,7 @@ function(pulp_patch_choc_wav_extensible_container_bits choc_source_dir)
             "Pulp: CHOC WAV header not found for the extensible container-width patch: ${_pulp_choc_wav_header}")
     endif()
 
-    file(READ "${_pulp_choc_wav_header}" _pulp_choc_wav)
+    _pulp_choc_read_header("${_pulp_choc_wav_header}" _pulp_choc_wav _pulp_choc_wav_crlf)
     _pulp_choc_apply_patch(_pulp_choc_wav "WAV extensible container width"
 "                    bitsPerSample = readInt<uint16_t>();
                     properties.speakers = getSpeakers (readInt<uint32_t>());"
@@ -384,7 +405,7 @@ function(pulp_patch_choc_wav_block_align_bounds choc_source_dir)
             "Pulp: CHOC WAV header not found for the block-align patch: ${_pulp_choc_wav_header}")
     endif()
 
-    file(READ "${_pulp_choc_wav_header}" _pulp_choc_wav)
+    _pulp_choc_read_header("${_pulp_choc_wav_header}" _pulp_choc_wav _pulp_choc_wav_crlf)
     _pulp_choc_apply_patch(_pulp_choc_wav "WAV block-align bounds"
 "            if (frameStride == 0)
                 frameStride = properties.numChannels * (bitsPerSample / 8u);
@@ -416,7 +437,7 @@ function(pulp_patch_choc_wav_bounded_metadata_reads choc_source_dir)
             "Pulp: CHOC WAV header not found for the bounded-metadata patch: ${_pulp_choc_wav_header}")
     endif()
 
-    file(READ "${_pulp_choc_wav_header}" _pulp_choc_wav)
+    _pulp_choc_read_header("${_pulp_choc_wav_header}" _pulp_choc_wav _pulp_choc_wav_crlf)
     _pulp_choc_apply_patch(_pulp_choc_wav "WAV bounded readString"
 "        std::string readString (uint32_t size)
         {
