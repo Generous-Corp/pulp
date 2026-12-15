@@ -16,6 +16,11 @@ the push goes ahead with a `claim-fence: a pusher that is not a repair lane supe
 Shipyard's `claim check-push`. A repair lane is still refused by another lane's claim, and a claim
 by any other owner binds every pusher.
 
+A claim whose expiry is not a full UTC time (`until 14:54Z`, a typo) ends
+UNREADABLE_CLAIM_HOURS after the comment was posted, as Shipyard's claim fence reads it, so a
+malformed claim blocks pushes for a bounded time instead of for good. When the posting time is
+itself unreadable the claim stays live.
+
 This is a coordination fence, not a trust boundary: the same user could write the record by
 hand, as they could set the environment variable.
 """
@@ -55,6 +60,22 @@ def warning(message: str) -> int:
     return 0
 
 
+# Shipyard claim_fence UNREADABLE_TIME_LIFETIME_HOURS: how long a claim with an unreadable expiry holds.
+UNREADABLE_CLAIM_HOURS = 4
+
+
+def unreadable_expiry(created_at: object) -> dt.datetime:
+    """The expiry of a claim whose own time does not parse: its comment's posting time plus
+    UNREADABLE_CLAIM_HOURS, or never when the posting time is missing or unreadable too."""
+    try:
+        posted = dt.datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+    except ValueError:
+        return dt.datetime.max.replace(tzinfo=dt.timezone.utc)
+    if posted.tzinfo is None:
+        posted = posted.replace(tzinfo=dt.timezone.utc)
+    return posted + dt.timedelta(hours=UNREADABLE_CLAIM_HOURS)
+
+
 def parse_until(date: str, clock: str) -> dt.datetime:
     return dt.datetime.fromisoformat(f"{date}T{clock}").replace(tzinfo=dt.timezone.utc)
 
@@ -62,7 +83,7 @@ def parse_until(date: str, clock: str) -> dt.datetime:
 PR_QUERY = """query($owner:String!,$name:String!,$branch:String!,$prsCursor:String){
   repository(owner:$owner,name:$name){
     pullRequests(headRefName:$branch,states:OPEN,first:100,after:$prsCursor){
-      nodes{number comments(first:100){nodes{body fullDatabaseId} pageInfo{hasNextPage endCursor}}}
+      nodes{number comments(first:100){nodes{body fullDatabaseId createdAt} pageInfo{hasNextPage endCursor}}}
       pageInfo{hasNextPage endCursor}
     }
   }
@@ -70,7 +91,7 @@ PR_QUERY = """query($owner:String!,$name:String!,$branch:String!,$prsCursor:Stri
 COMMENTS_QUERY = """query($owner:String!,$name:String!,$number:Int!,$commentsCursor:String!){
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      comments(first:100,after:$commentsCursor){nodes{body fullDatabaseId} pageInfo{hasNextPage endCursor}}
+      comments(first:100,after:$commentsCursor){nodes{body fullDatabaseId createdAt} pageInfo{hasNextPage endCursor}}
     }
   }
 }"""
@@ -232,11 +253,12 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str
                         timestamp.group(1), timestamp.group(2)
                     ), comment_id)
                 except ValueError:
-                    # Same rule as the fleet repair lane: an unreadable time counts as
-                    # live, so a typo never lets a push land under someone's claim.
-                    claims[match.group("claim_id")] = (dt.datetime.max.replace(
-                        tzinfo=dt.timezone.utc
-                    ), comment_id)
+                    # An unreadable time holds for UNREADABLE_CLAIM_HOURS after the comment,
+                    # as Shipyard's claim fence reads it: long enough that a typo never lets
+                    # a push land under a fresh claim, short enough that it cannot block the
+                    # pull request for good.
+                    claims[match.group("claim_id")] = (
+                        unreadable_expiry(comment.get("createdAt")), comment_id)
             elif kind == "release":
                 tail = match.group("tail").strip()
                 if not tail:

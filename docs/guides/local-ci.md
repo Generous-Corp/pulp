@@ -59,6 +59,21 @@ system Node installation, `build.yml` first provisions the exact Node
 `22.15.0` toolchain with `actions/setup-node@v7` and a lockfile-keyed npm cache;
 that version supplies the `zstdDecompressSync` API used by the `.fig` lane.
 
+The two `RUN_SERIAL` suites (`pulp-browser-capture-process-lifecycle` and
+`pulp-browser-capture-node-integration`) also run in the `browser-capture` job,
+on GitHub-hosted `macos-15`, beside the gate. They need only Node and the
+pinned Chrome, so that job checks out the tree, sets up the Node that
+`tools/toolchain/manifest.toml` pins, installs Chrome with a copy of the gate's
+"Install pinned Chrome" step (`test_build_workflow.py` keeps the two
+identical) and runs `tools/ci/run_browser_capture_suite.sh`.
+The runner fails if `PULP_DESIGN_BROWSER` is not an executable or if any case
+skipped for want of a browser. The job is advisory for now: the gate's ctest
+still runs both suites, nothing needs the job, and `continue-on-error` keeps
+its result out of the run's conclusion. It runs on merge groups whenever the
+macOS leg runs the suite (not on pull request heads, whose `pr-fast` tier
+holds neither suite), and fails closed when `classify` did not succeed. To run the suites yourself, set `PULP_DESIGN_BROWSER` to the
+pinned Chrome and run the script.
+
 The arm64 macOS legs of `build.yml` (required gate) and `build-macos.yml`
 (retarget) also configure `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`: they compile
 the GPU-audio hardware-evidence binaries but never run them, because their tests
@@ -1643,7 +1658,12 @@ was unknown. Each run ends with one
 platform registers was audited, and no audited executable has a finding.
 `incomplete` means the run cannot vouch for itself. The nightly passes `--fail-on-findings`, so its
 exit follows that verdict: 0 for clean, 1 for findings, 2 for incomplete. A
-red nightly therefore means the streak of clean runs is broken. The streak
+red nightly therefore means the streak of clean runs is broken. A scheduled
+run on main with findings also opens or updates one tracking issue, *Read
+audit: undeclared test reads on main*, listing them by executable (reads and
+probes one per line, listings folded by top-level directory), and the next
+clean scheduled run closes it, so a red nightly always names what to declare.
+The streak
 counts clean cron days on main, and only the schedule speaks for a day: the
 counted run is that day's run with event `schedule`, and the day is the UTC
 date that run was created (GitHub fires the cron hours late, so the cron hour
@@ -2503,14 +2523,20 @@ the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 
 ## The required macOS gate builds in the Vellum UI mode
 
-On Apple Silicon the required `macos` gate configures with
-`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it needs,
-the same way the darwin-arm64 release SDK is built. Pulp's UI target names
+`build.yml`'s Configure step maps the runner's OS and architecture to a
+release platform (`release_build_matrix.py --runner-ui-mode`) and looks it up in
+`ui_from_vellum_platforms` in `tools/scripts/release_product_matrix.json`, the
+same list that sets each release leg's UI mode. A listed platform configures
+with `PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it
+needs, the way that platform's release SDK is built. Pulp's UI target names
 (`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
 `pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
 `~/.local/share/pulp/vellum/<tag>` and verifies by digest; Pulp's own UI
-directories are not built. Vellum ships a darwin-arm64 SDK only, so Intel and
-the other platforms keep Pulp's own UI.
+directories are not built. The list holds `darwin-arm64` alone, so the
+required `macos` gate on Apple Silicon is the one leg in this mode, and Intel
+and the other platforms keep Pulp's own UI. Moving a platform into the mode is
+one entry in that list (plus its `pulp.lock` Vellum SDK pin); a runner whose
+OS or architecture maps to no release platform fails the configure.
 
 The gate's exact GPU-audio provider proof is off in this mode: it binds GPU
 audio to Pulp's own Skia/Dawn, and in the mode Dawn is Vellum's provider
@@ -4341,6 +4367,19 @@ after a re-pin brings the count back under. The issue is found by a hidden
 marker, so a hand-written issue with the same title is never touched, and a
 missing measurement never opens or closes it.
 
+`tools/ci/a2t_repin.py` turns the issue into the fix. From the same 60% mark it
+opens one re-pin PR through `shipyard pr --base main --no-arm`, moving only
+`A2T_SCOPE_HISTORY_BASE` to the protected-main first-parent commit that leaves
+25% of the window. It opens none while a PR on the `chore/a2t-history-repin`
+branch prefix is open (head in this repository, base `main`; a fork does not
+count), and from 70% it comments once on that PR so a stalled re-pin is seen
+before the guard fails at 75%. The comment is deduplicated only by a marker
+written by the automation login. Nothing schedules the tool: opening a PR and
+posting the alert both need an operator or a job to run it with `--open-pr`;
+without it the tool only reports the plan and writes nothing. The counting code
+is imported from the tool's own checkout, and `--repo-path` supplies Git data only. The guard, its limit and
+`A2T_SCOPE_BASE` are unchanged.
+
 ## A2T evidence receipts get a nonterminal required-job attestation
 
 When a pull-request head targeting `Generous-Corp/pulp` `main` adds or modifies the exact tracked
@@ -5793,7 +5832,10 @@ consuming workflow before calling one of these a black hole:
   disabled for cost control, so the live value is the `local-only` sentinel: a
   documented off-switch, not a label set. `runner_topology.json` contracts that
   sentinel as this lane's `expect`, so the intended off state reads as
-  compliant rather than as drift. It previously contracted `["macos-15"]` while
+  compliant rather than as drift. The `macos-overflow-local-only` override
+  records this decision with an expiry. Because the owner rule is no paid hosted
+  runners, an expired override is renewed, not reverted, until hosted overflow
+  is re-approved. It previously contracted `["macos-15"]` while
   the variable held the sentinel, which parked a `severity: required` lane at a
   permanent `ERROR [drift]` for its own intended state — a standing red trains
   readers to skim the report, and a genuine drift then hides in the noise.
@@ -9466,6 +9508,10 @@ worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
 NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
+
+## Off-gate lane failure reporting
+
+Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write` and `contents: read`, every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's expected cadence, and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
 
 ## Commit IDs are 40 or 64 hex
 
