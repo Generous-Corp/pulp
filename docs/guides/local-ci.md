@@ -1190,9 +1190,10 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   whole suite once. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
-  `timeout-minutes: 216`, with step budgets of 108 for the build and 95 for
-  ctest, and the report job has 10 (a calling tier allows 229 for the longest
-  `needs` chain), so a shard that runs out its budget still
+  `timeout-minutes: 216`, with step budgets of 108 for the build and 90 for
+  ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
+  is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
+  for queueing stays under the cutoff), so a shard that runs out its budget still
   leaves the report job time to file the tracking issue before the cutoff. A run that overruns now ends in a named step timeout. The reaper's
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
@@ -1209,7 +1210,11 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   killed by its timeout or a cancel writes no status, and the report job reads
   that, or a shard with no record, as an incomplete suite
   (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
-  tests still running when it stopped.
+  tests still running when it stopped. A shard also counts as incomplete when its
+  log does not show exactly one distinct result per selected test (ordinals 1..N
+  once each), when a test ended `Not Run` (a missing or unstartable executable; only
+  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
+  disagrees with the failing results, or when `tee` failed while writing the log.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that

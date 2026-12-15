@@ -56,6 +56,67 @@ class ClassifyTests(unittest.TestCase):
             "***Failed    0.20 sec", "***Failed    0.20 sec")
         self.assertEqual(report.classify_ctest(cut.replace("out of 2", "out of 3"), 8), "incomplete")
 
+    @staticmethod
+    def log(lines, failed, selected):
+        body = "\n".join(lines)
+        pct = 100 * (selected - failed) // selected if selected else 100
+        return f"{body}\n\n{pct}% tests passed, {failed} tests failed out of {selected}\n"
+
+    DUP = [
+        "1/3 Test   #1: alpha ........................................................   Passed    0.10 sec",
+        "2/3 Test   #2: beta .........................................................   Passed    0.20 sec",
+        "2/3 Test   #2: beta .........................................................   Passed    0.20 sec",
+    ]
+
+    def test_duplicate_ordinals_do_not_count_as_a_complete_selection(self):
+        # The old reader took the largest ordinal (3 of 3) and called this finished,
+        # although test #3 never reported: two results share ordinal 2.
+        self.assertEqual(report.classify_ctest(self.log(self.DUP, 0, 3), 0), "incomplete")
+        # Same count of lines, but one test number repeated with a different ordinal.
+        repeated = [self.DUP[0], self.DUP[1], self.DUP[1].replace("2/3", "3/3")]
+        self.assertEqual(report.classify_ctest(self.log(repeated, 0, 3), 0), "incomplete")
+
+    def test_a_bare_not_run_is_an_execution_failure_not_informational(self):
+        lines = [self.DUP[0], self.DUP[1],
+                 "3/3 Test   #3: gamma ........................................................***Not Run    0.00 sec"]
+        self.assertEqual(report.classify_ctest(self.log(lines, 1, 3), 8), "incomplete")
+        self.assertEqual(report.classify_ctest(self.log(lines, 1, 3), 0), "incomplete")
+
+    def test_an_intentional_skip_or_disabled_test_is_terminal_and_not_a_failure(self):
+        for status in ("***Skipped", "***Not Run (Disabled)"):
+            with self.subTest(status=status):
+                lines = [self.DUP[0], self.DUP[1],
+                         f"3/3 Test   #3: gamma ........................................................{status}    0.00 sec"]
+                self.assertEqual(report.classify_ctest(self.log(lines, 0, 3), 0), "pass")
+
+    def test_a_truncated_log_is_incomplete_even_with_a_totals_line_and_exit_zero(self):
+        # ctest died after one result; a stray totals line (or one from an earlier command) names 3.
+        lines = [self.DUP[0]]
+        self.assertEqual(report.classify_ctest(self.log(lines, 0, 3), 0), "incomplete")
+        self.assertEqual(report.classify_ctest("\n".join(lines) + "\n", 0), "incomplete")
+
+    def test_exit_code_must_agree_with_the_failing_results(self):
+        clean = [self.DUP[0], self.DUP[1],
+                 "3/3 Test   #3: gamma ........................................................   Passed    0.30 sec"]
+        self.assertEqual(report.classify_ctest(self.log(clean, 0, 3), 8), "incomplete")
+        failing = clean[:2] + ["3/3 Test   #3: gamma ........................................................***Failed    0.30 sec"]
+        self.assertEqual(report.classify_ctest(self.log(failing, 1, 3), 0), "incomplete")
+        self.assertEqual(report.classify_ctest(self.log(failing, 1, 3), 8), "fail")
+        # The totals line must count the failure the results show.
+        self.assertEqual(report.classify_ctest(self.log(failing, 0, 3), 8), "incomplete")
+
+    def test_exception_and_timeout_lines_count_as_failing_results(self):
+        lines = [self.DUP[0],
+                 "2/3 Test   #2: beta .........................................................***Exception: SegFault    0.20 sec",
+                 "3/3 Test   #3: gamma ........................................................***Timeout  120.00 sec"]
+        self.assertEqual(report.classify_ctest(self.log(lines, 2, 3), 8), "fail")
+        summary = report.parse_ctest_log(self.log(lines, 2, 3))
+        self.assertEqual((summary.finished, summary.failed, summary.timed_out), (3, ["beta"], ["gamma"]))
+
+    def test_the_summary_counts_distinct_tests_not_the_largest_ordinal(self):
+        summary = report.parse_ctest_log(self.log(self.DUP, 0, 3))
+        self.assertEqual(summary.finished, 2)
+
     def test_cli_prints_the_classification(self):
         import subprocess, tempfile
         with tempfile.TemporaryDirectory() as tmp:

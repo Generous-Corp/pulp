@@ -176,13 +176,24 @@ jobs:
           ctest --test-dir "${BUILD_DIR}" --output-on-failure -j"${jobs}" --timeout 120 \
               --output-junit "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" \
               -I "${CTEST_SHARD},,${CTEST_SHARDS}" 2>&1 | tee ctest-nightly.log
-          ctest_rc=${PIPESTATUS[0]}
+          # One assignment reads both: any later command resets PIPESTATUS.
+          pipe_rc=("${PIPESTATUS[@]}")
+          ctest_rc=${pipe_rc[0]}
+          tee_rc=${pipe_rc[1]}
           set -e
           # ctest exits 0 on an empty selection and non-zero on a startup error,
           # so its exit code alone says nothing about whether the shard ran.
-          # `classify` reads the log: a completed run with a non-empty selection
-          # is pass or fail by exit code; anything else is incomplete.
-          echo "status=$(python3 tools/ci/nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}")" >> "$GITHUB_OUTPUT"
+          # `classify` reads the log: a completed run has one distinct terminal
+          # result per selected test and an exit code that agrees with them;
+          # anything else is incomplete. If tee failed, the log may be cut
+          # short, so the run is incomplete whatever the log says.
+          if [ "${tee_rc}" -ne 0 ]; then
+            echo "tee exited ${tee_rc}; the ctest log is not trustworthy"
+            ctest_status=incomplete
+          else
+            ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}")" || ctest_status=incomplete
+          fi
+          echo "status=${ctest_status}" >> "$GITHUB_OUTPUT"
           # ctest is INFORMATIONAL on the nightly. This job runs on
           # GitHub-hosted macos-15, which lacks the self-hosted M1's GPU,
           # installed fonts, and registered AU components — so a chunk of
@@ -262,7 +273,7 @@ jobs:
     needs: full-build
     if: always() && (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     outputs:
       # The full-suite verdict; also the workflow_call `result` output.
       result: ${{ steps.report.outputs.result }}
@@ -351,7 +362,7 @@ jobs:
       always() && github.ref == 'refs/heads/main' && github.repository == vars.PULP_PRIMARY_REPO
       && format('{0}', inputs.report_issue) != 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     # One writer at a time, so two failures cannot both see no issue and create two.
     concurrency:
       group: nightly-full-build-tracker-${{ github.repository }}
