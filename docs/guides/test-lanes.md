@@ -577,7 +577,7 @@ first 137 lane members cost ~580 s of the ~2,700 serial test-seconds, and five
 tail for ~100 s per run. None of that needs the build that
 dominates the gate.
 
-The lane now has 348 registrations. They run without a build under the
+The lane now has 335 registrations. They run without a build under the
 required `Enforce version & skill sync` check on pull requests and merge groups.
 Three pieces share the manifest in `tools/ci/source_selftests.json`.
 
