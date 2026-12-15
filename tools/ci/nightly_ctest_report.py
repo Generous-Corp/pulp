@@ -25,6 +25,7 @@ Usage:
     nightly_ctest_report.py decide --build pass --test ''      # prints key=value
     nightly_ctest_report.py decide --build pass --test pass --build pass --test ''
     nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
+    nightly_ctest_report.py classify ctest-nightly.log --exit-code N   # pass|fail|incomplete
 """
 from __future__ import annotations
 
@@ -96,6 +97,27 @@ def decide_shards(builds: list[str], tests: list[str]) -> tuple[str, str]:
     return "success", "build and ctest passed"
 
 
+TOTALS_RE = re.compile(r"^\s*\d+% tests passed, \d+ tests? failed out of (\d+)\s*$", re.MULTILINE)
+
+
+def classify_ctest(text: str, exit_code: int) -> str:
+    """Judge one shard's ctest run from its log and exit code.
+
+    ctest exits 0 when the selection is empty and non-zero for a startup or
+    pipeline error, so the exit code alone cannot say whether the shard ran. A
+    run counts as finished only when ctest printed its closing totals line for a
+    non-empty selection and every selected test has a result line; then the exit
+    code separates pass from informational failures. Anything else is incomplete.
+    """
+    totals = TOTALS_RE.search(text)
+    if totals is None or int(totals.group(1)) == 0:
+        return INCOMPLETE
+    summary = parse_ctest_log(text)
+    if summary.finished < int(totals.group(1)) or summary.in_flight:
+        return INCOMPLETE
+    return PASS if exit_code == 0 else FAIL
+
+
 @dataclass
 class CtestSummary:
     finished: int = 0
@@ -154,6 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("decide")
     d.add_argument("--build", action="append", default=[], help="one per shard, in shard order")
     d.add_argument("--test", action="append", default=[], help="one per shard, in shard order")
+    c = sub.add_parser("classify")
+    c.add_argument("log")
+    c.add_argument("--exit-code", type=int, required=True)
     s = sub.add_parser("summarize")
     s.add_argument("log")
     s.add_argument("--incomplete", action="store_true")
@@ -170,6 +195,9 @@ def main(argv: list[str] | None = None) -> int:
             text = handle.read()
     except OSError:
         text = ""
+    if args.cmd == "classify":
+        print(classify_ctest(text, args.exit_code))
+        return 0
     sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete))
     return 0
 
