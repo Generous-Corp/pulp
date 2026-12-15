@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Tests for toolchain_guard.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("toolchain_guard", HERE / "toolchain_guard.py")
+guard = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+spec.loader.exec_module(guard)
+
+
+def findings(text: str) -> list[tuple[int, str, str]]:
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
+        handle.write(text)
+        path = Path(handle.name)
+    try:
+        return guard.scan_file(path)
+    finally:
+        path.unlink()
+
+
+class ToolchainGuardTest(unittest.TestCase):
+    def test_absolute_homebrew_path(self):
+        self.assertEqual(len(findings("Run /opt/homebrew/bin/python3\n")), 1)
+
+    def test_absolute_usr_path(self):
+        self.assertEqual(len(findings("Run /usr/local/bin/cmake\n")), 1)
+
+    def test_system_python_path_is_rejected(self):
+        self.assertEqual(findings("Run /usr/bin/python3\n")[0][2], "banned-path")
+
+    def test_cargo_home_path(self):
+        self.assertEqual(len(findings("Run ~/.cargo/bin/cargo\n")), 1)
+
+    def test_nvm_path(self):
+        self.assertEqual(len(findings("Run /Users/alice/.nvm/versions/node/v22.1.0/bin/node\n")), 1)
+
+    def test_versioned_interpreter(self):
+        self.assertEqual(len(findings("Run python3.12\n")), 1)
+
+    def test_skip_requires_reason(self):
+        self.assertEqual(findings("Run /usr/bin/python3 toolchain-guard: skip\n")[0][2], "skip-without-reason")
+
+    def test_skip_with_reason_waives_one_line(self):
+        self.assertEqual(findings("Run /usr/bin/python3 toolchain-guard: skip bootstrap compatibility\n"), [])
+
+    def test_clean_file(self):
+        self.assertEqual(findings("Run mise exec -- python3\n"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
