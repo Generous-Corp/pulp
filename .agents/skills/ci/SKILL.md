@@ -2615,6 +2615,16 @@ never read it as coverage evidence. `PULP_DIFF_COVER_IGNORE_STARVATION=1` forces
 build, and a direct `tools/scripts/local_diff_cover.sh` or `pulp coverage diff`
 never skips.
 
+### Run the Pulp ledger against an unreleased Vellum build
+
+`vellum-product-smoke.yml` (workflow_dispatch) takes a platform
+(darwin-arm64, windows-x64, windows-arm64, linux-x64, linux-arm64) and, optionally,
+`vellum_run_id` plus `vellum_artifact` (`vellum-ci-sdk-<platform>`, an
+install tree carrying `vellum-artifact.json`). With both set, that run's SDK
+artifact replaces the `pulp.lock` pin and the ledger runs in Vellum mode
+against it. Leave them empty to smoke the pinned SDK. The artifact name must
+match the platform; `tools/ci/vellum_product_smoke.py` refuses any other.
+
 ### A PR does not re-pin `gpu-vellum-handoff.yaml` — the version bot does
 
 `docs/status/gpu-vellum-handoff.yaml` pins every referenced Pulp path to an
