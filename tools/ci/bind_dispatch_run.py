@@ -36,7 +36,7 @@ def bind(runs, job_names, nonce):
 
 
 def _gh(*args: str) -> str:
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
 def main(argv=None) -> int:
