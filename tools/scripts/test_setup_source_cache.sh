@@ -1546,6 +1546,62 @@ EOF
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
+echo "== configure-time patches write dependency headers byte for byte"
+(
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    # file(WRITE) opens its stream in text mode, so on Windows it turns every
+    # LF into CRLF and a patched header stops matching the bytes the other
+    # platforms record. A configure-time patch file must write through its
+    # binary-mode helper. A raw file(WRITE) or file(APPEND) still produces LF
+    # on macOS and Linux, so this check reads the patch source, not the output.
+    patch_files="$(python3 -I -c '
+import json, sys
+seen = set()
+def walk(node):
+    if isinstance(node, dict):
+        entry = node.get("configure_time_patches")
+        if isinstance(entry, dict) and entry.get("file"):
+            seen.add(entry["file"])
+        for value in node.values():
+            walk(value)
+    elif isinstance(node, list):
+        for value in node:
+            walk(value)
+walk(json.load(open(sys.argv[1], encoding="utf-8")))
+print("\n".join(sorted(seen)))
+' "$REPO_ROOT/tools/deps/patches.json")"
+    check "$(printf '%s\n' "$patch_files" | grep -c -x -F tools/cmake/PulpPatchChoc.cmake)" "1" \
+        "patches.json names the CHOC configure-time patch file"
+    for rel in $patch_files; do
+        raw="$(grep -v -E '^[[:space:]]*#' "$REPO_ROOT/$rel" | grep -c -i -E 'file[[:space:]]*\([[:space:]]*(WRITE|APPEND)([[:space:]]|$)')"
+        check "$raw" "0" "$rel writes no dependency source through file(WRITE) or file(APPEND)"
+    done
+
+    # The helper must not transform what it writes: no @VAR@ or ${VAR}
+    # expansion, no #cmakedefine handling, no line-ending change.
+    printf 'a @FOO@ b\n${BAR} $<X> \\n\n#cmakedefine FOO\n#cmakedefine01 BAR\n@_pulp_choc_body@\n;semi;\n"q"\n\n' > "$tmp/expected.h"
+    printf 'no final newline' > "$tmp/unterminated.h"
+    cat > "$tmp/write.cmake" <<EOF
+include("$REPO_ROOT/tools/cmake/PulpPatchChoc.cmake")
+set(FOO expanded)
+set(BAR expanded)
+file(READ "\${INPUT}" _text)
+_pulp_choc_write_header("\${OUTPUT}" "\${_text}")
+EOF
+    cmake -DINPUT="$tmp/expected.h" -DOUTPUT="$tmp/written.h" -P "$tmp/write.cmake" >/dev/null 2>&1
+    check "$?" "0" "the header writer accepts text ending in a newline"
+    check "$(cmp -s "$tmp/expected.h" "$tmp/written.h" && echo same || echo different)" "same" \
+        "the header writer writes its text byte for byte"
+    check "$(LC_ALL=C grep -c $'\r' "$tmp/written.h")" "0" "the header writer writes no carriage return"
+    out="$(cmake -DINPUT="$tmp/unterminated.h" -DOUTPUT="$tmp/unterminated-out.h" -P "$tmp/write.cmake" 2>&1)"; rc=$?
+    check "$([ "$rc" -ne 0 ] && echo failed || echo passed)" "failed" \
+        "a header without a final newline stops the configure instead of gaining one"
+    check "$(printf '%s' "$out" | tr '\n' ' ' | tr -s ' ' | grep -c -F 'does not end with a newline')" "1" \
+        "the failure says the header does not end with a newline"
+
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
 echo "== shared dependency links are location-independent"
 (
     load_setup_lib

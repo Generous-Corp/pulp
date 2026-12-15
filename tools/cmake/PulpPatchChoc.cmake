@@ -1,3 +1,26 @@
+# Writes a patched header with LF line endings on every platform.
+# file(WRITE) opens its stream in text mode, so on Windows every "\n" it
+# writes becomes "\r\n" and the patched header no longer matches the bytes
+# every other platform produces. file(CONFIGURE) with NEWLINE_STYLE opens the
+# stream in binary mode. Its template is a single @ONLY reference, so the text
+# is inserted verbatim: @VAR@, ${VAR} and #cmakedefine lines inside the
+# header are not expanded. The template line gets the one trailing newline, so
+# the text's own final newline is removed first.
+function(_pulp_choc_write_header path text)
+    string(LENGTH "${text}" _pulp_choc_length)
+    if(_pulp_choc_length EQUAL 0)
+        message(FATAL_ERROR "Pulp: refusing to write an empty CHOC header: ${path}")
+    endif()
+    math(EXPR _pulp_choc_last "${_pulp_choc_length} - 1")
+    string(SUBSTRING "${text}" ${_pulp_choc_last} 1 _pulp_choc_tail)
+    if(NOT _pulp_choc_tail STREQUAL "\n")
+        message(FATAL_ERROR
+            "Pulp: patched CHOC header does not end with a newline, so it cannot be written byte for byte: ${path}")
+    endif()
+    string(SUBSTRING "${text}" 0 ${_pulp_choc_last} _pulp_choc_body)
+    file(CONFIGURE OUTPUT "${path}" CONTENT "@_pulp_choc_body@" @ONLY NEWLINE_STYLE UNIX)
+endfunction()
+
 # Applies one reviewed replacement to the header text held in <text_var>.
 # Text that already carries the replacement is accepted unchanged, so a second
 # configure is a no-op; text that carries neither form stops the configure,
@@ -112,7 +135,7 @@ function(pulp_patch_choc_v8 choc_source_dir)
                 }")
 
     if(NOT _pulp_choc_v8 STREQUAL _pulp_choc_v8_original)
-        file(WRITE "${_pulp_choc_v8_header}" "${_pulp_choc_v8}")
+        _pulp_choc_write_header("${_pulp_choc_v8_header}" "${_pulp_choc_v8}")
         message(STATUS "Pulp: applied CHOC V8 compatibility patch")
     endif()
 endfunction()
@@ -151,7 +174,7 @@ function(pulp_patch_choc_json_number_exponent choc_source_dir)
 
     string(REPLACE "${_pulp_choc_json_original}" "${_pulp_choc_json_patched}"
         _pulp_choc_json "${_pulp_choc_json}")
-    file(WRITE "${_pulp_choc_json_header}" "${_pulp_choc_json}")
+    _pulp_choc_write_header("${_pulp_choc_json_header}" "${_pulp_choc_json}")
     message(STATUS "Pulp: applied CHOC JSON positive-exponent patch")
 endfunction()
 
@@ -221,7 +244,7 @@ inline value::Value parseWithNumberTokenParser (std::string_view text, NumberTok
 }]==])
 
     if(NOT _pulp_choc_json STREQUAL _pulp_choc_json_before)
-        file(WRITE "${_pulp_choc_json_header}" "${_pulp_choc_json}")
+        _pulp_choc_write_header("${_pulp_choc_json_header}" "${_pulp_choc_json}")
         message(STATUS "Pulp: applied CHOC exact numeric token hook")
     endif()
 endfunction()
@@ -262,7 +285,7 @@ function(pulp_patch_choc_quickjs_msvc_stack_check choc_source_dir)
 #endif]==])
 
     if(NOT _pulp_choc_qjs STREQUAL _pulp_choc_qjs_before)
-        file(WRITE "${_pulp_choc_qjs_header}" "${_pulp_choc_qjs}")
+        _pulp_choc_write_header("${_pulp_choc_qjs_header}" "${_pulp_choc_qjs}")
         message(STATUS "Pulp: applied CHOC QuickJS MSVC stack-check patch")
     endif()
 endfunction()
@@ -308,7 +331,7 @@ function(pulp_patch_choc_file_watcher choc_source_dir)
             FSEventStreamRelease (eventStream);]==])
 
     if(NOT _pulp_choc_watcher STREQUAL _pulp_choc_watcher_original)
-        file(WRITE "${_pulp_choc_watcher_header}" "${_pulp_choc_watcher}")
+        _pulp_choc_write_header("${_pulp_choc_watcher_header}" "${_pulp_choc_watcher}")
         message(STATUS "Pulp: applied CHOC file watcher lifetime patch")
     endif()
 endfunction()
@@ -341,7 +364,7 @@ function(pulp_patch_choc_wav_extensible_container_bits choc_source_dir)
                     properties.speakers = getSpeakers (readInt<uint32_t>());"
 "                    (void) readInt<uint16_t>(); // wValidBitsPerSample: the container width stays the sample width
                     properties.speakers = getSpeakers (readInt<uint32_t>());")
-    file(WRITE "${_pulp_choc_wav_header}" "${_pulp_choc_wav}")
+    _pulp_choc_write_header("${_pulp_choc_wav_header}" "${_pulp_choc_wav}")
     message(STATUS "Pulp: applied CHOC WAV extensible container-width patch")
 endfunction()
 
@@ -373,7 +396,7 @@ function(pulp_patch_choc_wav_block_align_bounds choc_source_dir)
                 frameStride = properties.numChannels * sampleStride;
             else if (frameStride < properties.numChannels * sampleStride)
                 throwFormatException(); // a block smaller than its channels' samples cannot be laid out")
-    file(WRITE "${_pulp_choc_wav_header}" "${_pulp_choc_wav}")
+    _pulp_choc_write_header("${_pulp_choc_wav_header}" "${_pulp_choc_wav}")
     message(STATUS "Pulp: applied CHOC WAV block-align bounds patch")
 endfunction()
 
@@ -446,6 +469,6 @@ function(pulp_patch_choc_wav_bounded_metadata_reads choc_source_dir)
             }
 
             auto readUMID = [this]")
-    file(WRITE "${_pulp_choc_wav_header}" "${_pulp_choc_wav}")
+    _pulp_choc_write_header("${_pulp_choc_wav_header}" "${_pulp_choc_wav}")
     message(STATUS "Pulp: applied CHOC WAV bounded metadata reads patch")
 endfunction()
