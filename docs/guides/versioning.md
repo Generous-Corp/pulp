@@ -212,6 +212,8 @@ PR, or dequeue it through the guarded `ghapp` path with a stated reason
 
 ## CI workflow
 
+The `Version & skill sync checks` job exports `PULP_VERIFIED_PR_AUTHOR` from `github.event.pull_request.user.login`. The Dependabot uses-only exemption in `gate_common.py` applies only when that value is `dependabot[bot]`; commit author and committer fields are not evidence, because any committer can set them. Outside CI the variable is unset and the exemption never applies. The exempt range must also be a content-only modification of regular workflow files, checked per path from `git diff --raw`.
+
 `.github/workflows/version-skill-check.yml` runs on every PR to `main` or `develop`. It fetches full history (so `origin/base_ref` is reachable) and invokes the two scripts in `report` mode. Failure blocks merge. Its `concurrency` uses **`cancel-in-progress: false`** (2026-07-21): because it posts the *required* `Enforce version & skill sync` check, cancelling an in-flight run under a churning main would leave that required check stuck at `cancelled` (never `success`), silently blocking merge. Do not flip a required-check gate back to `cancel-in-progress: true`.
 
 Same-repository PR and merge-group runs select the restricted organization
@@ -277,7 +279,11 @@ pre-push hook. It counts the translation units whose static `#include` closure
 contains each tracked header. A tracked header over its `max_tus` ceiling fails
 only when the PR grew it relative to the merge-base, which is the same
 rebase-stable rule the hotspot guard uses. A `Fanout-Grow: <path|all> reason="..."`
-trailer authorizes deliberate growth.
+trailer authorizes deliberate growth. Growth is reported and does not fail only when every new include edge starts in
+a file under the top-level `test/` tree and no production translation unit is added
+(production TU sets are compared, not counts). A name like `test_*.cpp` outside
+`test/` is production, and a new edge from any non-test file, including a public
+header only tests include in the repo, still needs the trailer.
 
 The workflow runs every registration listed in
 `tools/ci/source_selftests.json` with `tools/ci/source_selftests.py run

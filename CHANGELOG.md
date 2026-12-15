@@ -9,6 +9,54 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12946"></a>
+## [1.294.6] - 2026-12-15
+
+- release/version bump ([#13749](https://github.com/Generous-Corp/pulp/pull/13749))
+- chore/renew macos overflow local only ([#13747](https://github.com/Generous-Corp/pulp/pull/13747))
+- ci/closure export lf checkout ([#13743](https://github.com/Generous-Corp/pulp/pull/13743))
+- fix/choc patch lf writes ([#13736](https://github.com/Generous-Corp/pulp/pull/13736))
+- ci/offgate report contract ([#13720](https://github.com/Generous-Corp/pulp/pull/13720))
+- feature/read audit grouped report ([#13730](https://github.com/Generous-Corp/pulp/pull/13730))
+- feature/compile input census ([#13733](https://github.com/Generous-Corp/pulp/pull/13733))
+- feature/ui from vellum platform list ([#13739](https://github.com/Generous-Corp/pulp/pull/13739))
+- fix/auv3 scan order test long path ([#13732](https://github.com/Generous-Corp/pulp/pull/13732))
+- release/version bump ([#13737](https://github.com/Generous-Corp/pulp/pull/13737))
+- feature/browser capture hosted job ([#13727](https://github.com/Generous-Corp/pulp/pull/13727))
+- feature/replay binary identity manifest ([#13726](https://github.com/Generous-Corp/pulp/pull/13726))
+- feature/claim unreadable expiry ([#13725](https://github.com/Generous-Corp/pulp/pull/13725))
+- fix/a2t history repin 20261214 ([#13729](https://github.com/Generous-Corp/pulp/pull/13729))
+
+<a id="v12945"></a>
+## [1.294.5] - 2026-12-14
+
+- release/version bump ([#13721](https://github.com/Generous-Corp/pulp/pull/13721))
+- feature/macos gate skip plugin upload merge group ([#13714](https://github.com/Generous-Corp/pulp/pull/13714))
+- chore/test cadence advisory ([#13708](https://github.com/Generous-Corp/pulp/pull/13708))
+- feature/fanout guard test only growth ([#13699](https://github.com/Generous-Corp/pulp/pull/13699))
+- feature/macos gate shadows off critical path ([#13705](https://github.com/Generous-Corp/pulp/pull/13705))
+
+<a id="v12944"></a>
+## [1.294.4] - 2026-12-14
+
+- release/version bump ([#13706](https://github.com/Generous-Corp/pulp/pull/13706))
+- fix/async menu test flake ([#13704](https://github.com/Generous-Corp/pulp/pull/13704))
+- fix/same sha enforce placement ([#13702](https://github.com/Generous-Corp/pulp/pull/13702))
+- fix/ubsan timer and timeouts ([#13700](https://github.com/Generous-Corp/pulp/pull/13700))
+- fix/ubsan hosted shared reds ([#13688](https://github.com/Generous-Corp/pulp/pull/13688))
+- feature/pu04 bracket bare editor write ([#13675](https://github.com/Generous-Corp/pulp/pull/13675))
+- backlog/pu 22 ([#13687](https://github.com/Generous-Corp/pulp/pull/13687))
+- fix/no std jthread in tests ([#13594](https://github.com/Generous-Corp/pulp/pull/13594))
+- backlog/pu test main entrypoint lint ([#13696](https://github.com/Generous-Corp/pulp/pull/13696))
+
+<a id="v12943"></a>
+## [1.294.3] - 2026-12-14
+
+- release/version bump ([#13695](https://github.com/Generous-Corp/pulp/pull/13695))
+- fix/run capped absolute nice ([#13692](https://github.com/Generous-Corp/pulp/pull/13692))
+- fix/auv3 slot quiet republish ([#13693](https://github.com/Generous-Corp/pulp/pull/13693))
+- fix/vellum closure xcode test hermetic ([#13689](https://github.com/Generous-Corp/pulp/pull/13689))
+
 <a id="v12942"></a>
 ## [1.294.2] - 2026-12-14
 
@@ -14724,6 +14772,10 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.6]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.6
+[1.294.5]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.5
+[1.294.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.4
+[1.294.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.3
 [1.294.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.2
 [1.294.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.1
 [1.294.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.0

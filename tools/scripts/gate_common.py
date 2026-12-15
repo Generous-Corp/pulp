@@ -45,29 +45,26 @@ from typing import BinaryIO, Iterable, Iterator, Literal
 _USES_DIFF_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*\S+(?:\s+#.*)?\s*$")
 
 _GIT_PROBE_TIMEOUT_SECONDS = 10.0
-_GIT_PROBE_DEADLINE: float | None = None
+_GIT_PROBE_RUNNER = None
 
 
-def set_git_probe_deadline(deadline: float | None) -> None:
-    """Bound all shared Git probes participating in one checker run."""
-    global _GIT_PROBE_DEADLINE
-    _GIT_PROBE_DEADLINE = deadline
+@contextmanager
+def git_probe_runner(runner):
+    """Apply the caller's Git timeout policy to shared probes."""
+    global _GIT_PROBE_RUNNER
+    previous = _GIT_PROBE_RUNNER
+    _GIT_PROBE_RUNNER = runner
+    try:
+        yield
+    finally:
+        _GIT_PROBE_RUNNER = previous
 
 
 def _run_git(*args, **kwargs):
+    if _GIT_PROBE_RUNNER is not None:
+        return _GIT_PROBE_RUNNER(*args, **kwargs)
     timeout = kwargs.pop("timeout", _GIT_PROBE_TIMEOUT_SECONDS)
     check = kwargs.get("check", False)
-    if _GIT_PROBE_DEADLINE is not None:
-        remaining = _GIT_PROBE_DEADLINE - time.monotonic()
-        if remaining <= 0:
-            if check:
-                raise subprocess.CalledProcessError(
-                    124, args[0], output="", stderr="git validation timed out"
-                )
-            return subprocess.CompletedProcess(
-                args[0], 124, stdout="", stderr="git validation timed out"
-            )
-        timeout = min(timeout, remaining)
     try:
         return subprocess.run(*args, timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired as expired:
@@ -83,27 +80,57 @@ def _run_git(*args, **kwargs):
         )
 
 
-def workflow_uses_only_diff(base: str, head: str = "HEAD") -> bool:
-    """Return true for a workflow-only patch whose changed lines are ``uses:``."""
-    names = _run_git(
-        ["git", "diff", "--no-ext-diff", "--name-only", f"{base}...{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+_REGULAR_FILE_MODES = {"100644", "100755"}
+VERIFIED_PR_AUTHOR_ENV = "PULP_VERIFIED_PR_AUTHOR"
+DEPENDABOT_LOGIN = "dependabot[bot]"
+
+
+def _workflow_raw_paths(base: str, head: str, repo_root: Path | None) -> list[str] | None:
+    """Paths of a pure content-modification range, or None for any other shape.
+
+    ``--raw`` carries what a text hunk cannot: file modes, adds, deletes and
+    type changes. Every path must be a plain in-place modification of a regular
+    workflow file with the same mode on both sides.
+    """
+    raw = _run_git(
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--raw", "-z", f"{base}...{head}"],
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
-    if names.returncode != 0:
-        return False
-    changed_paths = [path for path in names.stdout.splitlines() if path]
-    if not changed_paths or any(
-        not path.startswith(".github/workflows/") for path in changed_paths
-    ):
+    if raw.returncode != 0:
+        return None
+    fields = raw.stdout.split("\0")
+    paths: list[str] = []
+    index = 0
+    while index + 1 < len(fields) and fields[index]:
+        meta = fields[index].lstrip(":").split()
+        path = fields[index + 1]
+        if len(meta) != 5 or meta[4] != "M" or meta[0] != meta[1] or meta[0] not in _REGULAR_FILE_MODES:
+            return None
+        if not path.startswith(".github/workflows/"):
+            return None
+        paths.append(path)
+        index += 2
+    return paths or None
+
+
+def workflow_uses_only_diff(base: str, head: str = "HEAD", *, repo_root: Path | None = None) -> bool:
+    """Return true for a workflow-only patch whose changed lines are ``uses:``.
+
+    Every changed path must be a content-only modification with at least one
+    changed ``uses:`` line; a mode-only or metadata-only change to any path
+    disqualifies the whole range.
+    """
+    paths = _workflow_raw_paths(base, head, repo_root)
+    if paths is None:
         return False
     result = _run_git(
-        ["git", "diff", "--no-ext-diff", "--unified=0", f"{base}...{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--unified=0", f"{base}...{head}"],
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
     if result.returncode != 0:
         return False
     current_path: str | None = None
-    saw_changed_line = False
+    changed: set[str] = set()
     for line in result.stdout.splitlines():
         if line.startswith("diff --git "):
             parts = line.split()
@@ -115,11 +142,15 @@ def workflow_uses_only_diff(base: str, head: str = "HEAD") -> bool:
             continue
         if not _USES_DIFF_LINE_RE.fullmatch(line[1:]):
             return False
-        saw_changed_line = True
-    return saw_changed_line
+        if current_path is not None:
+            changed.add(current_path)
+    return changed == set(paths)
 
 
-def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | None = None) -> bool:
+def dependabot_uses_only_diff(
+    base: str, head: str = "HEAD", *, actor: str | None = None,
+    repo_root: Path | None = None,
+) -> bool:
     """Allow the workflow-only shape only for a Dependabot-authored range.
 
     The actor is deliberately not authoritative: merge-group runs and
@@ -129,11 +160,16 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
     --write-tree`` for its two parents, so an evil merge that rewrites an
     action remains in the authored range and fails closed.
     """
-    if not workflow_uses_only_diff(base, head):
+    # Commit author and committer fields are whatever the committer set, so
+    # they only narrow the range. Bot provenance itself must come from the
+    # authenticated PR author the workflow passes in the environment.
+    if os.environ.get(VERIFIED_PR_AUTHOR_ENV) != DEPENDABOT_LOGIN:
+        return False
+    if not workflow_uses_only_diff(base, head, repo_root=repo_root):
         return False
     commits = _run_git(
         ["git", "rev-list", "--parents", f"{base}..{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
     if commits.returncode != 0:
         return False
@@ -148,11 +184,11 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
                 return False
             expected = _run_git(
                 ["git", "merge-tree", "--write-tree", record[1], record[2]],
-                capture_output=True, text=True, encoding="utf-8",
+                capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
             )
             actual = _run_git(
                 ["git", "show", "-s", "--format=%T", commit],
-                capture_output=True, text=True, encoding="utf-8",
+                capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
             )
             if expected.returncode != 0 or actual.returncode != 0:
                 return False
@@ -163,7 +199,7 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
             continue
         author = _run_git(
             ["git", "show", "-s", "--format=%an%x00%ae", commit],
-            capture_output=True, text=True, encoding="utf-8",
+            capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
         )
         if author.returncode != 0:
             return False

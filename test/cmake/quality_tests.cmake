@@ -1077,11 +1077,21 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")
         set_tests_properties(a2t-headroom-annotation-selftest PROPERTIES TIMEOUT 120)
+        # The early re-pin PR: nothing below 60%, one PR from 60%, no duplicate
+        # while it is open, and an alert on it from 70%.
+        add_test(NAME a2t-repin-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_repin.py")
+        set_tests_properties(a2t-repin-selftest PROPERTIES TIMEOUT 120)
         # Reuse-policy replay over merge-queue history: false skips, flake-skips,
         # benefit, coverage, and the named incident scenarios.
         add_test(NAME reuse-policy-replay-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_reuse_policy_replay.py")
         set_tests_properties(reuse-policy-replay-selftest PROPERTIES TIMEOUT 120)
+        # Shadow census of which targets kept the same compile inputs (recorded
+        # object deps and git blob ids) between two existing reuse records.
+        add_test(NAME compile-input-census-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_compile_input_census.py")
+        set_tests_properties(compile-input-census-selftest PROPERTIES TIMEOUT 120)
         # Shadow-plan ranking over every PR head, and the advisory workflow
         # that records those plans without gating or executing anything.
         add_test(NAME changed-surface-shadow-plans-selftest COMMAND ${Python3_EXECUTABLE}

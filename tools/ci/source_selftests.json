@@ -382,6 +382,13 @@
       "timeout": 60.0
     },
     {
+      "name": "encode-newlines-selftest",
+      "argv": [
+        "{repo}/tools/cmake/scripts/test_encode_newlines.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "evidence-archive-selftest",
       "argv": [
         "{repo}/tools/ci/test_evidence_archive.py"
