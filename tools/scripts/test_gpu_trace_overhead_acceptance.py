@@ -1350,12 +1350,19 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
         """
         head = MODULE._git_text(ROOT, "rev-parse", "HEAD")
         headroom = MODULE.a2t_scope_history_headroom(ROOT, head)
+        manifest = MODULE._load_a2t_scope_manifest(ROOT, head)
+        scope_touched = MODULE.a2t_scope_touched_by_event(
+            ROOT, head, set(manifest["scope_paths"])
+        )
         # The gate announces this measurement (tools/ci/a2t_headroom_annotation.py)
         # from the early-warning share on, so the re-pin is scheduled before the
         # assertion below fails. Written first, so a failing run still reports it.
         headroom_out = os.environ.get("PULP_A2T_HEADROOM_OUT")
         if headroom_out:
-            Path(headroom_out).write_text(json.dumps(headroom) + "\n", encoding="utf-8")
+            Path(headroom_out).write_text(
+                json.dumps({**headroom, "scope_touched": scope_touched}) + "\n",
+                encoding="utf-8",
+            )
         # Positive control: a shallow or disconnected checkout walks to zero, and
         # a zero would satisfy the bound below while proving nothing ran.
         self.assertGreater(
@@ -1363,15 +1370,31 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
             "scope-touching walk returned no revisions: the checkout has no "
             "connected history, so this guard measured nothing",
         )
-        self.assertLessEqual(
-            headroom["count"], headroom["budget"],
-            f"A2T scope-touching history is at {headroom['count']} revisions of "
-            f"a {headroom['limit']} limit, past the "
-            f"{MODULE.A2T_SCOPE_HEADROOM_RATIO:.0%} mark. Re-pin "
-            "A2T_SCOPE_HISTORY_BASE to a protected-main first-parent commit, "
-            "retaining roughly 25% of the window. Do not move A2T_SCOPE_BASE "
-            "or raise A2T_SCOPE_HISTORY_LIMIT to re-arm this timer.",
-        )
+        if scope_touched:
+            self.assertLessEqual(
+                headroom["count"], headroom["budget"],
+                f"A2T scope-touching history is at {headroom['count']} revisions of "
+                f"a {headroom['limit']} limit, past the "
+                f"{MODULE.A2T_SCOPE_HEADROOM_RATIO:.0%} mark. Re-pin "
+                "A2T_SCOPE_HISTORY_BASE to a protected-main first-parent commit, "
+                "retaining roughly 25% of the window. Do not move A2T_SCOPE_BASE "
+                "or raise A2T_SCOPE_HISTORY_LIMIT to re-arm this timer.",
+            )
+
+    def test_unrelated_pr_does_not_enforce_history_budget(self):
+        head = MODULE._git_text(ROOT, "rev-parse", "HEAD")
+        manifest = MODULE._load_a2t_scope_manifest(ROOT, head)
+        with mock.patch.dict(
+            os.environ,
+            {
+                "GITHUB_EVENT_NAME": "pull_request",
+                "PULP_A2T_SCOPE_DIFF_BASE": head,
+            },
+            clear=False,
+        ):
+            self.assertFalse(
+                MODULE.a2t_scope_touched_by_event(ROOT, head, set(manifest["scope_paths"]))
+            )
 
     def test_scope_path_count_keeps_headroom_under_its_limit(self):
         """The scope-path limit must be raised before surfaces reach it.

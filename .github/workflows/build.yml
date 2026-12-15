@@ -3468,6 +3468,7 @@ jobs:
         shell: bash
         env:
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
         run: |
           set -euo pipefail
           ctest --test-dir "$PULP_BUILD_DIR" --output-on-failure -C Release \
@@ -3951,6 +3952,7 @@ jobs:
         shell: bash
         env:
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
         run: |
           set -euo pipefail
           ctest --test-dir "$PULP_BUILD_DIR" --output-on-failure -C Release \

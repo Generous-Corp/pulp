@@ -62,6 +62,16 @@ class CliTests(unittest.TestCase):
         self.assertIn("::warning", proc.stdout)
         self.assertIn("failing now", proc.stdout)
 
+    def test_unrelated_pr_canary_warns_at_86_percent_without_pr_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp, "m.json")
+            p.write_text(json.dumps({"count": 440, "limit": LIMIT, "headroom": 72,
+                                     "budget": BUDGET, "scope_touched": False}), encoding="utf-8")
+            proc = run(str(p))
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("::warning", proc.stdout)
+        self.assertIn("history budget is advisory", proc.stdout)
+
     def test_a_missing_or_broken_measurement_is_loud_not_silent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             broken = Path(tmp, "broken.json")

@@ -64,6 +64,10 @@ def annotation(measurement: dict) -> str:
     level = classify(count, limit, budget)
     summary = (f"{count} scope-touching revisions of a {limit} limit "
                f"({count / limit:.0%}); the gate fails past {budget}")
+    if level == "over" and measurement.get("scope_touched") is False:
+        return (f"::warning title={TITLE}::{summary}. This PR does not change an A2T "
+                "scope path, so the history budget is advisory for this run. "
+                f"{REPIN}.")
     if level == "over":
         return f"::warning title={TITLE}::{summary}. The required gate is failing now: {REPIN}."
     if level == "early":
