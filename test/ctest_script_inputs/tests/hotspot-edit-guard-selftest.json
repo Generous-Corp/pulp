@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_hotspot_edit_guard.py",
   "inputs": [
+   ".github/workflows/review-items.yml",
    "docs/status/consumption-profiles.json",
    "test/cmake/fragments",
    "test/cmake/mac_platform_tests.cmake",
