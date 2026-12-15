@@ -21,7 +21,8 @@ single source of truth for that model.
 
 A fork pull request, including one whose fork was deleted, never takes a
 self-hosted runner from a variable: every lane above that a pull request can
-start, the sanitizer and coverage lanes included, routes it to the lane's
+start, the coverage lane included (the sanitizer workflow no longer starts on a
+pull request), routes it to the lane's
 GitHub-hosted fallback. See [local-ci.md](local-ci.md) for the rule and its
 lint.
 
@@ -1071,9 +1072,13 @@ do not start on every `pull_request` push. The `pulp pr` wrapper calls
 `tools/scripts/dispatch_advisory_lanes.sh` after its delegated Shipyard arm/ship
 path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
 so nightly main runs are the interim signal until the Shipyard arm hook lands.
-The sanitizer workflow (ASan, TSan, UBSan, RTSan) runs only from the nightly
-`schedule` and `workflow_dispatch`; no sanitizer job starts on a `pull_request`.
-A failed scheduled run opens (and a green one closes) one tracking issue, "Nightly sanitizers are failing", from the workflow's `watchdog` job.
+The sanitizer workflow runs ASan, TSan and UBSan from the nightly `schedule`
+and `workflow_dispatch`, RTSan from `workflow_dispatch` only, and nothing on a
+`pull_request`. A failed scheduled run opens (and a green one closes) the
+`off-gate red: sanitizers-nightly` issue through the shared off-gate report,
+which writes only to issues filed by `github-actions[bot]`. The lane is in
+`tools/ci/offgate-lanes.json`, so the heartbeat flags a nightly that stopped
+running, and a manual dispatch cannot cancel the scheduled run.
 Coverage is the only
 matrix with a `max-parallel: 2` cap; sanitizer legs are independent named jobs,
 not one matrix, so no aggregate cap is claimed. These lanes remain advisory and

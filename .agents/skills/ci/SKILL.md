@@ -14527,7 +14527,7 @@ timings rather than on a runner's scheduler.
 
 ## Sanitizers run on schedule and dispatch only
 
-`sanitizers.yml` has no `pull_request` trigger: ASan, TSan, UBSan and RTSan run from the nightly schedule and `workflow_dispatch`. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The `watchdog` job in the workflow opens one tracking issue ("Nightly sanitizers are failing") on a failed scheduled run and closes it on the next green one. The base-health detector only admits `merge_group` events and reads required contexts, so it is not the alert path.
+`sanitizers.yml` has no `pull_request` trigger: ASan, TSan and UBSan run from the nightly schedule and `workflow_dispatch`; RTSan runs on `workflow_dispatch` only. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The nightly has its own concurrency group and is never cancelled by a dispatch. A `verdict` job folds the job results and the `offgate-report` job (lane `sanitizers-nightly`, registered in `tools/ci/offgate-lanes.json`) opens one issue on a failed, cancelled or timed-out scheduled run and closes it on the next green one. The reporter writes only to issues filed by `github-actions[bot]`, never to a same-title issue from anyone else. The base-health detector only admits `merge_group` events and reads required contexts, so it is not the alert path.
 
 ## Off-gate lanes report through one workflow
 

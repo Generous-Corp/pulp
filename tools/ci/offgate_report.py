@@ -95,6 +95,17 @@ def create_body(inp: dict) -> str:
     )
 
 
+# The report job's GITHUB_TOKEN files every tracker as this account. A same-title
+# issue from anyone else is never written to: the job holds issues: write, and
+# editing or closing a stranger's issue would displace the real tracker.
+TRUSTED_AUTHORS = ("github-actions[bot]",)
+
+
+def is_trusted_tracker(issue: dict, title: str) -> bool:
+    return (issue.get("title") == title and "pull_request" not in issue
+            and (issue.get("user") or {}).get("login") in TRUSTED_AUTHORS)
+
+
 def plan(inp: dict, open_issues: list[dict]) -> dict:
     """Pure decision: which issue writes does this run call for."""
     kind = classify(inp.get("conclusion", ""))
@@ -110,7 +121,7 @@ def plan(inp: dict, open_issues: list[dict]) -> dict:
         return out
     title = issue_title(inp["lane"])
     matches = sorted(
-        (i for i in open_issues if i.get("title") == title and "pull_request" not in i),
+        (i for i in open_issues if is_trusted_tracker(i, title)),
         key=lambda i: i["number"],
     )
     out["writes"] = True

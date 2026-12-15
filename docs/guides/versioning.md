@@ -371,7 +371,7 @@ There is deliberately no bypass in CI other than the commit trailers. The audit 
 Pulp ships on macOS; other platforms are "know they don't break," not the
 product. So CI runs on a per-platform CADENCE, not per-branch: the macOS gate
 + the required checks run on EVERY PR; the sanitizers (ASan, TSan, UBSan,
-RTSan) run on the nightly schedule and manual dispatch only, with a watchdog
+RTSan) run on the nightly schedule and manual dispatch only, with an off-gate
 issue opened when a scheduled run fails; heavy advisory /
 secondary-platform lanes (coverage, non-skia-build-guard, android,
 visual-harness, tracing-build, sandbox-e2e, install-consumer-smoke,

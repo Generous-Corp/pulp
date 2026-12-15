@@ -45,9 +45,11 @@ on:
         default: ""
         type: string
 
+# The nightly run has its own group and is never cancelled: a manual dispatch
+# on main would otherwise cancel it and leave no verdict.
 concurrency:
-  group: sanitizers-${{ github.ref }}
-  cancel-in-progress: true
+  group: sanitizers-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   # ── Resolve per-sanitizer runs-on via shared helper ──────────────────────
@@ -621,77 +623,67 @@ jobs:
             --exclude-regex 'sdk-consumer|install-layout|clean-consumer|project-package-compile-out|cmake-pulp-install|GpuSurface|compileShader|realtime factor reported|GPU health|native tree draws|IR text|serialized DesignIR resolves portable capture|filter list without blur|zero or negative blur radius'
 
   # Sanitizers no longer run on pull requests, so a nightly failure on main is
-  # the only signal. One de-duplicated tracking issue, edited in place and
-  # closed on the next green scheduled run (same pattern as nightly-intel.yml).
-  watchdog:
-    name: Sanitizer nightly watchdog
+  # the only signal. The verdict folds the job results into one conclusion and
+  # the shared off-gate report keeps ONE tracker issue, filed and found only
+  # as github-actions[bot] (tools/ci/offgate_report.py), and
+  # tools/ci/offgate-lanes.json registers the lane with the 6-hourly heartbeat,
+  # which also notices a schedule that stopped firing.
+  verdict:
+    name: Sanitizer nightly verdict
     needs: [resolve-runners, asan, tsan, ubsan, rtsan]
-    if: always() && github.event_name == 'schedule' && github.repository == 'Generous-Corp/pulp'
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      conclusion: ${{ steps.fold.outputs.conclusion }}
+      detail: ${{ steps.fold.outputs.detail }}
+    steps:
+      - name: Fold the job results
+        id: fold
+        shell: bash
+        env:
+          RESOLVE_RESULT: ${{ needs.resolve-runners.result }}
+          ASAN_RESULT: ${{ needs.asan.result }}
+          TSAN_RESULT: ${{ needs.tsan.result }}
+          UBSAN_RESULT: ${{ needs.ubsan.result }}
+          RTSAN_RESULT: ${{ needs.rtsan.result }}
+        run: |
+          set -euo pipefail
+          # failure beats cancelled beats success. Green means the three
+          # scheduled sanitizers actually ran and passed (RTSan is dispatch
+          # only); a skipped run proves nothing and reports nothing.
+          conclusion=skipped
+          detail=""
+          for pair in "resolve-runners:$RESOLVE_RESULT" "asan:$ASAN_RESULT" "tsan:$TSAN_RESULT" "ubsan:$UBSAN_RESULT" "rtsan:$RTSAN_RESULT"; do
+            job="${pair%%:*}"; result="${pair#*:}"
+            case "$result" in
+              failure) conclusion=failure; detail="${detail:+$detail, }job $job failure" ;;
+              cancelled) [ "$conclusion" = failure ] || conclusion=cancelled
+                         detail="${detail:+$detail, }job $job cancelled" ;;
+            esac
+          done
+          if [ "$conclusion" = skipped ] && [ "$ASAN_RESULT" = success ] && [ "$TSAN_RESULT" = success ] && [ "$UBSAN_RESULT" = success ]; then
+            conclusion=success
+          fi
+          echo "conclusion=$conclusion detail=$detail"
+          { echo "conclusion=$conclusion"; echo "detail=$detail"; } >> "$GITHUB_OUTPUT"
+
+  # Off the required gate: one tracking issue for the lane (offgate-report.yml).
+  # Only the scheduled run reports, so a manual dispatch never closes the
+  # nightly tracker.
+  offgate-report:
+    name: Off-gate report
+    needs: [verdict]
+    if: always()
     permissions:
       contents: read
       issues: write
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TRACKING_TITLE: 'Nightly sanitizers are failing'
-      RESOLVE_RESULT: ${{ needs.resolve-runners.result }}
-      RESULTS: ${{ needs.resolve-runners.result }} ${{ needs.asan.result }} ${{ needs.tsan.result }} ${{ needs.ubsan.result }} ${{ needs.rtsan.result }}
-      ASAN_RESULT: ${{ needs.asan.result }}
-      TSAN_RESULT: ${{ needs.tsan.result }}
-      UBSAN_RESULT: ${{ needs.ubsan.result }}
-      RTSAN_RESULT: ${{ needs.rtsan.result }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      RUN_SHA: ${{ github.sha }}
-    steps:
-      - name: Maintain tracking issue
-        shell: bash
-        run: |
-          set -euo pipefail
-          repo='${{ github.repository }}'
-          title="${TRACKING_TITLE}"
-          red="false"
-          case " ${RESULTS} " in
-            *" failure "*) red="true" ;;
-          esac
-          existing=$(gh api --method GET "/search/issues" \
-              -f q="repo:${repo} is:issue is:open in:title ${title}" \
-              --jq ".items[] | select(.title == \"${title}\") | .number" | head -n 1)
-          echo "results=${RESULTS} red=${red} existing=${existing:-none}"
-          # Green means the three scheduled sanitizers actually ran and passed.
-          # A skipped or cancelled run proves nothing, so it leaves the issue as is.
-          if [ "$red" != "true" ] && { [ "$ASAN_RESULT" != "success" ] || [ "$TSAN_RESULT" != "success" ] || [ "$UBSAN_RESULT" != "success" ]; }; then
-            echo "no sanitizer failed but not all of asan/tsan/ubsan ran to success; leaving the tracker untouched"
-            exit 0
-          fi
-          if [ "$red" != "true" ]; then
-            if [ -n "${existing:-}" ]; then
-              gh issue comment "$existing" --repo "$repo" \
-                --body "Nightly sanitizers returned to green on ${RUN_URL} (sha ${RUN_SHA}). Closing."
-              gh issue close "$existing" --repo "$repo" --reason completed
-            fi
-            exit 0
-          fi
-          {
-            echo "_Auto-generated by \`.github/workflows/sanitizers.yml\` on $(date -u '+%Y-%m-%d %H:%M UTC')._"
-            echo
-            echo "A scheduled sanitizer run on main failed. Sanitizers do not run on pull requests, so this is the only signal."
-            echo
-            echo "| Sanitizer | Result |"
-            echo "|-----------|--------|"
-            echo "| ASan | ${ASAN_RESULT} |"
-            echo "| TSan | ${TSAN_RESULT} |"
-            echo "| UBSan | ${UBSAN_RESULT} |"
-            echo "| RTSan | ${RTSAN_RESULT} |"
-            echo
-            echo "**Run:** ${RUN_URL}"
-            echo "**Tip SHA:** \`${RUN_SHA}\`"
-            echo
-            echo "_One issue, edited in place; it closes on the next green scheduled run._"
-          } > body.md
-          if [ -z "${existing:-}" ]; then
-            gh issue create --repo "$repo" --title "$title" --body-file body.md \
-              --label bug,ci 2>&1 || \
-              gh issue create --repo "$repo" --title "$title" --body-file body.md
-          else
-            gh issue edit "$existing" --repo "$repo" --body-file body.md
-          fi
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: sanitizers-nightly
+      severity: main-broken
+      platform: any
+      conclusion: ${{ needs.verdict.outputs.conclusion }}
+      detail: ${{ needs.verdict.outputs.detail }}
+      report_issue: ${{ github.event_name == 'schedule' && github.repository == 'Generous-Corp/pulp' }}

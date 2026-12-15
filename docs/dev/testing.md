@@ -118,10 +118,10 @@ Common fixes:
 
 ### CI
 
-`sanitizers.yml` runs ASan + UBSan (with TSan and RTSan) on the nightly
-schedule and manual `workflow_dispatch`, not on `pull_request`. A failed
-scheduled run opens the "Nightly sanitizers are failing" tracking issue via the
-workflow's `watchdog` job, and a fully executed green run closes it.
+`sanitizers.yml` runs ASan, TSan and UBSan on the nightly schedule and manual
+`workflow_dispatch`, RTSan on dispatch only, and nothing on `pull_request`. A
+failed scheduled run opens the `off-gate red: sanitizers-nightly` issue via the
+shared off-gate report, and a fully executed green run closes it.
 Runners: Linux + macOS.
 
 ### Known ASan exception: loading several CLAP plugins

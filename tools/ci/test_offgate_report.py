@@ -116,9 +116,28 @@ class PlanTests(unittest.TestCase):
             issue["pull_request"] = {}
         self.assertEqual(ops(og.plan(fixture["input"], fixture["open_issues"])), ["ensure_labels", "create"])
 
+    def test_a_same_title_issue_from_an_ordinary_user_is_never_written_to(self):
+        title = "off-gate red: dsp-throughput-bench"
+        stranger = {"number": 3, "title": title, "user": {"login": "someone"}, "labels": [{"name": "ci-offgate"}]}
+        unattributed = {"number": 4, "title": title, "labels": [{"name": "ci-offgate"}]}
+        for kind, name in (("red", "second_red_comments.json"), ("green", "green_closes.json")):
+            fixture = load(name)
+            fixture["open_issues"] = [stranger, unattributed]
+            result = og.plan(fixture["input"], fixture["open_issues"])
+            with self.subTest(kind=kind):
+                self.assertNotIn("comment", ops(result))
+                self.assertNotIn("close", ops(result))
+                if kind == "red":
+                    self.assertEqual(ops(result), ["ensure_labels", "create"])
+        fixture = load("second_red_comments.json")
+        fixture["open_issues"].insert(0, stranger)
+        # The real tracker is still found behind the impostor, which has the lower number.
+        stranger["number"] = 1
+        self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"][0]["number"], 42)
+
     def test_duplicates_resolve_to_the_oldest_issue(self):
         fixture = load("second_red_comments.json")
-        fixture["open_issues"].append({"number": 5, "title": "off-gate red: dsp-throughput-bench"})
+        fixture["open_issues"].append({"user": {"login": "github-actions[bot]"}, "number": 5, "title": "off-gate red: dsp-throughput-bench"})
         self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"][0]["number"], 5)
 
 
