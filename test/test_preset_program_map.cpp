@@ -121,8 +121,8 @@ TEST_CASE("renumbering a bank to its own number is a no-op, not a collision",
     const auto before = map;
     REQUIRE(map.renumber_bank(4, 4));
     REQUIRE(map == before);
-    REQUIRE_FALSE(map.renumber_bank(5, 5));  // no such bank, even to itself
-    REQUIRE_FALSE(map.renumber_bank(4, 9));  // a different occupied destination
+    REQUIRE_FALSE(map.renumber_bank(5, 5)); // no such bank, even to itself
+    REQUIRE_FALSE(map.renumber_bank(4, 9)); // a different occupied destination
     REQUIRE(map == before);
 }
 
@@ -189,7 +189,8 @@ TEST_CASE("pinning stops when every bank number is taken", "[state][preset][prog
     REQUIRE_FALSE(map.pin_defaults({{"pack:", "Pack", {"pack:A"}}})); // stays a no-op
 }
 
-TEST_CASE("a cleared key stays unassigned across reload and repinning", "[state][preset][program]") {
+TEST_CASE("a cleared key stays unassigned across reload and repinning",
+          "[state][preset][program]") {
     ProgramMap map;
     ProgramPinGroup group{"factory:", "Factory", {"factory:A", "factory:B"}};
     REQUIRE(map.pin_defaults({group}));
