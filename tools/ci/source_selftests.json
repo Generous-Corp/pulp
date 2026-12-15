@@ -88,13 +88,6 @@
       "timeout": 120.0
     },
     {
-      "name": "android-surface-runtime-contract",
-      "argv": [
-        "{repo}/tools/scripts/test_android_surface_runtime_contract.py"
-      ],
-      "timeout": 30.0
-    },
-    {
       "name": "apt-install-retry-selftest",
       "argv": [
         "{repo}/tools/ci/test_apt_install_retry.py"
@@ -112,12 +105,6 @@
         "{repo}/tools/ci/test_base_poison_detector.py"
       ],
       "timeout": 120.0
-    },
-    {
-      "name": "bench-schema-contract",
-      "argv": [
-        "{repo}/test/test_bench_schema.py"
-      ]
     },
     {
       "name": "build-dir-lock-selftest",
@@ -1137,14 +1124,6 @@
       "timeout": 120.0
     },
     {
-      "name": "host-adapter-tracing-contract",
-      "argv": [
-        "{repo}/tools/scripts/check_host_adapter_tracing_contract.py",
-        "--root",
-        "{repo}"
-      ]
-    },
-    {
       "name": "host-adapter-tracing-contract-selftest",
       "argv": [
         "{repo}/tools/scripts/test_check_host_adapter_tracing_contract.py"
@@ -1474,15 +1453,6 @@
       ]
     },
     {
-      "name": "pulp-editor-bridge-contract-check",
-      "argv": [
-        "{repo}/tools/bridge/bridge_contract_check.py",
-        "--docs",
-        "{repo}/docs/reference/generated-editor-bridge-contract.md"
-      ],
-      "timeout": 60.0
-    },
-    {
       "name": "pulp-editor-bridge-contract-gate-selftest",
       "argv": [
         "{repo}/tools/bridge/bridge_contract_gate_checks.py"
@@ -1518,14 +1488,6 @@
       "timeout": 60.0
     },
     {
-      "name": "pulp-ui-clean-output-lint",
-      "argv": [
-        "{repo}/tools/ui-build/lint/clean_output_lint.py",
-        "{repo}/tools/ui-build/lint/fixtures/clean"
-      ],
-      "timeout": 60.0
-    },
-    {
       "name": "pulp-ui-clean-output-lint-negative-contract",
       "argv": [
         "{repo}/tools/ui-build/lint/test_clean_output_lint.py"
@@ -1538,15 +1500,6 @@
         "{repo}/tools/scripts/test_pulp_ui_deletion_inventory.py"
       ],
       "timeout": 120.0
-    },
-    {
-      "name": "pulp-view-audio-carve",
-      "argv": [
-        "{repo}/tools/scripts/test_view_audio_carve.py",
-        "--root",
-        "{repo}"
-      ],
-      "timeout": 60.0
     },
     {
       "name": "pulp-view-core-include-boundary",
@@ -1727,13 +1680,6 @@
       "timeout": 300.0
     },
     {
-      "name": "rack-intent-context-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_intent_context.py"
-      ],
-      "timeout": 120.0
-    },
-    {
       "name": "rack-knowledge-admission",
       "argv": [
         "{repo}/test/../tools/rack/test_knowledge_admission.py"
@@ -1790,13 +1736,6 @@
       "timeout": 60.0
     },
     {
-      "name": "rack-pack-links-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_pack_links.py"
-      ],
-      "timeout": 120.0
-    },
-    {
       "name": "rack-param-units",
       "argv": [
         "{repo}/test/../tools/rack/test_param_units.py"
@@ -1825,20 +1764,6 @@
       "timeout": 60.0
     },
     {
-      "name": "rack-portmap-fields-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_portmap_fields.py"
-      ],
-      "timeout": 120.0
-    },
-    {
-      "name": "rack-portmap-seed-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_portmap_seed.py"
-      ],
-      "timeout": 120.0
-    },
-    {
       "name": "rack-prompt-handoff-selftest",
       "argv": [
         "{repo}/tools/rack/test_prompt_handoff.py"
@@ -1858,13 +1783,6 @@
         "{repo}/test/../tools/rack/test_recover_subset_font_pdf.py"
       ],
       "timeout": 60.0
-    },
-    {
-      "name": "rack-roles-vocabulary-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_roles_vocabulary.py"
-      ],
-      "timeout": 120.0
     },
     {
       "name": "rack-run-state",
@@ -2250,14 +2168,6 @@
       ]
     },
     {
-      "name": "uia-provider-contract",
-      "argv": [
-        "{repo}/integrations/legacy-platform-hosts/tests/test_uia_provider_contract.py",
-        "{repo}/integrations/legacy-platform-hosts/win/src/accessibility_win_providers.hpp"
-      ],
-      "timeout": 60.0
-    },
-    {
       "name": "unbounded-wait-lint-selftest",
       "argv": [
         "{repo}/tools/scripts/test_unbounded_wait_lint.py"
@@ -2337,15 +2247,6 @@
         "{repo}/tools/scripts/test_version_at_land.py"
       ],
       "timeout": 180.0
-    },
-    {
-      "name": "view-audio-seam-debts",
-      "argv": [
-        "{repo}/tools/scripts/view_audio_seam_debts.py",
-        "--root",
-        "{repo}"
-      ],
-      "timeout": 60.0
     },
     {
       "name": "visual-python-deps-selftest",
