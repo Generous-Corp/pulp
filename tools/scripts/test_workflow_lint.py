@@ -1031,13 +1031,43 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
             [{k: item.get(k) for k in ("package-ecosystem", "directory")} for item in updates],
         )
 
+    ACTIONLINT_USES = "raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816"
+
+    @staticmethod
+    def _actionlint_steps(text: str) -> list[dict]:
+        """The parsed steps named actionlint; comments and strings elsewhere never count."""
+        workflow = yaml.safe_load(text)
+        return [
+            step
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("name") == "actionlint"
+        ]
+
+    def _assert_pinned_actionlint(self, text: str) -> None:
+        steps = self._actionlint_steps(text)
+        self.assertEqual(len(steps), 1, "expected exactly one actionlint step")
+        self.assertEqual(steps[0].get("uses"), self.ACTIONLINT_USES)
+        self.assertEqual(
+            steps[0].get("with"),
+            {"matcher": True, "shellcheck": False, "pyflakes": False, "flags": ""},
+        )
+
     def test_actionlint_step_keeps_core_actionlint_enabled(self) -> None:
-        step = _find_step(self.text, "actionlint")
-        self.assertIn("uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0", step)
-        self.assertRegex(step, r"(?m)^\s{10}matcher:\s*true\s*$")
-        self.assertRegex(step, r"(?m)^\s{10}shellcheck:\s*false\s*$")
-        self.assertRegex(step, r"(?m)^\s{10}pyflakes:\s*false\s*$")
-        self.assertRegex(step, r"(?m)^\s{10}flags:\s*''\s*$")
+        self._assert_pinned_actionlint(self.text)
+
+    def test_actionlint_pin_in_a_comment_does_not_satisfy_the_assertion(self) -> None:
+        # The expected pin appears only in a comment; the active `uses:` differs.
+        text = (
+            "jobs:\n  lint:\n    steps:\n      - name: actionlint\n"
+            f"        # uses: {self.ACTIONLINT_USES} # v2.3.0\n"
+            "        uses: raven-actions/actionlint@0000000000000000000000000000000000000000\n"
+            "        with:\n          matcher: true\n          shellcheck: false\n"
+            "          pyflakes: false\n          flags: ''\n"
+        )
+        with self.assertRaises(AssertionError):
+            self._assert_pinned_actionlint(text)
+        self._assert_pinned_actionlint(text.replace("0" * 40, "b2c081142d48083ced1b35912160cab58b91b816"))
 
 
 class VellumPlatformClosureWorkflowTests(unittest.TestCase):
