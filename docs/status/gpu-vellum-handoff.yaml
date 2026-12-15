@@ -309,8 +309,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/gpu_trace_overhead_acceptance.py",
           "state": "pulp-owned-retained",
-          "revision": "b256cbad578680ec1c7c810eada2948b86e43e93",
-          "object_id": "0a86b6b0b3c53d76f2dc4cea7f118d1365219733",
+          "revision": "7b3e9f3d019973b0e6b8c9a8c2450e53242cb242",
+          "object_id": "034fb01a0f4b3cbf008b5c6866a5e87beb1bd53e",
           "object_type": "blob"
         },
         {

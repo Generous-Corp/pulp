@@ -1087,6 +1087,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME reuse-policy-replay-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_reuse_policy_replay.py")
         set_tests_properties(reuse-policy-replay-selftest PROPERTIES TIMEOUT 120)
+        # Shadow census of which targets kept the same compile inputs (recorded
+        # object deps and git blob ids) between two existing reuse records.
+        add_test(NAME compile-input-census-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_compile_input_census.py")
+        set_tests_properties(compile-input-census-selftest PROPERTIES TIMEOUT 120)
         # Shadow-plan ranking over every PR head, and the advisory workflow
         # that records those plans without gating or executing anything.
         add_test(NAME changed-surface-shadow-plans-selftest COMMAND ${Python3_EXECUTABLE}

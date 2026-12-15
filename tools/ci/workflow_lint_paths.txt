@@ -175,3 +175,7 @@ tools/scripts/test_example_validation_paths.py
 tools/scripts/test_gpu_provenance_ci_wiring.py
 tools/scripts/runner_topology.json
 test/cmake/**
+tools/ci/offgate_report.py
+tools/ci/offgate-lanes.json
+tools/ci/test_offgate_report.py
+tools/ci/fixtures/offgate/**
