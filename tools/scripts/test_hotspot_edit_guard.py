@@ -18,6 +18,13 @@ GIT_ENV = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": "/n
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 AGGREGATE = "test/ctest_script_inputs.json"
+ENFORCED_CONFIG = """[auto_merge]
+reviewer_signers = ["pulp-review"]
+review_items_check = "review-items"   # the items job
+review_items_workflow = ".github/workflows/review-items.yml"
+
+[auto_merge.reviewer_signer_identities]
+"""
 FRAGMENT = "test/ctest_script_inputs/tests/alpha.json"
 
 
@@ -216,10 +223,13 @@ class GuardTests(unittest.TestCase):
                             "register a hotspot only once its fragments exist")
             self.assertFalse((root / spot["path"]).exists(), f"{spot['path']} is back beside its fragments")
 
-    def _serialized_repo(self, tmp: str) -> tuple[Repo, str, Path]:
+    def _serialized_repo(self, tmp: str, enforced: bool = True) -> tuple[Repo, str, Path]:
+        """A base with one serialized hotspot; `enforced` sets the base's
+        review-item keys, so Shipyard's rule (not this guard) enforces items."""
         repo = Repo(Path(tmp))
         serialized = "docs/status/consumption-profiles.json"
         repo.write(serialized, "{}\n")
+        repo.write(".shipyard/config.toml", ENFORCED_CONFIG if enforced else "[auto_merge]\n")
         repo.commit("base", ".")
         repo.git("branch", "base-ref")
         registry = Path(tmp) / "registry.json"
@@ -331,6 +341,62 @@ class GuardTests(unittest.TestCase):
             repo.commit("regenerate", serialized)
             _, items = self._items(repo, registry)
             self.assertEqual([i["author_note"] for i in items], [None])
+
+    def test_without_the_base_keys_a_serialized_change_still_fails(self) -> None:
+        # Nothing enforces an item until the base sets both keys, so the guard
+        # keeps refusing the change rather than passing an unread item.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
+            repo.write(serialized, "{\"changed\": true}\n")
+            repo.commit("regenerate", serialized)
+            res, items = self._items(repo, registry)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("Serialized-Hotspot: " + serialized, res.stdout)
+            self.assertNotIn("NEEDS REVIEWER ACKNOWLEDGEMENT", res.stdout)
+            self.assertEqual([i["id"] for i in items], ["hotspot:" + serialized])
+
+    def test_without_the_base_keys_the_writer_line_admits_the_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
+            repo.write(serialized, "{\"changed\": true}\n")
+            repo.commit("regenerate\n\nSerialized-Hotspot: " + serialized + " reason=census owner",
+                        serialized)
+            res, _ = self._items(repo, registry)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("reason=census owner; accepted", res.stdout)
+
+    def test_a_branch_cannot_turn_enforcement_on_in_its_own_config(self) -> None:
+        # The switch is read from the base revision: a branch that adds the keys
+        # to its own copy would otherwise pass an item nothing reads.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp, enforced=False)
+            repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
+            repo.write(serialized, "{\"changed\": true}\n")
+            repo.commit("regenerate and enable items", serialized, ".shipyard/config.toml")
+            res, _ = self._items(repo, registry)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+
+    def test_enforcement_needs_both_keys_set_in_the_auto_merge_table(self) -> None:
+        cases = {
+            "both": (ENFORCED_CONFIG, True),
+            "one key": ('[auto_merge]\nreview_items_check = "review-items"\n', False),
+            "empty value": ('[auto_merge]\nreview_items_check = ""\n'
+                            'review_items_workflow = ".github/workflows/review-items.yml"\n', False),
+            "other table": ('[auto_merge]\n[other]\nreview_items_check = "review-items"\n'
+                            'review_items_workflow = ".github/workflows/review-items.yml"\n', False),
+            "commented out": ('[auto_merge]\n# review_items_check = "review-items"\n'
+                              'review_items_workflow = ".github/workflows/review-items.yml"\n', False),
+        }
+        for name, (config, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo = Repo(Path(tmp))
+                repo.write(".shipyard/config.toml", config)
+                repo.commit("base", ".")
+                self.assertIs(guard.review_items_enforced(repo.root, "HEAD"), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            repo.commit("no config", ".")
+            self.assertFalse(guard.review_items_enforced(repo.root, "HEAD"))
 
     def test_review_items_for_range_matches_the_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

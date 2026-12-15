@@ -19,24 +19,28 @@ passes.
 
 Registered hotspots live in `tools/scripts/hotspot_edit_guard.json`.  A
 `serialized` entry is a generated aggregate that has not yet been split into
-fragments. A change to it is a review item, `hotspot:<registered path>`: the
-standing reviewer must accept it by id in its exact-head verdict, and the
-`review-verdict` check refuses the head until it does
-(tools/scripts/review_items.py). Here the item is reported as needing that
-acknowledgement and does not fail, because no verdict exists before the push.
-Deleting a serialized aggregate, or renaming it away, is a change to it too
-and becomes the same item; only a fragment-mode aggregate may be deleted
-freely, since that deletion is the migration.
-
-A coordinated single writer can say why it is the writer in a commit on the
-branch with the line
+fragments. A change to it is a review item, `hotspot:<registered path>`.
+Deleting a serialized aggregate, or renaming it away, is a change to it too;
+only a fragment-mode aggregate may be deleted freely, since that deletion is
+the migration. A coordinated single writer says why it is the writer in a
+commit on the branch with the line
 
   Serialized-Hotspot: <registered path> reason=<why this branch is the writer>
 
-That line is review context only: it is copied into the item as
-`author_note` for the reviewer to read, and accepts nothing. Commit text is
-written by the pull request's author, so only the reviewer's verdict can
-accept an item. `--review-items-json PATH` writes every review item as JSON.
+What the item does depends on the base revision's `.shipyard/config.toml`
+(the base's, never the branch's, so a branch cannot switch it):
+
+- With `[auto_merge] review_items_check` and `review_items_workflow` set,
+  Shipyard's review-verdict rule requires the reviewer's exact-head APPROVE to
+  accept the item (tools/scripts/review_items.py lists it for that rule). Here
+  it is reported as needing that acknowledgement and does not fail, because
+  no verdict exists before the push. The `Serialized-Hotspot:` line is then
+  review context only (`author_note`): commit text is the author's, so it
+  accepts nothing.
+- Without them nothing would enforce the item, so the change fails unless a
+  `Serialized-Hotspot:` line names its path.
+
+`--review-items-json PATH` writes every review item as JSON.
 
   hotspot_edit_guard.py [--base REF] [--head REV]
 
@@ -48,8 +52,10 @@ on a pull request's merge checkout, then origin/main. Without that event
 context (a local run) it falls back to origin/main as the clone last fetched
 it, so on a stale clone it judges the branch against an old main; fetch first.
 
-Exit codes: 0 no registered hotspot edited, or only serialized review items;
-1 a fragment-mode hotspot was added or modified; 2 the registry or the git range could not be read, or no base
+Exit codes: 0 no registered hotspot edited, or only serialized changes that
+are review items or carry a `Serialized-Hotspot:` line where items are not
+enforced; 1 any other registered hotspot change; 2 the registry or the git
+range could not be read, or no base
 resolved; 77 no base resolved under --skip-without-base (the ctest
 registration's SKIP_RETURN_CODE: a checkout with no base to diff against, such
 as a scheduled run on main, has no branch edit to judge; a skip, not a pass).
@@ -173,6 +179,22 @@ def serialized_author_notes(root: Path, base: str, head: str) -> dict[str, str]:
     if res.returncode != 0:
         raise RuntimeError(f"git log {anchor}..{head} failed: {res.stderr.strip()}")
     return {m.group(1): m.group(2) for m in SERIALIZED_NOTE.finditer(res.stdout)}
+
+
+REVIEW_ITEM_KEYS = ("review_items_check", "review_items_workflow")
+
+
+def review_items_enforced(root: Path, base: str) -> bool:
+    """Whether the base revision's `.shipyard/config.toml` sets both
+    `[auto_merge]` review-item keys to a non-empty string, so Shipyard's
+    review-verdict rule enforces review items."""
+    res = _git(root, "show", f"{base}:.shipyard/config.toml")
+    if res.returncode != 0:
+        return False
+    table = re.search(r"(?ms)^\[auto_merge\][ \t]*$(.*?)(?=^\[|\Z)", res.stdout)
+    return table is not None and all(
+        re.search(rf'(?m)^{key}[ \t]*=[ \t]*"[^"\s][^"]*"[ \t]*(?:#.*)?$', table.group(1))
+        for key in REVIEW_ITEM_KEYS)
 
 
 def refused_statuses(spot: dict) -> tuple[str, ...]:
@@ -305,14 +327,26 @@ def main(argv: list[str]) -> int:
     print(f"hotspot-edit-guard: {len(bad)} registered hotspot aggregate(s) edited directly "
           f"(against {base}):")
     refused = False
+    enforced = review_items_enforced(root, base)
     for item in items:
         note = f"author_note={item['author_note']}; " if item["author_note"] else ""
-        print(f"  file={item['path']}; review_item={item['id']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
-              f"change={item['change']}; {note}status=NEEDS REVIEWER ACKNOWLEDGEMENT (not a failure here); "
-              f"writer={item['writer']}; the standing reviewer accepts it with the line "
-              f"`accept-review-item: {item['id']}` in its exact-head verdict, and the "
-              "review-verdict check refuses the head until it does "
-              "(tools/scripts/review_items.py)")
+        head = (f"  file={item['path']}; review_item={item['id']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
+                f"change={item['change']}; ")
+        if not enforced:
+            # Nothing reads the item yet, so the commit line is what admits the change.
+            if item["author_note"]:
+                print(f"{head}override=Serialized-Hotspot commit line on this branch; "
+                      f"reason={item['author_note']}; accepted")
+                continue
+            print(f"{head}fix=coordinate the single writer ({item['writer']}) and add the line "
+                  f"`Serialized-Hotspot: {item['path']} reason=<why this branch is the writer>` "
+                  "to a commit on this branch; safe_to_auto_apply=no")
+            refused = True
+            continue
+        print(f"{head}{note}status=NEEDS REVIEWER ACKNOWLEDGEMENT (not a failure here); "
+              f"writer={item['writer']}; the exact-head APPROVE accepts it with the line "
+              f"`accept-review-item: {item['id']}`, and the review-verdict status waits "
+              "until it does (tools/scripts/review_items.py)")
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::notice title=Review item::{item['id']} needs the standing reviewer's "
                   "acknowledgement in its exact-head verdict")

@@ -920,10 +920,13 @@ to either guard ledger is one too:
 | `hotspot:<registered path>` | a serialized hotspot (today `docs/status/consumption-profiles.json`) changed or was removed |
 | `ledger:<ledger path>` | the range changed `hotspot_edit_guard.json` or `header_fanout_guard.json` |
 
-Locally (pre-push, `gates.sh`), in `drift-fast` and in `Enforce version & skill
-sync` the hotspot guard prints the id as `NEEDS REVIEWER ACKNOWLEDGEMENT` and
-passes, because no verdict exists before the push. A fragment-mode hotspot
-edit still fails everywhere. The header fan-out guard is unchanged: growth
+Once the base revision's `.shipyard/config.toml` sets both keys below, the
+hotspot guard (pre-push, `gates.sh`, `drift-fast`, `Enforce version & skill
+sync`) prints the id as `NEEDS REVIEWER ACKNOWLEDGEMENT` and passes, because
+no verdict exists before the push. Until then nothing reads an item, so a
+serialized change still fails unless a `Serialized-Hotspot:` line names it.
+The guard reads the base's copy, so a branch cannot flip the switch for
+itself. A fragment-mode hotspot edit fails everywhere. The header fan-out guard is unchanged: growth
 past a ceiling fails, and a `Fanout-Grow:` trailer is still its bypass.
 
 **The decision is Shipyard's.** The required `review-verdict` status comes
@@ -947,9 +950,9 @@ structured field of the reviewer's verdict. A missing accept keeps the head
 `python3 tools/scripts/review_items.py items --base origin/main --head <sha>`
 prints the lines a head needs.
 
-**A commit trailer accepts nothing.** `Serialized-Hotspot: <path> reason=...`
-is written by the pull request's author, so it is review context only: the
-item carries it as `author_note`.
+**With the keys set, a commit trailer accepts nothing.** `Serialized-Hotspot:
+<path> reason=...` is written by the pull request's author, so it is review
+context only: the item carries it as `author_note`.
 
 **Costs to know.** An acceptance never carries: a merge-only or rebase carry
 keeps the approval, but a head with items needs a new verdict that accepts
