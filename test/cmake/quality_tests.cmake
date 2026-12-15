@@ -1077,6 +1077,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")
         set_tests_properties(a2t-headroom-annotation-selftest PROPERTIES TIMEOUT 120)
+        # The early re-pin PR: nothing below 60%, one PR from 60%, no duplicate
+        # while it is open, and an alert on it from 70%.
+        add_test(NAME a2t-repin-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_repin.py")
+        set_tests_properties(a2t-repin-selftest PROPERTIES TIMEOUT 120)
         # Reuse-policy replay over merge-queue history: false skips, flake-skips,
         # benefit, coverage, and the named incident scenarios.
         add_test(NAME reuse-policy-replay-selftest COMMAND ${Python3_EXECUTABLE}
