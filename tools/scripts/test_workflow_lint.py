@@ -1057,6 +1057,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         keep = next(step for step in self.steps if step.get("name") == "Keep line endings as committed")
         checkout = next(step for step in self.steps if str(step.get("uses", "")).startswith("actions/checkout@"))
         self.assertIn("git config --global core.autocrlf false", keep["run"])
+        self.assertIn("git config --global core.eol lf", keep["run"])
         self.assertLess(self.steps.index(keep), self.steps.index(checkout), names)
 
     def test_closure_codemodel_query_exists_before_configure(self) -> None:
