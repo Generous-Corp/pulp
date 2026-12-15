@@ -1,0 +1,10 @@
+{
+ "name": "encode-newlines-selftest",
+ "record": {
+  "entry": "tools/cmake/scripts/test_encode_newlines.py",
+  "inputs": [
+   "tools/cmake/scripts/test_encode_newlines.py"
+  ],
+  "kind": "python"
+ }
+}

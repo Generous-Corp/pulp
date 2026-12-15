@@ -1044,11 +1044,14 @@ fi
 # history and tombstone rules apply rather than a weaker subset. The slowest
 # gate here (~20s): it resolves released evidence out of git, which is what
 # catches evidence that no longer exists.
+_prepush_seq_exposure_not_checked=0
 if [ -f "$SEQ_EXPOSURE" ]; then
     run_gate_captured "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"
     gate_rc=$?; case $gate_rc in
         0) ;;
         1) echo "[pre-push] sequencer-exposure ledger: the ledger is invalid or a delivery slice is unclassified — run \`python3 tools/scripts/sequencer_exposure_check.py --base $BASE\` for the offending row(s)." >&2; prepush_fail ;;
+        3) prepush_receipt_note skipped sequencer-exposure-ledger "timeout"
+           _prepush_seq_exposure_not_checked=1 ;;
         *) gate_could_not_run "sequencer_exposure_check" "$gate_rc"; prepush_fail ;;
     esac
 fi
@@ -1417,6 +1420,9 @@ _prepush_final_verdict_line() {
     if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ]; then
         skipped="merge-tree script-state NOT CHECKED (advisory; CI builds the merged tree)"
     fi
+    if [ "$_prepush_seq_exposure_not_checked" = "1" ]; then
+        skipped="${skipped:+$skipped; }sequencer-exposure ledger NOT CHECKED (timeout; CI runs it)"
+    fi
     if [ -n "${_prepush_fixtures_not_checked:-}" ]; then
         skipped="${skipped:+$skipped; }fixture tests: $_prepush_fixtures_not_checked NOT CHECKED (commands above)"
     fi
@@ -1468,7 +1474,8 @@ if [ "$fail" = "0" ] && [ "$diff_cover_failed" = "0" ] && [ "$compat_flip_failed
     if [ "$_prepush_diff_cover_refused" = "1" ]; then
         echo "[pre-push] diff coverage: NOT CHECKED (gate host; run tools/scripts/local_diff_cover.sh on a TARTCI_ROLE=light host such as m1, or a disposable VM)." >&2
     fi
-    if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ] || [ -n "${_prepush_fixtures_not_checked:-}" ]; then
+    if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ] || [ -n "${_prepush_fixtures_not_checked:-}" ] \
+        || [ "$_prepush_seq_exposure_not_checked" = "1" ]; then
         _prepush_final_verdict_line
     fi
     exit 0
