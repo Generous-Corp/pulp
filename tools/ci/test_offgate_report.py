@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Tests for the off-gate report: issue planning, manifest schema, heartbeat, wiring."""
+from __future__ import annotations
+
+import contextlib
+import copy
+import datetime as dt
+import io
+import json
+import pathlib
+import re
+import sys
+import unittest
+
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+import offgate_report as og  # noqa: E402
+
+FIXTURES = HERE / "fixtures" / "offgate"
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def load(name: str) -> dict:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def job_block(workflow: str, job: str) -> str:
+    """The text of one top-level job (two-space indent) of a workflow file."""
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+    parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):\n", text)
+    names = parts[1::2]
+    bodies = parts[2::2]
+    assert job in names, f"{workflow} has no job {job}"
+    return bodies[names.index(job)]
+
+
+def ops(result: dict) -> list[str]:
+    return [a["op"] for a in result["actions"]]
+
+
+class PlanTests(unittest.TestCase):
+    def plan_fixture(self, name: str) -> dict:
+        fixture = load(name)
+        return og.plan(fixture["input"], fixture["open_issues"])
+
+    def test_first_red_opens_one_issue_with_labels(self):
+        result = self.plan_fixture("first_red_opens_issue.json")
+        self.assertEqual(ops(result), ["ensure_labels", "create"])
+        create = result["actions"][1]
+        self.assertEqual(create["title"], "off-gate red: dsp-throughput-bench")
+        self.assertEqual(create["labels"], ["ci-offgate", "severity:advisory"])
+        self.assertIn("actions/runs/101", create["body"])
+        self.assertIn("abc1234", create["body"])
+        self.assertIn("step `Run benchmark`", create["body"])
+
+    def test_second_red_comments_on_the_open_issue_and_opens_nothing(self):
+        result = self.plan_fixture("second_red_comments.json")
+        self.assertEqual(ops(result), ["comment"])
+        self.assertEqual(result["actions"][0]["number"], 42)
+        self.assertIn("cancelled", result["actions"][0]["body"])
+
+    def test_green_comments_and_closes(self):
+        result = self.plan_fixture("green_closes.json")
+        self.assertEqual(ops(result), ["comment", "close"])
+        self.assertEqual({a["number"] for a in result["actions"]}, {42})
+
+    def test_a_branch_ref_writes_nothing_even_for_red_and_green(self):
+        fixture = load("branch_ref_writes_nothing.json")
+        for conclusion in ("failure", "success"):
+            fixture["input"]["conclusion"] = conclusion
+            result = og.plan(fixture["input"], fixture["open_issues"])
+            self.assertEqual(result["actions"], [])
+            self.assertFalse(result["writes"])
+            self.assertIn("main-only", result["reason"])
+
+    def test_pull_request_ref_writes_nothing(self):
+        fixture = load("first_red_opens_issue.json")
+        fixture["input"]["ref"] = "refs/pull/9/merge"
+        self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"], [])
+
+    def test_report_issue_false_writes_nothing_on_main(self):
+        fixture = load("first_red_opens_issue.json")
+        fixture["input"]["report_issue"] = False
+        self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"], [])
+
+    def test_gate_does_not_read_the_event_name(self):
+        fixture = load("first_red_opens_issue.json")
+        fixture["input"]["event_name"] = "workflow_dispatch"
+        self.assertEqual(ops(og.plan(fixture["input"], fixture["open_issues"])), ["ensure_labels", "create"])
+
+    def test_cancelled_and_startup_failure_are_red(self):
+        for conclusion in ("cancelled", "startup_failure", "timed_out", "missing", "failure"):
+            self.assertEqual(og.classify(conclusion), "red", conclusion)
+
+    def test_skipped_and_empty_are_noops(self):
+        fixture = load("second_red_comments.json")
+        for conclusion in ("skipped", "", "neutral"):
+            fixture["input"]["conclusion"] = conclusion
+            self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"], [])
+
+    def test_green_with_no_open_issue_writes_nothing(self):
+        fixture = load("green_closes.json")
+        self.assertEqual(og.plan(fixture["input"], [])["actions"], [])
+
+    def test_non_macos_lane_gets_a_parked_label(self):
+        fixture = load("first_red_opens_issue.json")
+        fixture["input"].update(platform="Windows", severity="main-broken")
+        create = og.plan(fixture["input"], [])["actions"][1]
+        self.assertEqual(create["labels"], ["ci-offgate", "severity:main-broken", "PARKED/windows"])
+
+    def test_a_pull_request_titled_like_the_lane_is_not_the_tracker(self):
+        fixture = load("second_red_comments.json")
+        for issue in fixture["open_issues"]:
+            issue["pull_request"] = {}
+        self.assertEqual(ops(og.plan(fixture["input"], fixture["open_issues"])), ["ensure_labels", "create"])
+
+    def test_duplicates_resolve_to_the_oldest_issue(self):
+        fixture = load("second_red_comments.json")
+        fixture["open_issues"].append({"number": 5, "title": "off-gate red: dsp-throughput-bench"})
+        self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"][0]["number"], 5)
+
+
+class ApplyTests(unittest.TestCase):
+    class FailingApi:
+        def call(self, *args, **kwargs):
+            raise OSError("boom")
+
+    def test_failed_writes_are_warnings_not_exceptions(self):
+        actions = og.plan(load("first_red_opens_issue.json")["input"], [])["actions"]
+        warnings = og.apply(actions, self.FailingApi())
+        self.assertEqual(len(warnings), 2)
+
+    def test_dry_run_cli_prints_the_plan(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            og.main(["plan", str(FIXTURES / "green_closes.json")])
+        self.assertEqual([a["op"] for a in json.loads(out.getvalue())["actions"]], ["comment", "close"])
+
+
+class ManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.good = load("heartbeat_stale.json")["manifest"]
+
+    def test_the_sample_manifest_is_valid(self):
+        self.assertEqual(og.validate_manifest(self.good), [])
+
+    def test_checked_in_manifest_is_valid(self):
+        self.assertEqual(og.validate_manifest(json.loads(og.MANIFEST.read_text(encoding="utf-8"))), [])
+
+    def test_schema_violations_are_reported(self):
+        cases = {
+            "schema": lambda d: d.update(schema=2),
+            "severity": lambda d: d["lanes"][0].update(severity="urgent"),
+            "max_hours": lambda d: d["lanes"][0].update(max_hours=0),
+            "bool hours": lambda d: d["lanes"][0].update(max_hours=True),
+            "workflow path": lambda d: d["lanes"][0].update(workflow=".github/workflows/x.yml"),
+            "unknown key": lambda d: d["lanes"][0].update(cron="x"),
+            "missing key": lambda d: d["lanes"][0].pop("job"),
+            "duplicate lane": lambda d: d["lanes"].append(copy.deepcopy(d["lanes"][0])),
+        }
+        for name, mutate in cases.items():
+            bad = copy.deepcopy(self.good)
+            mutate(bad)
+            self.assertTrue(og.validate_manifest(bad), name)
+
+    def test_a_lane_run_only_by_hand_may_have_null_max_hours_and_is_never_stale(self):
+        manual = copy.deepcopy(self.good)
+        manual["lanes"][0]["max_hours"] = None
+        self.assertEqual(og.validate_manifest(manual), [])
+        now = dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc)
+        self.assertEqual(og.stale_lanes(manual["lanes"][:1], {manual["lanes"][0]["workflow"]: None}, now), [])
+
+    def test_every_lane_names_a_real_workflow_job_that_calls_the_report(self):
+        for lane in json.loads(og.MANIFEST.read_text(encoding="utf-8"))["lanes"]:
+            job = job_block(lane["workflow"], lane["job"])
+            self.assertIn("uses: ./.github/workflows/offgate-report.yml", job, lane["lane"])
+            self.assertIn(f"lane: {lane['lane']}\n", job)
+            self.assertIn(f"severity: {lane['severity']}\n", job)
+
+    def test_an_empty_manifest_is_valid_until_a_lane_moves_off_the_gate(self):
+        self.assertEqual(og.validate_manifest({"schema": 1, "lanes": []}), [])
+
+
+class HeartbeatTests(unittest.TestCase):
+    def test_stale_and_missing_lanes_are_flagged_and_fresh_ones_are_not(self):
+        recorded = load("heartbeat_stale.json")
+        manifest = recorded["manifest"]["lanes"]
+        now = dt.datetime.fromisoformat(recorded["now"].replace("Z", "+00:00"))
+        stale = {s["lane"]["lane"]: s["detail"] for s in og.stale_lanes(manifest, recorded["latest_run"], now)}
+        self.assertEqual(set(stale), {"weekly-bench", "weekly-audit"})
+        self.assertIn("no run", stale["weekly-audit"])
+        self.assertIn("expected every 192h", stale["weekly-bench"])
+
+    def test_heartbeat_cli_dry_run_plans_creates_for_stale_lanes_only(self):
+        import tempfile
+
+        recorded = load("heartbeat_stale.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = pathlib.Path(tmp) / "lanes.json"
+            manifest.write_text(json.dumps(recorded["manifest"]), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                og.main(["heartbeat", "--manifest", str(manifest), "--fixture", str(FIXTURES / "heartbeat_stale.json")])
+        stale = json.loads(out.getvalue())["stale"]
+        self.assertEqual({s["lane"] for s in stale}, {"weekly-bench", "weekly-audit"})
+        self.assertTrue(all(s["ops"] == ["ensure_labels", "create"] for s in stale))
+
+
+class WorkflowWiringTests(unittest.TestCase):
+    def test_reusable_workflow_is_least_privilege_and_non_blocking(self):
+        text = (WORKFLOWS / "offgate-report.yml").read_text(encoding="utf-8")
+        self.assertIn("on:\n  workflow_call:\n", text)
+        self.assertNotIn("pull_request", text.split("jobs:")[0].split("\non:")[1])
+        self.assertIn("\npermissions:\n  contents: read\n  issues: write\n\njobs:", text)
+        steps = text.split("    steps:\n", 1)[1]
+        starts = steps.count("      - ")
+        self.assertGreaterEqual(starts, 2)
+        self.assertEqual(steps.count("        continue-on-error: true\n"), starts)
+        self.assertNotIn("${{ github.event_name", text)
+        self.assertNotIn("github.event_name ==", text)
+
+    def test_every_caller_runs_always_with_exact_permissions(self):
+        callers = 0
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = path.read_text(encoding="utf-8")
+            if not re.search(r"(?m)^    uses: \./\.github/workflows/offgate-report\.yml$", text):
+                continue
+            callers += 1
+            job = job_block(path.name, "offgate-report")
+            self.assertIn("    if: always()\n", job, path.name)
+            self.assertIn("    permissions:\n      contents: read\n      issues: write\n", job, path.name)
+            self.assertRegex(job, r"    needs: \[[^\]]+\]\n", path.name)
+        manifest = json.loads(og.MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(callers, len({lane["workflow"] for lane in manifest["lanes"]}))
+
+    def test_heartbeat_is_not_a_pull_request_check(self):
+        text = (WORKFLOWS / "offgate-heartbeat.yml").read_text(encoding="utf-8")
+        head = text.split("permissions:")[0]
+        self.assertIn("schedule:", head)
+        self.assertNotIn("pull_request", head)
+        self.assertNotIn("push:", head)
+
+
+if __name__ == "__main__":
+    unittest.main()
