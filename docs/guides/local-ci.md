@@ -1725,9 +1725,12 @@ that passed, and the names that failed, as the `test-receipts-macos`
 artifact, only from merge-group runs. Reading the receipt history is not
 done in the gate job: it uploads its measurement (keys, results, always-run
 reasons) as `test-receipts-eval-macos`, and the advisory
-`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups only)
-runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
-trusted receipts uploaded before the measurement and reports how many
+`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups and
+pull requests) runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
+trusted receipts uploaded before the measurement. On a pull request head the
+macOS job instead uploads `test-receipts-eval-macos-pr` (3-day retention, never
+`test-receipts-macos`), and the lookup reports same-PR reuse as a separate,
+informational number. It reports how many
 selected tests a receipt-keyed skip WOULD have skipped and their
 test-seconds (its job summary: "Per-test receipts (shadow): would skip N of
 M tests"). The lookup was about 35 s of API reads on every merge-group gate
