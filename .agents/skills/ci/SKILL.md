@@ -1611,7 +1611,10 @@ an advisory hosted job that `needs: build` (`flake-exoneration-shadow`,
 `test-receipts-shadow`); what reads the build tree stays. Never add a file to
 the `test-receipts-macos` artifact: its readers refuse any archive that holds
 more than `test-receipts.json`, so the measurement travels as
-`test-receipts-eval-macos`. Editing `tools/ci/test_receipts_shadow.py`
+`test-receipts-eval-macos`. A pull-request head measurement travels as
+`test-receipts-eval-macos-pr` and is read only for the same PR, run id and
+repository (never a fork), after the run record is checked and with the decoded size capped;
+only runs of the full macOS CTest step produce one; it never becomes a trusted receipt. Editing `tools/ci/test_receipts_shadow.py`
 changes its policy digest, so every receipt key rotates once and
 `would_skip` reads near zero until new receipts accrue.
 
@@ -2614,6 +2617,16 @@ starved): NOT checked for this push` and lets the push through. Count that line;
 never read it as coverage evidence. `PULP_DIFF_COVER_IGNORE_STARVATION=1` forces the
 build, and a direct `tools/scripts/local_diff_cover.sh` or `pulp coverage diff`
 never skips.
+
+### Run the Pulp ledger against an unreleased Vellum build
+
+`vellum-product-smoke.yml` (workflow_dispatch) takes a platform
+(darwin-arm64, windows-x64, windows-arm64, linux-x64, linux-arm64) and, optionally,
+`vellum_run_id` plus `vellum_artifact` (`vellum-ci-sdk-<platform>`, an
+install tree carrying `vellum-artifact.json`). With both set, that run's SDK
+artifact replaces the `pulp.lock` pin and the ledger runs in Vellum mode
+against it. Leave them empty to smoke the pinned SDK. The artifact name must
+match the platform; `tools/ci/vellum_product_smoke.py` refuses any other.
 
 ### A PR does not re-pin `gpu-vellum-handoff.yaml` — the version bot does
 
