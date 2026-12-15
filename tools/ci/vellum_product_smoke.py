@@ -44,7 +44,7 @@ GPU_TESTS = (
     "GpuStft analyze magnitude matches CPU windowed FFT",
     "GpuStft analyze/synthesize overlap-add reconstructs (COLA)",
 )
-ARTIFACT_NAME = re.compile(r"[A-Za-z0-9._-]+")
+ARTIFACT_NAME_PREFIX = "vellum-ci-sdk-"
 ARTIFACT_PROVENANCE = "vellum-artifact.json"
 ARTIFACT_SCHEMA = "vellum.ci-sdk-artifact.v1"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -60,8 +60,10 @@ def select_platform() -> None:
     if run_id or artifact:
         # An unreleased Vellum build: the SDK comes from a Vellum CI run, so the
         # pulp.lock pin does not apply. Both inputs name it, or neither does.
-        if not run_id.isdigit() or not ARTIFACT_NAME.fullmatch(artifact):
-            raise ValueError("an artifact run needs a numeric VELLUM_RUN_ID and a VELLUM_ARTIFACT name")
+        if not run_id.isdigit() or artifact != f"{ARTIFACT_NAME_PREFIX}{platform}":
+            raise ValueError(
+                "an artifact run needs a numeric VELLUM_RUN_ID and VELLUM_ARTIFACT "
+                f"{ARTIFACT_NAME_PREFIX}{platform}")
         mode = "artifact"
     else:
         # Refuse an unpinned platform here, on the cheap selector, before a native runner starts.

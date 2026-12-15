@@ -724,7 +724,7 @@ class VellumArtifactSdkTests(unittest.TestCase):
             return result, output.read_text(encoding="utf-8").splitlines()
 
     def test_selector_takes_the_artifact_path_instead_of_the_pin(self) -> None:
-        env = {"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "49446121949", "VELLUM_ARTIFACT": "vellum-sdk-windows-x64"}
+        env = {"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "49446121949", "VELLUM_ARTIFACT": "vellum-ci-sdk-windows-x64"}
         result, emitted = self.run_cli("select-platform", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(emitted[1], "mode=artifact")
@@ -735,13 +735,15 @@ class VellumArtifactSdkTests(unittest.TestCase):
         self.assertEqual(emitted, [])
 
     def test_selector_refuses_a_half_named_or_malformed_artifact(self) -> None:
-        for run_id, name in (("49446121949", ""), ("", "vellum-sdk"), ("12x", "vellum-sdk"),
-                             ("1", "../escape"), ("1", "a b")):
+        for run_id, name in (("49446121949", ""), ("", "vellum-ci-sdk-windows-x64"),
+                             ("12x", "vellum-ci-sdk-windows-x64"), ("1", "../escape"), ("1", "a b"),
+                             ("1", "vellum-ci-sdk-linux-x64"), ("1", "vellum-sdk")):
             with self.subTest(run_id=run_id, name=name):
                 result, emitted = self.run_cli("select-platform", env={
                     "PLATFORM": "windows-x64", "VELLUM_RUN_ID": run_id, "VELLUM_ARTIFACT": name})
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("needs a numeric VELLUM_RUN_ID", result.stderr)
+                self.assertIn("needs a numeric VELLUM_RUN_ID and VELLUM_ARTIFACT vellum-ci-sdk-windows-x64",
+                              result.stderr)
                 self.assertEqual(emitted, [])
 
     def test_cli_publishes_vellum_dir_and_refuses_a_mismatch(self) -> None:

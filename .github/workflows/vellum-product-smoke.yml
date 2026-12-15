@@ -21,7 +21,7 @@ on:
         type: string
         default: ''
       vellum_artifact:
-        description: Name of that run's SDK artifact (an install tree with vellum-artifact.json)
+        description: That run's SDK artifact, vellum-ci-sdk-<platform> (an install tree with vellum-artifact.json)
         required: false
         type: string
         default: ''
