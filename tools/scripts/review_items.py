@@ -9,7 +9,7 @@ a review item with a stable id, and the required `review-verdict` status is
 `success` only when the reviewer's exact-head APPROVE accepts every id. Ids:
 
   hotspot:<registered path>    a serialized hotspot changed (or was removed)
-  ledger:<ledger path>         the branch changed a guard's ledger
+  ledger:<ledger path>         the branch changed the hotspot registry
 
 The decision is Shipyard's (`[auto_merge] review_items_check` and
 `review_items_workflow`, Shipyard's docs/review-verdict-status.md, "Review
@@ -20,9 +20,9 @@ annotation, and only the deciding exact-head APPROVE comment's
 It decides nothing about verdicts and reads no comments.
 
 The list depends only on the head commit and the base revision it is given.
-Both guard ledgers are read from the base revision (`git show`), never from a
-working tree, so a branch that loosens its own ledger is measured against the
-base's, and the change to the ledger is itself the `ledger:` item. A guard's
+The hotspot registry is read from the base revision (`git show`), never from a
+working tree, so a branch that loosens its own registry is measured against
+the base's, and the change to the registry is itself the `ledger:` item. A guard's
 outright refusal (a fragment-mode hotspot edit) is a hard failure: no verdict
 accepts it, and the items job fails. A `Serialized-Hotspot:` commit line is
 written by the pull request's author, so it is carried in `--json` output as
@@ -52,11 +52,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hotspot_edit_guard  # noqa: E402
 
-# The ledgers the items are measured against, read from the base revision. A
-# pull request that changes one carries the item `ledger:<path>`: the change
-# decides what a guard measures, so the reviewer must see it.
+# The registry the items are measured against, read from the base revision.
+# A pull request that changes it carries the item `ledger:<path>`: the change
+# decides what the guard measures, so the reviewer must see it.
 HOTSPOT_LEDGER = "tools/scripts/hotspot_edit_guard.json"
-LEDGERS = (HOTSPOT_LEDGER, "tools/scripts/header_fanout_guard.json")
+LEDGERS = (HOTSPOT_LEDGER,)
 
 # Shipyard's id rule: a lowercase kind, a colon, then 1-240 non-space characters.
 ITEM_ID = re.compile(r"[a-z]+:\S{1,240}")

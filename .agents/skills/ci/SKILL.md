@@ -913,12 +913,12 @@ push. A refusal is a warning there, not a failed run.
 
 `hotspot_edit_guard.py` reports a change to a `serialized` hotspot (an edit,
 a deletion, or a rename away) as a **review item** instead of failing. A change
-to either guard ledger is one too:
+to its registry is one too:
 
 | id | raised when |
 |---|---|
 | `hotspot:<registered path>` | a serialized hotspot (today `docs/status/consumption-profiles.json`) changed or was removed |
-| `ledger:<ledger path>` | the range changed `hotspot_edit_guard.json` or `header_fanout_guard.json` |
+| `ledger:<ledger path>` | the range changed the hotspot registry `hotspot_edit_guard.json` |
 
 Once the base revision's `.shipyard/config.toml` sets both keys below, the
 hotspot guard (pre-push, `gates.sh`, `drift-fast`, `Enforce version & skill

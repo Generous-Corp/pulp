@@ -283,6 +283,17 @@ a file under the top-level `test/` tree and no production translation unit is ad
 `test/` is production, and a new edge from any non-test file, including a public
 header only tests include in the repo, still needs the trailer.
 
+The same workflow's script-test step runs `test_review_items.py`, which covers
+the **review-items producer** (`review_items.py`, run on each pull request by
+`review-items.yml`). It lists a change to a serialized hotspot, including its
+deletion or a rename away, as `hotspot:<path>`, and a change to the hotspot
+registry as `ledger:<path>`. Once the default branch's `.shipyard/config.toml`
+sets `[auto_merge] review_items_check` and `review_items_workflow`, Shipyard's
+`review-verdict` rule requires the reviewer's exact-head APPROVE to accept each
+id, and `hotspot_edit_guard.py` reports such a change instead of refusing it.
+Until then the guard refuses it unless a `Serialized-Hotspot:` commit line names
+the path (see the `ci` skill, "Review items").
+
 The workflow runs every registration listed in
 `tools/ci/source_selftests.json` with `tools/ci/source_selftests.py run
 --min-count 130`. Those are Python ctests that read only the checkout; the

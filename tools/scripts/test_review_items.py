@@ -125,13 +125,22 @@ class Items(RepoCase):
         self.assertIn(f"hotspot edit refused: {AGGREGATE}", out)
         self.assertIsNone(note)
 
-    def test_a_ledger_change_is_an_item(self) -> None:
+    def test_a_registry_change_is_an_item(self) -> None:
+        write(self.root, HOTSPOT_LEDGER, json.dumps({**REGISTRY, "hotspots": REGISTRY["hotspots"] + [
+            {"path": "test/other.json", "fragments": "test/other/", "writer": "w"}]}))
+        head = self.commit("register another hotspot")
+        rc, out, listed, _ = self.items(head)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([i["id"] for i in listed], [f"ledger:{HOTSPOT_LEDGER}"])
+
+    def test_the_fan_out_ledger_is_not_a_review_item(self) -> None:
+        # Fan-out keeps main's rule (hard failure, Fanout-Grow); its ledger is not
+        # part of this list.
         write(self.root, FANOUT_LEDGER, json.dumps({"schema_version": 1, "headers": [
             {"path": "core/x.hpp", "max_tus": 900}]}))
         head = self.commit("raise a ceiling")
         rc, out, listed, _ = self.items(head)
-        self.assertEqual(rc, 0, out)
-        self.assertEqual([i["id"] for i in listed], [f"ledger:{FANOUT_LEDGER}"])
+        self.assertEqual((rc, listed), (0, []), out)
 
     def test_a_branch_that_unregisters_the_hotspot_is_measured_by_the_base_ledger(self) -> None:
         write(self.root, HOTSPOT_LEDGER, json.dumps({**REGISTRY, "hotspots": REGISTRY["hotspots"][1:]}))
