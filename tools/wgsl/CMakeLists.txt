@@ -1,7 +1,7 @@
 # WGSL tooling Pulp keeps: the compile helper and diagnostics formatter, and
 # the build-time validator behind pulp_add_wgsl_shaders().
 #
-#   pulp-wgsl           OBJECT library. wgsl_diagnostics.cpp always, and
+#   pulp-wgsl           static library. wgsl_diagnostics.cpp always, and
 #                       wgsl_compile.cpp where Dawn's C++ headers are present
 #                       (Skia's slice with WebGPU). It needs only the device
 #                       API's include root, never the 2D renderer, canvas or
@@ -10,14 +10,14 @@
 #                       the device layer only, so pulp-render's own shaders can
 #                       be validated while pulp-render builds.
 #
-# pulp-render compiles the same objects into its archive through
-# $<TARGET_OBJECTS:pulp-wgsl> rather than a link, so its installed export names
-# no extra target. Added from core/render/CMakeLists.txt after the device
-# layer and before pulp-render, because the validator links the one and
-# pulp_add_wgsl_shaders() looks it up for the other.
+# pulp-render links pulp-wgsl, so the installed export carries it, and the
+# Vellum closure carries it in the gpu-device unit. Added from
+# core/render/CMakeLists.txt after the device layer and before pulp-render,
+# because the validator links the one and pulp_add_wgsl_shaders() looks it
+# up for the other.
 
-add_library(pulp-wgsl OBJECT src/wgsl_diagnostics.cpp)
-target_include_directories(pulp-wgsl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_library(pulp-wgsl STATIC src/wgsl_diagnostics.cpp)
+target_include_directories(pulp-wgsl PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
 target_link_libraries(pulp-wgsl PUBLIC pulp::gpu-device-api)
 if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU)
     target_sources(pulp-wgsl PRIVATE src/wgsl_compile.cpp)
@@ -26,6 +26,8 @@ if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU)
     include("${PULP_ROOT_DIR}/tools/cmake/PulpGpuProvider.cmake")
     pulp_link_gpu_provider(pulp-wgsl PRIVATE PRIVATE)
     target_include_directories(pulp-wgsl PRIVATE ${SKIA_INCLUDE_DIRS})
+    # Declared like the device layer, so the closure records the Skia link input it compiles against.
+    target_compile_definitions(pulp-wgsl PRIVATE PULP_HAS_SKIA=1)
     if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
         target_include_directories(pulp-wgsl PRIVATE "${SKIA_INCLUDE_DIRS}/dawn")
     endif()
