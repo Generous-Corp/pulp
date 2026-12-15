@@ -9,6 +9,16 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12947"></a>
+## [1.294.7] - 2026-12-15
+
+- release/version bump ([#13767](https://github.com/Generous-Corp/pulp/pull/13767))
+- fix/closure scene3d wgsl ([#13768](https://github.com/Generous-Corp/pulp/pull/13768))
+- ci/encode binary data lf ([#13763](https://github.com/Generous-Corp/pulp/pull/13763))
+- fix/render readback timeout unmap ([#13755](https://github.com/Generous-Corp/pulp/pull/13755))
+- lane/pulp gate timeouts ([#13744](https://github.com/Generous-Corp/pulp/pull/13744))
+- chore/a2t auto repin ([#13735](https://github.com/Generous-Corp/pulp/pull/13735))
+
 <a id="v12946"></a>
 ## [1.294.6] - 2026-12-15
 
@@ -14772,6 +14782,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.7]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.7
 [1.294.6]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.6
 [1.294.5]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.5
 [1.294.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.4

@@ -481,21 +481,26 @@ class WindowsMergeQueueGatingTests(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertEqual(self._macos_lanes(
                     event, **self.GATED, PR_EVENT_ACTION="synchronize"), ["full"])
-                self.assertIn("linux", self._matrix_keys(event, **self.GATED))
+                if event == "workflow_dispatch":
+                    self.assertIn("linux", self._matrix_keys(event, **self.GATED))
+                else:
+                    # A merge group runs only the required macOS leg.
+                    self.assertNotIn("linux", self._matrix_keys(event, **self.GATED))
 
-    def test_merge_group_matrix_keeps_macos_and_local_eligible_linux(self) -> None:
+    def test_merge_group_matrix_keeps_only_macos(self) -> None:
         """Advisory hosted legs must not sit in the path every merge takes.
 
         A merge-group leg runs per queued entry, so Windows there is the single
         largest consumer of hosted minutes while gating nothing — `windows` is
         advisory, and only `macos` plus the version/skill and Vellum checks are
-        required. Linux remains advisory and uses the protected disposable Mac
-        Pro pool when configured, with the hosted resolver fallback.
+        required. The advisory Linux leg failed every merge-group run and is
+        omitted too (see the PARKED/linux issue); a daily dispatch and the
+        pull_request run still cover Linux.
         """
         keys = self._matrix_keys("merge_group")
         self.assertNotIn("windows", keys)
+        self.assertNotIn("linux", keys)
         self.assertIn("macos", keys)
-        self.assertIn("linux", keys)
 
     def _windows_runs_on(self, event_name: str, **extra: str):
         legs = [leg for leg in self._matrix(event_name, **extra) if leg["key"] == "windows"]
