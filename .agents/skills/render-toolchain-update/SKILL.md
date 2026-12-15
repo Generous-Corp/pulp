@@ -650,6 +650,7 @@ For x64, the fetcher accepts `android-x86_64` and reads the identically named
 `release_assets` key. With `android-x64`, the plain fetch warns and exits 0
 without fetching. Keyed-cache mode returns an error. Normal Android builds
 can use the source builder.
+The fetcher keeps each selector's archive layout in one table (`_PLATFORM_LAYOUT`), and `test_fetch_skia_for_release.py` pins both Android layouts and manifest keys. A new selector needs a row in the layout table and in `MATRIX_TO_MANIFEST`, or the fetch exits on an unknown selector.
 
 The Skia and V8 fetchers download through the shared `tools/scripts/download_retry.py`
 policy (6 attempts, 5-60s jittered backoff, 5xx/timeouts only; 4xx and sha256
