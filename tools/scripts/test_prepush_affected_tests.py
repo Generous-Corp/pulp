@@ -35,7 +35,7 @@ class PrepushAffectedTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.build = self.root / "build-gate"
         self.build.mkdir()
-        (self.build / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Ninja\n")
+        (self.build / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Ninja\n", encoding="utf-8")
         (self.build / "CTestTestfile.cmake").touch()
         (self.build / "build.ninja").touch()
 
@@ -121,7 +121,7 @@ class PrepushAffectedTests(unittest.TestCase):
     def test_mixed_plan_runs_source_test_and_names_deferred_tests(self) -> None:
         marker = self.root / "source-ran"
         script = self.root / "reader.py"
-        script.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
+        script.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n", encoding="utf-8")
         artifact = self.build / "compiled-target"
         model = inventory.CodeModel({
             artifact.name: inventory.Target(artifact.name, "EXECUTABLE", "", "", [],
@@ -130,7 +130,7 @@ class PrepushAffectedTests(unittest.TestCase):
         (self.build / "CTestTestfile.cmake").write_text(
             f'add_test([=[source test]=] "{sys.executable}" "-I" "{script.name}")\n'
             f'set_tests_properties([=[source test]=] PROPERTIES WORKING_DIRECTORY "{self.root}")\n'
-            f'add_test([=[compiled test]=] "{artifact}")\n')
+            f'add_test([=[compiled test]=] "{artifact}")\n', encoding="utf-8")
         path = "tools/scripts/input.py"
         families = [{"name": "checks", "paths": [path],
                      "tests": ["compiled test", "source test"]}]
@@ -171,13 +171,13 @@ class PrepushAffectedTests(unittest.TestCase):
 
     def test_source_only_plan_returns_the_script_result(self) -> None:
         script = self.root / "failure.py"
-        script.write_text("raise SystemExit(1)\n")
+        script.write_text("raise SystemExit(1)\n", encoding="utf-8")
         plan = inventory.project_affected(
             inventory.CodeModel({}, str(self.root), str(self.build)), [script.name], [], {},
             [inventory.CTestEntry("source failure", [sys.executable, str(script)], {})], 1.0,
         )
         (self.build / "CTestTestfile.cmake").write_text(
-            f'add_test([=[source failure]=] "{sys.executable}" "{script}")\n')
+            f'add_test([=[source failure]=] "{sys.executable}" "{script}")\n', encoding="utf-8")
         with patch.object(inventory, "project_working_diff", return_value=plan):
             self.assertEqual(gate.main(["--root", str(self.root)]), 1)
 
