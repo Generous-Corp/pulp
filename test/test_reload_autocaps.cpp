@@ -36,6 +36,13 @@ TEST_CASE("autocaps: whole-token match ignores longer identifiers", "[reload][au
     REQUIRE(infer_capabilities_from_js("loadFont('x')").has(ReloadCapability::Filesystem));
 }
 
+TEST_CASE("autocaps: names are sorted even when enum order differs from name order",
+          "[runtime][autocaps]") {
+    // Filesystem is declared before Ai, but "ai" sorts before "filesystem".
+    const auto names = infer_capability_names_from_js("setImageSource('a'); setAICli('b');");
+    REQUIRE(names == std::vector<std::string>{"ai", "filesystem"});
+}
+
 TEST_CASE("autocaps: capability NAMES come out sorted + deduped for the manifest",
           "[reload][autocaps]") {
     const auto names = infer_capability_names_from_js(
