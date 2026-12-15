@@ -476,7 +476,7 @@ _DERIVED_REGENERATORS: list[tuple[tuple[str, ...], list[str]]] = [
     # default rather than on purpose.
     (
         ("docs/status/pulp-tooling-disposition.json",),
-        ["python3", "tools/scripts/pulp_tooling_disposition.py", "--write"],
+        [sys.executable, "tools/scripts/pulp_tooling_disposition.py", "--write"],
     ),
     # The GPU/Vellum handoff ledger and its published receipt pin 90-odd Pulp
     # paths to an exact revision, so every commit touching one of them staled
@@ -491,7 +491,7 @@ _DERIVED_REGENERATORS: list[tuple[tuple[str, ...], list[str]]] = [
     # exists.
     (
         _GPU_LEDGER_PAIR,
-        ["python3", "tools/scripts/gpu_handoff_provenance.py", "write", "--receipt"],
+        [sys.executable, "tools/scripts/gpu_handoff_provenance.py", "write", "--receipt"],
     ),
     # CHANGELOG.md is rendered from the tag graph. A separate post-tag PR per
     # release would pay the required gate a second time for one docs file, so
