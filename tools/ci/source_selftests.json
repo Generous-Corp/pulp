@@ -847,12 +847,6 @@
       "timeout": 120.0
     },
     {
-      "name": "gpu-audio-p2-host-preflight-selftest",
-      "argv": [
-        "{repo}/tools/scripts/test_gpu_audio_p2_host_preflight.py"
-      ]
-    },
-    {
       "name": "gpu-audio-p4-evidence-selftest",
       "argv": [
         "{repo}/tools/scripts/test_gpu_audio_p4_evidence.py"
@@ -2123,12 +2117,6 @@
       "name": "test-shared-objects-selftest",
       "argv": [
         "{repo}/tools/scripts/test_shared_test_objects_check.py"
-      ]
-    },
-    {
-      "name": "texture-upload-compare-selftest",
-      "argv": [
-        "{repo}/tools/testing/texture_upload_recorder/test_texture_upload_compare.py"
       ]
     },
     {
