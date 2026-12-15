@@ -849,7 +849,7 @@ def unbuilt_prerequisites(junit_dir: Path, build: Path, failed: list[str]) -> di
     wanted = set(failed)
     found: dict[str, str] = {}
     prefix = re.escape(str(build))
-    for report in sorted(junit_dir.glob("batch-*.xml")):
+    for report in sorted(p for p in junit_dir.iterdir() if p.name.startswith("batch-") and p.suffix == ".xml"):
         for case in ET.parse(report).getroot().iter("testcase"):
             name = case.get("name", "")
             node = case.find("failure")
