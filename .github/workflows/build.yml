@@ -68,6 +68,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_macos:
+        description: "Include the macOS leg of a dispatch. Disable for a scheduled Linux-only run so it does not take a macOS build VM; pull_request, merge_group and push runs ignore it"
+        required: false
+        default: true
+        type: boolean
       run_windows:
         description: "Include the Windows leg when it has a permitted runner (a local windows_runner_selector_json, or allow_hosted_windows); disable for a trusted Linux-only Mac Pro dispatch"
         required: false
@@ -227,6 +232,7 @@ jobs:
           WORKFLOW_DISPATCH_LINUX_SELECTOR: ${{ inputs.pr_number == '' && inputs.linux_runner_selector_json || '' }}
           DISPATCH_PR_NUMBER: ${{ inputs.pr_number }}
           WORKFLOW_DISPATCH_RUN_WINDOWS: ${{ inputs.run_windows }}
+          WORKFLOW_DISPATCH_RUN_MACOS: ${{ inputs.run_macos }}
           # GitHub-hosted Windows is opt-in: a dispatch input, or the repository
           # variable PULP_ALLOW_HOSTED_WINDOWS=1 (which also covers a push).
           WORKFLOW_DISPATCH_ALLOW_HOSTED_WINDOWS: ${{ inputs.allow_hosted_windows }}
@@ -989,7 +995,11 @@ jobs:
               EVENT_NAME == "pull_request"
               and os.environ.get("PR_EVENT_ACTION", "") == "labeled"
           )
-          if EVENT_NAME != "push":
+          dispatch_skips_macos = (
+              EVENT_NAME == "workflow_dispatch"
+              and os.environ.get("WORKFLOW_DISPATCH_RUN_MACOS", "").lower() == "false"
+          )
+          if EVENT_NAME != "push" and not dispatch_skips_macos:
               include.append({
                   "key": "macos",
                   "name": "macOS (ARM64)",

@@ -9515,3 +9515,12 @@ Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` fro
 ## Commit IDs are 40 or 64 hex
 
 The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queue checks in `build.yml`, `macos-ci-arm-refusal.yml` and `macos-tier-record.yml` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63. The Apple `cdhash` stays 40 hex.
+
+## A daily Linux run dispatches build.yml
+
+`linux-nightly.yml` runs at 10:07 UTC and dispatches `build.yml` on `main` with
+`run_windows=false` and `run_macos=false` (the `run_macos` input defaults to
+true and only a `workflow_dispatch` honours it). That run is the Linux leg a
+merge group no longer runs, so a Linux-only regression still shows up within a
+day. It is advisory. The known failures are tracked in
+https://github.com/Generous-Corp/pulp/issues/13789.

@@ -1,0 +1,40 @@
+name: Linux nightly
+
+# The Linux leg of a merge group was removed (it failed every run on
+# test failures tracked in the PARKED/linux issue
+# https://github.com/Generous-Corp/pulp/issues/13789), and
+# nightly-full-build.yml is macOS only. This workflow keeps a daily Linux
+# signal by dispatching build.yml on main with the Windows and macOS legs
+# off, so the run is the same Linux leg a merge group used to run, advisory
+# and off the merge path. A failure here does not block any merge.
+
+on:
+  schedule:
+    # 10:07 UTC: after the 09:13 nightly full build starts, when the fleet is
+    # quiet. Odd minute avoids the top-of-hour scheduler stampede.
+    - cron: '7 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: linux-nightly
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Dispatch Linux-only build
+    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch build.yml on main (Linux only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f run_windows=false -f run_macos=false
+          echo "Dispatched build.yml on main with run_windows=false run_macos=false" >> "$GITHUB_STEP_SUMMARY"

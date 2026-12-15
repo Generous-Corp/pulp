@@ -319,6 +319,48 @@ class LinuxRoutingTest(unittest.TestCase):
                 return
         raise AssertionError("resolve-provider matrix step not found")
 
+    def _legs(self, event: str, run_macos: str) -> list[str]:
+        """Leg keys the resolver emits for an event with the given run_macos input."""
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GITHUB_", "PULP_", "EXPLICIT_", "NAMESPACE_"))}
+        env.update({
+            "REQUESTED_PROVIDER": "github-hosted", "GITHUB_EVENT_NAME": event,
+            "PR_HEAD_REPO": REPO if event == "pull_request" else "",
+            "GITHUB_REPOSITORY": REPO, "GITHUB_WORKSPACE": str(ROOT),
+            "WORKFLOW_REF": f"{REPO}/.github/workflows/build.yml@refs/heads/topic",
+            "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON":
+                json.dumps(LOCAL_LINUX) if event == "workflow_dispatch" else "",
+            "EXPLICIT_WINDOWS_RUNNER_SELECTOR_JSON": "",
+            "CONFIGURED_LINUX_RUNNER_SELECTOR_JSON": json.dumps(LOCAL_LINUX),
+            "WORKFLOW_DISPATCH_LINUX_SELECTOR": "", "DISPATCH_PR_NUMBER": "",
+            "WORKFLOW_DISPATCH_RUN_WINDOWS": "false", "WORKFLOW_DISPATCH_RUN_MACOS": run_macos,
+            "WORKFLOW_DISPATCH_MACOS_SELECTOR": "",
+            "LOCAL_MACOS_RUNS_ON_JSON": json.dumps(["self-hosted", "macOS", "ARM64", "pulp-build"]),
+            "OVERFLOW_MACOS_RUNS_ON_JSON": "local-only",
+            "NAMESPACE_LINUX_RUNS_ON_JSON": "", "NAMESPACE_WINDOWS_RUNS_ON_JSON": "",
+            "WORKFLOW_DISPATCH_ALLOW_HOSTED_WINDOWS": "", "ALLOW_HOSTED_WINDOWS_VAR": "",
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            output.write_text("", encoding="utf-8")
+            env["GITHUB_OUTPUT"] = str(output)
+            proc = subprocess.run([sys.executable, "-c", self.resolver], cwd=ROOT, env=env,
+                                  capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            for line in output.read_text(encoding="utf-8").splitlines():
+                if line.startswith("matrix_json="):
+                    return [leg["key"] for leg in json.loads(line.split("=", 1)[1])["include"]]
+        raise AssertionError("resolver emitted no matrix_json")
+
+    def test_run_macos_false_drops_the_macos_leg_of_a_dispatch_only(self) -> None:
+        self.assertEqual(self._legs("workflow_dispatch", "false"), ["linux"])
+        # Controls: the default and every other event keep the macOS leg.
+        self.assertEqual(self._legs("workflow_dispatch", "true"), ["macos", "linux"])
+        self.assertEqual(self._legs("workflow_dispatch", ""), ["macos", "linux"])
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertIn("macos", self._legs(event, "false"))
+
     def _linux(self, event: str, *, pr_number: str = "", explicit: str = "",
                dispatch_selector: str = "") -> list | str:
         env = {k: v for k, v in os.environ.items()
@@ -905,7 +947,8 @@ BOOTSTRAP_TESTED_STEP = (
     "Tested ${{ needs.classify.outputs.tested_ref }} at ${{ needs.classify.outputs.tested_sha }}"
     " onto ${{ needs.classify.outputs.merged_base }}")
 RESOLVER_INPUTS = ("allow_hosted_windows", "linux_runner_selector_json", "local_proof",
-                   "macos_runner_selector_json", "mise_candidate", "pr_number", "run_windows",
+                   "macos_runner_selector_json", "mise_candidate", "pr_number", "run_macos",
+                   "run_windows",
                    "runner_provider", "windows_runner_selector_json")
 
 # Every step a pr_number dispatch can run, reviewed. Each entry names the
