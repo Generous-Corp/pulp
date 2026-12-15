@@ -658,5 +658,68 @@ class WorkflowShape(unittest.TestCase):
         self.assertLess(run.index("state=success"), run.index('"$EVENT_NAME" = pull_request_target'))
 
 
+class BackfillRestore(unittest.TestCase):
+    """The backfill job restores a head's success only over its own pending hold."""
+
+    STEP = "Post review-verdict for every open pull request"
+    HEAD = "a" * 40
+    GH = r"""#!/bin/sh
+echo "$@" >> "$RUNNER_TEMP/gh-calls"
+case "$*" in
+  *"pulls?state=open"*) echo 7 ;;
+  *"-X POST"*statuses/*)
+    case "$*" in
+      *state=pending*)
+        for arg in "$@"; do
+          case "$arg" in description=*) printf '%s' "${arg#description=}" > "$RUNNER_TEMP/pending"; esac
+        done ;;
+    esac ;;
+  *commits/*) if [ -n "$TAMPER" ]; then echo "$TAMPER"; else echo "pending|$(cat "$RUNNER_TEMP/pending")"; fi ;;
+esac
+"""
+
+    def run_backfill(self, tamper: str = "") -> tuple[int, str]:
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/review-verdict.yml").read_text(encoding="utf-8")
+        job = text[text.index("\n  backfill-review-verdict:"):]
+        body = job.split("\n      - name: " + self.STEP + "\n", 1)[1]
+        script = body.split("        run: |\n", 1)[1].split("\n      - name: ", 1)[0]
+        script = "\n".join(line[10:] if line.startswith("          ") else line for line in script.splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            fakes = {
+                "gh": self.GH,
+                "base64": "#!/bin/sh\ncat\n",
+                "timeout": "#!/bin/sh\nshift\nexec \"$@\"\n",
+                "git": "#!/bin/sh\nexit 0\n",
+                "py": ("#!/bin/sh\ncase \"$*\" in\n"
+                       f"  *review_verdict_status*) echo 'review-verdict: success on {self.HEAD}' ;;\n"
+                       "  *review_items*) exit 0 ;;\nesac\n"),
+            }
+            for name, content in fakes.items():
+                (bin_dir / name).write_text(content, encoding="utf-8")
+                (bin_dir / name).chmod(0o755)
+            (tmp_path / "pulp-base").mkdir()
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "RUNNER_TEMP": tmp, "GITHUB_REPOSITORY": "o/r",
+                   "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1", "GH_TOKEN": "t", "RUN_URL": "u",
+                   "BASE_BRANCH": "main", "PYTHON": str(bin_dir / "py"), "TAMPER": tamper}
+            result = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-e", "-c", script], env=env, cwd=tmp,
+                                    capture_output=True, text=True, encoding="utf-8")
+            calls = (tmp_path / "gh-calls").read_text(encoding="utf-8") if (tmp_path / "gh-calls").exists() else ""
+            return result.returncode, calls + result.stdout + result.stderr
+
+    def test_an_accepted_head_gets_its_success_back_over_its_own_hold(self) -> None:
+        rc, output = self.run_backfill()
+        self.assertEqual(rc, 0, output)
+        self.assertIn("state=success", output)
+        self.assertNotIn("unbound variable", output)
+
+    def test_success_is_not_restored_over_another_runs_hold(self) -> None:
+        rc, output = self.run_backfill("pending|judging review items for head aaaaaaaaaaaa (run 2.1 PR #7)")
+        self.assertNotIn("state=success", output)
+        self.assertIn("review-verdict status changed while judging", output)
+
+
 if __name__ == "__main__":
     unittest.main()
