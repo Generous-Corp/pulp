@@ -115,8 +115,12 @@ concurrency:
   # build-<ref> domain byte-for-byte for every non-proof event. A label event
   # does nothing unless gating is on and it is `macos-ci` applied by the fleet
   # App, so every other one gets its own domain too: sharing build-<ref> would
-  # cancel the pull request's real run.
-  group: build-${{ inputs.local_proof && format('local-proof-{0}', github.run_id) || (github.event.action == 'labeled' && (vars.PULP_MACOS_PR_GATING != 'true' || github.event.label.name != 'macos-ci' || github.event.sender.login != 'shipyard-local[bot]')) && format('label-noop-{0}', github.run_id) || github.ref }}
+  # cancel the pull request's real run. A dispatch with run_macos=false
+  # (the daily linux-nightly.yml child) gets its own domain
+  # for the same reason: cancel-in-progress on the shared build-<ref> group
+  # would let it kill a main push build before that build publishes the caches,
+  # and a push would replace a pending nightly.
+  group: build-${{ inputs.local_proof && format('local-proof-{0}', github.run_id) || (github.event.action == 'labeled' && (vars.PULP_MACOS_PR_GATING != 'true' || github.event.label.name != 'macos-ci' || github.event.sender.login != 'shipyard-local[bot]')) && format('label-noop-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && !inputs.run_macos) && format('linux-only-{0}', github.ref) || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' && !inputs.local_proof }}
 
 # Every job here that has no block of its own runs with exactly these, and
@@ -4928,13 +4932,13 @@ jobs:
   # skips this job under the unused name, so it can never replace the head's
   # real `macos` result.
   macos:
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]')) && (needs.resolve-provider.result != 'success' || needs.classify.result != 'success' || needs.classify.outputs.native_build_required != 'true') && 'macos' || 'macos-pr-unused' }}
+    name: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != ''))) && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]')) && (needs.resolve-provider.result != 'success' || needs.classify.result != 'success' || needs.classify.outputs.native_build_required != 'true') && 'macos' || 'macos-pr-unused' }}
     needs: [resolve-provider, classify]
     runs-on: ${{ fromJSON(vars.PULP_ALIAS_RUNS_ON_JSON || '"ubuntu-latest"') }}
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
-      && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+      && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != '')))
       && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]'))
       && (needs.resolve-provider.result != 'success'
           || needs.classify.result != 'success'
@@ -5055,13 +5059,13 @@ jobs:
   # above and below keep their seconds-fast path because their conditions
   # exclude a native head, so the two can never both own the name.
   macos-cheap-first-blocked:
-    name: ${{ (((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]'))) || github.event_name == 'merge_group') && (needs.resolve-provider.result == 'success' && needs.classify.result == 'success' && needs.classify.outputs.native_build_required == 'true' && (needs.protected-receipt-reuse.result != 'success' || needs.protected-receipt-reuse.outputs.build_required == 'true') && needs.protected-receipt-reuse.outputs.macos_reused != 'true' && needs.cheap-first.outputs.verdict == 'block') && 'macos' || 'macos-cheap-first-unused' }}
+    name: ${{ (((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != ''))) && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]'))) || github.event_name == 'merge_group') && (needs.resolve-provider.result == 'success' && needs.classify.result == 'success' && needs.classify.outputs.native_build_required == 'true' && (needs.protected-receipt-reuse.result != 'success' || needs.protected-receipt-reuse.outputs.build_required == 'true') && needs.protected-receipt-reuse.outputs.macos_reused != 'true' && needs.cheap-first.outputs.verdict == 'block') && 'macos' || 'macos-cheap-first-unused' }}
     needs: [resolve-provider, classify, protected-receipt-reuse, cheap-first]
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
-      && (((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]'))) || github.event_name == 'merge_group')
+      && (((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != ''))) && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]'))) || github.event_name == 'merge_group')
       && (needs.resolve-provider.result == 'success' && needs.classify.result == 'success' && needs.classify.outputs.native_build_required == 'true' && (needs.protected-receipt-reuse.result != 'success' || needs.protected-receipt-reuse.outputs.build_required == 'true') && needs.protected-receipt-reuse.outputs.macos_reused != 'true' && needs.cheap-first.outputs.verdict == 'block')
     steps:
       - name: Refuse a head whose cheap required check is red

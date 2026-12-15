@@ -9519,8 +9519,18 @@ The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queu
 ## A daily Linux run dispatches build.yml
 
 `linux-nightly.yml` runs at 10:07 UTC and dispatches `build.yml` on `main` with
-`run_windows=false` and `run_macos=false` (the `run_macos` input defaults to
-true and only a `workflow_dispatch` honours it). That run is the Linux leg a
-merge group no longer runs, so a Linux-only regression still shows up within a
-day. It is advisory. The known failures are tracked in
+`run_windows=false` and `run_macos=false`, a Linux-only dispatch. The
+`run_macos` input defaults to true; only a plain `workflow_dispatch` honours
+it, and a dispatch with a `pr_number` always keeps the macOS leg because it is
+that pull request's required `macos` gate. On a Linux-only dispatch the
+`macos` aliases (`macos`, `macos-cheap-first-blocked`) neither run nor take the
+`macos` name, and the run has its own concurrency group
+(`build-linux-only-<ref>`), so it cannot cancel a push build of `main` or be
+replaced by one.
+
+The launcher waits for the dispatched run and reports its terminal outcome
+through `offgate-report.yml`: a failed, cancelled or never-started Linux run
+opens the `off-gate red: linux-nightly` issue, and the lane is registered in
+`tools/ci/offgate-lanes.json` (36 hours) so `offgate-heartbeat.yml` reports it
+if it stops running. It is advisory. Known failures are tracked in
 https://github.com/Generous-Corp/pulp/issues/13789.

@@ -1020,7 +1020,11 @@ class MacosApprovalGateTest(unittest.TestCase):
                 ({"github.event_name": "pull_request", "github.event.action": "synchronize"},
                  "build-refs/pull/1/merge")):
             with self.subTest(context=context):
-                value = (group.replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
+                # The Linux-only dispatch clause is dispatch-only; it is evaluated
+                # in test_build_pr_dispatch.LinuxOnlyDispatchTest.
+                value = (group.replace("(github.event_name == 'workflow_dispatch' && !inputs.run_macos)"
+                                       " && format('linux-only-{0}', github.ref) || ", "")
+                         .replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
                          .replace("format('local-proof-{0}', github.run_id)", "'local-proof-42'"))
                 value = "build-" + str(_evaluate(value.split("build-", 1)[1],
                                                  {**context, "github.ref": "refs/pull/1/merge"}))
@@ -1697,6 +1701,9 @@ class CheapFirstGateTest(unittest.TestCase):
     def _ctx(self, event: str, **extra: str) -> dict[str, object]:
         return {
             "github.event_name": event,
+            # A plain dispatch keeps the macOS leg (run_macos defaults to true).
+            "inputs.run_macos": True,
+            "inputs.pr_number": "",
             "needs.resolve-provider.result": "success",
             "needs.classify.result": "success",
             "needs.classify.outputs.native_build_required": "true",

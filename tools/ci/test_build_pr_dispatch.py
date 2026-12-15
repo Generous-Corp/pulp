@@ -1088,5 +1088,129 @@ class EveryJobReachabilityTest(unittest.TestCase):
         self.assertFalse(_can_be_true("${{ !cancelled() && matrix.lane == 'contract' }}", resolve))
         self.assertTrue(_can_be_true("contains(github.ref, 'topic')", resolve))
 
+
+def self_legs() -> list[str]:
+    case = LinuxRoutingTest("test_a_pr_dispatch_routes_linux_to_hosted")
+    LinuxRoutingTest.setUpClass()
+    return case._legs("workflow_dispatch", "false")
+
+
+LINUX_NIGHTLY = ROOT / ".github" / "workflows" / "linux-nightly.yml"
+
+
+def _eval(expression, facts: dict):
+    """Evaluate a workflow expression against fixed facts (unknown paths are null)."""
+    def resolve(path: str):
+        if path in facts:
+            return facts[path]
+        if path.startswith(("github.event.pull_request.", "github.event.merge_group.")):
+            return None
+        return None
+    text = str(expression).strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    # The shared evaluator has no format(); fold each call to its literal.
+    text = re.sub(r"format\('([^']*)\{0\}', ([a-z_.]+)\)",
+                  lambda m: "'" + m.group(1) + str(facts.get(m.group(2))) + "'", text)
+    return _Expr(text, resolve).run()
+
+
+# Facts by event. A dispatch carries every input; other events carry none.
+_BASE = {"github.repository": REPO, "github.ref": "refs/heads/main", "github.run_id": "7",
+         "github.event.action": None, "vars.PULP_MACOS_PR_GATING": "true"}
+_EVENTS = {
+    "push": {**_BASE, "github.event_name": "push"},
+    "pull_request": {**_BASE, "github.event_name": "pull_request", "github.ref": "refs/pull/9/merge"},
+    "merge_group": {**_BASE, "github.event_name": "merge_group"},
+    "plain_dispatch": {**_BASE, "github.event_name": "workflow_dispatch", "inputs.run_macos": True,
+                       "inputs.pr_number": "", "inputs.local_proof": False},
+    "pr_dispatch": {**_BASE, "github.event_name": "workflow_dispatch", "inputs.run_macos": True,
+                    "inputs.pr_number": "11053", "inputs.local_proof": False},
+    "linux_only": {**_BASE, "github.event_name": "workflow_dispatch", "inputs.run_macos": False,
+                   "inputs.pr_number": "", "inputs.local_proof": False},
+    # A pr_number dispatch that also (wrongly) sets run_macos=false still gates the PR.
+    "pr_dispatch_no_macos": {**_BASE, "github.event_name": "workflow_dispatch",
+                             "inputs.run_macos": False, "inputs.pr_number": "11053",
+                             "inputs.local_proof": False},
+}
+
+
+class LinuxOnlyDispatchTest(unittest.TestCase):
+    """A Linux-only dispatch (run_macos=false, no pr_number) never owns `macos`,
+    never shares the push concurrency group, and the daily launcher is wired to it."""
+
+    def test_the_concurrency_group_is_separate_only_for_a_linux_only_dispatch(self) -> None:
+        group = workflow()["concurrency"]["group"]
+        prefix, body = group.split("${{", 1)
+        groups = {name: prefix + str(_eval(body.rsplit("}}", 1)[0], facts))
+                  for name, facts in _EVENTS.items()}
+        self.assertEqual(groups["push"], "build-refs/heads/main")
+        self.assertEqual(groups["plain_dispatch"], "build-refs/heads/main")
+        self.assertEqual(groups["linux_only"], "build-linux-only-refs/heads/main")
+        self.assertEqual(groups["pr_dispatch"], "build-refs/heads/main")
+        # Both arrival orders: the push and the nightly never share a group, so
+        # neither can cancel nor replace the other.
+        self.assertNotEqual(groups["push"], groups["linux_only"])
+
+    def test_macos_aliases_do_not_run_or_take_the_name_on_a_linux_only_dispatch(self) -> None:
+        jobs = workflow()["jobs"]
+        resolved = {"needs.resolve-provider.result": "failure", "needs.classify.result": "failure",
+                    "needs.classify.outputs.native_build_required": "true",
+                    "needs.protected-receipt-reuse.result": "success",
+                    "needs.protected-receipt-reuse.outputs.build_required": "true",
+                    "needs.protected-receipt-reuse.outputs.macos_reused": "false",
+                    "needs.cheap-first.outputs.verdict": "block"}
+        skip_safe = {**resolved, "needs.resolve-provider.result": "success",
+                     "needs.classify.result": "success",
+                     "needs.classify.outputs.native_build_required": "false"}
+        cheap_first = {**resolved, "needs.resolve-provider.result": "success",
+                       "needs.classify.result": "success"}
+        cases = (("macos", resolved), ("macos", skip_safe), ("macos-cheap-first-blocked", cheap_first))
+        for job, extra in cases:
+            for event, owns in (("linux_only", False), ("plain_dispatch", True),
+                                ("pr_dispatch", True), ("pr_dispatch_no_macos", True)):
+                with self.subTest(job=job, event=event, extra=sorted(extra)[:1]):
+                    facts = {**_EVENTS[event], **extra}
+                    name = _eval(jobs[job]["name"], facts)
+                    runs = _truthy(_eval(jobs[job]["if"], facts)) is not False
+                    if job == "macos-cheap-first-blocked" and event in ("plain_dispatch",):
+                        continue
+                    if owns:
+                        self.assertEqual(name == "macos" or runs, True)
+                    else:
+                        self.assertNotEqual(name, "macos")
+                        self.assertFalse(runs)
+
+    def test_the_scheduled_launcher_dispatches_build_on_main_with_both_opt_outs(self) -> None:
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        self.assertEqual(launcher[True]["schedule"], [{"cron": "7 10 * * *"}])
+        job = launcher["jobs"]["dispatch"]
+        self.assertEqual(job["if"], "github.repository == 'Generous-Corp/pulp'")
+        script = " ".join(job["steps"][0]["run"].replace("\\\n", " ").split())
+        self.assertIn('gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main '
+                      "-f run_windows=false -f run_macos=false", script)
+        self.assertNotIn("pr_number", script)
+        # The resolver turns exactly this input set into a Linux-only matrix.
+        self.assertEqual(self_legs(), ["linux"])
+
+    def test_the_launcher_reports_the_linux_runs_outcome_and_the_lane_is_registered(self) -> None:
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        report = launcher["jobs"]["offgate-report"]
+        self.assertEqual(report["uses"], "./.github/workflows/offgate-report.yml")
+        self.assertEqual(report["needs"], ["dispatch"])
+        self.assertIn("always()", report["if"])
+        self.assertEqual(report["with"]["lane"], "linux-nightly")
+        self.assertIn("needs.dispatch.outputs.conclusion", report["with"]["conclusion"])
+        script = launcher["jobs"]["dispatch"]["steps"][0]["run"]
+        # A run that never appears or never concludes is red ("missing"), and
+        # only a success conclusion makes the launcher green.
+        self.assertIn('echo "conclusion=missing" >> "$GITHUB_OUTPUT"', script)
+        self.assertIn('[ "$conclusion" = "success" ]', script)
+        lanes = json.loads((ROOT / "tools/ci/offgate-lanes.json").read_text(encoding="utf-8"))["lanes"]
+        lane = next(item for item in lanes if item["lane"] == "linux-nightly")
+        self.assertEqual((lane["workflow"], lane["job"]), ("linux-nightly.yml", "offgate-report"))
+        self.assertLessEqual(lane["max_hours"], 36)
+
+
 if __name__ == "__main__":
     unittest.main()

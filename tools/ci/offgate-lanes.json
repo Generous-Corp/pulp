@@ -3,6 +3,7 @@
   "lanes": [
     {"lane": "dsp-throughput-bench", "workflow": "dsp-throughput-bench.yml", "job": "offgate-report", "severity": "advisory", "platform": "macos", "max_hours": 192},
     {"lane": "release-dry-run", "workflow": "release-dry-run.yml", "job": "offgate-report", "severity": "release", "platform": "macos", "max_hours": 192},
-    {"lane": "dependency-audit", "workflow": "dependency-audit.yml", "job": "offgate-report", "severity": "advisory", "platform": "any", "max_hours": 192}
+    {"lane": "dependency-audit", "workflow": "dependency-audit.yml", "job": "offgate-report", "severity": "advisory", "platform": "any", "max_hours": 192},
+    {"lane": "linux-nightly", "workflow": "linux-nightly.yml", "job": "offgate-report", "severity": "advisory", "platform": "linux", "max_hours": 36}
   ]
 }

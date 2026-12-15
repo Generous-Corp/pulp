@@ -14539,4 +14539,4 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 
 ## A daily Linux-only dispatch of build.yml
 
-`linux-nightly.yml` dispatches `build.yml` on `main` daily with `run_windows=false run_macos=false`. `run_macos` (default true) removes the macOS leg from a `workflow_dispatch` matrix only; pull_request, merge_group and push ignore it. Read the Linux result there, not in merge-group runs, which no longer carry a Linux leg.
+`linux-nightly.yml` dispatches `build.yml` on `main` daily with `run_windows=false run_macos=false` and reports the run's outcome through `offgate-report.yml` (lane `linux-nightly`). `run_macos` (default true) removes the macOS leg from a plain `workflow_dispatch` matrix only; a `pr_number` dispatch always keeps it, and pull_request, merge_group and push ignore it. On a Linux-only dispatch the `macos` aliases skip under their `-unused` names and the run uses the `build-linux-only-<ref>` concurrency group. Read the Linux result there.

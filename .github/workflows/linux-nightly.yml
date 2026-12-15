@@ -1,12 +1,16 @@
 name: Linux nightly
 
-# The Linux leg of a merge group was removed (it failed every run on
-# test failures tracked in the PARKED/linux issue
-# https://github.com/Generous-Corp/pulp/issues/13789), and
+# The Linux leg of a merge group is advisory and failed every run on test
+# failures tracked in the PARKED/linux issue
+# https://github.com/Generous-Corp/pulp/issues/13789, and
 # nightly-full-build.yml is macOS only. This workflow keeps a daily Linux
-# signal by dispatching build.yml on main with the Windows and macOS legs
-# off, so the run is the same Linux leg a merge group used to run, advisory
-# and off the merge path. A failure here does not block any merge.
+# signal by dispatching build.yml on main with the Windows and macOS legs off
+# (a Linux-only dispatch: run_macos=false with no pr_number). The dispatched
+# run is advisory and off the merge path; this workflow waits for its
+# terminal outcome and reports it through offgate-report.yml, so a failed,
+# cancelled or never-started Linux run opens the `off-gate red: linux-nightly`
+# issue. The lane is registered in tools/ci/offgate-lanes.json, so
+# offgate-heartbeat.yml reports it if it stops running.
 
 on:
   schedule:
@@ -25,16 +29,60 @@ concurrency:
 
 jobs:
   dispatch:
-    name: Dispatch Linux-only build
-    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
+    name: Dispatch and watch the Linux-only build
+    if: github.repository == 'Generous-Corp/pulp'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 120
+    outputs:
+      conclusion: ${{ steps.watch.outputs.conclusion }}
+      run_url: ${{ steps.watch.outputs.run_url }}
     steps:
-      - name: Dispatch build.yml on main (Linux only)
+      - name: Dispatch build.yml on main (Linux only) and wait for its outcome
+        id: watch
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "conclusion=missing" >> "$GITHUB_OUTPUT"
           gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main \
             -f run_windows=false -f run_macos=false
-          echo "Dispatched build.yml on main with run_windows=false run_macos=false" >> "$GITHUB_STEP_SUMMARY"
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
+              --event workflow_dispatch --branch main --limit 20 \
+              --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$started\")] | sort_by(.createdAt) | .[0].databaseId // empty")"
+            [ -n "$run_id" ] && break
+            sleep 10
+          done
+          if [ -z "$run_id" ]; then
+            echo "::error title=linux-nightly::build.yml was dispatched but no run appeared within 5 minutes"
+            exit 1
+          fi
+          run_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id"
+          echo "run_url=$run_url" >> "$GITHUB_OUTPUT"
+          echo "Watching $run_url" >> "$GITHUB_STEP_SUMMARY"
+          # A concurrent dispatch could be matched here; the run is still a
+          # Linux-only main build, so its outcome is a fair signal.
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 60 >/dev/null || true
+          conclusion="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json conclusion --jq '.conclusion')"
+          echo "conclusion=${conclusion:-missing}" >> "$GITHUB_OUTPUT"
+          echo "Linux-only build concluded: ${conclusion:-unknown}" >> "$GITHUB_STEP_SUMMARY"
+          [ "$conclusion" = "success" ]
+
+  # Off the required gate: one tracking issue per lane (offgate-report.yml).
+  offgate-report:
+    name: Off-gate report
+    needs: [dispatch]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: linux-nightly
+      severity: advisory
+      platform: linux
+      conclusion: ${{ needs.dispatch.outputs.conclusion || needs.dispatch.result }}
+      run_url: ${{ needs.dispatch.outputs.run_url }}
