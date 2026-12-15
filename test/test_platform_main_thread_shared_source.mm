@@ -174,6 +174,7 @@ TEST_CASE("a nested run loop in one scope's task still runs another scope's post
     MainThreadScope second;
     bool second_ran = false;
     bool first_finished = false;
+    bool second_ran_inside_the_loop = false;
     // Both scopes have work before the source fires, so one pass sees both.
     first.post([&] {
         // A modal loop (menu tracking, a dialog) that ends when the second
@@ -181,12 +182,15 @@ TEST_CASE("a nested run loop in one scope's task still runs another scope's post
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         while (!second_ran && std::chrono::steady_clock::now() < deadline)
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        // Judged inside the loop: a pass that strands the second scope only runs it
+        // after this task returns, which the final check alone cannot tell apart.
+        second_ran_inside_the_loop = second_ran;
         first_finished = true;
     });
     second.post([&] { second_ran = true; });
     spin(0.5);
     REQUIRE(first_finished);
-    REQUIRE(second_ran);
+    REQUIRE(second_ran_inside_the_loop);
 }
 
 TEST_CASE("the shared source gives back its pending storage with the last scope",
