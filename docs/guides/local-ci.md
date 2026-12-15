@@ -2518,14 +2518,20 @@ the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 
 ## The required macOS gate builds in the Vellum UI mode
 
-On Apple Silicon the required `macos` gate configures with
-`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it needs,
-the same way the darwin-arm64 release SDK is built. Pulp's UI target names
+`build.yml`'s Configure step maps the runner's OS and architecture to a
+release platform (`release_build_matrix.py --runner-ui-mode`) and looks it up in
+`ui_from_vellum_platforms` in `tools/scripts/release_product_matrix.json`, the
+same list that sets each release leg's UI mode. A listed platform configures
+with `PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it
+needs, the way that platform's release SDK is built. Pulp's UI target names
 (`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
 `pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
 `~/.local/share/pulp/vellum/<tag>` and verifies by digest; Pulp's own UI
-directories are not built. Vellum ships a darwin-arm64 SDK only, so Intel and
-the other platforms keep Pulp's own UI.
+directories are not built. The list holds `darwin-arm64` alone, so the
+required `macos` gate on Apple Silicon is the one leg in this mode, and Intel
+and the other platforms keep Pulp's own UI. Moving a platform into the mode is
+one entry in that list (plus its `pulp.lock` Vellum SDK pin); a runner whose
+OS or architecture maps to no release platform fails the configure.
 
 The gate's exact GPU-audio provider proof is off in this mode: it binds GPU
 audio to Pulp's own Skia/Dawn, and in the mode Dawn is Vellum's provider
