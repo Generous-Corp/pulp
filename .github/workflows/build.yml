@@ -3979,7 +3979,10 @@ jobs:
       # advisory flake-exoneration-shadow job: it runs only on a red ctest,
       # needs nothing but the uploaded JUnit and the GitHub API, and took
       # about 95 s of every failed gate job while the verdict was already
-      # known. The instruments that stay read the build tree.
+      # known. Likewise the receipts instrument only keys tests and writes
+      # receipts here; reading the receipt history (~35 s of API reads on
+      # every merge-group job) is deferred to the advisory
+      # test-receipts-shadow job. What stays reads the build tree.
       - name: Merge-group shadow instruments
         if: >-
           always() && github.event_name == 'merge_group' && runner.os == 'macOS'
@@ -3996,6 +3999,7 @@ jobs:
             --junit "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/ctest.junit.xml" \
             --selected-json "$RUNNER_TEMP/ctest-evidence/selected.json" \
             --ctest-outcome "${{ steps.ctest.outcome }}" --hours 24 --exoneration deferred \
+            --receipts-lookup deferred \
             --work-dir "$RUNNER_TEMP/merge-group-shadows" || true
 
       # The per-test receipts the shadow step above wrote (keys of the tests
@@ -4014,6 +4018,23 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 14
+
+      # The receipts instrument's measurement (keys, results, always-run
+      # reasons), for the advisory test-receipts-shadow job to judge against
+      # the receipt history. A separate artifact: a receipt archive must hold
+      # test-receipts.json alone, or its readers refuse it.
+      - name: Upload per-test receipt measurement (shadow)
+        if: >-
+          always() && github.event_name == 'merge_group' && runner.os == 'macOS'
+          && steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-receipts-eval-macos
+          path: ${{ runner.temp }}/merge-group-shadows/test-receipts-eval.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
 
       # Observation, not a gate. A ctest SKIP reads exactly like a PASS on this
       # check, so a test that has never run once is indistinguishable from one
@@ -4564,9 +4585,12 @@ jobs:
       # PULP_BUILD_EXAMPLES=OFF gating) so there are no bundles to upload.
       # A convenience download for people: no workflow, script or repository
       # reads plugins-macos, and the bundles were already built and tested. An
-      # upload stall here after a green suite once ejected a merge batch.
+      # upload stall here after a green suite once ejected a merge batch. Not
+      # on merge_group: the 216 MB upload took 69-104 s of the required
+      # `macos` job after its verdict was known. A workflow_dispatch run of
+      # the branch (no pr_number) still uploads them.
       - name: Upload plugin bundles (macOS)
-        if: (success() && runner.os == 'macOS' && github.event_name != 'pull_request') && inputs.pr_number == ''
+        if: (success() && runner.os == 'macOS' && github.event_name != 'pull_request' && github.event_name != 'merge_group') && inputs.pr_number == ''
         continue-on-error: true
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -5317,6 +5341,52 @@ jobs:
           fi
           python3 tools/ci/flake_exoneration_shadow.py --repo "$GITHUB_REPOSITORY" \
             --junit "$junit" --head "$GITHUB_SHA" --hours 24 || true
+
+  # The per-test receipts SHADOW's lookup (tools/ci/test_receipts_shadow.py
+  # evaluate), off the required job's critical path. The macOS leg keys the
+  # tests and uploads its measurement; this job reads the trusted receipts
+  # uploaded before that measurement and annotates what a receipt-keyed skip
+  # would have done. It decides nothing, so it never holds `macos`.
+  test-receipts-shadow:
+    name: test-receipts-shadow (advisory)
+    needs: [build]
+    if: >-
+      (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
+      && !cancelled()
+      && github.event_name == 'merge_group'
+    # GitHub-hosted: API reads only, and it must never take a gate slot.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci
+            tools/scripts
+          sparse-checkout-cone-mode: true
+      - name: Download the macOS receipt measurement
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: test-receipts-eval-macos
+          path: ${{ runner.temp }}/test-receipts-eval
+      - name: Per-test receipts lookup (shadow)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          inputs="$RUNNER_TEMP/test-receipts-eval/test-receipts-eval.json"
+          if [ ! -s "$inputs" ]; then
+            echo "::notice title=test-receipts-shadow::no macOS receipt measurement in this run; nothing to judge"
+            exit 0
+          fi
+          python3 tools/ci/test_receipts_shadow.py evaluate --inputs "$inputs" \
+            --repository "$GITHUB_REPOSITORY" --token "$GH_TOKEN" || true
 
   # Names the cause of each failed job in this run as a `ci.cause/v1` record,
   # printed as a `::notice title=ci-cause::` annotation. A job's own log can be

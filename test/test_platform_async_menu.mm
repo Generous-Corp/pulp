@@ -257,24 +257,29 @@ TEST_CASE("an anchored native menu tracks, keeps scope timers running, and repor
     MainThreadScope scope;
     int ticks_while_tracking = 0;
     bool tracking = false;
-    MainThreadTimer ticker(scope, [&] {
-        if (tracking)
-            ++ticks_while_tracking;
-    });
     NSMenu* tracked = nil;
-    MainThreadTimer chooser(scope, [&] {
-        [tracked performActionForItemAtIndex:1]; // "Copy"
-        [tracked cancelTracking];
+    // The scripted close follows the second tick that lands inside the
+    // tracking loop, so it is driven by what the test proves (timers run during
+    // tracking) rather than by elapsed time. A cancel sent before the menu is
+    // fully up is ignored, so every later tick repeats it until tracking ends.
+    MainThreadTimer ticker(scope, [&] {
+        if (!tracking)
+            return;
+        if (++ticks_while_tracking >= 2)
+            [tracked cancelTracking];
     });
+    // Bounds the tracking session if the ticks never arrive.
+    MainThreadTimer backstop(scope, [&] { [tracked cancelTracking]; });
     float tracked_min_width = 0;
     OnTracking on_tracking([&](NSMenu* menu) {
-        // Retained: if tracking ends before the chooser fires, the chooser
-        // still runs against a live menu and the test fails on the choice
-        // instead of crashing.
         tracked = [menu retain];
         tracked_min_width = static_cast<float>(menu.minimumWidth);
+        // Choose as tracking begins, so the choice has no delay for an end of
+        // tracking from outside the process (another process's menu, panel or
+        // activation change) to race against.
+        [menu performActionForItemAtIndex:1]; // "Copy"
         tracking = true;
-        chooser.fire_after(150ms);
+        backstop.fire_after(2000ms);
     });
     ticker.fire_every(10ms);
     std::optional<std::optional<int>> got;
@@ -283,7 +288,7 @@ TEST_CASE("an anchored native menu tracks, keeps scope timers running, and repor
     REQUIRE(pump_until([&] { return got.has_value(); }));
     tracking = false;
     ticker.cancel();
-    chooser.cancel();
+    backstop.cancel();
     REQUIRE(tracked != nil);
     [tracked release];
     REQUIRE(tracked_min_width >= 160);
