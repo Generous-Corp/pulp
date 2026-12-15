@@ -1714,7 +1714,7 @@ says "waiting on receipts" until 20 such groups have been compared.
 
 The same merge-group step also computes **per-test content-hash receipts in
 shadow mode** (`tools/ci/test_receipts_shadow.py`, notice
-`pulp-test-receipts-shadow/v1`). Each ctest entry gets a key: its normalised
+`pulp-test-receipts-shadow/v2`). Each ctest entry gets a key: its normalised
 command and properties, the bytes of its executable and of every file its
 command names, the toolchain, the CI policy files, and then for a script test
 the blob ids of its declared inputs (`test/ctest_script_inputs/`), or for a
@@ -1725,9 +1725,16 @@ that passed, and the names that failed, as the `test-receipts-macos`
 artifact, only from merge-group runs. Reading the receipt history is not
 done in the gate job: it uploads its measurement (keys, results, always-run
 reasons) as `test-receipts-eval-macos`, and the advisory
-`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups only)
-runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
-trusted receipts uploaded before the measurement and reports how many
+`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups and
+pull requests) runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
+trusted receipts uploaded before the measurement. On a pull request head the
+macOS job instead uploads `test-receipts-eval-macos-pr` (3-day retention, never
+`test-receipts-macos`), and the lookup reports same-PR reuse as a separate,
+informational number. Only runs that execute the full macOS CTest step produce a
+pull-request measurement; the fast tier produces none. The measurement is keyed from
+the tested merge commit and its first parent, and the lookup reads a run's artifact only
+after the run record shows this repository, this pull request and a non-fork head. It
+reports how many
 selected tests a receipt-keyed skip WOULD have skipped and their
 test-seconds (its job summary: "Per-test receipts (shadow): would skip N of
 M tests"). The lookup was about 35 s of API reads on every merge-group gate
@@ -4720,7 +4727,8 @@ could rewrite those. It refuses a head with no counted record bound to its
 
 - **Trigger:** `workflow_run` when a Build and Test run completes. It runs from
   main, with no checkout, for same-repository `pull_request` and
-  `workflow_dispatch` runs only.
+  `workflow_dispatch` runs only. A separate job opens or updates the tracking
+  issue on publisher failure and closes it when the publisher succeeds.
 - **The tiered job's own token:** the guard also reads the `macos` job's
   `GITHUB_TOKEN Permissions` log group and refuses if `Checks` is `write`.
   `build.yml` grants `checks: read` explicitly, which satisfies that.
@@ -5800,6 +5808,12 @@ tartci's profiles or from observed runner names.
    runners.
 
 ### Routing overrides
+
+For an override with seven days or less remaining, the topology report emits
+an `override-expiring` warning with its ID, owner, and revert condition. The
+warning leaves the check green. When the check fails, the hourly workflow
+opens or updates “Runner topology check failed on main,” which names the
+owner. The next green run closes the issue.
 
 A lane whose contracted value is a deliberate temporary state cites an entry in
 `runner_topology.json`'s `overrides` array by `override_id`. Each override

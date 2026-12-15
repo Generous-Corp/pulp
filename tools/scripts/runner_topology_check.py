@@ -1988,6 +1988,11 @@ def override_findings(contract: Contract, today) -> list[Finding]:
             f"{st.id}: {json.dumps(st.value)} owned by {st.owner}, since "
             f"{st.since} ({st.age_days}d), expires {st.expires} "
             f"({st.days_left}d left)"))
+        if st.days_left is not None and 0 <= st.days_left <= 7:
+            findings.append(Finding(
+                WARN, "override-expiring", st.subject,
+                f"{st.id} expires in {st.days_left} day(s); owner {st.owner}; "
+                f"revert condition: {st.revert_condition}"))
     return findings
 
 
@@ -2038,6 +2043,13 @@ def run_static(contract: Contract, contract_path: Path, snapshot_path: Path | No
         return 2
     rows = static_audit.evaluate(contract, snapshot, workflows_dir, repo)
     statuses, problems = static_audit.check_overrides(contract.raw, contract, today)
+    problems.extend(
+        ("override-expiring", status.subject,
+         f"{status.id} expires in {status.days_left} day(s); owner {status.owner}; "
+         f"revert condition: {status.revert_condition}")
+        for status in statuses
+        if status.days_left is not None and 0 <= status.days_left <= 7
+    )
     if as_json:
         print(static_audit.rows_json(rows, statuses, problems))
     else:
