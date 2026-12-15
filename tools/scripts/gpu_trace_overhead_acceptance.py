@@ -3666,7 +3666,6 @@ def a2t_scope_touched_by_event(
         cwd=repository,
         check=False,
         capture_output=True,
-        text=True,
     )
     if completed.returncode not in (0, 1):
         raise ValueError("cannot determine whether the event changes an A2T scope path")
