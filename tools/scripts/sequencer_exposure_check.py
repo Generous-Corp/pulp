@@ -962,7 +962,7 @@ def validate_release_evidence(
     document: Any, repo_root: Path, *, timeout_seconds: float | None = None
 ) -> list[str]:
     """Bind every released evidence claim with one bounded Git object batch."""
-    errors: list[str] = []
+    errors = _tracked_errors()
     if not isinstance(document, dict) or not isinstance(document.get("rows"), list):
         return errors
     claims: list[tuple[int, str, str, list[Any], str]] = []
@@ -1240,7 +1240,7 @@ def validate_git_provenance(
         metadata = facts.commit_metadata({item[4] for item in rows})
         ancestry = facts.reachable_commits()
         reachable = set(ancestry.stdout.splitlines()) if ancestry.returncode == 0 else set()
-        errors: list[str] = []
+        errors = _tracked_errors()
         for index, row, _release, accepted, merge, mode, pr in rows:
             where = f"ledger.rows[{index}].release"
             if index in fetch_errors:
@@ -1298,7 +1298,7 @@ def validate_tombstone_provenance(
     document: Any, repo_root: Path, head: str = "HEAD"
 ) -> list[str]:
     """Prove released removals name a real commit in protected history."""
-    errors: list[str] = []
+    errors = _tracked_errors()
     if not isinstance(document, dict) or not isinstance(document.get("tombstones"), list):
         return errors
     for index, tombstone in enumerate(document["tombstones"]):
@@ -1372,6 +1372,21 @@ def validate_tombstone_provenance(
             errors.append(
                 f"{where}: removal snapshot lacks the matching pending tombstone identity"
             )
+    return errors
+
+
+_KNOWN_FAILURES: list[list[str]] = []
+
+
+def _tracked_errors() -> list[str]:
+    """An error list whose contents survive a later Git timeout.
+
+    Validators collect confirmed failures locally and return them at the end; a
+    timeout raised in between would drop them. main() harvests every tracked
+    list when that happens, so a known failure still exits 1.
+    """
+    errors: list[str] = []
+    _KNOWN_FAILURES.append(errors)
     return errors
 
 
@@ -1725,7 +1740,7 @@ def _load_base_transition_with_receipt(
     base: str,
     comparison: GitComparisonProvenance | None = None,
 ) -> tuple[Any | None, list[str], list[str], GitComparisonProvenance]:
-    errors: list[str] = []
+    errors = _tracked_errors()
     comparison = comparison or resolve_git_comparison(
         repo_root, base, source="sequencer_cli_base"
     )
@@ -1788,7 +1803,7 @@ def _load_sequencer_trailers(
     if log.returncode != 0:
         return [], [f"transition: cannot inspect commit trailers: {log.stderr.strip()}"]
     trailer_ids: list[str] = []
-    errors: list[str] = []
+    errors = _tracked_errors()
     for line in log.stdout.replace("\x00", "\n").splitlines():
         if not line.startswith("Sequencer-Exposure:"):
             continue
@@ -1812,7 +1827,7 @@ def _mechanical_version_paths(
     lasts exactly as long as the diff stays mechanical.
     """
     matched: set[str] = set()
-    errors: list[str] = []
+    errors = _tracked_errors()
     for path in changed_paths:
         keys = MECHANICAL_VERSION_ARTIFACTS.get(path)
         if not keys:
@@ -1860,7 +1875,7 @@ def _mechanical_workflow_paths(
 ) -> tuple[set[str], list[str]]:
     """Classify workflow files whose complete diff only changes ``uses:`` lines."""
     matched: set[str] = set()
-    errors: list[str] = []
+    errors = _tracked_errors()
     for path in changed_paths:
         if not path.startswith(".github/workflows/"):
             continue
@@ -1893,7 +1908,7 @@ def _semantic_added_paths(
         "midi_clock", "midi-clock", "clock_chaser", "clock-chaser",
     )
     matched: set[str] = set()
-    errors: list[str] = []
+    errors = _tracked_errors()
     for path in changed_paths:
         if not path.startswith(candidate_prefixes):
             continue
@@ -2230,11 +2245,14 @@ def main(argv: list[str] | None = None) -> int:
     errors.extend(validate_schema_contract(schema))
     global _GIT_DEADLINE
     previous_deadline = _GIT_DEADLINE
+    _KNOWN_FAILURES.clear()
     _GIT_DEADLINE = time.monotonic() + PROVENANCE_TOTAL_TIMEOUT_SECONDS
     try:
         with git_probe_runner(_run_git_with_retry):
             _validate_git(args, repo_root, document, errors)
     except subprocess.TimeoutExpired:
+        for known in _KNOWN_FAILURES:
+            errors.extend(error for error in known if error not in errors)
         print("sequencer exposure check: NOT CHECKED (timeout)", file=sys.stderr)
         if not errors:
             return EXIT_NOT_CHECKED

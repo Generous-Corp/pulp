@@ -542,6 +542,24 @@ def staged_failure_control(root: Path, valid: dict) -> None:
     _CHECK_TALLY["clean"] += 1
 
 
+def validator_failure_survives_timeout_control(root: Path) -> None:
+    """A failure a validator collected but had not returned yet is not lost to a later timeout."""
+    schema = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+    args = ["--repo-root", str(root), "--schema", str(schema), "--base", "HEAD"]
+
+    def collects_then_times_out(*_args, **_kwargs):
+        errors = sequencer_exposure_check._tracked_errors()
+        errors.append("known provenance failure")
+        raise subprocess.TimeoutExpired(["git"], 30)
+
+    out = io.StringIO()
+    with mock.patch.object(sequencer_exposure_check, "validate_git_provenance", side_effect=collects_then_times_out), \
+         redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main(args)
+    assert rc == 1 and "known provenance failure" in out.getvalue(), (rc, out.getvalue())
+    _CHECK_TALLY["clean"] += 1
+
+
 def shell_exit_controls() -> None:
     """Both shell callers map checker exit 3 to NOT CHECKED and any other nonzero to a failure."""
     repo = Path(__file__).resolve().parents[2]
@@ -904,6 +922,7 @@ def main() -> int:
         schema_path = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
         git_timeout_controls(root, valid)
         staged_failure_control(root, valid)
+        validator_failure_survives_timeout_control(root)
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         schema_errors = validate_schema_contract(schema)
         if schema_errors:
