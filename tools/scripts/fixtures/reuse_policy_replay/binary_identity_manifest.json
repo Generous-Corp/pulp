@@ -1,0 +1,1205 @@
+{
+ "schema": "pulp-reuse-replay-scenario/v1",
+ "name": "binary identity manifest",
+ "what_happened": "an executable-bytes key alone would have hidden six final failures in two weeks of merge groups: a CLI shell-out test whose spawned CLI changed, and menu and popup tests whose verdicts depend on the window server",
+ "cases": [
+  {
+   "label": "a spawned CLI whose bytes moved reruns the test that drives it, though the test's own bytes did not",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "cli create",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "cli create",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p2",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 0,
+    "skipped_test_seconds": 10.0
+   }
+  },
+  {
+   "label": "an environment-bound test always runs, even on identical bytes; its failure is a hazard red, not a false skip",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "menu tracks",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": true
+       }
+      },
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "menu tracks",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": true
+       }
+      },
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 1,
+    "skipped_test_seconds": 10.0
+   }
+  },
+  {
+   "label": "an unknown environment class runs like a bound one",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "popup closes",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": null
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "popup closes",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": null
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 1
+   }
+  },
+  {
+   "label": "control: an injected failure on an identity a trusted base passed is a false skip, so the scorer can see one",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "unit",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 1,
+    "hazard_reds": 1,
+    "verdict": "UNSAFE: false skips"
+   }
+  },
+  {
+   "label": "a test that needed a retry in a group within the last 7 days runs",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g9",
+      "run_kind": "merge_group",
+      "pr": 9,
+      "head_sha": "hg9",
+      "group_sha": "mg9",
+      "checkout_sha": "mg9",
+      "checkout_parents": [
+       "bg9",
+       "hg9"
+      ],
+      "base_sha": "bg9",
+      "merge_tree": "tg9",
+      "runner_image": null,
+      "created_at": "2026-12-03T10:00:00Z",
+      "completed_at": "2026-12-03T11:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "unit",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g9": [
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 1
+   }
+  },
+  {
+   "label": "a base that completed more than 24 hours earlier is no evidence",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-05T09:00:00Z",
+      "completed_at": "2026-12-05T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "unit",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 0,
+    "skipped_test_seconds": 0.0
+   }
+  },
+  {
+   "label": "a base group that went red is not trusted",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "other",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e3",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "unit",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 0
+   }
+  },
+  {
+   "label": "a base that finished after the group started is not evidence",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T11:00:00Z",
+      "completed_at": "2026-12-06T12:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 1
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "unit",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 0
+   }
+  },
+  {
+   "label": "a registration or data change, or an unknown component, reruns the test",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 3
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "reg",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e4",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "data",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e5",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "unknown",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e6",
+        "products": null,
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "reg",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e4",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r2",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "data",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e5",
+        "products": "p1",
+        "data": "d2",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "unknown",
+       "outcome": "fail",
+       "attempts": 2,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e6",
+        "products": null,
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 0
+   }
+  },
+  {
+   "label": "positive control: identical identity on a passing test is skipped",
+   "policy": "binary-identity-manifest",
+   "corpus": {
+    "runs": [
+     {
+      "run_id": "g10",
+      "run_kind": "merge_group",
+      "pr": 10,
+      "head_sha": "hg10",
+      "group_sha": "mg10",
+      "checkout_sha": "mg10",
+      "checkout_parents": [
+       "bg10",
+       "hg10"
+      ],
+      "base_sha": "bg10",
+      "merge_tree": "tg10",
+      "runner_image": null,
+      "created_at": "2026-12-06T10:00:00Z",
+      "completed_at": "2026-12-06T11:30:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     },
+     {
+      "run_id": "g11",
+      "run_kind": "merge_group",
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_sha": "mg11",
+      "checkout_sha": "mg11",
+      "checkout_parents": [
+       "bg11",
+       "hg11"
+      ],
+      "base_sha": "bg11",
+      "merge_tree": "tg11",
+      "runner_image": null,
+      "created_at": "2026-12-06T12:00:00Z",
+      "completed_at": "2026-12-06T13:00:00Z",
+      "ctest": {
+       "ran": true,
+       "complete": true,
+       "failed": 0
+      },
+      "build_failed": false,
+      "observed_decision": null
+     }
+    ],
+    "pairs": [
+     {
+      "pr": 11,
+      "head_sha": "hg11",
+      "group_run_id": "g11",
+      "stacked": false,
+      "heads": []
+     }
+    ],
+    "tests": {
+     "g10": [
+      {
+       "test_id": "cli create",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ],
+     "g11": [
+      {
+       "test_id": "cli create",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e1",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      },
+      {
+       "test_id": "unit",
+       "outcome": "pass",
+       "attempts": 1,
+       "duration_s": 10.0,
+       "identity": {
+        "exe": "e2",
+        "products": "p1",
+        "data": "d1",
+        "registration": "r1",
+        "env_bound": false
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "false_skips": 0,
+    "hazard_reds": 0,
+    "skipped_test_seconds": 20.0,
+    "flake_skips": 0
+   }
+  }
+ ]
+}

@@ -59,6 +59,21 @@ system Node installation, `build.yml` first provisions the exact Node
 `22.15.0` toolchain with `actions/setup-node@v7` and a lockfile-keyed npm cache;
 that version supplies the `zstdDecompressSync` API used by the `.fig` lane.
 
+The two `RUN_SERIAL` suites (`pulp-browser-capture-process-lifecycle` and
+`pulp-browser-capture-node-integration`) also run in the `browser-capture` job,
+on GitHub-hosted `macos-15`, beside the gate. They need only Node and the
+pinned Chrome, so that job checks out the tree, sets up the Node that
+`tools/toolchain/manifest.toml` pins, installs Chrome with a copy of the gate's
+"Install pinned Chrome" step (`test_build_workflow.py` keeps the two
+identical) and runs `tools/ci/run_browser_capture_suite.sh`.
+The runner fails if `PULP_DESIGN_BROWSER` is not an executable or if any case
+skipped for want of a browser. The job is advisory for now: the gate's ctest
+still runs both suites, nothing needs the job, and `continue-on-error` keeps
+its result out of the run's conclusion. It runs on merge groups whenever the
+macOS leg runs the suite (not on pull request heads, whose `pr-fast` tier
+holds neither suite), and fails closed when `classify` did not succeed. To run the suites yourself, set `PULP_DESIGN_BROWSER` to the
+pinned Chrome and run the script.
+
 The arm64 macOS legs of `build.yml` (required gate) and `build-macos.yml`
 (retarget) also configure `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`: they compile
 the GPU-audio hardware-evidence binaries but never run them, because their tests
