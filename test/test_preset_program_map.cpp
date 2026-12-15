@@ -128,7 +128,7 @@ TEST_CASE("renumbering a bank to its own number is a no-op, not a collision",
 
 TEST_CASE("arguments that reference the map's own strings survive the mutation",
           "[state][preset][program]") {
-    {
+    SECTION("assign") {
         // assign() erases the slot the key reference points at.
         ProgramMap map;
         map.assign({0, 3}, "factory:A");
@@ -137,7 +137,7 @@ TEST_CASE("arguments that reference the map's own strings survive the mutation",
         REQUIRE(map.position_of("factory:A") == BankProgram{2, 9});
         REQUIRE_FALSE(map.key_at({0, 3}).has_value());
     }
-    {
+    SECTION("insert") {
         // Adding a bank before an existing one shifts the bank the key reference points at.
         ProgramMap map;
         map.assign({9, 0}, "user:x");
@@ -146,7 +146,7 @@ TEST_CASE("arguments that reference the map's own strings survive the mutation",
         REQUIRE(map.assign({2, 0}, name));
         REQUIRE(map.key_at({2, 0}) == "Leads");
     }
-    {
+    SECTION("rekey") {
         // rekey() rewrites the slot string old_key references, then retires old_key's seen mark.
         ProgramMap map;
         map.pin_defaults({{"factory:", "Factory", {"factory:A"}}});
