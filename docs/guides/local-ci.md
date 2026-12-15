@@ -5808,7 +5808,10 @@ consuming workflow before calling one of these a black hole:
   disabled for cost control, so the live value is the `local-only` sentinel: a
   documented off-switch, not a label set. `runner_topology.json` contracts that
   sentinel as this lane's `expect`, so the intended off state reads as
-  compliant rather than as drift. It previously contracted `["macos-15"]` while
+  compliant rather than as drift. The `macos-overflow-local-only` override
+  records this decision with an expiry. Because the owner rule is no paid hosted
+  runners, an expired override is renewed, not reverted, until hosted overflow
+  is re-approved. It previously contracted `["macos-15"]` while
   the variable held the sentinel, which parked a `severity: required` lane at a
   permanent `ERROR [drift]` for its own intended state — a standing red trains
   readers to skim the report, and a genuine drift then hides in the noise.
