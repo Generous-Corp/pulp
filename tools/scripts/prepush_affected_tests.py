@@ -140,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
         str(args.budget_secs),
         "--jobs",
         str(args.jobs),
+        # A configured but unbuilt tree cannot run every selected test; say so
+        # instead of reporting the missing artifact as a failure. CI never sets this.
+        "--unbuilt-not-checked",
     ]
     print(f"prepush-affected-tests: running against {args.base} from {build}", file=sys.stderr)
     return subprocess.run(command, cwd=root, check=False).returncode

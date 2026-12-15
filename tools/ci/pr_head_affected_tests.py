@@ -85,6 +85,8 @@ import vellum_suite_lane  # noqa: E402
 import vellum_version_gate  # noqa: E402
 
 SCHEMA = "pulp-pr-head-affected-tests/v1"
+# The pre-push hook reads 77 as NOT CHECKED (see tools/scripts/prepush_affected_tests.py).
+NOT_CHECKED = 77
 DEFAULT_BUDGET_SECS = 600
 # An approved head's attempt runs what the budgeted attempt deferred. Past this
 # it defers the rest to the merge queue as before, never fails for time.
@@ -832,6 +834,38 @@ def junit_failure_evidence(path: Path) -> dict[str, str]:
     return evidence
 
 
+_MISSING_MARKERS = ("cannot find", "no such file", "not found", "does not exist")
+
+
+def unbuilt_prerequisites(junit_dir: Path, build: Path, failed: list[str]) -> dict[str, str]:
+    """Failed tests whose output names a missing path under the build tree.
+
+    A configured but unbuilt tree lacks artifacts a selected test installs or
+    runs (a static library, a CLI binary). That test did not fail on the change:
+    it could not run. Only a failure whose own output both names a path under
+    ``build`` that does not exist and says it is missing counts; a test that
+    fails with its artifact present stays a failure.
+    """
+    wanted = set(failed)
+    found: dict[str, str] = {}
+    prefix = re.escape(str(build))
+    for report in sorted(junit_dir.glob("batch-*.xml")):
+        for case in ET.parse(report).getroot().iter("testcase"):
+            name = case.get("name", "")
+            node = case.find("failure")
+            if node is None:
+                node = case.find("error")
+            if name not in wanted or node is None:
+                continue
+            for line in (node.text or "").splitlines():
+                if not any(marker in line.lower() for marker in _MISSING_MARKERS):
+                    continue
+                for token in re.findall(prefix + r"/[^\s'\"():,]+", line):
+                    if not Path(token).exists():
+                        found.setdefault(name, token)
+    return found
+
+
 def annotation_escape(value: str) -> str:
     """Keep GitHub workflow-command fields one-line and lossless."""
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -1094,6 +1128,10 @@ def main(argv: list[str] | None = None) -> int:
                              "tests it passed on the same tested commit are not run again")
     parser.add_argument("--summary-json", type=Path,
                         help="write the summary and the test lists here")
+    parser.add_argument("--unbuilt-not-checked", action="store_true",
+                        help="report a failure caused by a missing build artifact as NOT "
+                             "CHECKED (exit 77) instead of a failure; for a local pre-push "
+                             "run on a tree that is configured but not built")
     parser.add_argument("--dry-run", action="store_true", help="print the selection only")
     parser.add_argument("--check-diff-scoped", action="store_true",
                         help="only check that the diff-scoped checks carry PULP_DIFF_SCOPED")
@@ -1187,6 +1225,13 @@ def main(argv: list[str] | None = None) -> int:
         critical = priority_count(plan, plan["tests"])
         results = run_budgeted(build, plan["tests"], budget, args.jobs,
                                args.label_exclude, junit_dir, chunk, critical)
+    unbuilt: dict[str, str] = {}
+    if args.unbuilt_not_checked and results["failed"] and plan["tests"]:
+        unbuilt = unbuilt_prerequisites(junit_dir, build, results["failed"])
+        results["failed"] = [t for t in results["failed"] if t not in unbuilt]
+        for test, artifact in sorted(unbuilt.items()):
+            print(f"pr-head-affected-tests: NOT CHECKED (unbuilt prerequisite): {test} needs "
+                  f"{artifact}, which this tree has not built; build it or let CI run it.")
     pre_existing: list[str] = []
     if results["failed"]:
         try:
@@ -1225,6 +1270,7 @@ def main(argv: list[str] | None = None) -> int:
         "changed_files": plan["changed"], "families": plan["families"],
         "selected": len(plan["tests"]), "passed": len(results["passed"]),
         "failed": len(results["failed"]), "pre_existing_on_base": len(pre_existing),
+        "unbuilt_not_checked": len(unbuilt),
         "skipped_for_budget": len(results["skipped"]),
         "merge_only_skipped_for_budget": len(blocking),
         "deferred_to_merge_queue": len(deferred),
@@ -1277,9 +1323,12 @@ def main(argv: list[str] | None = None) -> int:
                    f"reproduce=`{reproduce}`; safe_to_auto_apply=no; "
                    f"verify=`{reproduce}` passes")
         print(f"::error title=pr-head-affected-tests::{message}")
-    return 1 if (results["failed"] or blocking or excluded_required
-                 or plan.get("empty_required_families") or inputs_error
-                 or missing_required or unexecuted_required) else 0
+    if (results["failed"] or blocking or excluded_required
+            or plan.get("empty_required_families") or inputs_error
+            or missing_required or unexecuted_required):
+        return 1
+    # Nothing failed, but a test could not run: not a pass, and not a failure.
+    return NOT_CHECKED if unbuilt else 0
 
 
 if __name__ == "__main__":

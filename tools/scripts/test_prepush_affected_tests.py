@@ -151,6 +151,27 @@ def test_a_build_tree_pulp_cannot_target_is_unbuilt() -> None:
         assert calls == [], "pulp must not run for a tree it cannot build"
 
 
+def test_the_runner_is_told_to_report_unbuilt_prerequisites_as_not_checked() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root, build = _configured_root(tmp)
+        seen: list[list[str]] = []
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            seen.append(command)
+            return subprocess.CompletedProcess(command, 77, "", "")
+
+        original_run, original_build = module.subprocess.run, module.build_affected_targets
+        module.subprocess.run = run
+        module.build_affected_targets = lambda *args: 0
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert module.main(["--root", str(root)]) == 77
+        finally:
+            module.subprocess.run = original_run
+            module.build_affected_targets = original_build
+        assert "--unbuilt-not-checked" in seen[-1]
+
+
 if __name__ == "__main__":
     test_missing_build_is_an_explicit_skip()
     test_find_build_requires_configure_marker()
@@ -159,4 +180,5 @@ if __name__ == "__main__":
     test_missing_pulp_binary_is_unbuilt_not_a_crash()
     test_a_failing_build_never_forwards_its_own_exit_code()
     test_a_build_tree_pulp_cannot_target_is_unbuilt()
+    test_the_runner_is_told_to_report_unbuilt_prerequisites_as_not_checked()
     print("prepush_affected_tests: ok")

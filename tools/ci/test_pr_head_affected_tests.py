@@ -1445,6 +1445,92 @@ class ExitCodeTests(unittest.TestCase):
         run.assert_called_once()
 
 
+class UnbuiltPrerequisiteTests(unittest.TestCase):
+    """A missing build artifact is NOT CHECKED locally; a real failure still fails."""
+
+    def _junit(self, directory: Path, name: str, text: str) -> None:
+        (directory / "batch-0.xml").write_text(
+            '<testsuite><testcase name="%s"><failure message="Failed">%s</failure></testcase></testsuite>'
+            % (name, text), encoding="utf-8")
+
+    def _main(self, tmp: Path, failed: list[str], *, flag: bool = True) -> int:
+        plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
+                "tests": failed, "merge_only": []}
+        results = {"passed": [], "failed": list(failed), "skipped": [], "notrun": [],
+                   "excluded_or_absent": [], "seconds": 1.0}
+        out = io.StringIO()
+        argv = ["--build-dir", str(tmp / "build"), "--junit-dir", str(tmp / "junit")]
+        with mock.patch.object(step, "diff_paths", return_value=["x.py"]), \
+                mock.patch.object(step, "inventory_tests", return_value={}), \
+                mock.patch.object(step, "select", return_value=plan), \
+                mock.patch.object(step, "run_budgeted", return_value=results), \
+                mock.patch.object(step, "label_base_failures", return_value={}), \
+                contextlib.redirect_stdout(out):
+            code = step.main(argv + (["--unbuilt-not-checked"] if flag else []))
+        self.output = out.getvalue()
+        return code
+
+    def _tree(self, tmp: str) -> Path:
+        root = Path(tmp)
+        (root / "build").mkdir()
+        (root / "junit").mkdir()
+        return root
+
+    def test_a_missing_library_is_not_checked_not_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            missing = f"{root.resolve() / 'build'}/_deps/mbedtls-build/libeverest.a"
+            self._junit(root / "junit", "cmake-pulp-install-layout",
+                        f'file INSTALL cannot find "{missing}": No such file or directory.')
+            self.assertEqual(self._main(root, ["cmake-pulp-install-layout"]), step.NOT_CHECKED)
+            self.assertIn("NOT CHECKED (unbuilt prerequisite): cmake-pulp-install-layout needs", self.output)
+            self.assertIn('"unbuilt_not_checked": 1', self.output)
+            self.assertNotIn("CTEST_FAILURE", self.output)
+
+    def test_a_missing_binary_traceback_is_not_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            missing = f"{root.resolve() / 'build'}/tools/cli/pulp-cpp"
+            self._junit(root / "junit", "bench-report-schema-shellout",
+                        f"FileNotFoundError: [Errno 2] No such file or directory: '{missing}'")
+            self.assertEqual(self._main(root, ["bench-report-schema-shellout"]), step.NOT_CHECKED)
+
+    def test_control_a_failure_with_its_artifact_present_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            present = root.resolve() / "build" / "tools" / "cli"
+            present.mkdir(parents=True)
+            (present / "pulp-cpp").write_text("", encoding="utf-8")
+            self._junit(root / "junit", "bench-report-schema-shellout",
+                        f"FileNotFoundError: No such file or directory: '{present / 'pulp-cpp'}'")
+            self.assertEqual(self._main(root, ["bench-report-schema-shellout"]), 1)
+            self.assertIn("CTEST_FAILURE", self.output)
+
+    def test_control_an_ordinary_failure_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self._junit(root / "junit", "unit-a", "assertion failed: 1 != 2")
+            self.assertEqual(self._main(root, ["unit-a"]), 1)
+
+    def test_a_real_failure_beside_an_unbuilt_one_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            missing = f"{root.resolve() / 'build'}/lib/libx.a"
+            (root / "junit" / "batch-0.xml").write_text(
+                '<testsuite><testcase name="a"><failure>cannot find "%s"</failure></testcase>'
+                '<testcase name="b"><failure>boom</failure></testcase></testsuite>' % missing,
+                encoding="utf-8")
+            self.assertEqual(self._main(root, ["a", "b"]), 1)
+            self.assertIn("NOT CHECKED (unbuilt prerequisite): a needs", self.output)
+
+    def test_ci_without_the_flag_keeps_the_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            missing = f"{root.resolve() / 'build'}/lib/libx.a"
+            self._junit(root / "junit", "a", f'cannot find "{missing}"')
+            self.assertEqual(self._main(root, ["a"], flag=False), 1)
+
+
 class AdmissionTests(unittest.TestCase):
     """An approved head's attempt runs what the budgeted attempt deferred."""
 
