@@ -11,6 +11,7 @@
 // effects are methods on `InputRouterHost` — so a recorder host lets every one
 // of those rules run here, on every platform.
 
+#include <stdexcept>
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/view/platform/win_plugin_input_router.hpp>
@@ -89,13 +90,17 @@ public:
         ++downs;
         if (on_down_cb) on_down_cb();
     }
-    void on_mouse_up(Point) override { ++ups; }
+    void on_mouse_up(Point) override {
+        ++ups;
+        if (throw_on_up) throw std::runtime_error("release callback threw");
+    }
     void on_mouse_cancel(Point) override { ++cancels; }
     void on_mouse_drag(Point) override { ++drags; }
 
     std::vector<MouseButton> presses;
     int downs = 0, ups = 0, cancels = 0, cancelled_events = 0, drags = 0;
     std::function<void()> on_down_cb;
+    bool throw_on_up = false;
 };
 
 class ClaimOnPressRecognizer final : public GestureRecognizer {
@@ -427,6 +432,32 @@ TEST_CASE("a release for a button that is not the captured one is ignored",
     REQUIRE(router.gesture_button() == MouseButton::left);
     REQUIRE(probe->ups == 0);
     REQUIRE(host.count("release") == 0);
+}
+
+TEST_CASE("a throwing release callback still frees capture and finishes terminal",
+          "[win-input-router][wah-6]") {
+    Fixture fx;
+    auto* probe = fx.probe;
+    RecordingHost host(fx.root);
+    PluginInputRouter router(host);
+
+    router.on_mouse_down({10, 10}, MouseButton::left, 0);
+    REQUIRE(host.capture_held);
+    probe->throw_on_up = true;
+
+    router.on_mouse_up({10, 10}, MouseButton::left, 0);
+
+    REQUIRE(probe->ups == 1);
+    REQUIRE(host.count("release") == 1);
+    REQUIRE_FALSE(host.capture_held);
+    REQUIRE_FALSE(router.gesture_active());
+
+    // The session must be reusable: a leaked terminal phase would refuse
+    // the next press.
+    probe->throw_on_up = false;
+    router.on_mouse_down({10, 10}, MouseButton::left, 0);
+    REQUIRE(router.gesture_active());
+    REQUIRE(host.capture_held);
 }
 
 // ── Re-entrancy: Windows delivers messages from inside our own calls ────────
