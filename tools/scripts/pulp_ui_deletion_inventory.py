@@ -20,6 +20,7 @@ import subprocess
 import sys
 import textwrap
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
@@ -116,12 +117,45 @@ RENDER_2D = set("""
     render_loop_emscripten render_loop_state render_pass sdl3_surface
     skia_surface skia_surface_ganesh skp_capture texture_atlas
 """.split())
-RENDER_HOLD = set("""
+GPU_PASS_STEMS = frozenset("""
     draco_decoder gpu_pass gpu_pass_internal gpu_readback gpu_readback_layout
-    ktx2_decoder renderer3d renderer3d_internal renderer3d_probe renderer3d_scene
-    wgsl_compile wgsl_diagnostics
+    ktx2_decoder
 """.split())
+RENDERER3D_STEMS = frozenset({"renderer3d", "renderer3d_internal", "renderer3d_probe", "renderer3d_scene"})
+WGSL_STEMS = frozenset({"wgsl_compile", "wgsl_diagnostics"})
+RENDER_HOLD = GPU_PASS_STEMS | RENDERER3D_STEMS | WGSL_STEMS
 RENDER_HOLD_TARGETS = {"pulp-renderer3d-probe", "pulp-scene3d-inspect-native", "pulp-wgsl-validate"}
+RENDER_HOLD_REASON = "Resolve the retained GPU-pass, 3D or shared shader path before removing its renderer dependency."
+RENDER_MARKERS = ".github/pulp-ui-deletion"
+
+
+@dataclass(frozen=True)
+class RenderBoundary:
+    deletion_stems: set[str]
+    held_stems: frozenset[str]
+    held_targets: set[str]
+    ported_stems: frozenset[str]
+    relocated_stems: frozenset[str]
+    relocated_targets: set[str]
+
+    @classmethod
+    def from_tree(cls, root: Path, paths: set[str]) -> RenderBoundary:
+        # An export declaration records inheritance intent. Require explicit
+        # confirmation of the merged Vellum port and the Pulp WGSL relocation.
+        def verified(name: str) -> bool:
+            marker = f"{RENDER_MARKERS}/{name}"
+            if marker not in paths:
+                return False
+            path = root / marker
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != b"verified\n":
+                raise SystemExit(f"inventory error: invalid render boundary marker {marker}")
+            return True
+
+        ported = GPU_PASS_STEMS if verified("gpu-pass-ported") else frozenset()
+        relocated = WGSL_STEMS if verified("wgsl-relocated") else frozenset()
+        targets = {"pulp-wgsl-validate"} if relocated else set()
+        return cls(RENDER_2D | ported, RENDER_HOLD - ported - relocated,
+                   RENDER_HOLD_TARGETS - targets, ported, relocated, targets)
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
                    ".inc", ".m", ".mm", ".inl", ".ipp", ".tpp"}
@@ -177,19 +211,19 @@ def tracked_files(root: Path) -> set[str]:
     return {path.decode() for path in listing.split(b"\0") if path}
 
 
-def subsystem(path: str, scopes=SUBSYSTEMS) -> str | None:
+def subsystem(path: str, scopes=SUBSYSTEMS, *, render_stems=RENDER_2D | RENDER_HOLD) -> str | None:
     for prefix in reversed(scopes):
         if not path.startswith(prefix + "/"):
             continue
-        if prefix != "core/render" or PurePosixPath(path).stem in RENDER_2D | RENDER_HOLD:
+        if prefix != "core/render" or PurePosixPath(path).stem in render_stems:
             return prefix
     return None
 
 
-def deletion_candidate(path: str, owner: str | None) -> bool:
+def deletion_candidate(path: str, owner: str | None, render: RenderBoundary) -> bool:
     """True when `path` is a source candidate deleted together with `owner`."""
     return owner in ORIGINAL_SUBSYSTEMS and path.startswith(owner + "/") and (
-        (owner != "core/render" or PurePosixPath(path).stem in RENDER_2D)
+        (owner != "core/render" or PurePosixPath(path).stem in render.deletion_stems)
         and (owner != "core/view" or not path.startswith("core/view/js/"))
         and PurePosixPath(path).stem != "script_inspector_bridge")
 
@@ -290,7 +324,8 @@ def path_kind(path: str) -> str:
     return "source"
 
 
-def disposition(path: str, target: str, references: set[str], retirement: set[str]) -> tuple:
+def disposition(path: str, target: str, references: set[str], retirement: set[str],
+                render: RenderBoundary) -> tuple:
     if target == "pulp-jni" or path == "tools/cmake/PulpAndroid.cmake":
         return ("becomes_forwarder", HOST_PLATFORMS["android"],
                 "Keep the JNI/audio build and remove its legacy editor inputs on the UI-off route.")
@@ -321,13 +356,19 @@ def disposition(path: str, target: str, references: set[str], retirement: set[st
     if retained_view_path(path):
         return ("blocks_deletion", DESKTOP,
                 "Relocate the retained inspector bridge sources before removing core/view.")
-    if (PurePosixPath(path).stem in RENDER_HOLD or target in RENDER_HOLD_TARGETS
+    if (PurePosixPath(path).stem in render.held_stems or target in render.held_targets
             or any(ref.startswith(("core/render/", "pulp/render/"))
-                   and PurePosixPath(ref).stem in RENDER_HOLD for ref in references)):
-        return ("blocks_deletion", DESKTOP,
-                "Resolve the retained GPU-pass, 3D or shared shader path before removing its renderer dependency.")
+                   and PurePosixPath(ref).stem in render.held_stems for ref in references)):
+        return ("blocks_deletion", DESKTOP, RENDER_HOLD_REASON)
     if retirement and retirement <= {"retired", "container", "default-only"}:
         return ("deleted_with_it", (), "The in-tree Vellum test ledger identifies a legacy-only test or group.")
+    stems = {PurePosixPath(ref).stem for ref in references | {path}}
+    if stems & render.held_stems:
+        return ("unclassified", (), "Resolve the bare render filename before assigning a source boundary.")
+    if stems & render.ported_stems:
+        return ("moves_to_vellum", (), "Use the ported GPU pass, readback or decoder support.")
+    if stems & render.relocated_stems or target in render.relocated_targets:
+        return ("kept_in_pulp", (), "Use the relocated Pulp implementation.")
     owner = subsystem(path, ORIGINAL_SUBSYSTEMS)
     if owner == "core/timeline_view":
         return ("moves_to_vellum", (), "Move the view layer while retaining the Pulp timeline kernel.")
@@ -530,6 +571,7 @@ def classify_dependencies(texts, links, inputs, source_targets) -> dict:
 
 def inventory(root: Path) -> dict:
     paths = tracked_files(root)
+    render = RenderBoundary.from_tree(root, paths)
     texts = {
         path: (root / path).read_text(encoding="utf-8", errors="replace")
         for path in sorted(paths)
@@ -552,7 +594,9 @@ def inventory(root: Path) -> dict:
                 unparsed[path] = str(exc)
 
     # Host references also belong to core/view's legacy platform cutover.
-    owned_paths = {path: None if path.startswith(HOST_ROOT) else subsystem(path) for path in texts}
+    render_stems = render.deletion_stems | render.held_stems
+    owned_paths = {path: None if path.startswith(HOST_ROOT) else subsystem(path, render_stems=render_stems)
+                   for path in texts}
     targets = defaultdict(set)
     target_owners = {}
     for path, calls in parsed.items():
@@ -644,7 +688,7 @@ def inventory(root: Path) -> dict:
     def add(owner: str, path: str, kind: str, target: str, reference: str) -> None:
         # A consumer that is itself deleted with the same subsystem is not a
         # blocker; a retained file in that subsystem still depends on it.
-        if not deletion_candidate(path, owner) or path in {
+        if not deletion_candidate(path, owner, render) or path in {
                 "inspect/CMakeLists.txt", "core/view/platform/mac/plugin_view_host_mac.mm"}:
             entries[owner, path, kind, target].add(reference)
             if kind != "reference":
@@ -796,7 +840,7 @@ def inventory(root: Path) -> dict:
             consumers = source_consumers.get(path, [])
             if consumers and all(consumers):
                 retirement = set(consumers)
-        action, platforms, reason = disposition(path, target, refs, retirement)
+        action, platforms, reason = disposition(path, target, refs, retirement, render)
         row = {"path": path, "kind": kind, "consumer": path_kind(path), "disposition": action}
         if target:
             row["target"] = target
@@ -834,7 +878,7 @@ def inventory(root: Path) -> dict:
         "retained_render_boundary": {
             "device_only_targets_excluded": ["pulp::gpu-device", "pulp::gpu-device-api", "pulp::gpu-compute"],
             "renderer_paths_under_review": sorted(path for path in paths if path.startswith("core/render/")
-                                                  and PurePosixPath(path).stem in RENDER_HOLD),
+                                                  and PurePosixPath(path).stem in render.held_stems),
             "policy": "Resolve 3D, GPU pass, readback and shared shader code before deleting the "
                       "2D renderer. Preserve the GPU-audio provider on every platform.",
         },
@@ -846,7 +890,7 @@ def inventory(root: Path) -> dict:
         "dependencies": classify_dependencies(texts, links, inputs, source_targets),
         "deletion_paths": {
             owner: (scope[owner]["paths_by_class"].get("moves_to_vellum", [])
-                    if owner in scope else sorted(path for path in paths if deletion_candidate(path, owner)))
+                    if owner in scope else sorted(path for path in paths if deletion_candidate(path, owner, render)))
             for owner in SUBSYSTEMS
         },
         "legacy_host_deletion_paths": {

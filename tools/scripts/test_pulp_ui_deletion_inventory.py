@@ -230,6 +230,70 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
         self.assertEqual(set(includes), {"core/render/src/gpu_pass.cpp"})
         self.assertEqual(includes["core/render/src/gpu_pass.cpp"]["disposition"], "blocks_deletion")
 
+    def test_render_disposition_follows_port_and_relocation_evidence(self):
+        pass_stems = ("draco_decoder", "ktx2_decoder", "gpu_pass", "gpu_pass_internal",
+                      "gpu_readback", "gpu_readback_layout")
+        wgsl_stems = ("wgsl_compile", "wgsl_diagnostics")
+        renderer_stems = ("renderer3d", "renderer3d_internal", "renderer3d_probe", "renderer3d_scene")
+        header_dir = "core/render/include/pulp/render"
+        files = {f"{header_dir}/{stem}.hpp": "#pragma once\n"
+                 for stem in (*pass_stems, *wgsl_stems, *renderer_stems, "skia_surface")}
+        fixture_groups = ((pass_stems, 29), (wgsl_stems, 6), (renderer_stems, 30))
+        for stems, count in fixture_groups:
+            for index in range(count):
+                stem = stems[index % len(stems)]
+                reference = (f"{header_dir}/{stem}.hpp" if index % 2
+                             else f"pulp/render/{stem}.hpp")
+                files[f"test/fixtures/{stems[0]}_{index}.json"] = json.dumps({"path": reference})
+        files["core/render/CMakeLists.txt"] = (
+            "add_library(pulp-render)\nadd_library(pulp::render ALIAS pulp-render)\n"
+            "target_link_libraries(pulp-renderer3d-probe PRIVATE pulp::render)\n"
+            "target_link_libraries(pulp-scene3d-inspect-native PRIVATE pulp::render)\n"
+        )
+        for index, platform in enumerate(("ios", "ios", "linux", "win")):
+            files[f"integrations/legacy-platform-hosts/{platform}/src/host_{index}.mm"] = (
+                "#include <pulp/render/skia_surface.hpp>\n"
+            )
+        files["core/view/platform/mac/plugin_view_host_mac.mm"] = (
+            "#include <pulp/render/skia_surface.hpp>\n"
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+            markers = root / ".github/pulp-ui-deletion"
+            markers.mkdir(parents=True)
+
+            def check_counts(blocking, retained):
+                document = inventory(root)
+                rows = document["subsystems"]["core/render"]
+                blocks = [row for row in rows if row["disposition"] == "blocks_deletion"]
+                self.assertEqual((len(blocks), sum(row["consumer"] != "platform_host"
+                                 and row["path"] != "core/view/platform/mac/plugin_view_host_mac.mm"
+                                 for row in blocks)), (blocking, retained))
+                for row in rows:
+                    if row.get("target") or row["path"].startswith("test/fixtures/"):
+                        self.assertNotEqual(row["disposition"], "becomes_forwarder", row)
+                return document
+
+            def stage_marker(name):
+                marker = markers / name
+                marker.write_bytes(b"verified\n")
+                subprocess.run(["git", "add", "--", str(marker)], cwd=root, check=True)
+
+            check_counts(72, 67)
+            (markers / "gpu-pass-ported").write_bytes(b"verified\n")
+            check_counts(72, 67)
+            stage_marker("gpu-pass-ported")
+            check_counts(43, 38)
+            stage_marker("wgsl-relocated")
+            document = check_counts(37, 32)
+            self.assertIn(f"{header_dir}/gpu_pass.hpp", document["deletion_paths"]["core/render"])
+            self.assertNotIn(f"{header_dir}/wgsl_diagnostics.hpp",
+                             document["deletion_paths"]["core/render"])
+            (markers / "gpu-pass-ported").write_bytes(b"pending\n")
+            with self.assertRaisesRegex(SystemExit, "invalid render boundary marker"):
+                inventory(root)
+
     def test_shared_source_is_not_deleted_with_a_retired_target(self):
         ledger = (
             'set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS "ui|retired|legacy UI")\n'
