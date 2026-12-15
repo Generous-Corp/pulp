@@ -3,7 +3,6 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
-#include "support/address_sanitizer_build.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -5061,11 +5060,8 @@ TEST_CASE("AU compact state save time is bounded by copy and table-driven CRC",
     CAPTURE(compact_us, envelope_us, bitwise_us);
     // Not slower than the envelope save (copy and CRC dominate both) ...
     REQUIRE(compact_us < envelope_us * 2.0);
-    // ... and far cheaper than the old bitwise-checksum save. AddressSanitizer
-    // instruments the table-driven path far more than the volatile bitwise
-    // loop, so the ratio says nothing there; the bound above still applies.
-    if (!pulp::test::kAddressSanitizerBuild)
-        REQUIRE(compact_us * 4.0 < bitwise_us);
+    // ... and far cheaper than the old bitwise-checksum save.
+    REQUIRE(compact_us * 4.0 < bitwise_us);
 }
 
 TEST_CASE("AU compact state rejects malformed blobs without changing state",
