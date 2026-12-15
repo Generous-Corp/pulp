@@ -640,6 +640,7 @@ TEST_CASE("a tag taken from find() survives being moved between the tag lists",
 
     REQUIRE(store.add_tag("user:A", "warm", "sha256:a"));
     REQUIRE(store.add_tag("user:A", "bright", "sha256:a"));
+    REQUIRE(store.find("user:A")->tags_add.size() == 2);
     const std::string& warm = store.find("user:A")->tags_add[0];
     REQUIRE(warm == "warm");
     REQUIRE(store.remove_tag("user:A", warm, "sha256:a"));
@@ -648,10 +649,31 @@ TEST_CASE("a tag taken from find() survives being moved between the tag lists",
     REQUIRE(rec->tags_remove == std::vector<std::string>{"warm"});
 
     REQUIRE(store.remove_tag("user:A", "cool", "sha256:a"));
+    REQUIRE_FALSE(store.find("user:A")->tags_remove.empty());
     const std::string& removed = store.find("user:A")->tags_remove[0];
     REQUIRE(removed == "warm");
     REQUIRE(store.add_tag("user:A", removed, "sha256:a"));
     rec = store.find("user:A");
     REQUIRE(rec->tags_remove == std::vector<std::string>{"cool"});
     REQUIRE(rec->tags_add == std::vector<std::string>{"bright", "warm"});
+}
+
+TEST_CASE("a program map passed back from program_map_json() is the value that is written",
+          "[state][preset][library]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-lib-map-alias");
+    const auto file = sandbox.root / "overlay" / "library.json";
+    PresetMetadataStore first(file);
+    PresetMetadataStore second(file);
+    first.load();
+    second.load();
+    REQUIRE(first.set_program_map_json("{\"banks\":[1]}"));
+    REQUIRE(second.reload_if_changed());
+    REQUIRE(second.set_program_map_json("{\"banks\":[2]}")); // newer than first's copy
+
+    // The merge inside this call replaces first's map with the newer one; the
+    // argument, a reference to that very map, must still mean the old value.
+    REQUIRE(first.set_program_map_json(first.program_map_json()));
+    PresetMetadataStore reader(file);
+    REQUIRE(reader.load());
+    REQUIRE(reader.program_map_json() == "{\"banks\":[1]}");
 }

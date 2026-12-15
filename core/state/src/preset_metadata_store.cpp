@@ -431,7 +431,9 @@ bool PresetMetadataStore::remove_tag(const std::string& key_ref, const std::stri
     });
 }
 
-bool PresetMetadataStore::set_program_map_json(const std::string& json) {
+bool PresetMetadataStore::set_program_map_json(const std::string& json_ref) {
+    // The argument may be program_map_json() itself, which the merge replaces.
+    const std::string json = json_ref;
     return commit([&] {
         program_map_json_ = json;
         program_map_updated_ms_ = next_stamp(program_map_updated_ms_);
