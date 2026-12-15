@@ -93,6 +93,7 @@
    "tools/scripts/generated_version_bump_check.py",
    "tools/scripts/protected_merge_receipt.py",
    "tools/scripts/resolve_classify_base.py",
+   "tools/scripts/reuse_identity.py",
    "tools/scripts/reuse_policy_replay.py",
    "tools/scripts/reuse_replay_collect.py",
    "tools/scripts/script_inputs_store.py",
