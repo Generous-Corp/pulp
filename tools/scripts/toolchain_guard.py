@@ -22,7 +22,7 @@ VERSIONED_INTERPRETER = re.compile(
     re.IGNORECASE,
 )
 ABSOLUTE_TOOL_PATH = re.compile(
-    r"(?<![\w.-])(?:~|/)(?:[A-Za-z0-9._~+<>{}-]+/)*bin/"
+    r"(?<![\w.-])(?:~|/)(?:[A-Za-z0-9._~+@%=,<>{}-]+/)*bin/"
     r"(?:python(?:2|3)?|ruby|perl|node|npm|php|java|go|rustc|clang(?:\+\+)?|gcc|g\+\+|cmake|cargo|ninja|meson)"
     r"(?:\d+(?:\.\d+)*)?(?![\w.-])",
     re.IGNORECASE,
@@ -40,10 +40,9 @@ def iter_default_targets() -> list[Path]:
 
 def scan_file(path: Path) -> list[tuple[int, str, str]]:
     """Return ``(line, text, kind)`` findings for one instruction surface."""
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
+    # An unreadable surface is not a clean one: the OSError propagates and main
+    # reports it as CANNOT MEASURE rather than as a pass.
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
 
     findings: list[tuple[int, str, str]] = []
     for lineno, line in enumerate(lines, start=1):
@@ -79,7 +78,12 @@ def main(argv: list[str]) -> int:
 
     findings = []
     for path in targets:
-        for lineno, line, kind in scan_file(path):
+        try:
+            scanned = scan_file(path)
+        except OSError as error:
+            print(f"toolchain_guard: CANNOT MEASURE - could not read {path}: {error}", file=sys.stderr)
+            return 2
+        for lineno, line, kind in scanned:
             try:
                 relative = path.relative_to(REPO_ROOT)
             except ValueError:

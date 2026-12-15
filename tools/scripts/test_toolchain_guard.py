@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +29,32 @@ def findings(text: str) -> list[tuple[int, str, str]]:
 class ToolchainGuardTest(unittest.TestCase):
     def test_absolute_homebrew_path(self):
         self.assertEqual(len(findings("Run /opt/homebrew/bin/python3\n")), 1)
+
+    def test_absolute_path_with_an_at_sign_component(self):
+        # Homebrew's versioned formulae, such as llvm@21, carry an '@'.
+        self.assertEqual(len(findings("-DCMAKE_C_COMPILER=/opt/homebrew/opt/llvm@21/bin/clang\n")), 1)
+        self.assertEqual(len(findings("Run ~/.local/opt/node@22/bin/node\n")), 1)
+        # A path built from a variable is not an absolute path.
+        self.assertEqual(findings('-DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang"\n'), [])
+
+    def test_an_unreadable_surface_is_an_error_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # A directory cannot be read as text.
+            with self.assertRaises(OSError):
+                guard.scan_file(root)
+            broken = root / "broken.md"
+            broken.symlink_to(root / "missing.md")
+            self.assertEqual(guard.main(["toolchain_guard.py", str(broken)]), 2)
+            unreadable = root / "unreadable.md"
+            unreadable.write_text("Run /usr/local/bin/cmake\n", encoding="utf-8")
+            unreadable.chmod(0)
+            try:
+                if os.access(unreadable, os.R_OK):
+                    self.skipTest("the file stays readable (running as root)")
+                self.assertEqual(guard.main(["toolchain_guard.py", str(unreadable)]), 2)
+            finally:
+                unreadable.chmod(0o600)
 
     def test_absolute_usr_path(self):
         self.assertEqual(len(findings("Run /usr/local/bin/cmake\n")), 1)
