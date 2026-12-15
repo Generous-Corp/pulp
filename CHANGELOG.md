@@ -9,6 +9,24 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12946"></a>
+## [1.294.6] - 2026-12-15
+
+- release/version bump ([#13749](https://github.com/Generous-Corp/pulp/pull/13749))
+- chore/renew macos overflow local only ([#13747](https://github.com/Generous-Corp/pulp/pull/13747))
+- ci/closure export lf checkout ([#13743](https://github.com/Generous-Corp/pulp/pull/13743))
+- fix/choc patch lf writes ([#13736](https://github.com/Generous-Corp/pulp/pull/13736))
+- ci/offgate report contract ([#13720](https://github.com/Generous-Corp/pulp/pull/13720))
+- feature/read audit grouped report ([#13730](https://github.com/Generous-Corp/pulp/pull/13730))
+- feature/compile input census ([#13733](https://github.com/Generous-Corp/pulp/pull/13733))
+- feature/ui from vellum platform list ([#13739](https://github.com/Generous-Corp/pulp/pull/13739))
+- fix/auv3 scan order test long path ([#13732](https://github.com/Generous-Corp/pulp/pull/13732))
+- release/version bump ([#13737](https://github.com/Generous-Corp/pulp/pull/13737))
+- feature/browser capture hosted job ([#13727](https://github.com/Generous-Corp/pulp/pull/13727))
+- feature/replay binary identity manifest ([#13726](https://github.com/Generous-Corp/pulp/pull/13726))
+- feature/claim unreadable expiry ([#13725](https://github.com/Generous-Corp/pulp/pull/13725))
+- fix/a2t history repin 20261214 ([#13729](https://github.com/Generous-Corp/pulp/pull/13729))
+
 <a id="v12945"></a>
 ## [1.294.5] - 2026-12-14
 
@@ -14754,6 +14772,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.6]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.6
 [1.294.5]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.5
 [1.294.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.4
 [1.294.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.3
