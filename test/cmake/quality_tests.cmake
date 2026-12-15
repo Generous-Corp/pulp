@@ -645,6 +645,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME build-parallelism-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_parallelism_guard.py")
 
+    add_test(NAME toolchain-guard COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/toolchain_guard.py")
+    add_test(NAME toolchain-guard-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_toolchain_guard.py")
+
     # The Swift C bridge's parameter/state shims must not include view headers;
     # the motion shims live in the pulp-vellum integration.
     add_test(NAME swift-bridge-split-guard COMMAND ${Python3_EXECUTABLE}
