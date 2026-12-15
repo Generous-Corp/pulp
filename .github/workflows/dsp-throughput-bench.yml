@@ -108,3 +108,18 @@ jobs:
             dsp-throughput-${{ matrix.label }}.txt
             dsp-throughput-${{ matrix.label }}.md
           if-no-files-found: warn
+
+  # Off the required gate: one tracking issue per lane (offgate-report.yml).
+  offgate-report:
+    name: Off-gate report
+    needs: [bench]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: dsp-throughput-bench
+      severity: advisory
+      platform: macos
+      conclusion: ${{ needs.bench.result }}

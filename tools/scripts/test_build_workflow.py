@@ -1870,5 +1870,139 @@ class TestStepExitCodeTest(unittest.TestCase):
         self.assertTrue(_evaluate_if(condition, full))
 
 
+
+REPO_ROOT = Path(__file__).parents[2]
+CHROME_STEP_NAME = "Install pinned Chrome for browser-source fidelity (macOS ARM64)"
+BROWSER_SUITE = REPO_ROOT / "tools/ci/run_browser_capture_suite.sh"
+
+
+class BrowserCaptureHostedJobTest(unittest.TestCase):
+    """The RUN_SERIAL browser-capture suites also run on a hosted Mac, advisory."""
+
+    def setUp(self) -> None:
+        self.jobs = _workflow()["jobs"]
+        self.job = self.jobs.get("browser-capture")
+        self.assertIsNotNone(self.job, "build.yml has no browser-capture job")
+
+    def test_job_is_advisory_and_nothing_waits_for_it(self) -> None:
+        self.assertIs(self.job.get("continue-on-error"), True)
+        for name, job in self.jobs.items():
+            needs = job.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else needs
+            with self.subTest(job=name):
+                self.assertNotIn("browser-capture", needs)
+        required = (REPO_ROOT / ".shipyard/config.toml").read_text(encoding="utf-8")
+        self.assertNotIn('"browser-capture"', required)
+
+    def test_job_runs_on_a_hosted_mac_when_the_native_suite_runs(self) -> None:
+        self.assertEqual(self.job["runs-on"], "macos-15")
+        native = {
+            "github.event_name": "merge_group",
+            "needs.resolve-provider.result": "success",
+            "needs.classify.result": "success",
+            "needs.classify.outputs.native_build_required": "true",
+            "needs.cheap-first.outputs.verdict": "pass",
+            "needs.protected-receipt-reuse.result": "success",
+            "needs.protected-receipt-reuse.outputs.build_required": "true",
+            "needs.protected-receipt-reuse.outputs.macos_reused": "false",
+        }
+        cases = (
+            ({}, True),
+            # A pull request head's gate runs the pr-fast tier, without either suite.
+            ({"github.event_name": "pull_request"}, False),
+            ({"github.event_name": "push"}, False),
+            ({"github.event_name": "workflow_dispatch"}, False),
+            ({"needs.classify.outputs.native_build_required": "false"}, False),
+            ({"needs.cheap-first.outputs.verdict": "block"}, False),
+            # A reused macOS proof makes `macos` a seconds-long alias; this job
+            # must not spend a hosted Mac on tests that receipt covered.
+            ({"needs.protected-receipt-reuse.outputs.macos_reused": "true"}, False),
+            ({"needs.protected-receipt-reuse.outputs.build_required": "false"}, False),
+            ({"needs.protected-receipt-reuse.result": "failure"}, True),
+            # Fails closed: the first step refuses these verdicts.
+            ({"needs.classify.result": "failure"}, True),
+            ({"needs.resolve-provider.result": "failure"}, True),
+        )
+        for change, expected in cases:
+            with self.subTest(change=change):
+                self.assertIs(_evaluate_if(self.job["if"], {**native, **change}), expected)
+        build_if = " ".join(str(self.jobs["build"]["if"]).split())
+        for clause in ("needs.cheap-first.outputs.verdict != 'block'",
+                       "needs.protected-receipt-reuse.outputs.build_required == 'true'"):
+            self.assertIn(clause, build_if)
+
+    def test_first_step_fails_closed_without_provider_and_classify_verdicts(self) -> None:
+        first = self.job["steps"][0]
+        script = first["run"]
+        for provider, classify, code in (("success", "failure", 1), ("success", "skipped", 1),
+                                         ("failure", "success", 1), ("skipped", "success", 1),
+                                         ("success", "success", 0)):
+            with self.subTest(provider=provider, classify=classify):
+                env = {"PROVIDER_RESULT": provider, "CLASSIFY_RESULT": classify, "PATH": os.environ["PATH"]}
+                proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                                      encoding="utf-8", timeout=30, check=False)
+                self.assertEqual(proc.returncode, code, proc.stdout)
+
+    def test_node_matches_the_toolchain_manifest(self) -> None:
+        import tomllib
+        manifest = tomllib.loads((REPO_ROOT / "tools/toolchain/manifest.toml").read_text(encoding="utf-8"))
+        node = [s for s in self.job["steps"] if str(s.get("uses", "")).startswith("actions/setup-node@")]
+        self.assertEqual(len(node), 1)
+        self.assertEqual(str(node[0]["with"]["node-version"]), manifest["toolchain"]["node"])
+
+    def test_chrome_install_is_the_gate_step_byte_for_byte(self) -> None:
+        def chrome(job: str) -> list[dict]:
+            return [s for s in self.jobs[job]["steps"] if s.get("name") == CHROME_STEP_NAME]
+        gate, hosted = chrome("build"), chrome("browser-capture")
+        self.assertEqual((len(gate), len(hosted)), (1, 1))
+        self.assertEqual(hosted[0]["run"], gate[0]["run"])
+        runs = [s.get("run", "") for s in self.job["steps"]]
+        self.assertIn("bash tools/ci/run_browser_capture_suite.sh", runs)
+
+    def test_suite_runs_what_ctest_registers(self) -> None:
+        cmake = (REPO_ROOT / "test/cmake/design_import_tool_cli_tests.cmake").read_text(encoding="utf-8")
+        runner = BROWSER_SUITE.read_text(encoding="utf-8")
+        for fragment in ("browser_process.test.mjs", "run_integration.mjs", "*.integration.test.mjs"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, cmake)
+                self.assertIn(fragment, runner)
+
+    def _run_suite(self, node_output: str, node_exit: int = 0, browser: bool = True) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            node = bin_dir / "node"
+            node.write_text(f"#!/bin/bash\necho {node_output!r}\nexit {node_exit}\n", encoding="utf-8")
+            node.chmod(0o755)
+            fake_browser = Path(tmp) / "chrome"
+            fake_browser.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_browser.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "RUNNER_TEMP": tmp, "HOME": tmp}
+            if browser:
+                env["PULP_DESIGN_BROWSER"] = str(fake_browser)
+            return subprocess.run(["bash", str(BROWSER_SUITE)], env=env, capture_output=True,
+                                  text=True, encoding="utf-8", timeout=60, check=False)
+
+    def test_suite_passes_when_every_case_ran(self) -> None:
+        proc = self._run_suite("ok 1 - captured")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("browser-capture: node-integration exit=0", proc.stdout)
+
+    def test_a_case_skipped_for_want_of_a_browser_fails_the_suite(self) -> None:
+        proc = self._run_suite("ok 1 - capture # SKIP no compatible system browser is installed")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("captured nothing there", proc.stdout)
+
+    def test_a_failing_suite_fails(self) -> None:
+        proc = self._run_suite("not ok 1 - capture", node_exit=1)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+    def test_a_missing_browser_fails_before_running(self) -> None:
+        proc = self._run_suite("ok 1 - captured", browser=False)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("PULP_DESIGN_BROWSER is not an executable", proc.stdout)
+        self.assertNotIn("browser-capture: process-lifecycle", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
