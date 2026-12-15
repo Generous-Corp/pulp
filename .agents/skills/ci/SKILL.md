@@ -14536,3 +14536,7 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 ## Python test entrypoint last
 
 `tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.
+
+## A daily Linux-only dispatch of build.yml
+
+`linux-nightly.yml` dispatches `build.yml` on `main` daily with `run_windows=false run_macos=false`. `run_macos` (default true) removes the macOS leg from a `workflow_dispatch` matrix only; pull_request, merge_group and push ignore it. Read the Linux result there, not in merge-group runs, which no longer carry a Linux leg.
