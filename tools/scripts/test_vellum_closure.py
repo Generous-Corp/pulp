@@ -1404,7 +1404,7 @@ class MirroredLinkTests(unittest.TestCase):
         self.assertEqual(unit_manifest_targets(self.UNITS, "canvas"),
                          ["pulp-canvas", "pulp-bundled-fonts", "?pulp-bundled-noto-color-emoji"])
         self.assertEqual(unit_manifest_targets(self.UNITS, "gpu-device-api"),
-                         ["pulp-gpu-device", "?pulp-skia-chromium-raw-ptr-compat"])
+                         ["pulp-gpu-device", "pulp-wgsl", "?pulp-skia-chromium-raw-ptr-compat"])
         self.assertEqual(unit_manifest_targets(self.UNITS, "render-3d"), ["pulp-render"])
         self.assertEqual(unit_manifest_targets(self.UNITS, "design-ir"), ["pulp-view-core"])
         self.assertNotIn("pulp-platform", unit_manifest_targets(self.UNITS, "view-platform"))
@@ -1421,7 +1421,7 @@ class MirroredLinkTests(unittest.TestCase):
         self.assertEqual(aliases, {"render-3d": "render-2d"})
         self.assertEqual(unit_manifest_targets(self.UNITS),
                          ["pulp-events", "pulp-platform", "pulp-runtime", "pulp-simd",
-                          "pulp-gpu-device", "?pulp-skia-chromium-raw-ptr-compat",
+                          "pulp-gpu-device", "pulp-wgsl", "?pulp-skia-chromium-raw-ptr-compat",
                           "pulp-canvas", "pulp-bundled-fonts", "?pulp-bundled-noto-color-emoji", "pulp-render",
                           "pulp-state", "pulp-dataplane", "pulp-view-core", "pulp-design-import",
                           "pulp-view-script", "pulp-view-platform", "pulp-jsx-runtime-materialized-contract",
