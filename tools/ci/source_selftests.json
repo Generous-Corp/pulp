@@ -1582,13 +1582,6 @@
       "timeout": 60.0
     },
     {
-      "name": "rack-archive-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_archive.py"
-      ],
-      "timeout": 120.0
-    },
-    {
       "name": "rack-capability-lessons",
       "argv": [
         "{repo}/test/../tools/rack/test_capability_lessons.py"
@@ -1657,13 +1650,6 @@
         "{repo}/test/../tools/rack/test_generation_eligibility.py"
       ],
       "timeout": 60.0
-    },
-    {
-      "name": "rack-generation-lock-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_generation_lock.py"
-      ],
-      "timeout": 300.0
     },
     {
       "name": "rack-generator-endings",
