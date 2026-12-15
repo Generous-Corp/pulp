@@ -3969,6 +3969,51 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_compile_input_census"
+paths = ["tools/scripts/test_compile_input_census.py"]
+tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "compile-input-census-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_connected_git_history"
 paths = ["tools/scripts/test_connected_git_history.py"]
 tests = [
@@ -12181,6 +12226,7 @@ paths = [
   "tools/scripts/test_compat_aggregate.py",
   "tools/scripts/test_compat_sync_check.py",
   "tools/scripts/test_compat_sync_check_extra.py",
+  "tools/scripts/test_compile_input_census.py",
   "tools/scripts/test_config_doc_check.py",
   "tools/scripts/test_configure_only.py",
   "tools/scripts/test_connected_git_history.py",
@@ -12559,6 +12605,7 @@ tests = [
   "clock-only-temp-key-guard-selftest",
   "cmake-examples-reorder-init-guard",
   "cmake-ios-hostapp-bundle-guard",
+  "compile-input-census-selftest",
   "consumption-census-contract-control-note",
   "consumption-census-drift",
   "consumption-census-drift-description",
@@ -12862,6 +12909,7 @@ paths = [
   "tools/scripts/test_compat_aggregate.py",
   "tools/scripts/test_compat_sync_check.py",
   "tools/scripts/test_compat_sync_check_extra.py",
+  "tools/scripts/test_compile_input_census.py",
   "tools/scripts/test_config_doc_check.py",
   "tools/scripts/test_configure_only.py",
   "tools/scripts/test_connected_git_history.py",
