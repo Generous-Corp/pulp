@@ -100,17 +100,15 @@ class VellumProductSmokeTests(unittest.TestCase):
                     self.assertIn(f"{platform}: configure blocked.", result.stderr)
                     self.assertEqual(emitted, [])
 
-    def test_workflow_choices_only_offer_pinned_sdk_platforms(self) -> None:
+    def test_workflow_choices_offer_every_native_platform_and_the_selector_gates_them(self) -> None:
         workflow = yaml.load(
             (REPO_ROOT / ".github/workflows/vellum-product-smoke.yml").read_text(encoding="utf-8"),
             Loader=yaml.BaseLoader,
         )
-        lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
         choices = workflow["on"]["workflow_dispatch"]["inputs"]["platform"]["options"]
-        self.assertEqual(choices, ["darwin-arm64"])
-        self.assertEqual(set(choices), set(product_smoke.pinned_sdk_platforms(lock)))
-        for platform in ("windows-x64", "windows-arm64", "linux-x64", "linux-arm64"):
-            self.assertNotIn(platform, choices)
+        # A platform without a pulp.lock pin is only reachable with a Vellum run
+        # (test_dispatch_refuses_unpinned_platforms_before_a_native_runner).
+        self.assertEqual(choices, list(product_smoke.NATIVE_RUNNERS))
 
     def test_dispatch_resolves_one_native_hosted_leg(self) -> None:
         expected = self.NATIVE_RUNNERS
@@ -125,7 +123,9 @@ class VellumProductSmokeTests(unittest.TestCase):
                 result, emitted = self.select_platform(platform, lock_for(platform))
                 if platform in expected:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(len(emitted), 1, emitted)
+                    self.assertEqual(len(emitted), 4, emitted)
+                    self.assertEqual(emitted[1], "mode=pinned")
+                    self.assertEqual(emitted[2:], ["vellum_run_id=", "vellum_artifact="])
                     key, matrix = emitted[0].split("=", 1)
                     self.assertEqual(key, "matrix")
                     self.assertEqual(json.loads(matrix), {
@@ -661,6 +661,212 @@ class VellumProductSmokeTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         product_smoke.check_gpu_tests(junit)
+
+
+class VellumArtifactSdkTests(unittest.TestCase):
+    """A Vellum CI artifact stands in for the pinned SDK, so a wrong one is refused."""
+
+    SHA = "a" * 40
+    LOCK = {"vellum": {"tag": "v0.2.6"}}
+
+    @staticmethod
+    def artifact(root: Path, *, platform: str = "windows-x64", sha: str = SHA, version: str = "0.3.1",
+                 config: bool = True, schema: str = product_smoke.ARTIFACT_SCHEMA) -> Path:
+        (root / "lib/cmake/Vellum").mkdir(parents=True)
+        if config:
+            (root / "lib/cmake/Vellum/VellumConfig.cmake").write_text("", encoding="utf-8")
+        (root / "lib/cmake/Vellum/VellumConfigVersion.cmake").write_text(
+            f'set(PACKAGE_VERSION "{version}")\n', encoding="utf-8")
+        (root / product_smoke.ARTIFACT_PROVENANCE).write_text(json.dumps({
+            "schema": schema, "platform": platform, "vellum_sha": sha}), encoding="utf-8")
+        return root
+
+    def resolve(self, platform: str = "windows-x64", sha: str = SHA, **build) -> Path:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.artifact(Path(tmp), **build)
+            found = product_smoke.artifact_sdk(root, platform, sha, self.LOCK)
+            self.assertEqual(found, (root / "lib/cmake/Vellum").resolve())
+            return found
+
+    def test_resolves_the_package_directory_of_a_matching_artifact(self) -> None:
+        self.resolve(version="0.9.0")
+
+    def test_refuses_each_mismatch(self) -> None:
+        cases = {
+            "built for another platform": ({"platform": "windows-arm64"}, "windows-arm64, not windows-x64"),
+            "built from another commit": ({"sha": "b" * 40}, "not the requested run's"),
+            "no package config": ({"config": False}, "no lib/cmake/Vellum/VellumConfig.cmake"),
+            "another major version": ({"version": "1.0.0"}, "needs Vellum 0.x"),
+            "unknown record schema": ({"schema": "other.v1"}, "is not a vellum.ci-sdk-artifact.v1 record"),
+        }
+        for name, (build, message) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = self.artifact(Path(tmp), **build)
+                with self.assertRaisesRegex(ValueError, message):
+                    product_smoke.artifact_sdk(root, "windows-x64", self.SHA, self.LOCK)
+
+    def test_refuses_a_missing_record_and_a_short_run_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.artifact(Path(tmp))
+            with self.assertRaisesRegex(ValueError, "full commit SHA"):
+                product_smoke.artifact_sdk(root, "windows-x64", "abc123", self.LOCK)
+            (root / product_smoke.ARTIFACT_PROVENANCE).unlink()
+            with self.assertRaises(OSError):
+                product_smoke.artifact_sdk(root, "windows-x64", self.SHA, self.LOCK)
+
+    def run_cli(self, *args: str, env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            output.touch()
+            result = subprocess.run(
+                [sys.executable, REPO_ROOT / "tools/ci/vellum_product_smoke.py", *args],
+                env={**os.environ, "GITHUB_OUTPUT": str(output), **env},
+                capture_output=True, encoding="utf-8")
+            return result, output.read_text(encoding="utf-8").splitlines()
+
+    def test_selector_takes_the_artifact_path_instead_of_the_pin(self) -> None:
+        env = {"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "49446121949", "VELLUM_ARTIFACT": "vellum-ci-sdk-windows-x64"}
+        result, emitted = self.run_cli("select-platform", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(emitted[1], "mode=artifact")
+        # The same platform with no run is refused, because pulp.lock pins none.
+        result, emitted = self.run_cli("select-platform", env={"PLATFORM": "windows-x64", "VELLUM_RUN_ID": "",
+                                                               "VELLUM_ARTIFACT": ""})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(emitted, [])
+
+    def test_selector_refuses_a_half_named_or_malformed_artifact(self) -> None:
+        for run_id, name in (("49446121949", ""), ("", "vellum-ci-sdk-windows-x64"),
+                             ("12x", "vellum-ci-sdk-windows-x64"), ("1", "../escape"), ("1", "a b"),
+                             ("1", "vellum-ci-sdk-linux-x64"), ("1", "vellum-sdk")):
+            with self.subTest(run_id=run_id, name=name):
+                result, emitted = self.run_cli("select-platform", env={
+                    "PLATFORM": "windows-x64", "VELLUM_RUN_ID": run_id, "VELLUM_ARTIFACT": name})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("needs a numeric VELLUM_RUN_ID and VELLUM_ARTIFACT vellum-ci-sdk-windows-x64",
+                              result.stderr)
+                self.assertEqual(emitted, [])
+
+    def test_selector_forwards_its_checked_values_and_refuses_padding_or_other_digits(self) -> None:
+        env = {"PLATFORM": "windows-x64", "VELLUM_ARTIFACT": "vellum-ci-sdk-windows-x64"}
+        result, emitted = self.run_cli("select-platform", env={**env, "VELLUM_RUN_ID": "49446121949"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(emitted[2:], ["vellum_run_id=49446121949",
+                                       "vellum_artifact=vellum-ci-sdk-windows-x64"])
+        for run_id, name in ((" 49446121949", env["VELLUM_ARTIFACT"]), ("49446121949\n", env["VELLUM_ARTIFACT"]),
+                             ("١٢", env["VELLUM_ARTIFACT"]), ("0", env["VELLUM_ARTIFACT"]),
+                             ("1", " vellum-ci-sdk-windows-x64")):
+            with self.subTest(run_id=run_id, name=name):
+                result, emitted = self.run_cli("select-platform", env={**env, "VELLUM_RUN_ID": run_id,
+                                                                       "VELLUM_ARTIFACT": name})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(emitted, [])
+        # A platform no Vellum workflow publishes an SDK for cannot take the artifact path.
+        result, emitted = self.run_cli("select-platform", env={
+            "PLATFORM": "linux-arm64", "VELLUM_RUN_ID": "1", "VELLUM_ARTIFACT": "vellum-ci-sdk-linux-arm64"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no Vellum workflow publishes a CI SDK artifact for linux-arm64", result.stderr)
+
+    RUN_ID = "49446121949"
+
+    def producer(self, **changes) -> tuple[dict, dict]:
+        run = {"id": int(self.RUN_ID), "repository": {"full_name": "Generous-Corp/vellum"},
+               "head_repository": {"full_name": "Generous-Corp/vellum"},
+               "path": ".github/workflows/windows.yml", "head_branch": "main", "event": "schedule",
+               "status": "completed", "conclusion": "success", "head_sha": self.SHA}
+        artifact = {"id": 7001, "name": "vellum-ci-sdk-windows-x64", "expired": False,
+                    "workflow_run": {"id": int(self.RUN_ID), "head_sha": self.SHA}}
+        run.update(changes.pop("run", {}))
+        artifact.update(changes.pop("artifact", {}))
+        artifacts = changes.pop("artifacts", [artifact])
+        return run, {"artifacts": artifacts}
+
+    def test_accepts_a_successful_main_run_of_the_publishing_workflow(self) -> None:
+        run, artifacts = self.producer()
+        self.assertEqual(product_smoke.producer_run(run, artifacts, "windows-x64", self.RUN_ID),
+                         (self.SHA, 7001))
+        run, artifacts = self.producer(run={"path": ".github/workflows/linux.yml", "event": "workflow_dispatch"},
+                                       artifact={"name": "vellum-ci-sdk-linux-x64"})
+        self.assertEqual(product_smoke.producer_run(run, artifacts, "linux-x64", self.RUN_ID),
+                         (self.SHA, 7001))
+
+    def test_refuses_an_ineligible_producer_even_when_its_head_matches(self) -> None:
+        # Every case keeps head_sha == the artifact's recorded SHA, so only the producer check refuses it.
+        cases = {
+            "a fork's pull request": ({"run": {"event": "pull_request", "head_branch": "main",
+                                               "head_repository": {"full_name": "someone/vellum"}}},
+                                      "head repository"),
+            "a pull_request event": ({"run": {"event": "pull_request"}}, "does not build main"),
+            "a pull_request_target event": ({"run": {"event": "pull_request_target"}}, "does not build main"),
+            "another repository": ({"run": {"repository": {"full_name": "Generous-Corp/pulp"}}}, "repository"),
+            "another workflow": ({"run": {"path": ".github/workflows/ci.yml"}}, "workflow"),
+            "the other platform's workflow": ({"run": {"path": ".github/workflows/linux.yml"}}, "workflow"),
+            "a branch build": ({"run": {"head_branch": "feature/x"}}, "branch"),
+            "a failed run": ({"run": {"conclusion": "failure"}}, "conclusion"),
+            "a cancelled run": ({"run": {"conclusion": "cancelled"}}, "conclusion"),
+            "a run still in progress": ({"run": {"status": "in_progress", "conclusion": None}}, "status"),
+            "another run's ID": ({"run": {"id": 1}}, "run id"),
+            "a short head": ({"run": {"head_sha": "abc123"}}, "not a full commit SHA"),
+            "no artifact of that name": ({"artifacts": []}, "0 artifacts named"),
+            "two artifacts of that name": ({"artifacts": [{"name": "vellum-ci-sdk-windows-x64"}] * 2},
+                                           "2 artifacts named"),
+            "an artifact from another run": ({"artifact": {"workflow_run": {"id": 2, "head_sha": self.SHA}}},
+                                             "does not belong"),
+            "an expired artifact": ({"artifact": {"expired": True}}, "has expired"),
+            "an artifact with no ID": ({"artifact": {"id": None}}, "no valid ID"),
+            "an artifact ID that is a bool": ({"artifact": {"id": True}}, "no valid ID"),
+        }
+        for name, (changes, message) in cases.items():
+            with self.subTest(name):
+                run, artifacts = self.producer(**copy.deepcopy(changes))
+                with self.assertRaisesRegex(ValueError, message):
+                    product_smoke.producer_run(run, artifacts, "windows-x64", self.RUN_ID)
+        run, artifacts = self.producer()
+        with self.assertRaisesRegex(ValueError, "no Vellum workflow publishes"):
+            product_smoke.producer_run(run, artifacts, "darwin-arm64", self.RUN_ID)
+
+    def test_cli_publishes_the_verified_sha_and_artifact_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run, artifacts = self.producer()
+            (Path(tmp) / "run.json").write_text(json.dumps(run), encoding="utf-8")
+            (Path(tmp) / "artifacts.json").write_text(json.dumps(artifacts), encoding="utf-8")
+            args = ("producer-run", f"{tmp}/run.json", f"{tmp}/artifacts.json", "windows-x64", self.RUN_ID)
+            result, emitted = self.run_cli(*args, env={})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(emitted, [f"sha={self.SHA}", "artifact_id=7001"])
+            run["conclusion"] = "failure"
+            (Path(tmp) / "run.json").write_text(json.dumps(run), encoding="utf-8")
+            result, emitted = self.run_cli(*args, env={})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(emitted, [])
+
+    def test_ledger_report_names_each_skipped_case(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = Path(tmp) / "ctest.xml"
+            junit.write_text(
+                '<testsuite><testcase name="a" status="run"/>'
+                '<testcase name="b" status="notrun"><skipped message="SKIP_REGULAR_EXPRESSION_MATCHED"/></testcase>'
+                '<testcase name="c" status="fail"><failure message="Failed"/></testcase></testsuite>',
+                encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(product_smoke.ledger_report(junit), ["b"])
+            self.assertIn("3 selected tests, 1 failed, 1 skipped", out.getvalue())
+            self.assertIn("- skipped: b", out.getvalue())
+            junit.write_text("<testsuite/>", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no test cases"):
+                product_smoke.ledger_report(junit)
+
+    def test_cli_publishes_vellum_dir_and_refuses_a_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.artifact(Path(tmp) / "good", version="0.2.9")
+            # Compared with the real pulp.lock, whose pin is major 0.
+            result, emitted = self.run_cli("artifact-sdk", str(root), "windows-x64", self.SHA, env={})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(emitted, [f"vellum_dir={(root / 'lib/cmake/Vellum').resolve().as_posix()}"])
+            result, emitted = self.run_cli("artifact-sdk", str(root), "windows-arm64", self.SHA, env={})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("built for windows-x64, not windows-arm64", result.stderr)
+            self.assertEqual(emitted, [])
 
 
 if __name__ == "__main__":
