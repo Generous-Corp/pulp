@@ -9,6 +9,15 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12945"></a>
+## [1.294.5] - 2026-12-14
+
+- release/version bump ([#13721](https://github.com/Generous-Corp/pulp/pull/13721))
+- feature/macos gate skip plugin upload merge group ([#13714](https://github.com/Generous-Corp/pulp/pull/13714))
+- chore/test cadence advisory ([#13708](https://github.com/Generous-Corp/pulp/pull/13708))
+- feature/fanout guard test only growth ([#13699](https://github.com/Generous-Corp/pulp/pull/13699))
+- feature/macos gate shadows off critical path ([#13705](https://github.com/Generous-Corp/pulp/pull/13705))
+
 <a id="v12944"></a>
 ## [1.294.4] - 2026-12-14
 
@@ -14745,6 +14754,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.294.5]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.5
 [1.294.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.4
 [1.294.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.3
 [1.294.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.2
