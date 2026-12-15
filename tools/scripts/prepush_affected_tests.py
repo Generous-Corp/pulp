@@ -30,13 +30,6 @@ def find_build(root: Path, requested: str | None) -> Path | None:
 def build_affected_targets(root: Path, build: Path, targets: list[str]) -> int:
     if not targets:
         return 0
-    if build != root / "build":
-        print(
-            f"prepush-affected-tests: NOT CHECKED: needs {len(targets)} compiled target(s): "
-            f"{', '.join(targets)}; build on a build host or push from one",
-            file=sys.stderr,
-        )
-        return NEEDS_COMPILED_TARGETS
     pulp = os.environ.get("PULP_CLI", "pulp")
     command = [pulp, "build"]
     for target in targets:
@@ -57,39 +50,13 @@ def build_affected_targets(root: Path, build: Path, targets: list[str]) -> int:
     return 0
 
 
-def workflow_script_tests(root: Path, paths: list[str]) -> list[dict]:
-    """Use the workflow's direct test entry for each changed Python script."""
-    scripts = [Path(path) for path in paths if path.endswith(".py")]
-    if not scripts or any(not (path.endswith(".py") or runner.is_non_test_path(path))
-                          for path in paths):
-        return []
-    tests = {
-        script if script.name.startswith("test_") else script.with_name("test_" + script.name)
-        for script in scripts
-    }
-    workflow = root / ".github/workflows/workflow-lint.yml"
-    if not workflow.is_file():
-        return []
-    entries = selftests.workflow_entries(workflow, root)
-    selected = [entry for entry in entries if Path(entry["name"]) in tests]
-    if len(selected) != len(tests) or selftests.drop_compiling(selected):
-        return []
-    return selected
-
-
-def run_script_tests(root: Path, build: Path, ctests: list[str], scripts: list[dict],
-                     budget: float, jobs: int) -> int:
-    script_results = selftests.run(scripts, repo=root, jobs=jobs) if scripts else []
-    failures = [result for result in script_results
-                if result["returncode"] or result.get("skipped")]
-    for result in failures:
-        print(result["output"], file=sys.stderr)
-    if not ctests:
-        return int(bool(failures))
+def run_tests(build: Path, tests: list[str], budget: float, jobs: int) -> int:
+    if not tests:
+        return 0
     with tempfile.TemporaryDirectory(prefix="prepush-affected-") as junit:
-        results = runner.run_budgeted(build, ctests, budget, jobs, "", Path(junit),
+        results = runner.run_budgeted(build, tests, budget, jobs, "", Path(junit),
                                       chunk=max(8 * jobs, 16))
-    return int(bool(failures) or set(results["passed"]) != set(ctests))
+    return int(set(results["passed"]) != set(tests))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -107,41 +74,61 @@ def main(argv: list[str] | None = None) -> int:
               "run tools/scripts/gates.sh --bootstrap origin/main", file=sys.stderr)
         return NO_CONFIGURED_BUILD
     try:
-        selection = inventory.project_working_diff(
-            build, root, args.base, families=affected_targets.local_families(root))
-        paths = runner.diff_paths(args.base, "HEAD", root)
-        scripts = workflow_script_tests(root, paths)
+        families = affected_targets.policy_families(root)
+        selection = inventory.project_working_diff(build, root, args.base, threshold=1.0,
+                                                   families=families)
+        local_build = root / "build"
+        if (args.build_dir is None and not os.environ.get(selftests.GATES_BUILD_DIR_ENV)
+                and build != local_build and selection.tests != selection.source_tests
+                and (local_build / "build.ninja").is_file()
+                and not selftests.unusable_build_reason(local_build, root)):
+            build = local_build
+            selection = inventory.project_working_diff(build, root, args.base, threshold=1.0,
+                                                       families=families)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"prepush-affected-tests: cannot read the test plan: {error}", file=sys.stderr)
         return UNBUILT
-    # With no CTest mapping, paired workflow tests can still cover the diff.
-    # A different fallback (such as an unreadable codemodel) cannot prove this.
-    workflow_only = (scripts and selection.total_tests
-                     and selection.reason == inventory.UNMAPPED_PROJECTION)
-    script_plan = (workflow_only or selection.script_tests_only) and not selection.test_targets
-    targets = [] if script_plan else selection.test_targets or selection.targets
-    scripts = scripts if script_plan else []
-    sources = set(selection.target_sources)
-    if scripts:
-        sources.add("family")
-    if selection.tests and not sources:
-        sources.add("artifact")
+    targets = selection.targets
+    sources = selection.target_sources or (["artifact"] if targets or selection.tests else [])
     print(
-        f"prepush-affected-tests: plan={len(targets)} targets/{len(selection.tests) + len(scripts)} "
+        f"prepush-affected-tests: plan={len(targets)} targets/{len(selection.tests)} "
         f"tests source={','.join(sorted(sources)) or 'none'}",
         file=sys.stderr,
     )
-    if script_plan:
-        return run_script_tests(root, build, selection.tests, scripts, args.budget_secs, args.jobs)
-    build_rc = build_affected_targets(root, build, targets)
-    if build_rc:
-        return build_rc
-    command = [
-        sys.executable, str(root / "tools/ci/pr_head_affected_tests.py"),
-        "--build-dir", str(build), "--base", args.base, "--head", "HEAD",
-        "--budget-secs", str(args.budget_secs), "--jobs", str(args.jobs),
-    ]
-    return subprocess.run(command, cwd=root, check=False).returncode
+    if selection.mode == "all":
+        command = [
+            sys.executable, str(root / "tools/ci/pr_head_affected_tests.py"),
+            "--build-dir", str(build), "--base", args.base, "--head", "HEAD",
+            "--budget-secs", str(args.budget_secs), "--jobs", str(args.jobs),
+        ]
+        return subprocess.run(command, cwd=root, check=False).returncode
+    if build == local_build and (build / "build.ninja").is_file():
+        build_rc = build_affected_targets(root, build, targets)
+        if build_rc:
+            return build_rc
+        tests = selection.tests
+        if targets:
+            # Catch2 cases may only appear in the inventory after the build.
+            try:
+                refreshed = inventory.project_working_diff(
+                    build, root, args.base, threshold=1.0, families=families)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"prepush-affected-tests: cannot refresh the test plan: {error}",
+                      file=sys.stderr)
+                return UNBUILT
+            tests = sorted(set(tests) | set(refreshed.tests))
+        return run_tests(build, tests, args.budget_secs, args.jobs)
+
+    deferred = sorted(set(selection.tests) - set(selection.source_tests))
+    result = run_tests(build, selection.source_tests, args.budget_secs, args.jobs)
+    if deferred:
+        print(
+            f"prepush-affected-tests: NEEDS_COMPILED_TARGETS ({NEEDS_COMPILED_TARGETS}): "
+            f"tests: {', '.join(deferred)}; targets: {', '.join(targets) or 'unknown'}",
+            file=sys.stderr,
+        )
+        return NEEDS_COMPILED_TARGETS
+    return result
 
 
 if __name__ == "__main__":

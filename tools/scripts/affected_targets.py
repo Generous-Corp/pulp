@@ -12,8 +12,8 @@ unstaged, and untracked files to the targets that own them, adds the test
 programs named after them, follows ``add_dependencies`` and CTest fixture
 edges, honours the Shipyard policy families in ``.shipyard/config.toml``, and
 falls back to ``all`` (saying why) whenever the mapping is incomplete or too
-large to be worth focusing. The pre-push hook and Shipyard keep building
-``all``; this is a development-loop optimization, not a correctness gate.
+large to be worth focusing. The pre-push hook also uses this projection.
+Shipyard reads the policy directly.
 """
 
 from __future__ import annotations
@@ -49,17 +49,6 @@ def policy_families(source_root: Path | None) -> list[dict[str, Any]]:
         return []
     families = policy.get("families", [])
     return [f for f in families if isinstance(f, dict)]
-
-
-def local_families(source_root: Path | None) -> list[dict[str, Any]]:
-    """Use explicit policy edges without Shipyard's hosted script safety net."""
-    return [
-        family for family in policy_families(source_root)
-        if family.get("name") not in {
-            "agent-skill-docs", "script-surface-whole-tree", "script-surface-environment-bound",
-        }
-        and not str(family.get("name", "")).startswith("script-readers-")
-    ]
 
 
 def write_outputs(selection: inventory.Selection, write_dir: Path) -> None:
@@ -98,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
 
     build_dir = Path(args.build_dir).resolve()
     source_root = Path(args.source_root).resolve() if args.source_root else None
-    families = [] if args.no_families else local_families(source_root)
+    families = [] if args.no_families else policy_families(source_root)
     selection = inventory.project_working_diff(
         build_dir, source_root, args.base, args.threshold, args.files,
         with_tests=not args.no_tests, families=families)

@@ -855,17 +855,43 @@ def command_owners(command: Iterable[str], index: dict[str, set[str]]) -> set[st
     return owners
 
 
-_SCRIPT_INTERPRETER = re.compile(r"python(?:3(?:\.\d+)?)?|(?:ba|da|z|k)?sh")
+_SCRIPT_INTERPRETER = re.compile(r"python(?:3(?:\.\d+)?)?|(?:ba|da|z|k)?sh|node")
+_SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs"}
 
 
-def source_script_command(command: list[str], model: CodeModel) -> bool:
-    """Recognize a source script invoked through a Python or shell interpreter."""
-    if len(command) < 2 or not _SCRIPT_INTERPRETER.fullmatch(os.path.basename(command[0])):
+def source_script_command(entry: CTestEntry, model: CodeModel) -> bool:
+    """Recognize a source script entry point without a build-tree argument."""
+    command = entry.command
+    build = Path(model.build_root)
+    if not command or any(Path(ref).is_relative_to(build) for ref in command_path_refs(command)):
         return False
-    script = Path(command[1])
-    return script.is_absolute() and script.is_relative_to(model.source_root) and (
-        script.suffix in {".py", ".sh", ".bash", ".zsh"}
-    ) and not any(Path(ref).is_relative_to(model.build_root) for ref in command_path_refs(command))
+    working_dir = entry.properties.get("WORKING_DIRECTORY", model.build_root)
+    if not isinstance(working_dir, str):
+        return False
+    working = Path(working_dir)
+    executable = Path(command[0]).name
+    args = command[1:]
+    if executable == "cmake" and "-P" in args:
+        script_flag = args.index("-P")
+        return all(arg.startswith("-D") for arg in args[:script_flag]) and (
+            _source_path(args[script_flag + 1:], working, model, {".cmake"})
+        )
+    if _SCRIPT_INTERPRETER.fullmatch(executable):
+        while args and args[0] in {"--", "--test", "-B", "-E", "-I", "-S", "-e", "-u"}:
+            args = args[1:]
+        if executable.startswith("python") and args[:2] == ["-m", "unittest"]:
+            return working.is_relative_to(model.source_root) and not working.is_relative_to(build)
+        return _source_path(args, working, model, _SCRIPT_SUFFIXES)
+    return _source_path(command, working, model, _SCRIPT_SUFFIXES)
+
+
+def _source_path(args: list[str], working: Path, model: CodeModel, suffixes: set[str]) -> bool:
+    if not args:
+        return False
+    script = Path(os.path.normpath(working / args[0]))
+    return script.is_absolute() and script.suffix in suffixes and (
+        script.is_relative_to(model.source_root) and not script.is_relative_to(model.build_root)
+    )
 
 
 @dataclass
@@ -881,7 +907,7 @@ class Selection:
     threshold: float
     test_targets: list[str] = field(default_factory=list)
     target_sources: list[str] = field(default_factory=list)
-    script_tests_only: bool = False
+    source_tests: list[str] = field(default_factory=list)
 
     @property
     def banner(self) -> str:
@@ -1298,6 +1324,28 @@ def load_projection_ctest_entries(build_dir: Path) -> list[CTestEntry] | None:
         return projection_ctest_entries(tests, getattr(tests, "backtrace_graph", None))
     except (OSError, subprocess.CalledProcessError, json.JSONDecodeError, InventoryError):
         return None
+
+
+def restore_unbuilt_commands(entries: list[CTestEntry], model: CodeModel, build: Path) -> None:
+    """Recover plain add_test commands for unbuilt executables in the codemodel."""
+    counts = Counter(entry.name for entry in entries)
+    missing = {entry.name for entry in entries if not entry.command and counts[entry.name] == 1}
+    if not missing:
+        return
+    matches: dict[str, list[list[str]]] = {}
+    for path in build.rglob("CTestTestfile.cmake"):
+        try:
+            registrations = _cmake_commands(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, _CMakeSyntaxError):
+            return
+        for kind, args in registrations:
+            if kind == "add_test" and len(args) >= 2 and args[0] in missing:
+                matches.setdefault(args[0], []).append(args[1:])
+    index = artifact_index(model)
+    for entry in entries:
+        commands = matches.get(entry.name, [])
+        if not entry.command and len(commands) == 1 and commands[0][0] in index:
+            entry.command = commands[0]
 
 
 def _as_list(value: Any) -> list[str]:
@@ -1747,15 +1795,17 @@ def family_projection(families: Iterable[dict[str, Any]], changed: Iterable[str]
 
 
 def follow_fixtures(tests: set[str], inventory: list[CTestEntry],
-                    index: dict[str, set[str]]) -> tuple[set[str], set[str]]:
+                    index: dict[str, set[str]], *, include_cleanup: bool = True
+                    ) -> tuple[set[str], set[str]]:
     """Include the setup and cleanup tests and targets for required fixtures."""
     by_name: dict[str, list[CTestEntry]] = {}
     providers: dict[str, list[CTestEntry]] = {}
+    properties = ("FIXTURES_SETUP", "FIXTURES_CLEANUP") if include_cleanup else ("FIXTURES_SETUP",)
     for entry in inventory:
         by_name.setdefault(entry.name, []).append(entry)
-        for prop in ("FIXTURES_SETUP", "FIXTURES_CLEANUP"):
+        for prop in properties:
             for value in _as_list(entry.properties.get(prop)):
-                for fixture in value.split(";"):
+                for fixture in value.split(";") if include_cleanup else [value]:
                     providers.setdefault(fixture, []).append(entry)
     result = set(tests)
     fixture_targets: set[str] = set()
@@ -1763,7 +1813,10 @@ def follow_fixtures(tests: set[str], inventory: list[CTestEntry],
     while pending:
         name = pending.pop()
         for entry in by_name.get(name, []):
-            for fixture in _as_list(entry.properties.get("FIXTURES_REQUIRED")):
+            required = _as_list(entry.properties.get("FIXTURES_REQUIRED"))
+            if include_cleanup:
+                required = [fixture for value in required for fixture in value.split(";")]
+            for fixture in required:
                 for provider in providers.get(fixture, []):
                     fixture_targets |= command_owners(provider.command, index)
                     if provider.name not in result:
@@ -1777,14 +1830,16 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
                      threshold: float = DEFAULT_PROJECTION_THRESHOLD,
                      stale_build_system: list[str] | None = None,
                      families: Iterable[dict[str, Any]] = (),
-                     base_texts: dict[str, str] | None = None) -> Selection:
+                     base_texts: dict[str, str] | None = None, *,
+                     hosted: bool = False) -> Selection:
     """Map the diff to a Selection.
 
     ``deps_db`` is the header -> targets map from :func:`header_owners` (None
     when no dependency database exists). ``stale_build_system`` names the
     build-system files that postdate the codemodel reply; None treats every
     changed build-system file as stale. ``families`` are Shipyard policy
-    families whose declared tests and build targets are honoured as well.
+    families whose tests supplement the inventory mapping. The hosted PR-head
+    selector retains the policy target union and lets CTest add fixture cleanup.
     """
     total_tests = len(inventory) if inventory is not None else 0
     total = model.total
@@ -1877,12 +1932,14 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
                                  total, total_tests, threshold)
         unmapped.append(rel)
 
-    family_tests, family_targets = family_projection(families, changed)
-    family_targets &= model.targets.keys()
-    selected |= family_targets
+    family_paths = changed if hosted else changed + deleted
+    family_tests, family_targets = family_projection(families, family_paths)
+    if hosted:
+        family_targets &= model.targets.keys()
+        selected |= family_targets
     direct_targets: set[str] = set()
     fixture_targets: set[str] = set()
-    script_tests_only = False
+    source_tests: set[str] = set()
     selected = {t for t in selected if t in model.targets}
     if inventory is not None:
         index = artifact_index(model)
@@ -1902,23 +1959,33 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
                            | (fragment_selected_tests & known_names))
         for name in selected:
             tests |= by_test_target.get(name, set())
-        tests, fixture_targets = follow_fixtures(tests, inventory, index)
+        tests, fixture_targets = follow_fixtures(tests, inventory, index, include_cleanup=not hosted)
         selected |= fixture_targets
-        # A test selected by a path can consume an artifact whose source did
-        # not change. The build plan must still materialize that artifact.
-        run_entries = [entry for entry in inventory if entry.name in tests]
-        direct_targets = {
-            target for entry in run_entries for target in command_owners(entry.command, index)
-        } - fixture_targets
-        script_tests_only = bool(run_entries) and all(
-            source_script_command(entry.command, model)
-            for entry in run_entries
-        )
-        selected |= direct_targets
+        if not hosted:
+            # Path-selected tests may consume artifacts whose sources did not change.
+            run_entries = [entry for entry in inventory if entry.name in tests]
+            direct_targets = {
+                target for entry in run_entries for target in command_owners(entry.command, index)
+            } - fixture_targets
+            selected |= direct_targets
+            source_tests = tests - {
+                entry.name for entry in run_entries
+                if not source_script_command(entry, model)
+            }
+            fixture_users = {entry.name for entry in run_entries
+                             if entry.properties.get("FIXTURES_REQUIRED")}
+            # CTest can add fixtures even when their names are absent from the filter.
+            source_tests -= {
+                name for name in source_tests & fixture_users
+                if follow_fixtures({name}, run_entries, index)[0] - source_tests
+            }
     else:
         tests = set()
 
-    if not selected and not tests and (unmapped or resolved != len(changed)):
+    unread_scripts = not hosted and inventory is not None and all(
+        Path(path).suffix in _SCRIPT_SUFFIXES for path in changed + deleted
+    )
+    if not selected and not tests and (unmapped or resolved != len(changed)) and not unread_scripts:
         return all_selection(UNMAPPED_PROJECTION, changed, total,
                              total_tests, threshold, unmapped)
     if total and len(selected) > threshold * total:
@@ -1937,11 +2004,11 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
         threshold=threshold,
         test_targets=sorted(direct_targets | fixture_targets),
         target_sources=[source for source, present in (
-            ("family", family_targets or family_tests & tests),
+            ("family", (hosted and family_targets) or family_tests & tests),
             ("fixture", fixture_targets),
             ("artifact", direct_targets),
         ) if present],
-        script_tests_only=script_tests_only,
+        source_tests=sorted(source_tests),
     )
 
 
@@ -1973,6 +2040,8 @@ def project_working_diff(build_dir: Path, source_root: Path | None, base: str,
     headers = {f for f in changed if os.path.splitext(f)[1] in HEADER_EXTENSIONS}
     deps_db = header_owners(build_dir, model, headers)
     inventory = load_projection_ctest_entries(build_dir) if with_tests else None
+    if inventory:
+        restore_unbuilt_commands(inventory, model, build_dir)
     base_texts = _test_cmake_texts(str(root), base)
     return project_affected(model, changed, deleted, deps_db, inventory, threshold, stale,
                             families, base_texts)
