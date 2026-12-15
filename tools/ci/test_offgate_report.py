@@ -263,6 +263,30 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual(observed["observed-red"], ["ensure_labels", "create"])
         self.assertEqual(observed["observed-green"], ["comment", "close"])
 
+    def test_a_stale_lane_whose_newest_completed_run_is_green_keeps_its_missing_run_issue(self):
+        import tempfile
+
+        recorded = load("heartbeat_stale.json")
+        recorded["manifest"]["lanes"].append(
+            {"lane": "stale-green", "workflow": "stale-green.yml", "job": None, "severity": "advisory",
+             "platform": "macos", "area": "ci", "max_hours": 48})
+        recorded["latest_run"]["stale-green.yml"] = "2026-12-10T00:00:00Z"
+        recorded["completed"]["stale-green.yml"] = {
+            "conclusion": "success", "run_url": "https://github.com/Generous-Corp/pulp/actions/runs/9",
+            "sha": "5555555555555555555555555555555555555555", "jobs": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = pathlib.Path(tmp) / "lanes.json"
+            manifest.write_text(json.dumps(recorded["manifest"]), encoding="utf-8")
+            fixture = pathlib.Path(tmp) / "recorded.json"
+            fixture.write_text(json.dumps(recorded), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                og.main(["heartbeat", "--manifest", str(manifest), "--fixture", str(fixture)])
+        report = json.loads(out.getvalue())
+        stale = {s["lane"]: s["ops"] for s in report["stale"]}
+        self.assertEqual(stale["stale-green"], ["ensure_labels", "create"])
+        self.assertNotIn("stale-green", {o["lane"] for o in report["observed"]})
+
 
 class WorkflowWiringTests(unittest.TestCase):
     def test_reusable_workflow_is_least_privilege_and_non_blocking(self):

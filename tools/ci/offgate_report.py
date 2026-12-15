@@ -534,13 +534,19 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
         if any(a["op"] == "create" for a in result["actions"]):
             open_issues = open_issues + [{"number": -1, "title": issue_title(inp["lane"])}]
 
+    stale_names = set()
     for item in stale_lanes(lanes, latest, now):
         lane = item["lane"]
+        stale_names.add(lane["lane"])
         run_plan(heartbeat_input(lane, env, bool(fixture), conclusion="missing", detail=item["detail"]), item["detail"])
 
     # A lane whose workflow has no report job is read from its newest completed run.
     for lane in lanes:
         if lane["job"] is not None:
+            continue
+        # A stale lane has no new run: its newest completed run is the one that
+        # is already too old, so it must not close the missing-run issue.
+        if lane["lane"] in stale_names:
             continue
         watch = lane.get("watch_job", "")
         if fixture:
