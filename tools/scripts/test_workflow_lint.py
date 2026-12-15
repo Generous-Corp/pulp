@@ -1033,7 +1033,7 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
 
     def test_actionlint_step_keeps_core_actionlint_enabled(self) -> None:
         step = _find_step(self.text, "actionlint")
-        self.assertIn("uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0", step)
+        self.assertIn("uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0", step)
         self.assertRegex(step, r"(?m)^\s{10}matcher:\s*true\s*$")
         self.assertRegex(step, r"(?m)^\s{10}shellcheck:\s*false\s*$")
         self.assertRegex(step, r"(?m)^\s{10}pyflakes:\s*false\s*$")
