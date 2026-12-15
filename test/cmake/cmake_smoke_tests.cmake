@@ -327,6 +327,21 @@ if(APPLE)
         TIMEOUT 60
         SKIP_RETURN_CODE 77
         SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
+    # The same check under a build directory deep enough that the scan edge's
+    # COMMAND runs to several thousand characters: the edge is read whole, not
+    # through a fixed-length window.
+    string(REPEAT "deep-fixture-directory/" 12 _pulp_auv3_scan_order_deep)
+    add_test(NAME cmake-auv3-host-scan-order-long-path
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/auv3-host-scan-order-long/${_pulp_auv3_scan_order_deep}fixture
+            "-DNINJA=${_pulp_auv3_scan_order_ninja}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_auv3_host_scan_order.cmake)
+    set_tests_properties(cmake-auv3-host-scan-order-long-path PROPERTIES
+        LABELS "cmake;auv3;control"
+        TIMEOUT 60
+        SKIP_RETURN_CODE 77
+        SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
 endif()
 # Toggling pulp_add_binary_data(COMPRESS) in an existing Makefile build dir
 # regenerates the embedded source without a clean reconfigure.

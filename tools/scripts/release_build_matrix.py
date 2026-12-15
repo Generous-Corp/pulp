@@ -46,22 +46,69 @@ from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
 # Per-platform leg configuration, keyed by the platform names used in
 # release_product_matrix.json. Dict order is the canonical leg order.
 BUILD_LEGS: dict[str, dict[str, str]] = {
-    "darwin-arm64": {"os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"},
-    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "OFF"},
+    "darwin-arm64": {"os": "macos-15", "artifact": "pulp"},
+    "darwin-x64": {"os": "macos-15-xcompile", "artifact": "pulp"},
     "linux-x64": {
         "os": "ubuntu-24.04",
         "artifact": "pulp",
         "container": "ubuntu:22.04",
-        "ui_from_vellum": "OFF",
     },
-    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
-    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
-    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
+    "linux-arm64": {"os": "ubuntu-24.04-arm", "artifact": "pulp"},
+    "windows-x64": {"os": "windows-latest", "artifact": "pulp.exe"},
+    "windows-arm64": {"os": "windows-11-arm", "artifact": "pulp.exe"},
 }
+
+# Legs whose release-cli.yml recipe can stage a Vellum SDK and build in the
+# Vellum UI mode. Each leg's ``ui_from_vellum`` policy is ON exactly when its
+# platform is in release_product_matrix.json's ``ui_from_vellum_platforms``.
+# A platform listed there before its leg has a Vellum recipe is refused here,
+# before any runner starts, instead of failing deep inside the build.
+VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64"})
 
 
 class MatrixLegError(RuntimeError):
     pass
+
+
+# GitHub's RUNNER_OS / RUNNER_ARCH values, mapped onto the release platform
+# names. build.yml asks for its runner's UI mode through --runner-ui-mode, so
+# the required gate builds each platform the way its release SDK is built.
+RUNNER_OS_PLATFORM: dict[str, str] = {"macOS": "darwin", "Linux": "linux", "Windows": "windows"}
+RUNNER_ARCH_PLATFORM: dict[str, str] = {"ARM64": "arm64", "X64": "x64"}
+
+
+def _check_vellum_recipes(matrix: ProductMatrix) -> None:
+    no_recipe = set(matrix.ui_from_vellum_platforms) - VELLUM_UI_RECIPE_LEGS
+    if no_recipe:
+        raise MatrixLegError(
+            "ui_from_vellum_platforms lists platform(s) whose release leg has no "
+            f"Vellum UI recipe: {sorted(no_recipe)} — teach release-cli.yml to "
+            "stage that platform's Vellum SDK, then add it to "
+            f"VELLUM_UI_RECIPE_LEGS in {__file__}"
+        )
+
+
+def vellum_ui_mode(matrix: ProductMatrix, platform: str) -> str:
+    """ON when ``platform``'s release builds its UI from Vellum, else OFF.
+
+    The answer comes from ``ui_from_vellum_platforms`` alone, for active and
+    paused legs alike.
+    """
+    if platform not in BUILD_LEGS:
+        raise MatrixLegError(f"no release leg for platform {platform!r}")
+    _check_vellum_recipes(matrix)
+    return "ON" if platform in matrix.ui_from_vellum_platforms else "OFF"
+
+
+def runner_platform(runner_os: str, runner_arch: str) -> str:
+    """The release platform name for a GitHub runner's OS and architecture."""
+    os_key = RUNNER_OS_PLATFORM.get(runner_os)
+    arch_key = RUNNER_ARCH_PLATFORM.get(runner_arch)
+    if os_key is None or arch_key is None:
+        raise MatrixLegError(
+            f"no release platform for runner OS {runner_os!r} and architecture {runner_arch!r}"
+        )
+    return f"{os_key}-{arch_key}"
 
 
 def _legs(
@@ -79,12 +126,17 @@ def _legs(
             "matrix leg(s) for platforms outside the release inventory: "
             f"{sorted(unknown)}"
         )
+    _check_vellum_recipes(matrix)
     active = set(matrix.active_platforms)
     legs = []
     for platform, config in BUILD_LEGS.items():
         if platform not in active:
             continue
-        leg = {"platform": platform, **config}
+        leg = {
+            "platform": platform,
+            **config,
+            "ui_from_vellum": vellum_ui_mode(matrix, platform),
+        }
         if smoke:
             # The smoke job re-runs each artifact on a fresh runner; the
             # linux-x64 build container must NOT leak into it (see module
@@ -110,8 +162,21 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print key=value lines for $GITHUB_OUTPUT",
     )
+    parser.add_argument(
+        "--runner-ui-mode",
+        nargs=2,
+        metavar=("RUNNER_OS", "RUNNER_ARCH"),
+        help="Print ON or OFF: whether that runner's platform builds its UI from Vellum",
+    )
     args = parser.parse_args(argv)
     matrix = ProductMatrix.load(args.matrix)
+    if args.runner_ui_mode is not None:
+        try:
+            print(vellum_ui_mode(matrix, runner_platform(*args.runner_ui_mode)))
+        except MatrixLegError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        return 0
     build = build_include(matrix)
     smoke = smoke_include(matrix)
     active = list(matrix.active_platforms)
