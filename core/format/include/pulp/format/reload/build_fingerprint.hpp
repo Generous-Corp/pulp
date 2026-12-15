@@ -46,9 +46,13 @@ inline void set_field(char* dst, std::size_t cap, const char* src) {
 }
 } // namespace detail
 
-/// Capture THIS translation unit's build fingerprint. Header-inline so the shell
-/// and the logic dylib each record their own compiler's macros.
-inline BuildFingerprint current_build_fingerprint() {
+/// Capture THIS translation unit's build fingerprint. Each binary records its
+/// own compiler's macros, so this has internal linkage: an `inline` function is
+/// a weak external symbol whenever the compiler does not inline it (-O0, ASan),
+/// and dyld coalesces weak definitions across images, so a dlopen'd logic
+/// library would call the shell's copy and report the shell's fingerprint.
+/// Release inlines it away and hides the problem.
+static BuildFingerprint current_build_fingerprint() {
     BuildFingerprint fp{};
     fp.schema_version = kBuildFingerprintSchema;
 #if defined(_MSVC_LANG)
