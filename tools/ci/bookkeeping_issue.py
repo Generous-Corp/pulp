@@ -14,6 +14,20 @@ HERE = Path(__file__).resolve().parent
 OWNERS = json.loads((HERE / "bookkeeping_owners.json").read_text(encoding="utf-8"))
 MARKER_PREFIX = "<!-- pulp-bookkeeping:"
 MAX_ERROR = 2000
+# Trackers the workflows opened before this script took over. They carry no
+# `pulp-bookkeeping` marker and not always the `ci` label, so they are found by
+# the legacy marker anywhere in the body or by the exact legacy title, and then
+# adopted instead of duplicated.
+LEGACY = {
+    "coverage-upload-watchdog": {
+        "markers": ["<!-- coverage-upload-watchdog -->"],
+        "titles": ["Coverage uploads stalled \u2014 main has no recent successful Coverage run"],
+    },
+    "runner-topology-check": {
+        "markers": [],
+        "titles": ["Runner topology: a routing lane points at labels nothing serves"],
+    },
+}
 Api = Callable[[list[str], str | None], Any]
 
 
@@ -37,20 +51,31 @@ def body(workflow: str, error_line: str, run_url: str) -> str:
             "A later green run closes this issue.")
 
 
+def is_tracker(workflow: str, issue: dict[str, Any]) -> bool:
+    if "pull_request" in issue or (issue.get("user") or {}).get("login") != "github-actions[bot]":
+        return False
+    text = issue.get("body") or ""
+    if text.split("\n", 1)[0] == marker(workflow):
+        return True
+    legacy = LEGACY.get(workflow, {})
+    return (any(m in text for m in legacy.get("markers", []))
+            or issue.get("title") in legacy.get("titles", []))
+
+
+def label_names(issue: dict[str, Any]) -> list[str]:
+    names = [item.get("name", "") if isinstance(item, dict) else str(item)
+             for item in issue.get("labels") or []]
+    return [name for name in names if name]
+
+
 def reconcile(workflow: str, state: str, error_line: str, run_url: str,
               repo: str, api: Api = gh_api) -> str:
     config = OWNERS[workflow]
     pages = api(["-X", "GET", "--paginate", "--slurp", f"/repos/{repo}/issues",
-                 "-f", "state=all", "-f", "labels=ci",
-                 "-f", "per_page=100"], None)
+                 "-f", "state=all", "-f", "per_page=100"], None)
     if not isinstance(pages, list) or not pages or any(not isinstance(page, list) for page in pages):
         raise RuntimeError("Expected pages of repository issues")
-    tracked = [
-        issue for page in pages for issue in page
-        if "pull_request" not in issue
-        and (issue.get("user") or {}).get("login") == "github-actions[bot]"
-        and (issue.get("body") or "").split("\n", 1)[0] == marker(workflow)
-    ]
+    tracked = [issue for page in pages for issue in page if is_tracker(workflow, issue)]
     if len(tracked) > 1:
         raise RuntimeError(f"Multiple tracking issues for {workflow}")
     issue = tracked[0] if tracked else None
@@ -63,8 +88,9 @@ def reconcile(workflow: str, state: str, error_line: str, run_url: str,
     payload = {"title": config["title"], "body": body(workflow, error_line, run_url),
                "labels": ["ci"]}
     if issue:
+        labels = sorted({*label_names(issue), *payload["labels"]})
         api(["-X", "PATCH", f"/repos/{repo}/issues/{issue['number']}", "--input", "-"],
-            json.dumps({**payload, "state": "open"}))
+            json.dumps({**payload, "labels": labels, "state": "open"}))
         return f"updated #{issue['number']}"
     api(["-X", "POST", f"/repos/{repo}/issues", "--input", "-"], json.dumps(payload))
     return "opened"

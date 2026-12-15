@@ -78,6 +78,44 @@ class BookkeepingIssueTests(unittest.TestCase):
         self.assertEqual(module.reconcile(self.workflow, "ok", "", "", "o/r", api), "closed #3")
         self.assertEqual(api.issues[0]["state"], "closed")
 
+    def test_discovery_does_not_filter_on_a_label(self):
+        api = FakeApi()
+        module.reconcile(self.workflow, "ok", "", "", "o/r", api)
+        self.assertNotIn("labels=ci", api.calls[0][0])
+
+    def test_the_legacy_coverage_tracker_is_adopted_not_duplicated(self):
+        legacy = tracking_issue(
+            11, "open", "Last success long ago.\n\n<!-- coverage-upload-watchdog -->\n")
+        legacy["title"] = "Coverage uploads stalled \u2014 main has no recent successful Coverage run"
+        legacy["labels"] = [{"name": "coverage"}, {"name": "ci"}, {"name": "P1-important"}]
+        api = FakeApi([legacy])
+        result = module.reconcile("coverage-upload-watchdog", "failed", "::error::x", "url", "o/r", api)
+        self.assertEqual(result, "updated #11")
+        self.assertEqual([c for c in api.calls if c[0][0:2] == ["-X", "POST"]], [])
+        payload = json.loads(api.calls[-1][1])
+        self.assertEqual(payload["labels"], ["P1-important", "ci", "coverage"])
+        self.assertEqual(module.reconcile("coverage-upload-watchdog", "ok", "", "", "o/r", api), "closed #11")
+
+    def test_the_legacy_unlabeled_topology_tracker_is_adopted_by_title(self):
+        legacy = tracking_issue(12, "open", "Some routing lane points at a label nothing serves.")
+        legacy["title"] = "Runner topology: a routing lane points at labels nothing serves"
+        legacy["labels"] = []
+        api = FakeApi([legacy])
+        self.assertEqual(module.reconcile(self.workflow, "failed", "::error::x", "url", "o/r", api), "updated #12")
+        self.assertEqual([c for c in api.calls if c[0][0:2] == ["-X", "POST"]], [])
+        self.assertIn(module.marker(self.workflow), api.calls[-1][1])
+
+    def test_a_legacy_title_by_another_author_is_not_adopted(self):
+        other = {**tracking_issue(13, "open", "x"), "user": {"login": "someone"},
+                 "title": "Runner topology: a routing lane points at labels nothing serves"}
+        api = FakeApi([other])
+        self.assertEqual(module.reconcile(self.workflow, "failed", "::error::x", "url", "o/r", api), "opened")
+
+    def test_a_legacy_marker_does_not_leak_to_another_workflow(self):
+        legacy = tracking_issue(14, "open", "<!-- coverage-upload-watchdog -->")
+        api = FakeApi([legacy])
+        self.assertEqual(module.reconcile("macos-tier-record", "failed", "::error::x", "url", "o/r", api), "opened")
+
 
 if __name__ == "__main__":
     unittest.main()
