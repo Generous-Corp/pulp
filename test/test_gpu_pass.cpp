@@ -338,8 +338,8 @@ TEST_CASE("A timed-out readback leaves its buffer reusable", "[render][gpu][gpu-
 
     // A zero timeout gives up before the event loop runs, with the map pending.
     std::string error;
-    CHECK_FALSE(detail::read_padded_buffer(instance, buffer, layout, std::chrono::milliseconds(0),
-                                           error));
+    CHECK_FALSE(
+        detail::read_padded_buffer(instance, buffer, layout, std::chrono::milliseconds(0), error));
     CHECK(error == "readback map timed out");
 
     // Let the abandoned map resolve, however it resolves.
@@ -350,7 +350,8 @@ TEST_CASE("A timed-out readback leaves its buffer reusable", "[render][gpu][gpu-
     CHECK(buffer.GetMapState() == wgpu::BufferMapState::Unmapped);
 
     error.clear();
-    auto bytes = detail::read_padded_buffer(instance, buffer, layout, std::chrono::seconds(2), error);
+    auto bytes =
+        detail::read_padded_buffer(instance, buffer, layout, std::chrono::seconds(2), error);
     INFO(error);
     REQUIRE(bytes);
     CHECK(bytes->size() == std::size_t{8} * 2 * 4);
