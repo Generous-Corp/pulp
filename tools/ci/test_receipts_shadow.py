@@ -74,6 +74,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -96,6 +97,8 @@ TRUSTED_EVENT = "merge_group"
 LOOKBACK = 20
 CONTROL_EVERY = 10
 MAX_RECEIPT_BYTES = 32 * 1024 * 1024
+MAX_EXPANDED_BYTES = 64 * 1024 * 1024  # one decoded member, before and while reading
+MAX_ARTIFACT_PAGES = 5
 READ_BUDGET_SECS = 120.0
 EVAL_INPUTS_SCHEMA = "pulp-test-receipts-eval-inputs/v1"
 PR_EVAL_ARTIFACT_NAME = "test-receipts-eval-macos-pr"
@@ -484,28 +487,35 @@ def trust_refusal(repository: str, artifact: dict, run: dict, receipt: dict | No
     return None
 
 
-def _unzip_receipt(archive: bytes) -> dict | None:
+def _unzip_member(archive: bytes, filename: str) -> dict | None:
+    """The one JSON member of a downloaded archive, or None. The compressed
+    size is capped by the download; the expanded size is capped here, from the
+    declared size first and again while reading, so a small archive cannot
+    expand into memory."""
     if len(archive) > MAX_RECEIPT_BYTES:
         return None
     try:
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-            if bundle.namelist() != [RECEIPT_FILE]:
+            infos = bundle.infolist()
+            if [i.filename for i in infos] != [filename] or infos[0].file_size > MAX_EXPANDED_BYTES:
                 return None
-            return json.loads(bundle.read(RECEIPT_FILE))
-    except (zipfile.BadZipFile, json.JSONDecodeError, KeyError):
+            # The reader stops at the declared size, which was just capped; a
+            # member that expands past it fails its size and CRC check.
+            data = bundle.read(infos[0])
+        if len(data) > MAX_EXPANDED_BYTES:
+            return None
+        loaded = json.loads(data)
+        return loaded if isinstance(loaded, dict) else None
+    except (zipfile.BadZipFile, ValueError, KeyError, OSError, EOFError, zlib.error):
         return None
+
+
+def _unzip_receipt(archive: bytes) -> dict | None:
+    return _unzip_member(archive, RECEIPT_FILE)
 
 
 def _unzip_json(archive: bytes, filename: str) -> dict | None:
-    if len(archive) > MAX_RECEIPT_BYTES:
-        return None
-    try:
-        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-            if bundle.namelist() != [filename]:
-                return None
-            return json.loads(bundle.read(filename))
-    except (zipfile.BadZipFile, json.JSONDecodeError, KeyError):
-        return None
+    return _unzip_member(archive, filename)
 
 
 def load_receipts(repository: str, token: str, exclude_run: str | None,
@@ -551,49 +561,95 @@ def load_receipts(repository: str, token: str, exclude_run: str | None,
     return receipts, refusals, lookup_errors
 
 
+def run_unbound_reason(run: dict, run_id, repository: str, pr_number: str) -> str | None:
+    """Why a run's artifact may not count for pull request `pr_number`, from
+    the run record alone (read before any download), or None. A fork run is
+    excluded: its head repository must be this repository."""
+    if run.get("id") != run_id or run.get("path") != WORKFLOW_PATH or run.get("event") != "pull_request":
+        return "run is not a pull_request run of this workflow"
+    if (run.get("repository") or {}).get("full_name") != repository:
+        return "run belongs to another repository"
+    if (run.get("head_repository") or {}).get("full_name") != repository:
+        return "run's head repository is not this repository (fork)"
+    if not any(str(p.get("number")) == str(pr_number) for p in run.get("pull_requests") or []):
+        return f"run is not bound to pull request {pr_number}"
+    return None
+
+
+def _number_pair(value) -> bool:
+    return (isinstance(value, (list, tuple)) and len(value) == 2 and isinstance(value[0], str)
+            and isinstance(value[1], (int, float)) and not isinstance(value[1], bool))
+
+
+def measurement_problem(m: dict, run_id, pr_number: str) -> str | None:
+    """Why one historical measurement is refused, or None. Entries are judged
+    one at a time so a single malformed one never discards valid history."""
+    if m.get("schema") != EVAL_INPUTS_SCHEMA or m.get("event") != "pull_request":
+        return "schema or event differs"
+    if str(m.get("run_id")) != str(run_id) or str(m.get("pr_number")) != str(pr_number):
+        return "measurement is not bound to this run and pull request"
+    keys, results = m.get("keys"), m.get("results")
+    if not isinstance(keys, dict) or not isinstance(results, dict):
+        return "keys or results is not an object"
+    if not all(isinstance(v, (list, tuple)) and v and (v[0] is None or isinstance(v[0], str))
+               for v in keys.values()):
+        return "a key entry is malformed"
+    if not all(_number_pair(v) for v in results.values()):
+        return "a result entry is malformed"
+    return None
+
+
 def load_same_pr_measurements(repository: str, token: str, pr_number: str,
                               exclude_run: str | None, fetch: Callable = _fetch_json,
                               download: Callable = _download, lookback: int = LOOKBACK,
                               budget_secs: float = READ_BUDGET_SECS,
                               clock: Callable[[], float] = time.monotonic,
                               created_before: str | None = None) -> tuple[list[dict], list[str], list[str]]:
-    """Read prior pull-request measurements for one PR as informational data."""
+    """Read prior pull-request measurements for one PR as informational data.
+    A run's provenance is checked from its record before its archive is
+    downloaded, only matching runs count toward `lookback`, and an incomplete
+    search (pages or read budget spent) is reported so zero hits read right."""
     start = clock()
-    url = (f"https://api.github.com/repos/{repository}/actions/artifacts?"
-           + urllib.parse.urlencode({"name": PR_EVAL_ARTIFACT_NAME, "per_page": 100}))
-    arts = [a for a in fetch(url, token).get("artifacts", [])
-            if a.get("name") == PR_EVAL_ARTIFACT_NAME and not a.get("expired")
-            and (created_before is None or (a.get("created_at") or "") <= created_before)]
+    arts, pages_full = [], True
+    for page in range(1, MAX_ARTIFACT_PAGES + 1):
+        url = (f"https://api.github.com/repos/{repository}/actions/artifacts?"
+               + urllib.parse.urlencode({"name": PR_EVAL_ARTIFACT_NAME, "per_page": 100, "page": page}))
+        batch = fetch(url, token).get("artifacts", [])
+        arts += [a for a in batch if a.get("name") == PR_EVAL_ARTIFACT_NAME and not a.get("expired")
+                 and (created_before is None or (a.get("created_at") or "") <= created_before)]
+        if len(batch) < 100:
+            pages_full = False
+            break
     arts.sort(key=lambda a: a.get("created_at") or "", reverse=True)
     measurements, refusals, errors = [], [], []
+    incomplete = pages_full
     for art in arts:
         if len(measurements) >= lookback:
             break
         if clock() - start > budget_secs:
-            refusals.append(f"read budget of {budget_secs:.0f}s spent; {len(measurements)} measurement(s) read")
+            incomplete = True
             break
         run_id = (art.get("workflow_run") or {}).get("id")
         if exclude_run is not None and str(run_id) == str(exclude_run):
             continue
         try:
             run = fetch(f"https://api.github.com/repos/{repository}/actions/runs/{run_id}", token)
+            why = run_unbound_reason(run, run_id, repository, pr_number)
+            if why:
+                continue  # another PR's run: not an error, and nothing is downloaded
             measurement = _unzip_json(download(art["archive_download_url"], token), PR_EVAL_FILE)
         except Exception as exc:  # noqa: BLE001 - failed reads remain visible
             errors.append(f"run {run_id}: {pmr.describe_lookup_error(exc)}")
             continue
-        pull_requests = run.get("pull_requests") or []
-        valid = (run.get("id") == run_id and run.get("path") == WORKFLOW_PATH
-                 and run.get("event") == "pull_request"
-                 and (run.get("repository") or {}).get("full_name") == repository
-                 and any(str(p.get("number")) == str(pr_number) for p in pull_requests)
-                 and measurement is not None
-                 and str(measurement.get("run_id")) == str(run_id)
-                 and str(measurement.get("pr_number")) == str(pr_number)
-                 and measurement.get("event") == "pull_request")
-        if valid:
-            measurements.append(measurement)
+        why = "archive is not one bounded JSON member" if measurement is None \
+            else measurement_problem(measurement, run_id, pr_number)
+        if why:
+            refusals.append(f"run {run_id}: {why}")
         else:
-            refusals.append(f"run {run_id}: measurement is not bound to pull request {pr_number}")
+            measurements.append(measurement)
+    if incomplete:
+        refusals.append(f"search incomplete: {len(measurements)} measurement(s) read for pull request {pr_number}; "
+                        "older runs were not reached")
     return measurements, refusals, errors
 
 
@@ -633,9 +689,11 @@ def cmd_run(a: argparse.Namespace) -> int:
         results = junit_results(Path(a.junit))
         blobs = tracked_blobs(source_root, a.merge_sha)
         base = subprocess.run(["git", "-C", str(source_root), "rev-parse", "--verify", "--quiet",
-                               f"{a.merge_sha}^1"], capture_output=True, text=True).stdout.strip()
+                               f"{a.merge_sha}^1"], capture_output=True, text=True,
+                              encoding="utf-8").stdout.strip()
         changed = (subprocess.run(["git", "-C", str(source_root), "diff", "--name-only", base, a.merge_sha],
-                                  capture_output=True, text=True, check=True).stdout.split() if base else [])
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  check=True).stdout.split() if base else [])
         seed = {}
         if a.identity_json and Path(a.identity_json).is_file():
             ident = json.loads(Path(a.identity_json).read_text(encoding="utf-8"))
@@ -696,7 +754,11 @@ def lookup_and_report(m: dict, repository: str, token: str, summary_path: str | 
             measurements, same_refusals, same_errors = load_same_pr_measurements(
                 repository, token, str(m["pr_number"]), m["run_id"],
                 created_before=created_before)
-            same_pr = [measurement_receipt(item) for item in measurements]
+            for item in measurements:
+                try:
+                    same_pr.append(measurement_receipt(item))
+                except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+                    same_refusals.append(f"run {item.get('run_id')}: measurement could not be converted")
         except Exception as exc:  # noqa: BLE001 - same-PR evidence is advisory
             same_errors.append(f"listing: {pmr.describe_lookup_error(exc)}")
     for why in refusals[:10]:
@@ -715,6 +777,7 @@ def lookup_and_report(m: dict, repository: str, token: str, summary_path: str | 
                     "lookup_errors": len(lookup_errors), "event": m.get("event", "merge_group"),
                     "same_pr_receipt_runs": len(same_pr),
                     "same_pr_refused": len(same_refusals),
+                    "same_pr_search_incomplete": any(r.startswith("search incomplete") for r in same_refusals),
                     "same_pr_lookup_errors": len(same_errors),
                     "lookup_error": lookup_failure(lookup_errors) if lookup_errors else None,
                     "key_seconds": m["key_seconds"],

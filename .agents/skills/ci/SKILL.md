@@ -1613,7 +1613,8 @@ the `test-receipts-macos` artifact: its readers refuse any archive that holds
 more than `test-receipts.json`, so the measurement travels as
 `test-receipts-eval-macos`. A pull-request head measurement travels as
 `test-receipts-eval-macos-pr` and is read only for the same PR, run id and
-repository; it never becomes a trusted receipt. Editing `tools/ci/test_receipts_shadow.py`
+repository (never a fork), after the run record is checked and with the decoded size capped;
+only runs of the full macOS CTest step produce one; it never becomes a trusted receipt. Editing `tools/ci/test_receipts_shadow.py`
 changes its policy digest, so every receipt key rotates once and
 `would_skip` reads near zero until new receipts accrue.
 

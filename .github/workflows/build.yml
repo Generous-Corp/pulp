@@ -3898,12 +3898,20 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          # The pull_request checkout is the synthetic merge commit (GITHUB_SHA):
+          # that is the tree CTest ran, so the keys and the CMake control diff
+          # (merge commit against its first parent, the base) come from it, not
+          # from the PR head, which omits changes that entered through the base.
+          tested_sha=$(git rev-parse HEAD)
+          if [ "$tested_sha" != "$GITHUB_SHA" ]; then
+            echo "::warning title=test-receipts-shadow::checked out $tested_sha, not the merge commit $GITHUB_SHA; no measurement"
+            exit 0
+          fi
           python3 tools/ci/test_receipts_shadow.py run \
             --build-dir "$PULP_BUILD_DIR" --source-root "$GITHUB_WORKSPACE" \
-            --repository "$GITHUB_REPOSITORY" --merge-sha "$HEAD_SHA" \
+            --repository "$GITHUB_REPOSITORY" --merge-sha "$GITHUB_SHA" \
             --junit "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/ctest.junit.xml" \
             --selected-json "$RUNNER_TEMP/ctest-evidence/selected.json" \
             --run-id "$GITHUB_RUN_ID" --event pull_request --pr-number "$PR_NUMBER" \

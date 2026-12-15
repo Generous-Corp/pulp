@@ -283,6 +283,14 @@ class ProtectedReceiptWorkflowTest(unittest.TestCase):
         )[0]
         self.assertIn("github.event_name == 'merge_group'", trusted)
 
+    def test_pr_receipt_measurement_keys_the_tested_merge_commit(self) -> None:
+        step = WORKFLOW.split("name: Measure per-test receipts on pull-request head (shadow)", 1)[1].split(
+            "name: Upload pull-request receipt measurement (shadow)", 1
+        )[0]
+        self.assertIn('--merge-sha "$GITHUB_SHA"', step)
+        self.assertNotIn("pull_request.head.sha", step)
+        self.assertIn('[ "$tested_sha" != "$GITHUB_SHA" ]', step)
+
     def test_verifier_comes_from_exact_protected_base(self) -> None:
         self.assertIn(
             'git show "$base:tools/scripts/protected_merge_receipt.py"', WORKFLOW
