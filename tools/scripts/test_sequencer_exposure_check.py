@@ -571,7 +571,7 @@ def shell_exit_controls() -> None:
                     + 'echo "failures=[$failures] noted=[$noted] couldnt=[$couldnt] nc=[$(cat $nc_log)]'
                     + ' flag=[${_prepush_seq_exposure_not_checked:-}]"\n'
                 )
-                out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+                out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, encoding="utf-8", check=True)
                 line = out.stdout.strip().splitlines()[-1]
                 assert ("failures=[]" not in line) == failed, (name, code, line)
                 if code == 3:
