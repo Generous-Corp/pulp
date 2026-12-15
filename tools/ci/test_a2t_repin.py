@@ -27,10 +27,11 @@ class FakeGitHub:
 
     def __call__(self, args: list[str], stdin: str | None = None) -> object:
         url = next(a for a in args if a.startswith("/repos/"))
+        page = int(next((a.split("=")[1] for a in args if a.startswith("page=")), "1"))
         if url.endswith("/pulls"):
-            return self.prs
+            return self.prs[(page - 1) * rp.PAGE_SIZE:page * rp.PAGE_SIZE]
         if url.endswith("/comments") and "GET" in args:
-            return self.comments
+            return self.comments[(page - 1) * rp.PAGE_SIZE:page * rp.PAGE_SIZE]
         self.posted.append((url, json.loads(stdin or "{}")))
         return {}
 
@@ -45,11 +46,16 @@ class Opener:
 
 
 def repin_pr(number: int = 7) -> dict:
-    return {"number": number, "head": {"ref": f"{rp.BRANCH_PREFIX}-abc"}}
+    return {"number": number, "base": {"ref": "main"},
+            "head": {"ref": f"{rp.BRANCH_PREFIX}-abc", "repo": {"full_name": "o/r"}}}
 
 
-def run(count: int, gh: FakeGitHub, opener: Opener) -> str:
-    return rp.reconcile(count, LIMIT, lambda: REVS[:count], "o/r", gh, opener)
+def bot_comment(body: str, login: str = "shipyard-local[bot]") -> dict:
+    return {"body": body, "user": {"login": login}}
+
+
+def run(count: int, gh: FakeGitHub, opener: Opener, write: bool = True) -> str:
+    return rp.reconcile(count, LIMIT, lambda: REVS[:count], "o/r", gh, opener, write=write)
 
 
 class ThresholdTests(unittest.TestCase):
@@ -96,7 +102,7 @@ class DuplicateAndAlertTests(unittest.TestCase):
         self.assertIn(rp.ALERT_MARKER, body["body"])
         self.assertIn("384", body["body"])
         # The next pass finds its own marker and stays quiet.
-        again = FakeGitHub([repin_pr()], comments=[{"body": body["body"]}])
+        again = FakeGitHub([repin_pr()], comments=[bot_comment(body["body"])])
         self.assertEqual(run(count, again, op), "pr-open #7")
         self.assertEqual(again.posted, [])
 
@@ -104,6 +110,59 @@ class DuplicateAndAlertTests(unittest.TestCase):
         gh = FakeGitHub([repin_pr()])
         self.assertEqual(run(358, gh, Opener()), "pr-open #7")
         self.assertEqual(gh.posted, [])
+
+
+class TrustTests(unittest.TestCase):
+    def test_a_fork_with_the_matching_prefix_does_not_suppress_the_repin(self) -> None:
+        fork = repin_pr(9)
+        fork["head"]["repo"] = {"full_name": "attacker/r"}
+        gh, op = FakeGitHub([fork]), Opener()
+        self.assertTrue(run(330, gh, op).startswith("opened "))
+        self.assertEqual(gh.posted, [])
+
+    def test_a_pr_not_based_on_main_does_not_count(self) -> None:
+        other = repin_pr(9)
+        other["base"] = {"ref": "release"}
+        self.assertTrue(run(330, FakeGitHub([other]), Opener()).startswith("opened "))
+
+    def test_a_genuine_repin_is_found_beyond_the_first_page(self) -> None:
+        filler = [{"number": i, "head": {"ref": "feature/x"}, "base": {"ref": "main"}}
+                  for i in range(rp.PAGE_SIZE)]
+        gh, op = FakeGitHub(filler + [repin_pr(150)]), Opener()
+        self.assertEqual(run(330, gh, op), "pr-open #150")
+
+    def test_an_untrusted_comment_does_not_acknowledge_the_alert(self) -> None:
+        forged = FakeGitHub([repin_pr()], comments=[bot_comment(rp.ALERT_MARKER, "someone")])
+        self.assertEqual(run(359, forged, Opener()), "alert #7")
+        self.assertEqual(len(forged.posted), 1)
+
+    def test_a_trusted_marker_beyond_the_first_page_deduplicates(self) -> None:
+        filler = [bot_comment("hi", "someone") for _ in range(rp.PAGE_SIZE)]
+        gh = FakeGitHub([repin_pr()], comments=filler + [bot_comment(rp.ALERT_MARKER)])
+        self.assertEqual(run(359, gh, Opener()), "pr-open #7")
+        self.assertEqual(gh.posted, [])
+
+    def test_dry_run_posts_nothing_even_when_an_alert_is_due(self) -> None:
+        gh = FakeGitHub([repin_pr()])
+        self.assertIn("dry run", run(359, gh, Opener(), write=False))
+        self.assertEqual(gh.posted, [])
+
+
+class MeasureTrustTests(unittest.TestCase):
+    def test_the_supplied_checkout_is_not_imported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / "tools" / "scripts"
+            planted.mkdir(parents=True)
+            marker = Path(tmp) / "ran"
+            (planted / "gpu_trace_overhead_acceptance.py").write_text(
+                f"open({str(marker)!r}, 'w').write('x')\nA2T_SCOPE_HISTORY_LIMIT = 1\n",
+                encoding="utf-8")
+            sys.modules.pop("gpu_trace_overhead_acceptance", None)
+            try:
+                rp.measure(Path(tmp))
+            except Exception:
+                pass  # no git history there; only the import matters
+            self.assertFalse(marker.exists(), "measure imported code from the supplied checkout")
 
 
 class RewriteTests(unittest.TestCase):

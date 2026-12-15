@@ -4371,8 +4371,13 @@ missing measurement never opens or closes it.
 opens one re-pin PR through `shipyard pr --base main --no-arm`, moving only
 `A2T_SCOPE_HISTORY_BASE` to the protected-main first-parent commit that leaves
 25% of the window. It opens none while a PR on the `chore/a2t-history-repin`
-branch prefix is open, and from 70% it comments once on that PR so a stalled
-re-pin is seen before the guard fails at 75%. The guard, its limit and
+branch prefix is open (head in this repository, base `main`; a fork does not
+count), and from 70% it comments once on that PR so a stalled re-pin is seen
+before the guard fails at 75%. The comment is deduplicated only by a marker
+written by the automation login. Nothing schedules the tool: opening a PR and
+posting the alert both need an operator or a job to run it with `--open-pr`;
+without it the tool only reports the plan and writes nothing. The counting code
+is imported from the tool's own checkout, and `--repo-path` supplies Git data only. The guard, its limit and
 `A2T_SCOPE_BASE` are unchanged.
 
 ## A2T evidence receipts get a nonterminal required-job attestation

@@ -15,12 +15,15 @@ already red. This makes the same change early and mechanically:
   once on that PR so a stalled re-pin is seen before the guard fires.
 
 The guard is untouched: the limit, the 75% ratio and `A2T_SCOPE_BASE` never move.
-The PR is found by its branch prefix, so a person's own re-pin branch named the
-same way also counts as the one open PR.
+The PR is found by its branch prefix, and only when its head lives in the target
+repository and its base is main, so a fork cannot suppress the real re-pin. An
+alert is deduplicated only by a marker comment written by the automation login.
 
     a2t_repin.py --repo-path <full-history checkout> --repo owner/name [--open-pr] [--workdir DIR]
 
-Without `--open-pr` it only reports the plan. Run it where `shipyard` and `ghapp`
+Without `--open-pr` it only reports the plan: it opens no PR and posts no comment.
+Opening a PR and alerting both need `--open-pr`; nothing schedules this tool, so an
+operator or a job invokes it (the push-to-main job only reconciles the issue). Run it where `shipyard` and `ghapp`
 or `gh` credentials exist and the checkout has full first-parent history (a
 shallow or blob:none clone can miscount).
 """
@@ -45,6 +48,9 @@ EARLY_RATIO = ann.EARLY_WARNING_RATIO  # 0.60: open the PR
 ALERT_RATIO = 0.70                     # a still-open PR becomes an alert
 KEEP_RATIO = 0.25                      # share of the window a re-pin retains
 ALERT_MARKER = "<!-- a2t-repin-alert -->"
+AUTOMATION_LOGINS = ("shipyard-local[bot]", "github-actions[bot]")
+PAGE_SIZE = 100
+MAX_PAGES = 10
 PIN_RE = re.compile(r'^(A2T_SCOPE_HISTORY_BASE = ")([0-9a-f]{40})(")$', re.MULTILINE)
 
 GhApi = Callable[[list[str], "str | None"], object]
@@ -78,10 +84,25 @@ def level(count: int, limit: int) -> str:
     return "ok"
 
 
+def paged(api: GhApi, url: str, *params: str) -> list[dict]:
+    """Every item of a list endpoint, up to MAX_PAGES pages."""
+    items: list[dict] = []
+    for page in range(1, MAX_PAGES + 1):
+        batch = api(["--method", "GET", url, *params, "-f", f"per_page={PAGE_SIZE}",
+                     "-f", f"page={page}"], None) or []
+        items.extend(batch)
+        if len(batch) < PAGE_SIZE:
+            break
+    return items
+
+
 def open_repin_prs(repo: str, api: GhApi) -> list[dict]:
-    prs = api(["--method", "GET", f"/repos/{repo}/pulls", "-f", "state=open",
-               "-f", "per_page=100"], None) or []
-    return [p for p in prs if str((p.get("head") or {}).get("ref", "")).startswith(BRANCH_PREFIX)]
+    """Open re-pin PRs: prefix branch, head in `repo` itself, base main."""
+    prs = paged(api, f"/repos/{repo}/pulls", "-f", "state=open")
+    return [p for p in prs
+            if str((p.get("head") or {}).get("ref", "")).startswith(BRANCH_PREFIX)
+            and ((p.get("head") or {}).get("repo") or {}).get("full_name") == repo
+            and (p.get("base") or {}).get("ref") == "main"]
 
 
 def alert_text(pr: dict, count: int, limit: int) -> str:
@@ -93,7 +114,9 @@ def alert_text(pr: dict, count: int, limit: int) -> str:
 
 
 def reconcile(count: int, limit: int, revisions: Callable[[], list[str]], repo: str,
-              api: GhApi, open_pr: Callable[[str, int, int], str]) -> str:
+              api: GhApi, open_pr: Callable[[str, int, int], str], *,
+              write: bool = False,
+              automation_logins: tuple[str, ...] = AUTOMATION_LOGINS) -> str:
     """Decide and act; returns 'none', 'pr-open #N', 'alert #N', 'planned <sha>' or 'opened <ref>'."""
     state = level(count, limit)
     if state == "ok":
@@ -103,10 +126,13 @@ def reconcile(count: int, limit: int, revisions: Callable[[], list[str]], repo: 
         number = existing[0]["number"]
         if state != "alert":
             return f"pr-open #{number}"
-        comments = api(["--method", "GET", f"/repos/{repo}/issues/{number}/comments",
-                        "-f", "per_page=100"], None) or []
-        if any(ALERT_MARKER in (c.get("body") or "") for c in comments):
+        comments = paged(api, f"/repos/{repo}/issues/{number}/comments")
+        if any(ALERT_MARKER in (c.get("body") or "")
+               and ((c.get("user") or {}).get("login")) in automation_logins
+               for c in comments):
             return f"pr-open #{number}"
+        if not write:
+            return f"alert #{number} (dry run, nothing posted)"
         api(["-X", "POST", f"/repos/{repo}/issues/{number}/comments", "--input", "-"],
             json.dumps({"body": alert_text(existing[0], count, limit)}))
         print(f"::warning title={ann.TITLE}::re-pin PR #{number} is still open at "
@@ -152,7 +178,13 @@ def make_pr_opener(repo_path: Path, workdir: Path, dry_run: bool) -> Callable[[s
 
 
 def measure(repo_path: Path) -> tuple[int, int, Callable[[], list[str]]]:
-    sys.path.insert(0, str(repo_path / "tools" / "scripts"))
+    """Count the window with the counting code that ships next to this helper.
+
+    `repo_path` supplies Git data only. Importing from it would run whatever a
+    checked-out branch contains under this tool's credentials, and would take the
+    limit from that branch instead of the trusted source.
+    """
+    sys.path.insert(0, str(HERE.parent / "scripts"))
     import gpu_trace_overhead_acceptance as a2t
     source = git(repo_path, "rev-parse", "origin/main")
     manifest = a2t._load_a2t_scope_manifest(repo_path, source)
@@ -171,7 +203,7 @@ def main(argv: list[str]) -> int:
         ap.error("--open-pr needs --workdir (a new worktree path under the host worktree root)")
     count, limit, revisions = measure(args.repo_path)
     opener = make_pr_opener(args.repo_path, args.workdir or Path("."), not args.open_pr)
-    print(f"a2t repin: {count}/{limit} -> {reconcile(count, limit, revisions, args.repo, gh_api, opener)}")
+    print(f"a2t repin: {count}/{limit} -> {reconcile(count, limit, revisions, args.repo, gh_api, opener, write=args.open_pr)}")
     return 0
 
 
