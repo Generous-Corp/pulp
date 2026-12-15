@@ -4,12 +4,27 @@
 
 #include <pugixml.hpp>
 
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <span>
+#include <string>
 #include <system_error>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace pulp::state {
 
@@ -80,7 +95,12 @@ void append_escaped(std::string& out, std::string_view text) {
             out += "&quot;";
             break;
         default:
-            if (cp >= 0x20 && cp < 0x7F) {
+            if (cp == 0) {
+                // A NUL cannot be read back (attribute values are
+                // NUL-terminated), so it is written as U+FFFD like any other
+                // byte the format cannot carry.
+                out += "&#65533;";
+            } else if (cp >= 0x20 && cp < 0x7F) {
                 out += static_cast<char>(cp);
             } else {
                 out += "&#";
@@ -105,37 +125,96 @@ bool read_file(const std::filesystem::path& path, std::string& out, bool& exists
     return !in.bad();
 }
 
+// Creates `path` with `bytes`, failing if anything (including a symlink, even a
+// dangling one) is already there. Never follows a link at `path`.
+bool create_exclusive(const std::filesystem::path& path, std::string_view bytes,
+                      bool* already_exists) {
+    *already_exists = false;
+#ifdef _WIN32
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        *already_exists = GetLastError() == ERROR_FILE_EXISTS ||
+                          GetLastError() == ERROR_ALREADY_EXISTS;
+        return false;
+    }
+    bool ok = true;
+    std::size_t done = 0;
+    while (ok && done < bytes.size()) {
+        DWORD wrote = 0;
+        const auto chunk = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - done, 1u << 20));
+        ok = WriteFile(file, bytes.data() + done, chunk, &wrote, nullptr) && wrote > 0;
+        done += wrote;
+    }
+    ok = CloseHandle(file) && ok;
+#else
+    int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    const int fd = ::open(path.c_str(), flags, 0600);
+    if (fd < 0) {
+        *already_exists = errno == EEXIST;
+        return false;
+    }
+    bool ok = true;
+    std::size_t done = 0;
+    while (ok && done < bytes.size()) {
+        const ssize_t wrote = ::write(fd, bytes.data() + done, bytes.size() - done);
+        if (wrote < 0 && errno == EINTR)
+            continue;
+        ok = wrote > 0;
+        if (ok)
+            done += static_cast<std::size_t>(wrote);
+    }
+    ok = (::close(fd) == 0) && ok;
+#endif
+    if (!ok) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+    return ok;
+}
+
+bool is_regular_file_no_follow(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto status = std::filesystem::symlink_status(path, ec);
+    return !ec && status.type() == std::filesystem::file_type::regular;
+}
+
 // Copies `bytes` to `backup` unless something is already there. The copy is
-// written to a sibling first and published with a hard link, which refuses an
-// existing name, so an existing backup is never replaced.
+// written to a sibling created exclusively (never through a link) and published
+// with a hard link, which refuses an existing name, so an existing backup, or a
+// link planted at the backup name, is never written through or replaced.
 bool write_backup_once(const std::filesystem::path& backup, std::string_view bytes) {
     std::error_code ec;
-    if (std::filesystem::exists(backup, ec))
-        return true;
-    auto partial = backup;
-    partial += ".partial";
-    {
-        std::ofstream out(partial, std::ios::binary | std::ios::trunc);
-        if (!out)
+    if (std::filesystem::symlink_status(backup, ec).type() != std::filesystem::file_type::not_found)
+        return is_regular_file_no_follow(backup);
+    static std::atomic<std::uint64_t> counter{0};
+    std::filesystem::path partial;
+    bool created = false;
+    for (int attempt = 0; attempt < 16 && !created; ++attempt) {
+        partial = backup;
+        partial += "." + std::to_string(std::random_device{}()) + "-" +
+                   std::to_string(counter.fetch_add(1)) + ".partial";
+        bool exists = false;
+        created = create_exclusive(partial, bytes, &exists);
+        if (!created && !exists)
             return false;
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        out.flush();
-        if (!out) {
-            out.close();
-            std::filesystem::remove(partial, ec);
-            return false;
-        }
     }
+    if (!created)
+        return false;
     std::filesystem::create_hard_link(partial, backup, ec);
-    if (ec && !std::filesystem::exists(backup)) {
-        // A filesystem without hard links: copy, still refusing to overwrite.
-        ec.clear();
-        std::filesystem::copy_file(partial, backup, std::filesystem::copy_options::skip_existing,
-                                   ec);
-    }
     std::error_code ignored;
     std::filesystem::remove(partial, ignored);
-    return std::filesystem::exists(backup, ignored);
+    if (ec) {
+        // A filesystem without hard links: create the backup itself, still
+        // exclusively, so an existing or planted name is refused.
+        bool exists = false;
+        if (!create_exclusive(backup, bytes, &exists) && !exists)
+            return false;
+    }
+    return is_regular_file_no_follow(backup);
 }
 
 void set_error(XmlPropertiesError* error, XmlPropertiesError::Kind kind, std::string message) {

@@ -191,6 +191,15 @@ TEST_CASE("XmlPropertiesFile writes nothing when nothing changed", "[state][xml-
     CHECK(entries_in(dir.root) == 1);
 }
 
+TEST_CASE("XmlPropertiesFile writes a NUL byte as U+FFFD", "[state][xml-properties][design]") {
+    const Entries entries = {{"n", std::string("a\0b", 3)}};
+    const auto bytes = XmlPropertiesFile::serialize(entries);
+    CHECK(bytes == canonical("  <VALUE name=\"n\" val=\"a&#65533;b\"/>\r\n"));
+    const auto back = XmlPropertiesFile::parse(bytes);
+    REQUIRE(back.has_value());
+    CHECK(back->at(0).second == "a\xEF\xBF\xBD" "b");
+}
+
 TEST_CASE("XmlPropertiesFile fails closed on a file it cannot read", "[state][xml-properties]") {
     const std::vector<std::string> unreadable = {
         "",                                                           // empty
@@ -230,6 +239,67 @@ TEST_CASE("XmlPropertiesFile never overwrites an existing backup", "[state][xml-
     CHECK(slurp(XmlPropertiesFile::backup_path_for(path)) == "first broken file");
     CHECK(slurp(path) == "second broken file");
     CHECK(entries_in(dir.root) == 2);
+}
+
+#ifndef _WIN32
+TEST_CASE("XmlPropertiesFile never writes a backup through a link", "[state][xml-properties]") {
+    const std::string broken = "<PROPERTIES>\n  <VALUE name=\"a\"";
+    SECTION("a link at the scratch name the backup used to be staged under") {
+        Scratch dir;
+        const auto path = dir.root / "Product.xml";
+        const auto victim = dir.root / "victim.txt";
+        spit(path, broken);
+        spit(victim, "precious");
+        auto old_scratch = XmlPropertiesFile::backup_path_for(path);
+        old_scratch += ".partial";
+        std::filesystem::create_symlink(victim, old_scratch);
+        XmlPropertiesError error;
+        CHECK_FALSE(XmlPropertiesFile::load(path, &error));
+        CHECK(slurp(victim) == "precious");
+        CHECK(slurp(XmlPropertiesFile::backup_path_for(path)) == broken);
+    }
+    SECTION("a link at the backup name") {
+        Scratch dir;
+        const auto path = dir.root / "Product.xml";
+        const auto victim = dir.root / "victim.txt";
+        spit(path, broken);
+        spit(victim, "precious");
+        std::filesystem::create_symlink(victim, XmlPropertiesFile::backup_path_for(path));
+        XmlPropertiesError error;
+        CHECK_FALSE(XmlPropertiesFile::load(path, &error));
+        CHECK(slurp(victim) == "precious");
+        CHECK(error.backup_path.empty());
+    }
+    SECTION("a dangling link at the backup name") {
+        Scratch dir;
+        const auto path = dir.root / "Product.xml";
+        const auto target = dir.root / "not-there.txt";
+        spit(path, broken);
+        std::filesystem::create_symlink(target, XmlPropertiesFile::backup_path_for(path));
+        XmlPropertiesError error;
+        CHECK_FALSE(XmlPropertiesFile::load(path, &error));
+        CHECK_FALSE(std::filesystem::exists(target));
+        CHECK(error.backup_path.empty());
+    }
+}
+#endif
+
+TEST_CASE("XmlPropertiesFile leaves no scratch file after a backup", "[state][xml-properties]") {
+    Scratch dir;
+    const auto path = dir.root / "Product.xml";
+    spit(path, "volume=7\n");
+    REQUIRE_FALSE(XmlPropertiesFile::load(path));
+    for (const auto& entry : std::filesystem::directory_iterator(dir.root))
+        CHECK(entry.path().extension() != ".partial");
+}
+
+TEST_CASE("XmlPropertiesFile fails closed on a malformed suffix after the root",
+          "[state][xml-properties]") {
+    // The file must be well-formed as a whole; only well-formed trailing content is ignored.
+    XmlPropertiesError error;
+    CHECK_FALSE(XmlPropertiesFile::parse(
+        "<PROPERTIES>\n  <VALUE name=\"a\" val=\"1\"/>\n</PROPERTIES>\n<broken", &error));
+    CHECK(error.kind == XmlPropertiesError::Kind::parse);
 }
 
 TEST_CASE("XmlPropertiesFile creates a missing file only when it has something to write",
