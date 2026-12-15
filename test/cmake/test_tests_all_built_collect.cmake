@@ -93,7 +93,7 @@ function(_check expected_rc label)
 endfunction()
 
 function(_build)
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_build}" --config Release
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_build}" --config Release ${ARGN}
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(_build_rc "${_rc}" PARENT_SCOPE)
     set(_build_out "${_out}${_err}" PARENT_SCOPE)
@@ -167,8 +167,24 @@ if(_built_excluded)
 endif()
 
 # 4. A test executable that stops linking fails the check.
+# links-later was built in step 3, so its executable is still there. A Makefile
+# build compares whole-second modification times: the freshly compiled
+# broken.c.o can share a second with that executable, and then make sees
+# nothing to relink and the build "succeeds". Make that tie certain by touching
+# the stale executable, and build from clean so the control cannot depend on
+# the clock or the generator.
 _configure(-DWITH_GHOST=OFF -DBREAK_LINK=ON)
-_build()
+foreach(_stale "${_build}/links-later" "${_build}/links-later.exe" "${_build}/Release/links-later.exe")
+    if(EXISTS "${_stale}")
+        file(TOUCH "${_stale}")
+        set(_touched_stale TRUE)
+    endif()
+endforeach()
+if(NOT _touched_stale)
+    message(FATAL_ERROR "control: the step 3 executable of links-later was not found, "
+        "so the stale-output case was not exercised")
+endif()
+_build(--clean-first)
 if(_build_rc EQUAL 0)
     message(FATAL_ERROR "control: the broken link built, so this step proves nothing")
 endif()
