@@ -195,3 +195,18 @@ jobs:
             pulp-${{ matrix.platform }}.tar.gz
             appcast.xml
           retention-days: 7
+
+  # Off the required gate: one tracking issue per lane (offgate-report.yml).
+  offgate-report:
+    name: Off-gate report
+    needs: [dry-run]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: release-dry-run
+      severity: release
+      platform: macos
+      conclusion: ${{ needs.dry-run.result }}

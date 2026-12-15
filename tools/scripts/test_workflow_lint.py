@@ -1083,6 +1083,21 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
         self.steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
 
+    def test_closure_checkout_keeps_committed_line_endings(self) -> None:
+        # A Windows runner checks out with core.autocrlf=true, which makes the
+        # record's patch_set pulp_blob a CRLF blob Pulp never committed. The
+        # setting has to change before the checkout, on every platform.
+        checkout = next(index for index, step in enumerate(self.steps)
+                        if str(step.get("uses", "")).startswith("actions/checkout@"))
+        line_endings = [index for index, step in enumerate(self.steps)
+                        if "git config --global core.autocrlf false" in step.get("run", "")]
+        self.assertTrue(line_endings, "no step sets core.autocrlf=false")
+        step = self.steps[line_endings[0]]
+        self.assertLess(line_endings[0], checkout)
+        self.assertNotIn("if", step)
+        self.assertEqual(step.get("shell"), "bash")
+        self.assertIn("git config --global core.eol lf", step["run"])
+
     def test_reusable_skia_platform_input_is_optional_like_dispatch(self) -> None:
         workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml").read_text(encoding="utf-8"))
         triggers = workflow.get("on", workflow.get(True))
