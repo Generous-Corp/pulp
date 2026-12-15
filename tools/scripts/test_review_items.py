@@ -235,6 +235,16 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", on), ["pull_request_target"])
         self.assertRegex(text, r"(?m)^  review-items:\n    name: review-items$")
 
+    def test_the_items_producer_is_pinned_to_mains_copy_of_the_workflow(self) -> None:
+        # r3-f1: pull_request_target runs the base branch's copy of the file, so
+        # the trigger names main and the job refuses any other workflow ref.
+        text = code(workflow("review-items.yml"))
+        on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertRegex(on, r"(?m)^    branches: \[main\]$")
+        self.assertIn("github.workflow_ref == format('{0}/.github/workflows/review-items.yml"
+                      "@refs/heads/main', github.repository)", text)
+        self.assertIn('git rev-parse --verify "$HEAD_SHA^{commit}"', text)
+
     def test_the_items_job_analyses_only_the_event_head_against_its_own_checkout(self) -> None:
         text = code(workflow("review-items.yml"))
         self.assertEqual(set(re.findall(r"github\.event\.pull_request\.[a-z_.]+", text)),

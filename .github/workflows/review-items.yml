@@ -21,8 +21,14 @@
 # run.
 name: Review items
 
+# Provenance: pull_request_target runs the workflow file of the pull request's
+# BASE branch, so a pull request into another branch would run that branch's
+# copy of this file. The trigger is limited to pull requests into main, and the
+# job runs only when it is main's copy of this file (github.workflow_ref), so
+# the YAML that emits the annotation is always protected main's.
 on:
   pull_request_target:
+    branches: [main]
     types: [opened, reopened, synchronize]
 
 permissions:
@@ -31,6 +37,7 @@ permissions:
 jobs:
   review-items:
     name: review-items
+    if: github.workflow_ref == format('{0}/.github/workflows/review-items.yml@refs/heads/main', github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -53,6 +60,8 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           git -c "http.https://github.com/.extraheader=$auth" fetch --no-tags --quiet origin "$HEAD_SHA" \
             > "$RUNNER_TEMP/fetch.log" 2>&1 || { echo "::error::could not fetch the head"; exit 1; }
+          # The object analysed is exactly the event's head.
+          [ "$(git rev-parse --verify "$HEAD_SHA^{commit}")" = "$HEAD_SHA" ] || { echo "::error::the fetched head is not the event's head"; exit 1; }
       - name: List the review items
         shell: bash
         timeout-minutes: 5

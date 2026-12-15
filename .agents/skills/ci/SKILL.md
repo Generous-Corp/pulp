@@ -932,10 +932,10 @@ hotspot guard (pre-push, `gates.sh`, `drift-fast`, `Enforce version & skill
 sync`) prints the id as `NEEDS REVIEWER ACKNOWLEDGEMENT` and passes, because
 no verdict exists before the push. Until then nothing reads an item, so a
 serialized change still fails unless a `Serialized-Hotspot:` line names it, and
-only when that config is readable and confirmed to lack the keys: an unreadable
+only when that config is readable and does not enforce items (enforcement also needs `review-verdict` in `[governance] required_status_checks`, the items job in the named workflow, and a Shipyard pin in `review-verdict.yml` listed in `tools/scripts/review_items_capable_pins.json`; the pin bump adds it): an unreadable
 policy (no `origin/main`, no config, invalid TOML) always fails. The guard parses
 the protected branch's copy, never the diff base's, so neither a branch nor a topic
-or queue base can flip the switch. A fragment-mode hotspot edit fails everywhere. The header fan-out guard is unchanged: growth
+or queue base can flip the switch. In a merge group the guard also fails closed when the group registers a serialized path and changes it (`MERGE_GROUP_REGISTRY_CONFLICT`). The items workflow runs only for pull requests into `main` and only as main's copy of the file. A fragment-mode hotspot edit fails everywhere. The header fan-out guard is unchanged: growth
 past a ceiling fails, and a `Fanout-Grow:` trailer is still its bypass.
 
 **The decision is Shipyard's.** The required `review-verdict` status comes

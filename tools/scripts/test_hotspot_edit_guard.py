@@ -24,7 +24,21 @@ review_items_check = "review-items"   # the items job
 review_items_workflow = ".github/workflows/review-items.yml"
 
 [auto_merge.reviewer_signer_identities]
+
+[governance]
+required_status_checks = ["macos", "review-verdict"]
 """
+PIN = "44721a9f214e7836073165f66aa7bd9d26ec014d"
+ITEMS_WORKFLOW = "jobs:\n  review-items:\n    name: review-items\n"
+VERDICT_YML = ("steps:\n  - uses: actions/checkout@v7\n    with:\n"
+               "      repository: danielraffel/Shipyard\n      # pinned\n      ref: " + PIN + "\n")
+
+
+def enable_gate(repo, pins=(PIN,), verdict=VERDICT_YML, items=ITEMS_WORKFLOW) -> None:
+    """The files that make review-item enforcement verifiable at a revision."""
+    repo.write(".github/workflows/review-items.yml", items)
+    repo.write(".github/workflows/review-verdict.yml", verdict)
+    repo.write("tools/scripts/review_items_capable_pins.json", json.dumps({"pins": list(pins)}))
 FRAGMENT = "test/ctest_script_inputs/tests/alpha.json"
 
 
@@ -230,6 +244,8 @@ class GuardTests(unittest.TestCase):
         serialized = "docs/status/consumption-profiles.json"
         repo.write(serialized, "{}\n")
         repo.write(".shipyard/config.toml", ENFORCED_CONFIG if enforced else "[auto_merge]\n")
+        if enforced:
+            enable_gate(repo)
         repo.commit("base", ".")
         repo.git("branch", "base-ref")
         registry = Path(tmp) / "registry.json"
@@ -392,6 +408,7 @@ class GuardTests(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo = Repo(Path(tmp))
                 repo.write(".shipyard/config.toml", config)
+                enable_gate(repo)
                 repo.commit("base", ".")
                 self.assertIs(guard.review_items_enforced(repo.root, "HEAD"), expected)
         with tempfile.TemporaryDirectory() as tmp:
@@ -415,6 +432,7 @@ class GuardTests(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo = Repo(Path(tmp))
                 repo.write(".shipyard/config.toml", config)
+                enable_gate(repo)
                 repo.commit("base", ".")
                 self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), expected)
         with tempfile.TemporaryDirectory() as tmp:
@@ -422,6 +440,66 @@ class GuardTests(unittest.TestCase):
             repo.commit("no config", ".")
             self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.UNREADABLE)
             self.assertEqual(guard.review_items_policy(repo.root, "no-such-ref"), guard.UNREADABLE)
+
+    def test_keys_alone_do_not_activate_enforcement(self) -> None:
+        # r3-f2: two keys are not proof that a gate decides items. Each missing
+        # piece of the gate keeps the policy pre-activation (the hard guard).
+        gates = {
+            "pin predates items": dict(pins=()),
+            "pin differs": dict(pins=("0" * 40,)),
+            "verdict workflow has no pin": dict(verdict="steps: []\n"),
+            "items job missing": dict(items="jobs:\n  other:\n    name: other\n"),
+        }
+        for name, kw in gates.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo = Repo(Path(tmp))
+                repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
+                enable_gate(repo, **kw)
+                repo.commit("base", ".")
+                self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.PRE_ACTIVATION)
+        with self.subTest("not required"), tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            repo.write(".shipyard/config.toml",
+                       ENFORCED_CONFIG.replace('["macos", "review-verdict"]', '["macos"]'))
+            enable_gate(repo)
+            repo.commit("base", ".")
+            self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.PRE_ACTIVATION)
+        with self.subTest("no pins file"), tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            repo.write(".shipyard/config.toml", ENFORCED_CONFIG)
+            enable_gate(repo)
+            (repo.root / "tools/scripts/review_items_capable_pins.json").unlink()
+            repo.commit("base", ".")
+            self.assertEqual(guard.review_items_policy(repo.root, "HEAD"), guard.PRE_ACTIVATION)
+
+    def test_a_merge_group_that_registers_and_edits_a_path_fails_closed(self) -> None:
+        # r3-f3: the items job runs on pull requests only, so a batch that adds
+        # a path to the registry and edits it is covered by no entry's item.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, serialized, registry = self._serialized_repo(tmp)
+            repo.git("branch", "-f", "base-ref")
+            base_registry = json.loads((repo.root / guard.REGISTRY).read_text(encoding="utf-8"))
+            (repo.root / guard.REGISTRY).write_text(json.dumps(
+                {"schema": guard.SCHEMA, "hotspots": [{"mode": "serialized", "path": serialized,
+                                                      "writer": "w"}]}), encoding="utf-8")
+            repo.commit("base registry", guard.REGISTRY.as_posix())
+            repo.git("branch", "-f", "base-ref")
+            new = "docs/status/new-aggregate.json"
+            repo.write(new, "{}\n")
+            repo.commit("add file", new)
+            repo.git("branch", "-f", "base-ref")
+            doc = json.loads((repo.root / guard.REGISTRY).read_text(encoding="utf-8"))
+            doc["hotspots"].append({"mode": "serialized", "path": new, "writer": "w"})
+            (repo.root / guard.REGISTRY).write_text(json.dumps(doc), encoding="utf-8")
+            repo.write(new, "{\"edited\": 1}\n")
+            repo.commit("register and edit", guard.REGISTRY.as_posix(), new)
+            args = ("--base", "base-ref", "--policy-ref", "base-ref")
+            res = repo.run(*args, env={"GITHUB_EVENT_NAME": "merge_group"})
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("MERGE_GROUP_REGISTRY_CONFLICT", res.stdout)
+            # As a pull request the same range is a review item, not a failure.
+            res = repo.run(*args)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_an_unreadable_policy_is_refused_and_no_trailer_clears_it(self) -> None:
         # r2-f3: a failed policy read is unknown, not disabled; a trailer the
