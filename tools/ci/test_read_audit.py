@@ -321,6 +321,17 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("issues: write", text.split("jobs:", 1)[1])
         self.assertNotIn("issues: write", text.split("jobs:", 1)[0])
 
+    def test_the_write_capable_token_is_confined_to_a_job_that_runs_no_checked_out_build(self) -> None:
+        text = (ROOT / ".github/workflows/read-audit-nightly.yml").read_text(encoding="utf-8")
+        jobs = text.split("\njobs:\n", 1)[1]
+        audit, tracking = jobs.split("\n  tracking-issue:\n", 1)
+        self.assertNotIn("issues: write", audit)
+        self.assertNotIn("cmake", tracking)
+        self.assertNotIn("setup.sh", tracking)
+        self.assertIn("issues: write", tracking.split("steps:", 1)[0])
+        self.assertIn("- name: Maintain tracking issue", tracking)
+        self.assertNotIn("Maintain tracking issue", audit)
+
 
 if __name__ == "__main__":
     unittest.main()

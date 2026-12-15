@@ -54,7 +54,6 @@ jobs:
     timeout-minutes: 240
     permissions:
       contents: read
-      issues: write
     env:
       PULP_BUILD_DIR: build-read-audit
       CCACHE_COMPILERCHECK: content
@@ -130,8 +129,44 @@ jobs:
           [ -f read-audit.md ] && cat read-audit.md >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-      # Scheduled runs on main only: a dispatch or a PR run audits a subset
-      # or a branch, and must not open or close the issue for main.
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: read-audit
+          path: |
+            read-audit.json
+            read-audit.md
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Its own job so the write-capable token never reaches the steps that build
+  # and run checked-out code. Scheduled runs on main only: a dispatch or a PR
+  # run audits a subset or a branch, and must not open or close the issue for
+  # main.
+  tracking-issue:
+    name: Tracking issue
+    needs: audit
+    if: >-
+      always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+      && github.repository == vars.PULP_PRIMARY_REPO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+
+      - name: Fetch audit report
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: read-audit
+
       - name: Maintain tracking issue
         if: >-
           always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
@@ -168,14 +203,3 @@ jobs:
               echo "::notice::Stage 0 verdict ${verdict}: the run cannot vouch for itself, so the issue is left as it is"
               ;;
           esac
-
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: read-audit
-          path: |
-            read-audit.json
-            read-audit.md
-          retention-days: 30
-          if-no-files-found: ignore
