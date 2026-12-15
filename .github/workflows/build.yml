@@ -2985,15 +2985,23 @@ jobs:
           # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
           # a physical GPU.
           #
-          # The required gate builds Pulp the way the macOS SDK ships: its UI
-          # target names come from the pulp.lock-pinned Vellum SDK, which
-          # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
-          # own UI directories are left out. Vellum ships a darwin-arm64 SDK
-          # only, so the mode is Apple Silicon's. The exact-provider proof
-          # binds GPU audio to Pulp's own Skia/Dawn, which this mode does not
-          # link (Dawn is Vellum's provider library), so it is off here and
-          # runs in a default build (PulpGpuAudioProviderIdentity.cmake).
-          if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
+          # The gate builds Pulp the way this runner's platform's release SDK
+          # ships. On a platform listed in ui_from_vellum_platforms
+          # (tools/scripts/release_product_matrix.json) the UI target names come
+          # from the pulp.lock-pinned Vellum SDK, which PulpVellumResolve.cmake
+          # fetches and verifies by digest, and Pulp's own UI directories are
+          # left out. The exact-provider proof binds GPU audio to Pulp's own
+          # Skia/Dawn, which this mode does not link (Dawn is Vellum's provider
+          # library), so it is off here and runs in a default build
+          # (PulpGpuAudioProviderIdentity.cmake).
+          py="$(command -v python3 || command -v python)"
+          ui_mode="$("$py" tools/scripts/release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH")"
+          case "$ui_mode" in
+            ON|OFF) ;;
+            *) echo "::error::no Vellum UI mode for $RUNNER_OS/$RUNNER_ARCH: '$ui_mode'"; exit 1 ;;
+          esac
+          echo "PULP_BUILD_UI_FROM_VELLUM=$ui_mode" >> "$GITHUB_ENV"
+          if [ "$ui_mode" = ON ]; then
             # Verified pinned resolution, keeping the shared staged SDK: in
             # pinned mode the resolver re-hashes an already-staged tree against
             # pulp.lock's manifest digest before configure loads it, so reuse
@@ -3020,7 +3028,7 @@ jobs:
         shell: bash
 
       - name: Verify GPU-audio proof targets are configured and never run
-        # This arm64 gate builds in the Vellum UI mode, which refuses the
+        # A gate built in the Vellum UI mode refuses the
         # exact-provider proof: the cache must say so exactly once each, the
         # SDK must be the pinned one the resolver verified, and no gpu-proof
         # test may be configured. The full reviewed roster
@@ -3028,7 +3036,7 @@ jobs:
         # that still configure the proof. ctest adds a required fixture's setup
         # even under -LE, so the selection this gate runs is checked too: it
         # must contain no gpu-proof test.
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        if: env.PULP_BUILD_UI_FROM_VELLUM == 'ON'
         shell: bash
         run: |
           set -euo pipefail
@@ -3040,7 +3048,7 @@ jobs:
           proof_on="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON$' "$cache" || true)"
           proof_off="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF$' "$cache" || true)"
           if [ "$ui_on" -ne 1 ] || [ "$ui_off" -ne 0 ] || [ "$proof_on" -ne 0 ] || [ "$proof_off" -ne 1 ]; then
-            echo "::error title=gpu-audio-proof::arm64 gate requires exactly one UI=ON and proof=OFF cache record"; exit 1
+            echo "::error title=gpu-audio-proof::the Vellum UI mode gate requires exactly one UI=ON and proof=OFF cache record"; exit 1
           fi
           # The SDK this gate tested is the pinned one the resolver staged and
           # verified, not one a runner supplied.

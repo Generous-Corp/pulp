@@ -490,13 +490,14 @@ def release_tag() -> str:
     return f"v{m.group(1)}"
 
 
-def _leg_ui_policy(platform: str) -> str:
-    from release_build_matrix import BUILD_LEGS
+def _leg_ui_policy(platform: str, matrix_path: Path | None = None) -> str:
+    """The leg's UI-mode policy, as release_build_matrix.py gives it to the matrix."""
+    from release_build_matrix import DEFAULT_MATRIX_PATH, MatrixLegError, ProductMatrix, vellum_ui_mode
 
-    leg = BUILD_LEGS.get(platform)
-    if leg is None or leg.get("ui_from_vellum") not in ("ON", "OFF"):
-        raise PlanError(f"release_build_matrix.py has no ON/OFF ui_from_vellum for {platform}")
-    return leg["ui_from_vellum"]
+    try:
+        return vellum_ui_mode(ProductMatrix.load(matrix_path or DEFAULT_MATRIX_PATH), platform)
+    except MatrixLegError as exc:
+        raise PlanError(str(exc)) from exc
 
 
 class Context:
