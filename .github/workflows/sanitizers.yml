@@ -328,12 +328,18 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
+          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
+          # format-core-public-headers-ui-free-closure run Python and a
+          # preprocessor only, so ASan instruments none of what they exercise.
+          # They overran their 120 s budget (retry included) at -j<ncpu> on the
+          # hosted runner, as in the UBSan lane, which excludes them for the
+          # same reason; the required `macos` gate still runs them at 120 s.
           ctest --test-dir build-asan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory|^sdk$|^installed-sdk$' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|deps-audit-vellum-drift-selftest|clean-lane-builds-selftest|format-core-public-headers-ui-free-closure'
 
   tsan:
     needs: resolve-runners
