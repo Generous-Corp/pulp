@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <limits>
 
 namespace pulp::state {
 namespace {
@@ -70,6 +71,15 @@ bool valid_number(MidiSourceKind kind, uint32_t number) {
 
 float clamp01(float v, float fallback) {
     return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback;
+}
+
+// A double narrowed to float is undefined behaviour when it is out of float range, so
+// range-limit it first. Non-finite input keeps the fallback.
+float narrow_to_float(double v, float fallback) {
+    if (!std::isfinite(v))
+        return fallback;
+    constexpr double kMax = std::numeric_limits<float>::max();
+    return static_cast<float>(std::clamp(v, -kMax, kMax));
 }
 
 const char* kind_name(MidiSourceKind k) {
@@ -350,17 +360,19 @@ MidiMapParseResult midi_mappings_from_json(std::string_view text) {
             }
             if (ok) {
                 ok = number_of(src["number"], v) && v >= 0 && v <= 65535;
-                m.source.number = static_cast<uint16_t>(v);
+                if (ok)
+                    m.source.number = static_cast<uint16_t>(v);
             }
             if (ok) {
                 ok = number_of(e["param"], v) && v >= 0 && v <= 4294967295.0;
-                m.id = static_cast<ParamID>(v);
+                if (ok)
+                    m.id = static_cast<ParamID>(v);
             }
             if (ok) {
                 if (number_of(e["min"], v))
-                    m.scale.min = clamp01(static_cast<float>(v), 0.0f);
+                    m.scale.min = clamp01(narrow_to_float(v, 0.0f), 0.0f);
                 if (number_of(e["max"], v))
-                    m.scale.max = clamp01(static_cast<float>(v), 1.0f);
+                    m.scale.max = clamp01(narrow_to_float(v, 1.0f), 1.0f);
                 if (e["mode"].isString())
                     ok = mode_from_name(e["mode"].getString(), m.mode);
                 if (e["takeover"].isString())
@@ -370,9 +382,9 @@ MidiMapParseResult midi_mappings_from_json(std::string_view text) {
                 auto rel = e["relative"];
                 if (rel.isObject()) {
                     if (number_of(rel["step"], v) && std::isfinite(v))
-                        m.relative.step = static_cast<float>(v);
+                        m.relative.step = narrow_to_float(v, m.relative.step);
                     if (number_of(rel["acceleration"], v) && std::isfinite(v))
-                        m.relative.acceleration = static_cast<float>(v);
+                        m.relative.acceleration = narrow_to_float(v, m.relative.acceleration);
                 }
             }
             if (ok && is_valid_midi_mapping(m))
