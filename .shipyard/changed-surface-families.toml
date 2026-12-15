@@ -9871,6 +9871,51 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_toolchain_guard"
+paths = ["tools/scripts/test_toolchain_guard.py"]
+tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "toolchain-guard-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_tools_registry_check"
 paths = ["tools/scripts/test_tools_registry_check.py"]
 tests = [
@@ -11312,6 +11357,51 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-toolchain_guard"
+paths = ["tools/scripts/toolchain_guard.py"]
+tests = [
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "toolchain-guard",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-trace_span_category_lint"
 paths = ["tools/scripts/trace_span_category_lint.py"]
 tests = [
@@ -12012,6 +12102,8 @@ tests = [
   "test-receipts-shadow-selftest",
   "timeline-command-doc-coverage",
   "tool-registry-reminder-hook",
+  "toolchain-guard",
+  "toolchain-guard-selftest",
   "toolchain-test_generate-selftest",
   "toolchain-update-selftest",
   "tools-registry-check",
@@ -12492,6 +12584,7 @@ paths = [
   "tools/scripts/test_text_encoding_lint.py",
   "tools/scripts/test_timeline_fixture_coverage_check.py",
   "tools/scripts/test_tmp_leak_guard.py",
+  "tools/scripts/test_toolchain_guard.py",
   "tools/scripts/test_tools_registry_check.py",
   "tools/scripts/test_trace_categories_check.py",
   "tools/scripts/test_trace_frame_cost.py",
@@ -12554,6 +12647,7 @@ paths = [
   "tools/scripts/timeline_fixture_coverage_check.py",
   "tools/scripts/token_coverage_check.py",
   "tools/scripts/token_key_check.py",
+  "tools/scripts/toolchain_guard.py",
   "tools/scripts/trace_span_category_lint.py",
   "tools/scripts/ui_free_header_closure.py",
   "tools/scripts/unserved_job_check.py",
@@ -12697,6 +12791,8 @@ tests = [
   "timeline-sync-soak-verifier-self-test",
   "tmp-leak-guard-selftest",
   "tool-registry-reminder-hook",
+  "toolchain-guard",
+  "toolchain-guard-selftest",
   "toolchain-host_sync-selftest",
   "tools-registry-check",
   "tools-registry-check-selftest",
@@ -13175,6 +13271,7 @@ paths = [
   "tools/scripts/test_text_encoding_lint.py",
   "tools/scripts/test_timeline_fixture_coverage_check.py",
   "tools/scripts/test_tmp_leak_guard.py",
+  "tools/scripts/test_toolchain_guard.py",
   "tools/scripts/test_tools_registry_check.py",
   "tools/scripts/test_trace_categories_check.py",
   "tools/scripts/test_trace_frame_cost.py",
@@ -13237,6 +13334,7 @@ paths = [
   "tools/scripts/timeline_fixture_coverage_check.py",
   "tools/scripts/token_coverage_check.py",
   "tools/scripts/token_key_check.py",
+  "tools/scripts/toolchain_guard.py",
   "tools/scripts/trace_span_category_lint.py",
   "tools/scripts/ui_free_header_closure.py",
   "tools/scripts/unserved_job_check.py",
