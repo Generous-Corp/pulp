@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -521,6 +522,70 @@ def git_timeout_controls(root: Path, valid: dict) -> None:
     ledger.write_text(json.dumps(valid), encoding="utf-8")
 
 
+def staged_failure_control(root: Path, valid: dict) -> None:
+    """A failure found before a later Git probe times out still exits 1."""
+    schema = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+    args = ["--repo-root", str(root), "--schema", str(schema), "--base", "HEAD"]
+    real = _load_base_transition_with_receipt
+
+    def with_known_failure(*call_args, **call_kwargs):
+        base_document, paths, errors, comparison = real(*call_args, **call_kwargs)
+        return base_document, paths, [*errors, "known transition failure"], comparison
+
+    out = io.StringIO()
+    with mock.patch.object(sequencer_exposure_check, "_load_base_transition_with_receipt", side_effect=with_known_failure), \
+         mock.patch.object(sequencer_exposure_check, "_load_sequencer_trailers",
+                           side_effect=subprocess.TimeoutExpired(["git"], 30)), \
+         redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main(args)
+    assert rc == 1 and "known transition failure" in out.getvalue(), (rc, out.getvalue())
+    _CHECK_TALLY["clean"] += 1
+
+
+def shell_exit_controls() -> None:
+    """Both shell callers map checker exit 3 to NOT CHECKED and any other nonzero to a failure."""
+    repo = Path(__file__).resolve().parents[2]
+    gates = (repo / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+    hook = (repo / ".githooks/pre-push").read_text(encoding="utf-8")
+    gates_block = re.search(r'(?ms)^if \[ -f "\$SEQ_EXPOSURE" \]; then\n.*?^fi\n', gates)
+    hook_block = re.search(
+        r'(?ms)^_prepush_seq_exposure_not_checked=0\nif \[ -f "\$SEQ_EXPOSURE" \]; then\n.*?^fi\n', hook
+    )
+    assert gates_block and hook_block, "sequencer-exposure caller blocks moved"
+    prelude = (
+        'failures=; noted=; couldnt=; nc_log=$(mktemp)\n'
+        'gate_fail() { failures="$failures $1"; }\n'
+        'prepush_fail() { failures="$failures prepush"; }\n'
+        'prepush_receipt_note() { noted="$noted $*"; }\n'
+        'gate_could_not_run() { couldnt="$couldnt $2"; }\n'
+        'run_gate_captured() { "$@"; }\n'
+        'not_checked_log=$nc_log; PYTHON=sh; BASE=main\n'
+    )
+    for code, failed in ((0, False), (1, True), (3, False), (7, True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "checker.sh"
+            stub.write_text(f"exit {code}\n", encoding="utf-8")
+            for name, block in (("gates.sh", gates_block.group(0)), ("pre-push", hook_block.group(0))):
+                script = (
+                    prelude + f"SEQ_EXPOSURE={stub}\n" + block
+                    + 'echo "failures=[$failures] noted=[$noted] couldnt=[$couldnt] nc=[$(cat $nc_log)]'
+                    + ' flag=[${_prepush_seq_exposure_not_checked:-}]"\n'
+                )
+                out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+                line = out.stdout.strip().splitlines()[-1]
+                assert ("failures=[]" not in line) == failed, (name, code, line)
+                if code == 3:
+                    if name == "gates.sh":
+                        assert "NOT CHECKED" in line, line
+                    else:
+                        assert "noted=[ skipped" in line and "flag=[1]" in line, line
+                else:
+                    assert "NOT CHECKED" not in line and "flag=[1]" not in line, (name, code, line)
+                if name == "pre-push" and code == 7:
+                    assert "couldnt=[ 7]" in line, line
+    _CHECK_TALLY["clean"] += 1
+
+
 def retry_deadline_control() -> None:
     clock = 0.0
     limits = []
@@ -757,6 +822,7 @@ def main() -> int:
         commit_missing_reply_controls(root, squash_valid)
         spool_deadline_controls(root)
         retry_deadline_control()
+        shell_exit_controls()
         frozen_provenance_errors = validate_git_provenance(
             squash_valid, root, merge_sha
         )
@@ -837,6 +903,7 @@ def main() -> int:
 
         schema_path = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
         git_timeout_controls(root, valid)
+        staged_failure_control(root, valid)
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         schema_errors = validate_schema_contract(schema)
         if schema_errors:

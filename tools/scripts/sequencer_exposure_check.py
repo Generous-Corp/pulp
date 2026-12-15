@@ -2283,23 +2283,30 @@ def _validate_git(
             transition_errors,
             comparison,
         ) = _load_base_transition_with_receipt(repo_root, args.base, comparison)
+        # Stage each confirmed failure the moment it is known: a later git probe
+        # may time out, and main() must still exit 1 for what was already found.
+        errors.extend(transition_errors)
         if comparison.status == "available" and comparison.comparison_anchor:
             comparison_base = comparison.comparison_anchor
             trailer_ids, trailer_errors = _load_sequencer_trailers(
                 repo_root, comparison_base, comparison.resolved_head or "HEAD"
             )
+            errors.extend(trailer_errors)
             semantic_paths, semantic_errors = _semantic_added_paths(
                 repo_root, comparison_base, changed_paths,
                 comparison.resolved_head or "HEAD",
             )
+            errors.extend(semantic_errors)
             mechanical_paths, mechanical_errors = _mechanical_version_paths(
                 repo_root, comparison_base, changed_paths,
                 comparison.resolved_head or "HEAD",
             )
+            errors.extend(mechanical_errors)
             workflow_mechanical_paths, workflow_mechanical_errors = _mechanical_workflow_paths(
                 repo_root, comparison_base, changed_paths,
                 comparison.resolved_head or "HEAD",
             )
+            errors.extend(workflow_mechanical_errors)
             mechanical_paths |= workflow_mechanical_paths
             if dependabot_uses_only_diff(
                 args.base, comparison.resolved_head or "HEAD", repo_root=repo_root
@@ -2313,15 +2320,8 @@ def _validate_git(
                 trailer_ids, semantic_paths, mechanical_paths = [], set(), set()
                 print("sequencer exposure: Dependabot uses-only workflow diff")
         else:
-            trailer_ids, trailer_errors = [], []
-            semantic_paths, semantic_errors = set(), []
-            mechanical_paths, mechanical_errors = set(), []
-            workflow_mechanical_errors = []
-        errors.extend(transition_errors)
-        errors.extend(trailer_errors)
-        errors.extend(semantic_errors)
-        errors.extend(mechanical_errors)
-        errors.extend(workflow_mechanical_errors)
+            trailer_ids = []
+            semantic_paths, mechanical_paths = set(), set()
         errors.extend(
             validate_transition(
                 base_document,
