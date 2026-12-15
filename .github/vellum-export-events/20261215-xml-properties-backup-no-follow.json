@@ -9,9 +9,9 @@
     "core/state/src/xml_properties_file.cpp"
   ],
   "vellum_inherits": false,
-  "rationale": "Pulp-side fix for the XmlPropertiesFile parse-error backup writing through a symlink. Vellum's framework copy is a port of this file and gets the same bytes by re-port in vellum#1166, since no re-export carries this edit.",
-  "vellum_needs_basis": "vellum_ref",
-  "vellum_ref": "Generous-Corp/vellum#1166",
+  "rationale": "Pulp-side fix for the XmlPropertiesFile parse-error backup writing through a symlink. Vellum's framework copy already carries the same fix in vellum#1166, so this Pulp-only event needs no re-export.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum's framework copy already carries the same backup fix in Generous-Corp/vellum#1166; this Pulp event records the Pulp-side change and needs no duplicate export.",
   "covers_commits": [
     "2b1330cf8255112e0921e8a22e7d1cfcb13dd3e7",
     "ba2e8fc0dbed54502671337df87f70656eb04a58"
