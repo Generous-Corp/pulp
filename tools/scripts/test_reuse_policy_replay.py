@@ -1214,8 +1214,10 @@ class CodemodelTests(unittest.TestCase):
     def test_a_source_byte_change_under_an_equal_digest_still_runs_its_test(self):
         # The codemodel digest hashes source paths, not their bytes: an edit
         # to a.cpp leaves every digest equal, so nothing is re-keyed. The test
-        # still runs because the drift reaches test/a through the Ninja graph
-        # (`rebuilt`), which is the only route source bytes take.
+        # still runs because the supplied rebuilt set ({"test/a"}, standing in
+        # for the Ninja graph result) names its executable. This test covers
+        # that one input only; the classifier also matches drift against each
+        # test's mapped sources.
         rekeyed, described = rrc.codemodel_rekeyed(self.HEAD, self.group())
         self.assertEqual(rekeyed, set())
         out = rrc.classify_source_keys(["core/a.cpp"], ["ta", "tb", "tz"], self.MAP, {}, {}, {"test/a"},

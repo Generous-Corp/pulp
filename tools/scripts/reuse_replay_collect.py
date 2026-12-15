@@ -1405,15 +1405,19 @@ def codemodel_rekeyed(head: dict[str, dict], group: dict[str, dict],
     is new. By default so is every target that depends on one, transitively:
     the digest names its dependencies but does not cover their content.
 
-    The digest covers a target's compile flags, the paths of its sources and
-    the content of its generated headers, but NOT the bytes of its sources:
-    an edit to a source file leaves every digest equal. Source drift reaches
-    tests only through the graph (`rebuilt = graph.affected_outputs(drift)`
-    in the caller, passed to classify_source_keys), so an equal digest must
-    never be read as equal sources.
+    The digest covers a target's compile flags and the paths of its sources,
+    but NOT the bytes of its sources: an edit to a source file leaves every
+    digest equal, so an equal digest must never be read as equal sources.
+    Generated-header content is covered only by content-keyed records (the
+    v2 schema with Ninja dependency data, see `content_keyed`); a legacy
+    record falls back to the configure-stamp rule. The Ninja graph result
+    (`rebuilt = graph.affected_outputs(drift)` in the caller) is one input
+    to test selection. The classifier also matches drift against each
+    test's mapped sources, and the recorded replay computes rebuilds from
+    link members and object dependencies.
 
     With `link_edges_only` (content-keyed digests, which already cover each
-    target's generated headers) a change travels only
+    target's generated headers, for those records) a change travels only
     where bytes do: from a library to the libraries that depend on it, and
     on to a target whose recorded link (`link`) pulled that library's
     archive members or objects, or, with no recorded link, that depends on
