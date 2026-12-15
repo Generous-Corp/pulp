@@ -4045,7 +4045,14 @@ The same warning also exists as an issue. Each push to main runs the advisory
 by the Linux leg's `a2t-scope-headroom` artifact). It keeps ONE open issue
 titled `a2t-scope-history-headroom: <count>/<limit> ...` from the 60% mark, and
 closes it on the first push after a re-pin. When that issue is open, the re-pin
-is due: do it then. Do not wait for the guard to go red. The job finds its issue by a
+is due: do it then. `tools/ci/a2t_repin.py` does it for you: from the same 60% mark it opens ONE
+re-pin PR (branch `chore/a2t-history-repin-*`, through `shipyard pr --base main
+--no-arm`, changing only `A2T_SCOPE_HISTORY_BASE` to the first-parent commit that
+leaves 25% of the window), opens none while one is already open, and comments
+once on the open PR from 70%. Run it where `shipyard` is authenticated and the
+checkout has full first-parent history (`--repo-path`, `--repo`, and `--open-pr
+--workdir <new worktree path>`; without `--open-pr` it only reports the plan).
+Review and land that PR like any other; never arm it from the script. Do not wait for the guard to go red. The job finds its issue by a
 hidden marker. Closing the issue by hand does nothing useful, because the next
 push reopens it while the count stays high.
 

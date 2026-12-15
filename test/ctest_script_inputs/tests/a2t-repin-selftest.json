@@ -1,0 +1,13 @@
+{
+ "name": "a2t-repin-selftest",
+ "record": {
+  "entry": "tools/ci/test_a2t_repin.py",
+  "inputs": [
+   "tools/ci/a2t_headroom_annotation.py",
+   "tools/ci/a2t_repin.py",
+   "tools/ci/test_a2t_repin.py",
+   "tools/scripts/gpu_trace_overhead_acceptance.py"
+  ],
+  "kind": "python"
+ }
+}

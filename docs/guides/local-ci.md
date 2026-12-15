@@ -4341,6 +4341,14 @@ after a re-pin brings the count back under. The issue is found by a hidden
 marker, so a hand-written issue with the same title is never touched, and a
 missing measurement never opens or closes it.
 
+`tools/ci/a2t_repin.py` turns the issue into the fix. From the same 60% mark it
+opens one re-pin PR through `shipyard pr --base main --no-arm`, moving only
+`A2T_SCOPE_HISTORY_BASE` to the protected-main first-parent commit that leaves
+25% of the window. It opens none while a PR on the `chore/a2t-history-repin`
+branch prefix is open, and from 70% it comments once on that PR so a stalled
+re-pin is seen before the guard fails at 75%. The guard, its limit and
+`A2T_SCOPE_BASE` are unchanged.
+
 ## A2T evidence receipts get a nonterminal required-job attestation
 
 When a pull-request head targeting `Generous-Corp/pulp` `main` adds or modifies the exact tracked
