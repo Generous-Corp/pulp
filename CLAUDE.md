@@ -2188,7 +2188,7 @@ Required routing lanes on DECLARED supply (`tools/scripts/fleet_advertised_label
 - `PULP_VELLUM_TRUSTED_RUNS_ON_JSON`: UNKNOWN (supervisor `proxmox-systemd` is outside the snapshot)
 
 Active routing overrides (`runner_topology.json` `overrides`; an expired one fails every mode):
-- `macos-overflow-local-only`: `PULP_OVERFLOW_BUILD_MACOS_RUNS_ON_JSON` = `local-only`, owner daniel, since 2026-09-05, expires 2026-12-04. Revert when: Hosted overflow is re-approved, or local gate capacity proves insufficient under measured queue age.
+- `macos-overflow-local-only`: `PULP_OVERFLOW_BUILD_MACOS_RUNS_ON_JSON` = `local-only`, owner daniel, since 2026-09-05, expires 2027-01-15. Revert when: Hosted overflow is re-approved, or local gate capacity proves insufficient under measured queue age.
 
 Landing API traps (verify with `decisions_contract.py --mode probe --live`, manual only, Shipyard >= 0.208.0):
 - REST `pulls/<n>.auto_merge` (and GraphQL `autoMergeRequest`) read null for a PR the merge queue already holds; read GraphQL `mergeQueueEntry`.
