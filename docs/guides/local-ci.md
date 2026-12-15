@@ -1658,7 +1658,12 @@ was unknown. Each run ends with one
 platform registers was audited, and no audited executable has a finding.
 `incomplete` means the run cannot vouch for itself. The nightly passes `--fail-on-findings`, so its
 exit follows that verdict: 0 for clean, 1 for findings, 2 for incomplete. A
-red nightly therefore means the streak of clean runs is broken. The streak
+red nightly therefore means the streak of clean runs is broken. A scheduled
+run on main with findings also opens or updates one tracking issue, *Read
+audit: undeclared test reads on main*, listing them by executable (reads and
+probes one per line, listings folded by top-level directory), and the next
+clean scheduled run closes it, so a red nightly always names what to declare.
+The streak
 counts clean cron days on main, and only the schedule speaks for a day: the
 counted run is that day's run with event `schedule`, and the day is the UTC
 date that run was created (GitHub fires the cron hours late, so the cron hour
@@ -9486,6 +9491,10 @@ worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
 NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
+
+## Off-gate lane failure reporting
+
+Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write` and `contents: read`, every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's expected cadence, and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
 
 ## Commit IDs are 40 or 64 hex
 

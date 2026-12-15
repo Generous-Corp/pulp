@@ -2159,6 +2159,11 @@ conclusion: before the fail-on-findings flip (2026-10-03 23:42Z) a green run
 could carry findings. GitHub fires daily crons hours late or drops them, so a
 day with no counted run is a gap, resets the streak, and is named by that
 check's tracking issue.
+A red nightly with no owner hides every later finding behind the first, so
+a scheduled run on main keeps one issue, *Read audit: undeclared test reads
+on main*, listing the findings by executable, and the next clean scheduled
+run closes it. Work from that issue. Don't treat the red as a known state to
+rerun past.
 
 ### Only a ready-to-land PR head issues a receipt
 
@@ -14506,6 +14511,12 @@ render-stall verdict used by `superconvolver_runner.mjs`) before the
 SuperConvolver runner, so a change to that verdict is proven on synthetic
 timings rather than on a runner's scheduler.
 
+
+## Off-gate lanes report through one workflow
+
+A lane that runs nightly, postsubmit or by dispatch calls `.github/workflows/offgate-report.yml` from a final `offgate-report` job (`needs: [<lane jobs>]`, `if: always()`, `permissions: contents: read, issues: write`, `conclusion: ${{ needs.<job>.result }}`). `tools/ci/offgate_report.py` keeps ONE open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<main-broken|release|advisory>`, plus `PARKED/<platform>` for linux or windows): a red, cancelled, startup_failure or timed_out run opens it or comments on it, the next green run comments and closes it, and `skipped` writes nothing. Writes happen only when `report_issue` is true and `github.ref` is `refs/heads/main`, never on the event name, and every write is best effort so the report cannot turn a lane red. Never make the report job a required check.
+
+Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severity, `max_hours` between runs). `offgate-heartbeat.yml` reads it every 6 hours and reports a lane whose newest run on main is older than `max_hours`, which is how a disabled schedule or a `startup_failure` (no jobs, so no report job) is noticed. `tools/ci/test_offgate_report.py` fails if a manifest lane's job does not call the reusable workflow. Dry-run the issue logic with `python3 tools/ci/offgate_report.py plan <recorded.json>`. A lane that already keeps its own tracker (nightly full build, nightly intel, iOS compile gate, debug-O0, software GPU proof, cross-platform check) moves onto this one when its owning change next touches it.
 
 ## Python test entrypoint last
 
