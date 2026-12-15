@@ -867,7 +867,7 @@ prefix) to match a glob, so only the scheduled standing pass approves; a HOLD
 from any session still counts. A reviewer tab outside that pass needs its
 session listed. The key only takes effect through the Shipyard commit pinned in
 `.github/workflows/review-verdict.yml`, so keep that pin at a version that reads it.
-The pin is Shipyard v0.407.0 (`44721a9f`): since v0.386.0 the commit status
+The pin is Shipyard v0.514.0 (`acb0339c`): since v0.386.0 the commit status
 is `pending` (`awaiting reviewer verdict for head <sha>`), not `failure`, while
 a head only awaits its reviewer; `failure` means a counted HOLD or an
 unreadable review. The check run itself stays red in both cases, so a pending
@@ -4051,9 +4051,10 @@ regeneration too.
 
 The merge-group and full-suite `macos` jobs carry one
 `a2t-scope-history-headroom` annotation (`tools/ci/a2t_headroom_annotation.py`,
-fed by the guard test via `PULP_A2T_HEADROOM_OUT`). A `::warning` from 60% of
-`A2T_SCOPE_HISTORY_LIMIT` is advance notice; past 75% the required gate is
-already red on every PR for a reason unrelated to any change. Re-pin only
+fed by the guard test via `PULP_A2T_HEADROOM_OUT`). The warning starts at 60%
+of `A2T_SCOPE_HISTORY_LIMIT`. Past 75%, the headroom check is advisory for
+PRs and merge groups whose diff touches no A2T scope path. The history walk
+still fails if the count exceeds the hard limit. Re-pin only
 `A2T_SCOPE_HISTORY_BASE` on protected main (contract row 22), choosing the base
 from a full-history checkout: m3's primary checkout is shallow and a blob:none
 partial clone, so a local walk there can miscount. Do not re-pin the GPU
