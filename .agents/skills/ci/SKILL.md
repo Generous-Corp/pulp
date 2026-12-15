@@ -1203,6 +1203,10 @@ combined tree that failed it on 2026-11-10) and could not be made required. The
   inert, just like the workflow's former path filter; naming a script in a
   lint filter does not execute it in the native gate. Keep actual native
   workflow and action references blocking.
+- **Bumping the pinned actionlint action:** the `raven-actions/actionlint` SHA
+  is asserted verbatim by `test_actionlint_step_keeps_core_actionlint_enabled`
+  in `tools/scripts/test_workflow_lint.py`. Change both together, or the bump
+  fails workflow-lint.
 - **Adding a suite job:** give it `needs: scope` plus
   `if: needs.scope.outputs.run == 'true'`, add it to the aggregate's `needs`,
   and pass its result as a `--job name=result` to `workflow_lint_scope.py
