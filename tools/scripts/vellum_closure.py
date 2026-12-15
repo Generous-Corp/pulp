@@ -43,6 +43,10 @@ BUILD_DEPS_RE = re.compile(r"^@build/_deps/(?:pulp-mutable-)?(?P<name>[^/]+?)-(?
 SKIA_CACHE_RE = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-(?P<asset>[0-9a-f]{64})-receipt-v\d+")
 SKIA_RECEIPT = ".skia-generation-manifest.json"
 SKIA_ASSET_STAMP = ".skia-asset-sha256"
+# Utility targets a CMake generator (Visual Studio, Xcode) adds on its own and
+# lists as a dependency of every real target.
+GENERATOR_UTILITY_TARGETS = frozenset({"ZERO_CHECK", "ALL_BUILD", "INSTALL", "PACKAGE", "RUN_TESTS"})
+
 # The static archive FindSkia.cmake links (libskia.a, or skia.lib on Windows).
 SKIA_ARCHIVE_NAMES = frozenset({"libskia.a", "skia.lib"})
 SYSTEM_RE = re.compile(r"^@system/(?P<package>[^/]+)/(?P<version>[^/]+)(?:/|$)")
@@ -2226,6 +2230,10 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
         for dep in data.get("dependencies", []):
             dep_data = targets.get(dep.get("id"))
             dep_name = dep_data.get("name") if dep_data else dep.get("id")
+            # A Visual Studio or Xcode generator adds its own utility targets to
+            # every target's dependencies; they are not part of the closure.
+            if dep_name in GENERATOR_UTILITY_TARGETS:
+                continue
             if dep_name:
                 links.add(dep_name)
                 deps.append(dep_name)
