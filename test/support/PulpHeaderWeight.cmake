@@ -32,4 +32,11 @@ function(pulp_add_header_weight_test name)
         set(_hw_LABELS header-weight)
     endif()
     set_tests_properties(${name} PROPERTIES LABELS "${_hw_LABELS}")
+    # The line budgets are measured on the Release toolchain. A hosted
+    # sanitizer runner's SDK preprocesses the same headers to about 18% more
+    # lines, which says nothing about header weight, so these tests do not run
+    # there. The Release lanes keep enforcing them.
+    if(PULP_SANITIZER)
+        set_tests_properties(${name} PROPERTIES DISABLED TRUE)
+    endif()
 endfunction()

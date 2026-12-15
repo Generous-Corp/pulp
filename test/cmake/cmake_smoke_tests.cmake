@@ -1441,6 +1441,9 @@ if(UNIX)
     add_test(NAME pulp-test-timeout-scaling
         COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_test_timeout.cmake)
     set_tests_properties(pulp-test-timeout-scaling PROPERTIES TIMEOUT 60)
+    add_test(NAME pulp-header-weight-sanitizer-gating
+        COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_header_weight.cmake)
+    set_tests_properties(pulp-header-weight-sanitizer-gating PROPERTIES TIMEOUT 120)
     # Coverage flags are driver-specific: clang-cl rejects -g1, so the
     # Windows coverage leg broke on every -Werror dependency.
     add_test(NAME pulp-coverage-instrumentation-flags

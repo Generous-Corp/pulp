@@ -1,0 +1,58 @@
+# Header-weight tests run in an ordinary build and are disabled in a sanitizer
+# build (see test/support/PulpHeaderWeight.cmake). Script mode: each case
+# configures a tiny project and reads the DISABLED property back from CTest.
+cmake_minimum_required(VERSION 3.20)
+
+get_filename_component(_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(_work "$ENV{TMPDIR}")
+if(NOT _work)
+    set(_work "/tmp")
+endif()
+string(RANDOM LENGTH 8 _id)
+set(_work "${_work}/pulp-header-weight-${_id}")
+file(MAKE_DIRECTORY "${_work}/src")
+file(WRITE "${_work}/src/CMakeLists.txt" "
+cmake_minimum_required(VERSION 3.20)
+project(hw_probe NONE)
+enable_testing()
+set(PULP_ROOT_DIR \"${_root}\")
+add_library(hw_usage INTERFACE)
+include(\"${_root}/test/support/PulpHeaderWeight.cmake\")
+pulp_add_header_weight_test(hw-probe HEADER x.hpp USAGE hw_usage FORBID nothing MAX_LINES 10)
+")
+
+set(_failures 0)
+function(case what sanitizer expect_disabled)
+    set(_b "${_work}/build-${what}")
+    execute_process(COMMAND ${CMAKE_COMMAND} -S ${_work}/src -B ${_b} -DPULP_SANITIZER=${sanitizer}
+        RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
+    execute_process(COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${_b} --show-only=json-v1
+        OUTPUT_VARIABLE _json RESULT_VARIABLE _rc2)
+    string(FIND "${_json}" "\"DISABLED\"" _pos)
+    if(_pos EQUAL -1)
+        set(_disabled FALSE)
+    else()
+        set(_disabled TRUE)
+    endif()
+    if(NOT _rc EQUAL 0 OR NOT _rc2 EQUAL 0)
+        message(STATUS "  FAIL ${what}: configure/ctest failed: ${_err}")
+        math(EXPR _f "${_failures} + 1")
+        set(_failures "${_f}" PARENT_SCOPE)
+    elseif(_disabled STREQUAL expect_disabled)
+        message(STATUS "  ok   ${what}")
+    else()
+        message(STATUS "  FAIL ${what}: DISABLED=${_disabled}, expected ${expect_disabled}")
+        math(EXPR _f "${_failures} + 1")
+        set(_failures "${_f}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+case("ordinary-build-keeps-the-budget-test" "" FALSE)
+case("address-sanitizer-disables-it" "address" TRUE)
+case("undefined-sanitizer-disables-it" "undefined" TRUE)
+
+file(REMOVE_RECURSE "${_work}")
+if(_failures GREATER 0)
+    message(FATAL_ERROR "${_failures} header-weight case(s) failed")
+endif()
+message(STATUS "PASS: PulpHeaderWeight.cmake")
