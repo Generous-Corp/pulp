@@ -628,16 +628,15 @@ std::string record_line(const std::string& text, const std::string& key) {
 }
 
 bool carries_payload(const std::string& line) {
-    for (const char* field : {"\"favourite\"", "\"display_name\"", "\"tags_add\"",
-                              "\"tags_remove\"", "\"digest\""})
+    for (const char* field :
+         {"\"favourite\"", "\"display_name\"", "\"tags_add\"", "\"tags_remove\"", "\"digest\""})
         if (line.find(field) != std::string::npos)
             return true;
     return false;
 }
 } // namespace
 
-TEST_CASE("a tombstone is written without the payload it replaced",
-          "[state][preset][library]") {
+TEST_CASE("a tombstone is written without the payload it replaced", "[state][preset][library]") {
     // The writer alone: the serialized file is read before anything revives a key.
     pulp::test::PresetTestSandbox sandbox("pulp-lib-tombstone-writer");
     const auto file = sandbox.root / "overlay" / "library.json";
@@ -680,8 +679,10 @@ TEST_CASE("an edit at a legacy tombstone that kept its metadata starts from a bl
         std::ofstream out(file);
         out << "{\n  \"schema\": 1,\n  \"revision\": 7,\n  \"records\": [\n"
             << "    {\"key\": \"user:A\", \"digest\": \"sha256:a\", \"favourite\": true, "
-               "\"display_name\": \"Big Pad\", \"tags_add\": [\"old\"], \"tags_remove\": [\"gone\"], "
-               "\"updated\": " << (kNow - 1000) << ", \"deleted\": true}\n  ]\n}\n";
+               "\"display_name\": \"Big Pad\", \"tags_add\": [\"old\"], \"tags_remove\": "
+               "[\"gone\"], "
+               "\"updated\": "
+            << (kNow - 1000) << ", \"deleted\": true}\n  ]\n}\n";
     }
     PresetMetadataStore store(file);
     store.set_clock([] { return kNow; });
