@@ -168,6 +168,12 @@ jobs:
         with:
           python-version: '3.13'
 
+      # The ledger runs Pulp's whole ctest, GPU provenance selftests included,
+      # and those read per-path git history the shallow checkout lacks.
+      - name: Hydrate bounded GPU provenance commits
+        shell: bash
+        run: python3 tools/scripts/hydrate_gpu_provenance_commits.py
+
       - name: Install Linux build and capture dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/install-linux-build-deps
