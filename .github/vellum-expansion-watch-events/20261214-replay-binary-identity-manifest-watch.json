@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261214-replay-binary-identity-manifest-watch",
+  "created_at": "2026-12-14T20:58:23Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "Adds a replay-only binary-identity reuse policy and its identity collector under tools/scripts (reuse_policy_replay.py, reuse_identity.py, reuse_replay_collect.py), their tests and fixture, and the tools registry entry. No workflow runs any of it, so no design-import, Chromium, rendering or packaging authority moves.",
+  "tests": [
+    "python3 tools/scripts/test_reuse_policy_replay.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

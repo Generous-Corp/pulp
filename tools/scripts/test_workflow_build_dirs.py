@@ -143,13 +143,16 @@ class WorkflowBuildDirTests(unittest.TestCase):
             'cmake -S . -B "$PULP_BUILD_DIR" "${gen[@]}" ${cmake_extra[@]+"${cmake_extra[@]}"} "${cmake_args[@]}"',
             text,
         )
-        # The one addition is keyed on the runner, not the event: the arm64
-        # macOS gate builds in the Vellum UI mode on every event alike.
-        # Control: the assembly line above is present, so this count is the
-        # absence of per-event divergence and not a missed search.
-        runner_gated = (
-            'if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then\n'
+        # The one addition is keyed on the runner, not the event: a runner
+        # whose platform is in ui_from_vellum_platforms builds in the Vellum UI
+        # mode on every event alike. Control: the assembly line above is
+        # present, so this count is the absence of per-event divergence and
+        # not a missed search.
+        self.assertIn(
+            'tools/scripts/release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"',
+            text,
         )
+        runner_gated = '          if [ "$ui_mode" = ON ]; then\n'
         self.assertIn('            export PULP_VELLUM=pinned\n', text)
         self.assertIn('            unset Vellum_DIR\n', text)
         # The shared staged SDK is reused (the resolver re-hashes it against

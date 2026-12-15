@@ -2985,15 +2985,23 @@ jobs:
           # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
           # a physical GPU.
           #
-          # The required gate builds Pulp the way the macOS SDK ships: its UI
-          # target names come from the pulp.lock-pinned Vellum SDK, which
-          # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
-          # own UI directories are left out. Vellum ships a darwin-arm64 SDK
-          # only, so the mode is Apple Silicon's. The exact-provider proof
-          # binds GPU audio to Pulp's own Skia/Dawn, which this mode does not
-          # link (Dawn is Vellum's provider library), so it is off here and
-          # runs in a default build (PulpGpuAudioProviderIdentity.cmake).
-          if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
+          # The gate builds Pulp the way this runner's platform's release SDK
+          # ships. On a platform listed in ui_from_vellum_platforms
+          # (tools/scripts/release_product_matrix.json) the UI target names come
+          # from the pulp.lock-pinned Vellum SDK, which PulpVellumResolve.cmake
+          # fetches and verifies by digest, and Pulp's own UI directories are
+          # left out. The exact-provider proof binds GPU audio to Pulp's own
+          # Skia/Dawn, which this mode does not link (Dawn is Vellum's provider
+          # library), so it is off here and runs in a default build
+          # (PulpGpuAudioProviderIdentity.cmake).
+          py="$(command -v python3 || command -v python)"
+          ui_mode="$("$py" tools/scripts/release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH")"
+          case "$ui_mode" in
+            ON|OFF) ;;
+            *) echo "::error::no Vellum UI mode for $RUNNER_OS/$RUNNER_ARCH: '$ui_mode'"; exit 1 ;;
+          esac
+          echo "PULP_BUILD_UI_FROM_VELLUM=$ui_mode" >> "$GITHUB_ENV"
+          if [ "$ui_mode" = ON ]; then
             # Verified pinned resolution, keeping the shared staged SDK: in
             # pinned mode the resolver re-hashes an already-staged tree against
             # pulp.lock's manifest digest before configure loads it, so reuse
@@ -3020,7 +3028,7 @@ jobs:
         shell: bash
 
       - name: Verify GPU-audio proof targets are configured and never run
-        # This arm64 gate builds in the Vellum UI mode, which refuses the
+        # A gate built in the Vellum UI mode refuses the
         # exact-provider proof: the cache must say so exactly once each, the
         # SDK must be the pinned one the resolver verified, and no gpu-proof
         # test may be configured. The full reviewed roster
@@ -3028,7 +3036,7 @@ jobs:
         # that still configure the proof. ctest adds a required fixture's setup
         # even under -LE, so the selection this gate runs is checked too: it
         # must contain no gpu-proof test.
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        if: env.PULP_BUILD_UI_FROM_VELLUM == 'ON'
         shell: bash
         run: |
           set -euo pipefail
@@ -3040,7 +3048,7 @@ jobs:
           proof_on="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON$' "$cache" || true)"
           proof_off="$(grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF$' "$cache" || true)"
           if [ "$ui_on" -ne 1 ] || [ "$ui_off" -ne 0 ] || [ "$proof_on" -ne 0 ] || [ "$proof_off" -ne 1 ]; then
-            echo "::error title=gpu-audio-proof::arm64 gate requires exactly one UI=ON and proof=OFF cache record"; exit 1
+            echo "::error title=gpu-audio-proof::the Vellum UI mode gate requires exactly one UI=ON and proof=OFF cache record"; exit 1
           fi
           # The SDK this gate tested is the pinned one the resolver staged and
           # verified, not one a runner supplied.
@@ -3468,6 +3476,12 @@ jobs:
         shell: bash
         env:
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
+          # The soft A2T history budget is waived only for a run whose diff is proven
+          # not to touch the scope. The base comes from the event (pull request,
+          # merge group) or from the verified merge commit of a `pr_number`
+          # dispatch; the guard also requires it to be the checked-out merge's
+          # first parent and keeps enforcing when it is not.
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && steps.tested.outputs.merged_base) || '' }}
         run: |
           set -euo pipefail
           ctest --test-dir "$PULP_BUILD_DIR" --output-on-failure -C Release \
@@ -3681,6 +3695,12 @@ jobs:
           # The A2T history-window guard test writes its measurement here; the
           # step after this one announces it before the guard fails.
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
+          # The soft A2T history budget is waived only for a run whose diff is proven
+          # not to touch the scope. The base comes from the event (pull request,
+          # merge group) or from the verified merge commit of a `pr_number`
+          # dispatch; the guard also requires it to be the checked-out merge's
+          # first parent and keeps enforcing when it is not.
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && steps.tested.outputs.merged_base) || '' }}
           # Flake exoneration of a failed merge-group run reads other runs'
           # artifacts and main's gate report. It acts only when the repository
           # variable is `enforce`; unset or `shadow` annotates only
@@ -3924,13 +3944,17 @@ jobs:
             echo "::notice title=flake-quarantine::quarantined tests passed (advisory)"
           fi
 
-      # Advance notice for a required-gate failure that is a date, not a defect:
-      # the A2T scope-history window fills with ordinary traffic, and
-      # gpu-trace-overhead-acceptance-selftest fails every run once it passes
-      # 75% of its limit. From 60% this warns with the count and the re-pin
-      # (decisions contract row 22); below it, a notice with the numbers.
+      # Advance notice for a gate failure that is a date, not a defect: the A2T
+      # scope-history window fills with ordinary traffic. Past 75% of its limit
+      # gpu-trace-overhead-acceptance-selftest fails a pull request or merge group
+      # that may change an A2T scope path, and every run past the hard limit. From
+      # 60% this warns with the count and the re-pin (decisions contract row 22);
+      # below it, a notice with the numbers. It runs when either the full suite or
+      # the pull-request guard step produced the measurement.
       - name: Announce A2T scope-history headroom
-        if: always() && runner.os == 'macOS' && steps.ctest.outcome != 'skipped'
+        if: >-
+          always() && runner.os == 'macOS'
+          && (steps.ctest.outcome != 'skipped' || steps.pr_guard_tests.outcome != 'skipped')
         continue-on-error: true
         shell: bash
         run: python3 tools/ci/a2t_headroom_annotation.py "$RUNNER_TEMP/a2t-scope-headroom.json"
@@ -5387,6 +5411,107 @@ jobs:
           fi
           python3 tools/ci/test_receipts_shadow.py evaluate --inputs "$inputs" \
             --repository "$GITHUB_REPOSITORY" --token "$GH_TOKEN" || true
+
+  # The two RUN_SERIAL browser-capture suites, on a GitHub-hosted Mac beside
+  # the gate. They need only Node and the pinned Chrome, and on the gate VM
+  # they hold every ctest slot but one for about 250 s. This job is advisory
+  # while its timing is measured: the gate's ctest still runs both suites,
+  # nothing needs this job, and continue-on-error keeps a failure here out of
+  # the run's conclusion (the ctest cost-data restore trusts only successful
+  # runs).
+  browser-capture:
+    name: browser-capture
+    needs: [resolve-provider, classify, protected-receipt-reuse, cheap-first]
+    # Merge groups only: a pull request head's gate runs the pr-fast tier,
+    # which holds neither suite. Otherwise the macOS leg's own start condition
+    # (the `build` job's, plus a macOS receipt reuse), so the two run on the
+    # same groups; a failed provider resolution or classify starts it to
+    # fail closed, as the `macos` bootstrap jobs do.
+    if: >-
+      (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
+      && !cancelled()
+      && github.event_name == 'merge_group'
+      && (needs.resolve-provider.result != 'success'
+          || needs.classify.result != 'success'
+          || (needs.classify.outputs.native_build_required == 'true'
+              && needs.cheap-first.outputs.verdict != 'block'
+              && (needs.protected-receipt-reuse.result != 'success'
+                  || (needs.protected-receipt-reuse.outputs.build_required == 'true'
+                      && needs.protected-receipt-reuse.outputs.macos_reused != 'true'))))
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - name: Refuse to run without a provider and classify verdict
+        shell: bash
+        env:
+          PROVIDER_RESULT: ${{ needs.resolve-provider.result }}
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+        run: |
+          if [ "$PROVIDER_RESULT" != "success" ]; then
+            echo "::error title=browser-capture::provider resolution did not succeed ($PROVIDER_RESULT); failing closed"
+            exit 1
+          fi
+          if [ "$CLASSIFY_RESULT" != "success" ]; then
+            echo "::error title=browser-capture::classify did not succeed ($CLASSIFY_RESULT); failing closed"
+            exit 1
+          fi
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+      # tools/toolchain/manifest.toml pins Node; test_build_workflow.py keeps
+      # this version equal to it.
+      - name: Set up the pinned Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.10.0'
+      # The gate step's body, byte for byte (test_build_workflow.py checks
+      # that), so both jobs capture with the same verified browser.
+      - name: Install pinned Chrome for browser-source fidelity (macOS ARM64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome_root="$RUNNER_TEMP/pulp-chrome-for-testing-151.0.7922.47"
+          chrome="$chrome_root/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+          if [ ! -x "$chrome" ]; then
+            archive="$RUNNER_TEMP/chrome-mac-arm64.zip"
+            expected=9529990b6afd9867a862c7a5bff2a4a8eef84614d910acac22e4c5fa5c24daee
+            # A tartci gate VM may carry the pinned archive in a read-only host
+            # artifact cache, named by the digest pinned here. Its bytes are
+            # checked against that digest like a download; a missing or
+            # mismatched entry falls back to the network.
+            blob="${TARTCI_ARTIFACT_CACHE:-}/sha256/$expected"
+            source=network
+            if [ -n "${TARTCI_ARTIFACT_CACHE:-}" ] && [ -f "$blob" ] \
+                && cp "$blob" "$archive" \
+                && [ "$(shasum -a 256 "$archive" | awk '{print $1}')" = "$expected" ]; then
+              source=cache
+            else
+              # A gate VM has lost DNS for storage.googleapis.com, or had the
+              # transfer reset, for tens of seconds at a time, failing the
+              # required macos check before the build started. Plain `--retry`
+              # treats neither a resolve failure (exit 6) nor a receive reset
+              # (exit 56) as transient, so they must be named with
+              # `--retry-all-errors`; the SHA-256 check below still rejects any
+              # bad bytes a retried transfer could leave behind.
+              curl --fail --location --retry 8 --retry-all-errors --retry-delay 15 \
+                --connect-timeout 30 --output "$archive" \
+                https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.47/mac-arm64/chrome-mac-arm64.zip
+            fi
+            echo "gate-artifact: chrome source=$source bytes=$(wc -c < "$archive" | tr -d ' ')"
+            actual=$(shasum -a 256 "$archive" | awk '{print $1}')
+            [ "$actual" = "$expected" ] || { echo "Chrome archive SHA-256 mismatch" >&2; exit 1; }
+            mkdir -p "$chrome_root"
+            unzip -q "$archive" -d "$chrome_root"
+          fi
+          [ -x "$chrome" ] || { echo "Chrome executable missing after verified extraction" >&2; exit 1; }
+          echo "PULP_DESIGN_BROWSER=$chrome" >> "$GITHUB_ENV"
+      - name: Browser-capture suites
+        timeout-minutes: 20
+        shell: bash
+        run: bash tools/ci/run_browser_capture_suite.sh
 
   # Names the cause of each failed job in this run as a `ci.cause/v1` record,
   # printed as a `::notice title=ci-cause::` annotation. A job's own log can be
