@@ -7,8 +7,10 @@
   "paths": [
     "core/render/src/gpu_readback.cpp"
   ],
-  "vellum_inherits": true,
-  "rationale": "Fixes a timed-out readback map leaving the buffer mapped; Vellum re-ports gpu_readback.cpp at the fixing commit (vellum#1138).",
+  "vellum_inherits": false,
+  "rationale": "Fixes a timed-out readback map leaving the buffer mapped. Vellum is past its framework transfer, so it re-ports gpu_readback.cpp itself into framework/ at the merged commit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1138",
   "covers_commits": [
     "2127ecd31b93d0f53785cab60c81b4cd4a28fdf8"
   ]
