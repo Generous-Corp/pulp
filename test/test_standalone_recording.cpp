@@ -79,6 +79,9 @@ class StandaloneRecordingProcessor final : public format::Processor {
 
         TransportSnapshot transport;
         transport.tempo_map = tempo_map_.get();
+        // Capture cancels a take when a callback is skipped, so each snapshot
+        // carries the next block index, as Transport::begin_block() does.
+        transport.block_index = next_block_index_++;
         transport.sample_rate = tempo_map_->sample_rate();
         transport.frame_count = static_cast<std::uint32_t>(context.num_samples);
         transport.is_playing = context.is_playing;
@@ -103,6 +106,7 @@ class StandaloneRecordingProcessor final : public format::Processor {
   private:
     std::unique_ptr<const CompiledTempoMap> tempo_map_;
     CaptureEngine capture_;
+    std::uint64_t next_block_index_ = 0;
     bool was_recording_ = false;
 };
 
