@@ -1,0 +1,10 @@
+{
+ "name": "bookkeeping-issue-selftest",
+ "record": {
+  "entry": "tools/ci/test_bookkeeping_issue.py",
+  "inputs": [
+   "tools/ci/test_bookkeeping_issue.py"
+  ],
+  "kind": "python"
+ }
+}
