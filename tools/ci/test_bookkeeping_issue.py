@@ -116,6 +116,17 @@ class BookkeepingIssueTests(unittest.TestCase):
         api = FakeApi([legacy])
         self.assertEqual(module.reconcile("macos-tier-record", "failed", "::error::x", "url", "o/r", api), "opened")
 
+    def test_the_tier_record_has_no_legacy_tracker_and_creates_exactly_one_fresh_issue(self):
+        self.assertNotIn("macos-tier-record", module.LEGACY)
+        unrelated = tracking_issue(15, "open", "<!-- coverage-upload-watchdog -->")
+        unrelated["title"] = "Coverage uploads stalled \u2014 main has no recent successful Coverage run"
+        api = FakeApi([unrelated])
+        self.assertEqual(module.reconcile("macos-tier-record", "failed", "::error::x", "url", "o/r", api), "opened")
+        writes = [c for c in api.calls if c[0][0:2] != ["-X", "GET"]]
+        self.assertEqual([w[0][0:2] for w in writes], [["-X", "POST"]])
+        self.assertEqual(unrelated["state"], "open")
+        self.assertEqual(module.reconcile("macos-tier-record", "ok", "", "", "o/r", api), "closed #9")
+
 
 if __name__ == "__main__":
     unittest.main()
