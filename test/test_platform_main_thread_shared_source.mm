@@ -167,3 +167,60 @@ TEST_CASE("posting races with destruction safely", "[platform][main-thread][shar
         REQUIRE_FALSE(handle.post([] {}));
     }
 }
+
+TEST_CASE("a nested run loop in one scope's task still runs another scope's posts",
+          "[platform][main-thread][shared-source]") {
+    MainThreadScope first;
+    MainThreadScope second;
+    bool second_ran = false;
+    bool first_finished = false;
+    // Both scopes have work before the source fires, so one pass sees both.
+    first.post([&] {
+        // A modal loop (menu tracking, a dialog) that ends when the second
+        // scope's task has run.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!second_ran && std::chrono::steady_clock::now() < deadline)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        first_finished = true;
+    });
+    second.post([&] { second_ran = true; });
+    spin(0.5);
+    REQUIRE(first_finished);
+    REQUIRE(second_ran);
+}
+
+TEST_CASE("the shared source gives back its pending storage with the last scope",
+          "[platform][main-thread][shared-source]") {
+    REQUIRE(detail::main_thread_source_count() == 0);
+    {
+        std::vector<std::unique_ptr<MainThreadScope>> scopes;
+        for (int i = 0; i < 100; ++i) {
+            scopes.push_back(std::make_unique<MainThreadScope>());
+            scopes.back()->post([] {});
+        }
+        REQUIRE(detail::main_thread_pending_capacity() >= 100);
+        // Destroyed with their posts still pending, so the list is never drained.
+    }
+    REQUIRE(detail::main_thread_source_count() == 0);
+    REQUIRE(detail::main_thread_pending_capacity() == 0);
+}
+
+TEST_CASE("a task that destroys the last scope completes",
+          "[platform][main-thread][shared-source]") {
+    auto scope = std::make_unique<MainThreadScope>();
+    bool completed = false;
+    MainThreadScope* raw = scope.get();
+    raw->post([&] {
+        scope.reset(); // the last scope goes while its own task is running
+        completed = true;
+    });
+    spin();
+    REQUIRE(completed);
+    REQUIRE(detail::main_thread_source_count() == 0);
+    // A new scope starts a fresh source and still runs posts.
+    MainThreadScope again;
+    bool ran = false;
+    again.post([&] { ran = true; });
+    spin();
+    REQUIRE(ran);
+}
