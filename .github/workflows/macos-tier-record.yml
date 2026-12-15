@@ -75,6 +75,11 @@ jobs:
     # Main-only deployment-branch policy: the App's ID and key are released to
     # this job and to no job on a pull request branch.
     environment: tier-record
+    outputs:
+      # `true` only when the record was actually posted. A run that is not
+      # placed (a fork head, a build with no macos job) also ends green, but
+      # published nothing, so it proves no recovery.
+      published: ${{ steps.publish.outcome == 'success' }}
     steps:
       - name: Require the tier-record App's secrets
         env:
@@ -244,6 +249,7 @@ jobs:
           permission-checks: write
 
       - name: Publish shipyard-test-tier/macos
+        id: publish
         if: steps.tier.outputs.publish == 'true'
         env:
           # The App's token, never GITHUB_TOKEN: the guard counts only
@@ -264,7 +270,9 @@ jobs:
   bookkeeping:
     name: Maintain the tier-record tracking issue
     needs: tier-record
-    if: ${{ always() && (needs.tier-record.result == 'success' || needs.tier-record.result == 'failure') }}
+    # A failed publisher opens or updates the issue. Only a run that posted the
+    # record closes it; a green run that posted nothing leaves it as it was.
+    if: ${{ always() && (needs.tier-record.result == 'failure' || (needs.tier-record.result == 'success' && needs.tier-record.outputs.published == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

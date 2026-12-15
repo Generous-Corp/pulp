@@ -380,11 +380,30 @@ class WorkflowContractTest(Harness):
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
         self.assertEqual(checkout["with"], {"ref": "${{ github.sha }}", "persist-credentials": False})
         self.assertIn("needs.tier-record.result == 'failure'", job["if"])
-        self.assertIn("needs.tier-record.result == 'success'", job["if"])
         self.assertEqual(issue["env"]["BOOKKEEPING_STATE"],
                          "${{ needs.tier-record.result == 'success' && 'ok' || 'failed' }}")
         self.assertEqual(issue["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertIn('bookkeeping_issue.py macos-tier-record --state "$BOOKKEEPING_STATE"', issue["run"])
+
+    def test_only_a_posted_record_proves_recovery(self) -> None:
+        # A green run that placed no record (no macos job, a fork head) must
+        # not close an open publisher incident.
+        self.assertEqual(self.job["outputs"]["published"],
+                         "${{ steps.publish.outcome == 'success' }}")
+        self.assertEqual(self.steps["Publish shipyard-test-tier/macos"]["id"], "publish")
+        condition = self.workflow["jobs"]["bookkeeping"]["if"]
+        self.assertIn("needs.tier-record.result == 'failure'", condition)
+        self.assertIn("needs.tier-record.result == 'success' && "
+                      "needs.tier-record.outputs.published == 'true'", condition)
+        # The no-record exit really is a green job that publishes nothing.
+        proc, calls, outputs = self._bash(
+            "Decide the tier", {"GH_TOKEN": "t", "RUN_ID": "1", "RUN_ATTEMPT": "1",
+                                "RUN_CREATED_AT": "2026-01-01T00:00:00Z", "HEAD_SHA": HEAD,
+                                "HEAD_REPO": REPO, "RUN_PRS": "7", "TRIGGER_EVENT": "workflow_dispatch",
+                                "TRIGGERING_ACTOR": APP},
+            {"/attempts/1/jobs": pages([], "jobs")})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("publish", outputs)
 
     def test_its_own_token_is_read_only(self) -> None:
         # The record is written with the App's token; GITHUB_TOKEN only reads.

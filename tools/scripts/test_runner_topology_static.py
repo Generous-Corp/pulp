@@ -14,8 +14,10 @@ sweep enforces expiry against the real clock instead.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -547,6 +549,24 @@ class Overrides(unittest.TestCase):
         self.assertIn("WARN [override-expiring]", proc.stdout)
         self.assertIn(self.override["owner"], proc.stdout)
         self.assertIn(self.override["revert_condition"], proc.stdout)
+
+    def test_a_malformed_entry_before_an_expiring_override_does_not_crash_the_warning(self):
+        expires = date.fromisoformat(self.override["expires"])
+        today = date.fromordinal(expires.toordinal() - 3)
+        raw = copy.deepcopy(self.raw)
+        raw["overrides"] = ["not an object", 7, None, *raw["overrides"]]
+        contract = _load(raw)
+        findings = gate.override_findings(contract, today)
+        self.assertTrue(any(f.kind == "override-invalid" for f in findings))
+        warning = next(f for f in findings if f.kind == "override-expiring")
+        self.assertIn(self.override["revert_condition"], warning.detail)
+        # Static mode keeps its exit contract: the invalid entries are the
+        # only reason it fails, and it prints the warning without raising.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = gate.run_static(contract, CONTRACT, SNAPSHOT, WORKFLOWS, REPO, today, False)
+        self.assertEqual(code, 1)
+        self.assertIn(self.override["revert_condition"], out.getvalue())
 
     def test_unknown_subject_is_a_finding(self):
         raw = copy.deepcopy(self.raw)

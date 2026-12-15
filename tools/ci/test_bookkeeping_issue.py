@@ -66,12 +66,52 @@ class BookkeepingIssueTests(unittest.TestCase):
         self.assertIn("--paginate", api.calls[0][0])
         self.assertEqual(pull["state"], "open")
 
-    def test_ambiguous_trackers_fail_before_a_write(self):
+    def test_closed_history_is_not_ambiguity(self):
         body = module.marker(self.workflow)
-        api = FakeApi([tracking_issue(2, "open", body), tracking_issue(3, "open", body)])
-        with self.assertRaisesRegex(RuntimeError, "Multiple tracking issues"):
-            module.reconcile(self.workflow, "failed", "", "", "o/r", api)
-        self.assertEqual(len(api.calls), 1)
+        for issues, expected in (
+            ([tracking_issue(2, "closed", body), tracking_issue(3, "closed", body)], "updated #3"),
+            ([tracking_issue(2, "open", body), tracking_issue(3, "closed", body)], "updated #2"),
+            ([tracking_issue(2, "closed", body), tracking_issue(3, "open", body)], "updated #3"),
+        ):
+            with self.subTest(expected=expected, states=[i["state"] for i in issues]):
+                api = FakeApi(issues)
+                self.assertEqual(module.reconcile(self.workflow, "failed", "::error::x", "u", "o/r", api), expected)
+                self.assertEqual([c for c in api.calls if c[0][0:2] == ["-X", "POST"]], [])
+
+    def test_green_closes_every_open_duplicate_and_leaves_history(self):
+        body = module.marker(self.workflow)
+        api = FakeApi([tracking_issue(2, "closed", body), tracking_issue(3, "open", body),
+                       tracking_issue(4, "open", body)])
+        self.assertEqual(module.reconcile(self.workflow, "ok", "", "", "o/r", api), "closed #3, #4")
+        self.assertEqual([i["state"] for i in api.issues], ["closed", "closed", "closed"])
+
+    def test_steady_state_reads_only_open_issues(self):
+        api = FakeApi()
+        module.reconcile(self.workflow, "ok", "", "", "o/r", api)
+        self.assertIn("state=open", api.calls[0][0])
+        module.reconcile(self.workflow, "failed", "::error::x", "u", "o/r", api)
+        self.assertIn("state=all", api.calls[1][0])
+
+    def test_a_legacy_topology_tracker_written_by_a_person_is_adopted(self):
+        legacy = {**tracking_issue(16, "open", "x"), "user": {"login": "release-owner"},
+                  "author_association": "OWNER",
+                  "title": "Runner topology: a routing lane points at labels nothing serves"}
+        api = FakeApi([legacy])
+        self.assertEqual(module.reconcile(self.workflow, "failed", "::error::x", "u", "o/r", api), "updated #16")
+        # Once adopted it carries the new marker and is still found by its author.
+        legacy["title"] = "Runner topology check failed on main"
+        self.assertEqual(module.reconcile(self.workflow, "ok", "", "", "o/r", api), "closed #16")
+
+    def test_a_stranger_with_the_marker_is_not_adopted(self):
+        stranger = {**tracking_issue(17, "open", module.marker(self.workflow)),
+                    "user": {"login": "someone"}, "author_association": "NONE"}
+        api = FakeApi([stranger])
+        self.assertEqual(module.reconcile(self.workflow, "failed", "::error::x", "u", "o/r", api), "opened")
+
+    def test_a_fresh_coverage_tracker_keeps_the_old_labels(self):
+        api = FakeApi()
+        module.reconcile("coverage-upload-watchdog", "failed", "::error::x", "u", "o/r", api)
+        self.assertEqual(json.loads(api.calls[-1][1])["labels"], ["ci", "coverage", "P1-important"])
 
     def test_green_closes_existing_issue(self):
         api = FakeApi([tracking_issue(3, "open", module.marker(self.workflow))])
@@ -126,6 +166,17 @@ class BookkeepingIssueTests(unittest.TestCase):
         self.assertEqual([w[0][0:2] for w in writes], [["-X", "POST"]])
         self.assertEqual(unrelated["state"], "open")
         self.assertEqual(module.reconcile("macos-tier-record", "ok", "", "", "o/r", api), "closed #9")
+
+
+class CtestInputsTest(unittest.TestCase):
+    def test_the_input_record_names_the_script_and_its_owner_table(self):
+        record = json.loads((HERE.parents[1] / "test" / "ctest_script_inputs" / "tests"
+                             / "bookkeeping-issue-selftest.json").read_text(encoding="utf-8"))["record"]
+        self.assertEqual(record["entry"], "tools/ci/test_bookkeeping_issue.py")
+        self.assertEqual(record["inputs"], sorted(record["inputs"]))
+        for dependency in ("tools/ci/bookkeeping_issue.py", "tools/ci/bookkeeping_owners.json",
+                           "tools/ci/test_bookkeeping_issue.py"):
+            self.assertIn(dependency, record["inputs"])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 {
   "runner-topology-check": {"owner": "daniel", "title": "Runner topology check failed on main"},
   "macos-tier-record": {"owner": "daniel", "title": "macOS test tier record failed on main"},
-  "coverage-upload-watchdog": {"owner": "daniel", "title": "Coverage upload watchdog failed on main"}
+  "coverage-upload-watchdog": {"owner": "daniel", "title": "Coverage upload watchdog failed on main",
+   "labels": ["coverage", "P1-important"]}
 }

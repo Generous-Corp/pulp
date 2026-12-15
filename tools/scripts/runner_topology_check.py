@@ -1992,7 +1992,7 @@ def override_findings(contract: Contract, today) -> list[Finding]:
             findings.append(Finding(
                 WARN, "override-expiring", st.subject,
                 f"{st.id} expires in {st.days_left} day(s); owner {st.owner}; "
-                f"revert condition: {next((o.get('revert_condition') for o in contract.raw.get('overrides', []) if o.get('id') == st.id), '')}"))
+                f"revert condition: {st.revert_condition}"))
     return findings
 
 
@@ -2046,7 +2046,7 @@ def run_static(contract: Contract, contract_path: Path, snapshot_path: Path | No
     problems.extend(
         ("override-expiring", status.subject,
          f"{status.id} expires in {status.days_left} day(s); owner {status.owner}; "
-         f"revert condition: {next((item.get('revert_condition') for item in contract.raw.get('overrides', []) if item.get('id') == status.id), '')}")
+         f"revert condition: {status.revert_condition}")
         for status in statuses
         if status.days_left is not None and 0 <= status.days_left <= 7
     )

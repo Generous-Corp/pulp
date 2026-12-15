@@ -3,6 +3,8 @@
  "record": {
   "entry": "tools/ci/test_bookkeeping_issue.py",
   "inputs": [
+   "tools/ci/bookkeeping_issue.py",
+   "tools/ci/bookkeeping_owners.json",
    "tools/ci/test_bookkeeping_issue.py"
   ],
   "kind": "python"

@@ -28,6 +28,11 @@ LEGACY = {
         "titles": ["Runner topology: a routing lane points at labels nothing serves"],
     },
 }
+# The old topology workflow wrote its tracker with RELEASE_BOT_TOKEN, a personal
+# access token, so its author is a person rather than github-actions[bot]. That
+# person is a repository member; strangers are not.
+TRUSTED_AUTHORS = {"github-actions[bot]"}
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 Api = Callable[[list[str], str | None], Any]
 
 
@@ -52,7 +57,10 @@ def body(workflow: str, error_line: str, run_url: str) -> str:
 
 
 def is_tracker(workflow: str, issue: dict[str, Any]) -> bool:
-    if "pull_request" in issue or (issue.get("user") or {}).get("login") != "github-actions[bot]":
+    if "pull_request" in issue:
+        return False
+    if ((issue.get("user") or {}).get("login") not in TRUSTED_AUTHORS
+            and issue.get("author_association") not in TRUSTED_ASSOCIATIONS):
         return False
     text = issue.get("body") or ""
     if text.split("\n", 1)[0] == marker(workflow):
@@ -71,22 +79,26 @@ def label_names(issue: dict[str, Any]) -> list[str]:
 def reconcile(workflow: str, state: str, error_line: str, run_url: str,
               repo: str, api: Api = gh_api) -> str:
     config = OWNERS[workflow]
+    # Recovery only needs the open trackers; a failure also looks at closed ones
+    # so the same tracker is reopened rather than duplicated.
     pages = api(["-X", "GET", "--paginate", "--slurp", f"/repos/{repo}/issues",
-                 "-f", "state=all", "-f", "per_page=100"], None)
+                 "-f", f"state={'open' if state == 'ok' else 'all'}", "-f", "per_page=100"], None)
     if not isinstance(pages, list) or not pages or any(not isinstance(page, list) for page in pages):
         raise RuntimeError("Expected pages of repository issues")
-    tracked = [issue for page in pages for issue in page if is_tracker(workflow, issue)]
-    if len(tracked) > 1:
-        raise RuntimeError(f"Multiple tracking issues for {workflow}")
-    issue = tracked[0] if tracked else None
+    tracked = sorted((issue for page in pages for issue in page if is_tracker(workflow, issue)),
+                     key=lambda item: item["number"])
+    # Closed trackers are history: the old workflows opened a fresh issue after
+    # each recovery. The oldest open tracker is canonical; with none open the
+    # newest closed one is reopened.
+    open_trackers = [item for item in tracked if item.get("state") == "open"]
+    issue = open_trackers[0] if open_trackers else (tracked[-1] if tracked else None)
     if state == "ok":
-        if issue and issue.get("state") == "open":
-            api(["-X", "PATCH", f"/repos/{repo}/issues/{issue['number']}",
+        for item in open_trackers:
+            api(["-X", "PATCH", f"/repos/{repo}/issues/{item['number']}",
                  "-f", "state=closed", "-f", "state_reason=completed"], None)
-            return f"closed #{issue['number']}"
-        return "none"
+        return "closed " + ", ".join(f"#{item['number']}" for item in open_trackers) if open_trackers else "none"
     payload = {"title": config["title"], "body": body(workflow, error_line, run_url),
-               "labels": ["ci"]}
+               "labels": ["ci", *config.get("labels", [])]}
     if issue:
         labels = sorted({*label_names(issue), *payload["labels"]})
         api(["-X", "PATCH", f"/repos/{repo}/issues/{issue['number']}", "--input", "-"],

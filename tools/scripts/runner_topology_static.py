@@ -139,6 +139,8 @@ class OverrideStatus:
     expires: date | None
     age_days: int | None
     days_left: int | None
+    # Carried here, from the validated entry, so a warning never re-reads raw JSON.
+    revert_condition: str = ""
 
 
 # ── Inputs ──────────────────────────────────────────────────────────────
@@ -471,7 +473,8 @@ def check_overrides(raw_contract: dict[str, Any], contract: Any,
             id=oid, subject=str(subject), value=raw.get("value"),
             owner=str(raw.get("owner", "")), since=since, expires=expires,
             age_days=(today - since).days if since else None,
-            days_left=(expires - today).days if expires else None))
+            days_left=(expires - today).days if expires else None,
+            revert_condition=str(raw.get("revert_condition") or "")))
     for lane in contract.lanes:
         cited = getattr(lane, "override_id", None)
         if cited is None:
