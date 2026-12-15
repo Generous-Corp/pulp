@@ -14536,3 +14536,7 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 ## Python test entrypoint last
 
 `tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.
+
+## A merge group runs the macOS leg only
+
+`resolve-provider` leaves the Linux leg out of the `merge_group` matrix, as it does Windows. That leg was advisory (`continue-on-error`) and failed 86 of 86 runs in two days; the `pull_request` Linux leg and `linux` alias are unchanged. A merge-group run that shows no `Linux (x64)` job is expected. Restore the leg when the `PARKED/linux` issues are closed.
