@@ -93,6 +93,23 @@ class VerdictTest(unittest.TestCase):
         out = self.run_census({**BLOBS, "core/x/src/b.cpp": "b1"}, head_objects=extra)
         self.assertEqual(out["targets"]["pulp-x"]["verdict"], "unknown")
 
+    def test_a_target_compiled_only_in_the_base_build_is_unknown_not_omitted(self):
+        base_only = {"pulp-gone": {"compile": "c9", "generated": None}}
+        gone_obj = "<build>/core/g/CMakeFiles/pulp-gone.dir/src/g.cpp.o"
+        base = record("b" * 40, {**OBJECTS, gone_obj: []}, {**record("x", {})["codemodel"]["targets"], **base_only})
+        head = record("h" * 40, OBJECTS)
+        out = cic.census(base, head, {**BLOBS, "core/g/src/g.cpp": "g1"}, dict(BLOBS))
+        self.assertEqual(out["targets"]["pulp-gone"]["verdict"], "unknown")
+        self.assertEqual(out["targets_compiled"], 3)
+
+    def test_a_source_tracked_at_only_one_commit_is_unknown_not_changed(self):
+        extra = {**OBJECTS, "<build>/core/x/CMakeFiles/pulp-x.dir/src/b.cpp.o": []}
+        out = cic.census(record("b" * 40, extra), record("h" * 40, extra),
+                         dict(BLOBS), {**BLOBS, "core/x/src/b.cpp": "b1"})
+        self.assertEqual(out["targets"]["pulp-x"]["verdict"], "unknown")
+        self.assertFalse(cic.object_source("<build>/core/x/CMakeFiles/pulp-x.dir/src/b.cpp.o",
+                                           lambda p: p in BLOBS and p in {"core/x/src/b.cpp"})[0])
+
     def test_an_untracked_source_is_unknown_even_when_every_tracked_input_is_equal(self):
         objects = {**OBJECTS, "<build>/test/CMakeFiles/pulp-test-x.dir/generated_marker.cpp.o": []}
         out = cic.census(record("b" * 40, objects), record("h" * 40, objects), BLOBS, dict(BLOBS))

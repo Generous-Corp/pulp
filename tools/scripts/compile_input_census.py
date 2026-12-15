@@ -70,8 +70,8 @@ def object_source(obj: str, tracked) -> tuple[str | None, str]:
     directory, which usually mirrors the source one but need not (an
     add_subdirectory with an explicit binary dir). The mirrored path wins when
     it is tracked; otherwise the binary directory's ancestors are tried, and
-    a path counts only when exactly one candidate is a tracked file at either
-    commit."""
+    a path counts only when exactly one candidate is a tracked file at both
+    commits."""
     if not obj.startswith("<build>/") or MARK not in obj:
         return None, "not a CMake object"
     directory, rest = obj[len("<build>"):].split(MARK, 1)
@@ -133,7 +133,9 @@ def census(base: dict, head: dict, base_blobs: dict[str, str], head_blobs: dict[
     base_objs, head_objs = _objects_by_target(base["deps"]), _objects_by_target(head["deps"])
     base_targets = base["codemodel"].get("targets") or {}
     rows: dict[str, dict] = {}
-    for name, target in sorted((head["codemodel"].get("targets") or {}).items()):
+    head_targets = head["codemodel"].get("targets") or {}
+    for name in sorted(set(head_targets) | set(base_targets)):
+        target = head_targets.get(name) or {}
         objects = set(base_objs.get(name, {})) | set(head_objs.get(name, {}))
         if not objects:
             continue  # compiles nothing in either build (utility, interface, imported)
@@ -145,7 +147,7 @@ def census(base: dict, head: dict, base_blobs: dict[str, str], head_blobs: dict[
             if any(r is None for r in recorded):
                 reasons.append(f"stale deps: {obj}")
                 continue
-            src, why = object_source(obj, lambda p: p in base_blobs or p in head_blobs)
+            src, why = object_source(obj, lambda p: p in base_blobs and p in head_blobs)
             if src is None:
                 reasons.append(f"{why}: {obj}")
                 continue
