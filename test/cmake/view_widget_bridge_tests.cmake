@@ -247,6 +247,20 @@ target_compile_definitions(pulp-test-control-runtime-closure-sanitizer-guard PRI
     $<$<BOOL:${PULP_SANITIZER}>:PULP_TEST_WITH_SANITIZER=1>)
 catch_discover_tests(pulp-test-control-runtime-closure-sanitizer-guard)
 
+# Direction check for the AddressSanitizer detector that relaxes the widget
+# bridge depth-cap and AU compact-state timing assertions.
+add_executable(pulp-test-address-sanitizer-build-guard
+    test_address_sanitizer_build_guard.cpp)
+target_link_libraries(pulp-test-address-sanitizer-build-guard PRIVATE
+    Catch2::Catch2WithMain)
+target_include_directories(pulp-test-address-sanitizer-build-guard PRIVATE
+    ${CMAKE_SOURCE_DIR}/test)
+if(PULP_SANITIZER STREQUAL "address")
+    target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
+        PULP_TEST_EXPECT_ASAN=1)
+endif()
+catch_discover_tests(pulp-test-address-sanitizer-build-guard)
+
 add_executable(pulp-test-control-trusted-host-inventory
     test_control_trusted_host_inventory.cpp)
 target_link_libraries(pulp-test-control-trusted-host-inventory PRIVATE

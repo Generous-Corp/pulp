@@ -4,6 +4,7 @@
 // pulp-motion-bench harness output.
 
 #include "../core/view/src/widget_bridge/bridge_dispatch.hpp"
+#include "support/address_sanitizer_build.hpp"
 #include "support/unique_temp_dir.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1071,8 +1072,11 @@ TEST_CASE("WidgetBridge refuses a dispatch nested past the depth cap and reports
     CHECK(runs >= 8);
     CHECK(runs <= cap);
 #if !defined(_WIN32)
-    // The stack holds the whole cap here, so the cap is what ended it.
-    CHECK(runs == cap);
+    // The stack holds the whole cap here, so the cap is what ended it. An
+    // AddressSanitizer build has larger frames, so the engine's own stack check
+    // can end the recursion first; the bounds above still hold.
+    if (!pulp::test::kAddressSanitizerBuild)
+        CHECK(runs == cap);
 #endif
     CHECK(engine.evaluate("__pulpDispatchErrorCount__ - errors_before").getWithDefault<int>(-1) >=
           1);
@@ -1110,7 +1114,8 @@ TEST_CASE("WidgetBridge refuses a callback-only dispatch nested past the depth c
     CHECK(runs >= 8);
     CHECK(runs <= cap);
 #if !defined(_WIN32)
-    CHECK(runs == cap);
+    if (!pulp::test::kAddressSanitizerBuild)
+        CHECK(runs == cap);
 #endif
     CHECK(engine.evaluate("__pulpDispatchErrorCount__ - errors_before").getWithDefault<int>(-1) >=
           1);
