@@ -432,7 +432,14 @@ graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 so the full build compiles and links the GPU-audio hardware-evidence binaries
 against the pinned Dawn. `build.yml`'s required arm64 gate builds in the Vellum
 UI mode (`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options,
-with the pinned Vellum SDK fetched and verified at configure). The mode refuses
+with the pinned Vellum SDK fetched and verified at configure). Which runners
+build in the mode is not written in `build.yml`: its Configure step asks
+`release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
+reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
+that also sets each release leg's mode, and exports the answer as
+`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. Do not reintroduce a
+`RUNNER_ARCH` test for the mode; a runner OS or architecture with no release
+platform fails the configure. The mode refuses
 the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn
 is Vellum's provider library, so the gate configures it OFF and its allowlist
 step expects no gpu-proof test at all, read from the build's own cache. Their ctest
@@ -1595,6 +1602,19 @@ in place), so the first lane run on an old worktree is a cold build. A record
 that failed to write never changes the lane's verdict; read the run log's last
 `=== reuse-record: ... ===` line to know whether one exists.
 
+### Report-only work belongs outside the required `macos` job
+
+The `macos` check concludes when its job ends, so `continue-on-error` or
+moving a report-only step later saves no time: only taking it out of the job
+does. A shadow that needs only API reads and a small uploaded input goes to
+an advisory hosted job that `needs: build` (`flake-exoneration-shadow`,
+`test-receipts-shadow`); what reads the build tree stays. Never add a file to
+the `test-receipts-macos` artifact: its readers refuse any archive that holds
+more than `test-receipts.json`, so the measurement travels as
+`test-receipts-eval-macos`. Editing `tools/ci/test_receipts_shadow.py`
+changes its policy digest, so every receipt key rotates once and
+`would_skip` reads near zero until new receipts accrue.
+
 ### Keyed shadow runs: three things that silently break every derivation
 
 `[targets.mac.changed_surface_selection.executable_reuse]` makes Shipyard copy
@@ -1859,6 +1879,17 @@ in someone's release build. Because the guard lives in the top-level
 If you add a target that links option-gated sources, gate the `add_subdirectory`
 on the same option. A target whose implementation is compiled out still
 participates in `all`.
+
+## Advisory lanes that judge main nightly: no PR check to wait for
+
+`IWYU advisory`, `Tracing build`, `Install consumer smoke` and `sandbox-e2e`
+start from the nightly `schedule` and `workflow_dispatch`,
+not on every pull request or push to main. IWYU still starts on a pull request
+that changes its own workflow, mappings or annotator. So their absence from a
+PR's checks is expected, not a trigger fault. When a change needs one of them
+before it lands, dispatch it against the head with
+`ghapp workflow run <file> --ref <branch>`. A red nightly is the signal to
+read; `tools/scripts/test_ci_throughput_workflows.py` pins the triggers.
 
 ## A timing test under a sanitizer measures the sanitizer
 
@@ -2128,6 +2159,11 @@ conclusion: before the fail-on-findings flip (2026-10-03 23:42Z) a green run
 could carry findings. GitHub fires daily crons hours late or drops them, so a
 day with no counted run is a gap, resets the streak, and is named by that
 check's tracking issue.
+A red nightly with no owner hides every later finding behind the first, so
+a scheduled run on main keeps one issue, *Read audit: undeclared test reads
+on main*, listing the findings by executable, and the next clean scheduled
+run closes it. Work from that issue. Don't treat the red as a known state to
+rerun past.
 
 ### Only a ready-to-land PR head issues a receipt
 
@@ -2205,6 +2241,16 @@ that reads `git show <base>:<path>` must do the same, and its fixture test needs
 a "branch behind main" case. If such a gate still names a file the PR's diff
 does not contain, check the step's `diff base:` log line before merging `main`
 in.
+
+### `plugins-macos` is not uploaded by merge groups
+
+The macOS plugin bundles held the required `macos` verdict for 69-104 s per
+merge group, and nothing reads them, so the upload no longer runs on
+`merge_group`. It still runs on push and on a plain `workflow_dispatch`; a
+push to main runs no macOS leg, so a dispatch is how to get them. A
+`pr_number` dispatch uploads no
+artifact anyone could consume, the bundles included. To get them, dispatch
+Build and Test on the branch without `pr_number`.
 
 ### `source-selftest` tests gate on `Enforce version & skill sync`, not on `macos`
 
@@ -2950,6 +2996,15 @@ tools/import-design/jsx-runtime` step before CMake configure. Do not fold the
 integration file back into the unit aggregate or remove that install step: the
 former exhausts the aggregate deadline before later tests run, while the latter
 turns canonicalization into either `ERR_MODULE_NOT_FOUND` or missing coverage.
+The two `RUN_SERIAL` browser suites also run in the advisory `browser-capture`
+job on hosted `macos-15` (`tools/ci/run_browser_capture_suite.sh`). If you
+change how ctest registers them (file globs, the lifecycle file, the launcher),
+change the runner script too; `test_build_workflow.py` checks that the
+fragments match. The job's "Install pinned Chrome" step must stay
+byte-identical to the gate's, so edit both together. It stays inline in the
+workflow: moved into a `tools/ci/*.sh` script, its download becomes visible to
+`tools/deps/audit.py`, which then requires a manifest row for Chrome for
+Testing.
 Before regenerating `test/ctest_script_inputs/` or
 `.shipyard/changed-surface-families.toml`, run that same locked install and
 reconfigure from the gate profile so both materialized-runtime tests remain
@@ -4730,7 +4785,9 @@ out to be non-hardware (a misdiagnosis worth not repeating). Check in this order
    include edge. The usual cause is an umbrella include: a widely included header
    that now includes a heavy one. Fix it by including the heavy header in the
    `.cpp` or narrower header that uses it, or by forward-declaring. A deliberate
-   widening takes `Fanout-Grow: <path> reason="..."`. The count is TUs, not
+   widening takes `Fanout-Grow: <path> reason="..."`. Growth is reported, not blocking,
+   only when every new include edge starts under top-level `test/` and no production
+   TU is added; anything else counts. The count is TUs, not
    executables. Most of a core header's *executable* reach is static-library
    membership: a `.cpp` in `libpulp-audio.a` including it relinks everything that
    links the library. Include hygiene cannot move that, so read link reach with
@@ -12742,6 +12799,14 @@ Ordering is load-bearing: `git config` **after** a checkout cannot undo line
 endings already written to the working tree. `ReleaseCliChecksOutLfBytes` in
 `tools/scripts/test_release_workflow_test_step.py` asserts both the step's
 existence and its position.
+
+`vellum-platform-closure.yml` needs the same step for a second reason. A
+windows-x64 export checked out under `autocrlf=true` records a `patch_set`
+`pulp_blob` that is the hash of the CRLF working-tree bytes, a blob Pulp never
+committed, so Vellum's mirror cannot match it to any Pulp commit. Setting
+`autocrlf=false` later, in the `toolchain_command`, only fixes the dependency
+fetches, not Pulp's own checkout. `test_closure_checkout_keeps_committed_line_endings`
+in `tools/scripts/test_workflow_lint.py` holds the order.
 
 Same failure class, already fixed once elsewhere: the Three.js runtime pin in
 `tools/cmake/PulpDependencies.cmake` (its comment states the diagnosis). If you

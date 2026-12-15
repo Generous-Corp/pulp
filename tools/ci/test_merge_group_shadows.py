@@ -79,6 +79,17 @@ class PlanTests(unittest.TestCase):
         self.assertLess(labels.index("binary-identity"), labels.index("test-receipts"),
                         "identity must run first so receipts can reuse its hashes")
 
+    def test_deferred_receipts_lookup_writes_a_measurement_and_reads_nothing(self) -> None:
+        with mock.patch.object(mgs, "_first_parent", return_value="p1"):
+            in_job = {label: argv for label, _mod, argv in mgs.plan(args())}["test-receipts"]
+            deferred = {label: argv for label, _mod, argv in
+                        mgs.plan(args(receipts_lookup="deferred"))}["test-receipts"]
+        self.assertNotIn("--lookup", in_job)
+        self.assertEqual(deferred[deferred.index("--lookup") + 1], "deferred")
+        self.assertEqual(deferred[deferred.index("--eval-inputs-out") + 1], "/t/test-receipts-eval.json")
+        # Keys, receipts and the reuse record's inputs are still written in-job.
+        self.assertEqual(deferred[:len(in_job)], in_job)
+
     def test_skipped_ctest_or_no_parent_skips_affected_tests(self) -> None:
         with mock.patch.object(mgs, "_first_parent", return_value="p1"):
             steps = {label: argv for label, _mod, argv in mgs.plan(args(ctest_outcome="skipped"))}

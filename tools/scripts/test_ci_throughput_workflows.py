@@ -468,6 +468,50 @@ class SanitizerCadenceTests(unittest.TestCase):
         )
 
 
+IWYU = ROOT / ".github" / "workflows" / "iwyu.yml"
+NIGHTLY_ONLY_WORKFLOWS = {
+    "tracing": ROOT / ".github" / "workflows" / "tracing-build.yml",
+    "install-consumer": ROOT / ".github" / "workflows" / "install-consumer-smoke.yml",
+    "sandbox-e2e": ROOT / ".github" / "workflows" / "sandbox-e2e.yml",
+}
+
+
+class AdvisoryNightlyCadenceTests(unittest.TestCase):
+    """Advisory lanes that judge main once a night instead of every merge."""
+
+    def test_push_lanes_run_nightly_and_on_dispatch_only(self) -> None:
+        for name, path in NIGHTLY_ONLY_WORKFLOWS.items():
+            with self.subTest(workflow=name):
+                workflow = load_workflow(path)
+                triggers = trigger_map(workflow)
+                self.assertNotIn("push", triggers)
+                self.assertNotIn("pull_request", triggers)
+                self.assertIn("schedule", triggers)
+                self.assertIn("workflow_dispatch", triggers)
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", text)
+
+    def test_iwyu_scans_main_nightly_and_prs_only_for_its_own_files(self) -> None:
+        workflow = load_workflow(IWYU)
+        triggers = trigger_map(workflow)
+        self.assertNotIn("push", triggers)
+        self.assertIn("schedule", triggers)
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(
+            sorted(triggers["pull_request"]["paths"]),
+            sorted([
+                ".github/workflows/iwyu.yml",
+                ".iwyu-mappings.imp",
+                "tools/scripts/iwyu_annotate.py",
+                "tools/scripts/test_iwyu_annotate.py",
+            ]),
+        )
+        self.assertIn(
+            "github.repository == vars.PULP_PRIMARY_REPO",
+            workflow["jobs"]["iwyu"]["if"],
+        )
+
+
 class AdvisoryMacOSCadenceTests(unittest.TestCase):
     def test_advisory_workflows_are_nightly_dispatch_and_arm_triggered(self) -> None:
         for name, path in ADVISORY_WORKFLOWS.items():

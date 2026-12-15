@@ -277,7 +277,11 @@ pre-push hook. It counts the translation units whose static `#include` closure
 contains each tracked header. A tracked header over its `max_tus` ceiling fails
 only when the PR grew it relative to the merge-base, which is the same
 rebase-stable rule the hotspot guard uses. A `Fanout-Grow: <path|all> reason="..."`
-trailer authorizes deliberate growth.
+trailer authorizes deliberate growth. Growth is reported and does not fail only when every new include edge starts in
+a file under the top-level `test/` tree and no production translation unit is added
+(production TU sets are compared, not counts). A name like `test_*.cpp` outside
+`test/` is production, and a new edge from any non-test file, including a public
+header only tests include in the repo, still needs the trailer.
 
 The workflow runs every registration listed in
 `tools/ci/source_selftests.json` with `tools/ci/source_selftests.py run
