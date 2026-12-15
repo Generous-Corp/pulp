@@ -3647,6 +3647,32 @@ def a2t_scope_history_headroom(
     }
 
 
+def a2t_scope_touched_by_event(
+    repository: Path, source_revision: str, scope_paths: set[str]
+) -> bool:
+    """Return whether the current PR or merge group changes an A2T path.
+
+    Pull-request checks receive the protected base through the workflow. Other
+    events keep the hard history assertion because they are history checks.
+    Missing event or base information fails closed.
+    """
+    if os.environ.get("GITHUB_EVENT_NAME") not in {"pull_request", "merge_group"}:
+        return True
+    base = os.environ.get("PULP_A2T_SCOPE_DIFF_BASE", "")
+    if not base:
+        return True
+    completed = subprocess.run(
+        ["git", "diff", "--quiet", base, source_revision, "--", *sorted(scope_paths)],
+        cwd=repository,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode not in (0, 1):
+        raise ValueError("cannot determine whether the event changes an A2T scope path")
+    return completed.returncode == 1
+
+
 def a2t_scope_path_headroom(
     repository: Path, source_revision: str
 ) -> dict[str, Any]:
