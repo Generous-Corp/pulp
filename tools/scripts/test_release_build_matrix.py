@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -190,6 +193,180 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
         for bad in (["freebsd-x64"], [7]):
             with self.subTest(bad=bad), self.assertRaises(ContentError):
                 matrix_with(FULL_PLATFORMS, bad)
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BUILD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build.yml"
+RELEASE_CLI = REPO_ROOT / ".github" / "workflows" / "release-cli.yml"
+# What release_build_matrix.py needs to import, copied beside a fixture matrix.
+MATRIX_MODULES = (
+    "release_build_matrix.py",
+    "release_artifact_contents.py",
+    "sdk_capability_handoff.py",
+    "sdk_provenance.py",
+    "json_schema_lite.py",
+)
+RUNNERS = {
+    "darwin-arm64": ("macOS", "ARM64"),
+    "darwin-x64": ("macOS", "X64"),
+    "linux-arm64": ("Linux", "ARM64"),
+    "linux-x64": ("Linux", "X64"),
+    "windows-arm64": ("Windows", "ARM64"),
+    "windows-x64": ("Windows", "X64"),
+}
+
+
+def _run_block(workflow: Path, step_name: str) -> str:
+    """The run block of one workflow step, dedented."""
+    text = workflow.read_text(encoding="utf-8")
+    block = text.split(f"- name: {step_name}\n", 1)[1]
+    block = block.split("\n      - name: ", 1)[0]
+    body = []
+    for line in block.split("run: |\n", 1)[1].splitlines():
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        body.append(line[10:])
+    return "\n".join(body)
+
+
+def _build_mode_snippet() -> str:
+    """build.yml's Configure lines that decide the runner's UI mode."""
+    lines = _run_block(BUILD_WORKFLOW, "Configure").splitlines()
+    begin = next(i for i, line in enumerate(lines) if line.startswith('py="$(command -v python3'))
+    end = next(i for i in range(begin, len(lines)) if lines[i].startswith('echo "PULP_BUILD_UI_FROM_VELLUM='))
+    return "\n".join(lines[begin:end + 1])
+
+
+class ListFlipReachesEveryConsumer(unittest.TestCase):
+    """Adding a platform to ui_from_vellum_platforms flips that platform alone,
+    in every place that reads the list: the release legs, the configure replay
+    of release-cli.yml, release-cli.yml's source-contract step and build.yml's
+    gate configure."""
+
+    BEFORE = ["darwin-arm64"]
+    AFTER = ["darwin-arm64", "windows-x64"]
+
+    def setUp(self) -> None:
+        # Until release-cli.yml stages a Vellum SDK on every leg, a flip also
+        # names the leg's recipe; the fixture supplies it.
+        recipes = release_build_matrix.VELLUM_UI_RECIPE_LEGS | {"windows-x64"}
+        patcher = mock.patch.object(release_build_matrix, "VELLUM_UI_RECIPE_LEGS", recipes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fixture(self, root: Path, ui: list[str]) -> Path:
+        scripts = root / "tools" / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        for name in MATRIX_MODULES:
+            text = (REPO_ROOT / "tools" / "scripts" / name).read_text(encoding="utf-8")
+            if name == "release_build_matrix.py":
+                shipped = 'VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64"})'
+                self.assertIn(shipped, text)
+                text = text.replace(
+                    shipped,
+                    'VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64", "windows-x64"})',
+                )
+            (scripts / name).write_text(text, encoding="utf-8")
+        doc = json.loads(DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+        doc["platforms"] = FULL_PLATFORMS
+        doc.pop("active_platforms", None)
+        doc["ui_from_vellum_platforms"] = ui
+        path = scripts / "release_product_matrix.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return path
+
+    def legs(self, path: Path) -> dict[str, str]:
+        matrix = ProductMatrix.load(path)
+        return {leg["platform"]: leg["ui_from_vellum"] for leg in build_include(matrix)}
+
+    def configure_replay(self, path: Path) -> dict[str, str]:
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
+        try:
+            import release_configure_matrix
+        finally:
+            sys.path.pop(0)
+        return {p: release_configure_matrix._leg_ui_policy(p, path) for p in FULL_PLATFORMS}
+
+    def build_gate(self, root: Path) -> dict[str, str]:
+        modes = {}
+        for platform, (runner_os, runner_arch) in RUNNERS.items():
+            env_file = root / f"github-env-{platform}"
+            env = dict(os.environ, RUNNER_OS=runner_os, RUNNER_ARCH=runner_arch, GITHUB_ENV=str(env_file))
+            result = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", _build_mode_snippet()],
+                cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            modes[platform] = env_file.read_text(encoding="utf-8").strip().split("=", 1)[1]
+        return modes
+
+    def release_contract(self, root: Path, legs: dict[str, str]) -> dict[str, str]:
+        script = _run_block(RELEASE_CLI, "Read the source's release UI contract")
+        modes = {}
+        for platform, policy in legs.items():
+            env_file = root / f"release-env-{platform}"
+            env = dict(os.environ, MATRIX_PLATFORM=platform, PULP_RELEASE_LEG_UI_POLICY=policy,
+                       GITHUB_ENV=str(env_file))
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=root, env=env,
+                                    capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            exported = dict(
+                line.split("=", 1) for line in env_file.read_text(encoding="utf-8").splitlines()
+            )
+            modes[platform] = exported["PULP_RELEASE_UI_FROM_VELLUM"]
+        return modes
+
+    def consumers(self, ui: list[str]) -> dict[str, dict[str, str]]:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = self.fixture(root, ui)
+            legs = self.legs(path)
+            return {
+                "release legs": legs,
+                "configure replay": self.configure_replay(path),
+                "build.yml gate": self.build_gate(root),
+                "release-cli contract": self.release_contract(root, legs),
+            }
+
+    def test_the_shipped_list_turns_on_apple_silicon_alone(self) -> None:
+        for consumer, modes in self.consumers(self.BEFORE).items():
+            with self.subTest(consumer=consumer):
+                self.assertEqual({p for p, m in modes.items() if m == "ON"}, {"darwin-arm64"})
+                self.assertEqual(set(modes), set(FULL_PLATFORMS))
+
+    def test_one_list_entry_flips_that_platform_everywhere(self) -> None:
+        before = self.consumers(self.BEFORE)
+        after = self.consumers(self.AFTER)
+        for consumer in before:
+            with self.subTest(consumer=consumer):
+                changed = {p for p in after[consumer] if after[consumer][p] != before[consumer][p]}
+                self.assertEqual(changed, {"windows-x64"})
+                self.assertEqual(after[consumer]["windows-x64"], "ON")
+
+
+class RunnerUiMode(unittest.TestCase):
+    def run_main(self, *argv: str) -> tuple[int, str]:
+        import contextlib
+        import io
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(list(argv))
+        return code, out.getvalue().strip() or err.getvalue().strip()
+
+    def test_the_repo_list_maps_runners_onto_release_platforms(self) -> None:
+        matrix = ProductMatrix.load(DEFAULT_MATRIX_PATH)
+        for platform, runner in RUNNERS.items():
+            with self.subTest(platform=platform):
+                expected = "ON" if platform in matrix.ui_from_vellum_platforms else "OFF"
+                self.assertEqual(self.run_main("--runner-ui-mode", *runner), (0, expected))
+
+    def test_an_unknown_runner_fails_loudly(self) -> None:
+        for runner in (("FreeBSD", "X64"), ("macOS", "ARM"), ("macOS", "X86")):
+            with self.subTest(runner=runner):
+                code, message = self.run_main("--runner-ui-mode", *runner)
+                self.assertEqual(code, 1)
+                self.assertIn("no release platform", message)
 
 
 class GithubOutputFormat(unittest.TestCase):
