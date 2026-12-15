@@ -756,7 +756,6 @@
    "capability": "Import fidelity tooling: differential lab, layout parity, material audit, montage, round trips",
    "paths": [
     "tools/design-ab/",
-    "tools/design/",
     "tools/figma-import/",
     "tools/import-validation/",
     "tools/scripts/figma_import_diff.py"
@@ -773,7 +772,6 @@
    "capability": "Design CLI family: design and subcommands, design-debug, import-design, export-tokens, tweaks, ui build",
    "paths": [
     "tools/cli/cmd_design_subcommands.cpp",
-    "tools/design/pulp_design_debug.cpp",
     "tools/ui-build/"
    ]
   },

@@ -751,6 +751,13 @@ at a script elsewhere. When nothing resolves the command exits 2 and prints the
 `gh release download` plus `install.sh --version <pin>` lines for the pinned
 Vellum. Never fall back to a silent success.
 
+`pulp design-debug` has no Pulp runner. Its `binary_commands[]` row carries a
+null `binary_path`, which `delegate_to_binary()` reads as "the Vellum CLI owns
+it" and forwards the arguments unchanged to `vellum design-debug` (the same
+flags; Vellum runs its `vellum-design-debug` binary). A future command that
+moves wholesale to Vellum with the same grammar can use the same null row
+rather than a new handler, which keeps its place in `pulp help`.
+
 `pulp import-design` is different: when `find_build_binary()` finds no
 `pulp-import-design`, it exits 2 and prints the `vellum import` spelling
 (`import_design_moved.cpp`) without running anything. Vellum imports into a

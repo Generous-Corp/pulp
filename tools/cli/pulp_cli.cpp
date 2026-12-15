@@ -110,13 +110,13 @@ static constexpr int script_command_count = sizeof(script_commands) / sizeof(scr
 // Binary commands: delegate to a built binary
 struct BinaryCommand {
     const char* name;
-    const char* binary_path; // relative to project build dir
+    const char* binary_path; // relative to project build dir; nullptr: the Vellum CLI owns it
     const char* summary;
     const char* extra_arg; // prepended arg (e.g., "--demo"), or nullptr
 };
 
 static const BinaryCommand binary_commands[] = {
-    {"design-debug", "tools/design/pulp-design-debug", "Headless design debug runner", nullptr},
+    {"design-debug", nullptr, "Headless design debug runner", nullptr},
     {"import-design", "tools/import-design/pulp-import-design",
      "Import designs from Figma/Stitch/v0/Pencil", nullptr},
     {"export-tokens", "tools/import-design/pulp-import-design", "Export theme as W3C Design Tokens",
@@ -132,6 +132,10 @@ static int delegate_to_script(const ScriptCommand& sc, const std::vector<std::st
 }
 
 static int delegate_to_binary(const BinaryCommand& bc, const std::vector<std::string>& args) {
+    // Vellum carries this runner (`vellum design-debug`, same arguments).
+    if (bc.binary_path == nullptr) {
+        return forward_to_vellum(bc.name, bc.name, args);
+    }
     if (std::string_view(bc.name) == "import-design" && find_build_binary(bc.binary_path).empty()) {
         return pulp::cli::report_import_design_moved(args);
     }

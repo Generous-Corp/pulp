@@ -1370,11 +1370,6 @@ if(NOT IOS AND NOT ANDROID AND PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tools/clap-worker)
 endif()
 
-# ── Design Tool ───────────────────────────────────────────────────────────
-if(PROJECT_IS_TOP_LEVEL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/design/CMakeLists.txt)
-    add_subdirectory(tools/design)
-endif()
-
 # ── Import Design Tool ────────────────────────────────────────────────────
 # Dev tool — only when Pulp is the top-level project (see PROJECT_IS_TOP_LEVEL
 # note above); an embedding consumer doesn't build Pulp's authoring CLIs.

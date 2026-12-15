@@ -47,7 +47,7 @@ class DeletionInventoryTest(unittest.TestCase):
         self.assertEqual(data["schema_version"], 1)
         self.assertEqual(set(data["subsystems"]), {
             "core/canvas", "core/render", "core/view", "core/view/js",
-            "core/timeline_view", "tools/import-design", "tools/design-ab", "tools/design",
+            "core/timeline_view", "tools/import-design", "tools/design-ab",
         })
         for owner, entries in data["subsystems"].items():
             with self.subTest(owner=owner):

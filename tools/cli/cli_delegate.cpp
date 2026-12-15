@@ -122,8 +122,8 @@ struct BuildBinaryLookup {
 
 BuildBinaryLookup lookup_build_binary(const fs::path& relative_binary) {
     // pulp #-friction-1+#-friction-2 - delegate lookup must NOT require
-    // cwd to be inside a Pulp project. Sibling binaries (pulp-import-design,
-    // pulp-design-debug) live next to the CLI binary itself, so we can
+    // cwd to be inside a Pulp project. Sibling binaries (pulp-import-design)
+    // live next to the CLI binary itself, so we can
     // resolve them from argv[0] alone. Only fall back to the project root
     // when the self-path lookup misses (e.g. when an installed `pulp` is
     // dispatching to a build dir).
@@ -336,6 +336,25 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
         setenv("VELLUM_SDK_ROOT", vellum.sdk_root.c_str(), 1);
         setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
 #endif
+        // Vellum 0.2.6's design-debug looks for its runner in <root>/bin, while
+        // the SDK installs every native tool in <root>/sdk/bin. Name the runner
+        // explicitly unless the caller already did.
+        const char* runner_env = std::getenv("VELLUM_DESIGN_DEBUG");
+        if (vellum_command == "design-debug" && (runner_env == nullptr || *runner_env == '\0')) {
+#ifdef _WIN32
+            const auto runner = vellum.sdk_root / "sdk" / "bin" / "vellum-design-debug.exe";
+#else
+            const auto runner = vellum.sdk_root / "sdk" / "bin" / "vellum-design-debug";
+#endif
+            std::error_code runner_ec;
+            if (fs::is_regular_file(runner, runner_ec)) {
+#ifdef _WIN32
+                _putenv_s("VELLUM_DESIGN_DEBUG", runner.string().c_str());
+#else
+                setenv("VELLUM_DESIGN_DEBUG", runner.c_str(), 1);
+#endif
+            }
+        }
         forwarded.insert(forwarded.begin(), vellum.program.string());
         program = python;
     }

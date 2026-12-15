@@ -1,7 +1,8 @@
 # Design Debugging
 
 Use `pulp design-debug` to exercise the design-tool chat pipeline non-interactively
-and publish reproducible artifacts for review.
+and publish reproducible artifacts for review. The runner ships with Vellum:
+`pulp design-debug` forwards its arguments unchanged to `vellum design-debug`.
 
 This tool is useful when you want to:
 - compare prompts side by side
@@ -174,13 +175,14 @@ Relevant local checks:
 
 ```bash
 for m in examples/design-tool/design-tool-*.js; do node --check "$m"; done
-cmake --build build --target pulp-test-design-debug-contracts
-ctest --test-dir build -R "design-debug|Design tool:|WidgetBridge"
-./build/tools/design/pulp-design-debug --prompt "make the gain knob look like premium brushed aluminum" --target k1 --capture-backend live-gpu --response-file saved-response.json
+ctest --test-dir build -R "cli-vellum-forward|Design tool:|WidgetBridge"
+pulp design-debug --prompt "make the gain knob look like premium brushed aluminum" --target k1 --capture-backend live-gpu --response-file saved-response.json
 ```
 
-The design-debug contract tests cover the prompt builder, provider/model selector
-behavior, debug-state capture, artifact reports, and response-file replay. The
-design-tool and WidgetBridge tests cover the widget-restyling bridge APIs. The
-live-gpu command above is the best local smoke test when you want a report bundle
-from the actual GPU-backed app.
+The runner's contract tests (prompt builder, provider/model selector behavior,
+debug-state capture, artifact reports, response-file replay) live with the
+runner in Vellum. `cli-vellum-forward` proves `pulp design-debug` reaches
+`vellum design-debug` with its arguments and exit status. The design-tool and
+WidgetBridge tests cover the widget-restyling bridge APIs. The live-gpu command
+above is the best local smoke test when you want a report bundle from the
+actual GPU-backed app.

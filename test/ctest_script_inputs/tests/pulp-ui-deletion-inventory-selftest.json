@@ -38,7 +38,6 @@
    "tools/cmake/PulpAndroid.cmake",
    "tools/cmake/PulpTestData.cmake",
    "tools/cmake/PulpWebUi.cmake",
-   "tools/design",
    "tools/design-ab",
    "tools/import-design",
    "tools/scripts/changed_surface_inventory.py",
