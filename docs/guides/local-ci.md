@@ -9633,6 +9633,24 @@ The launcher passes a unique `correlation_id`, finds the run by the
 so a concurrent dispatch is never mistaken for it), waits for that run and reports its terminal outcome
 through `offgate-report.yml`: a failed, cancelled or never-started Linux run
 opens the `off-gate red: linux-nightly` issue, and the lane is registered in
-`tools/ci/offgate-lanes.json` (36 hours) so `offgate-heartbeat.yml` reports it
-if it stops running. It is advisory. Known failures are tracked in
+`tools/ci/offgate-lanes.json` (36 hours, `schedule` runs only) so
+`offgate-heartbeat.yml` reports it if its scheduled run stops. It is advisory.
+Known failures are tracked in
 https://github.com/Generous-Corp/pulp/issues/13789.
+
+`linux-nightly.yml` runs on `schedule` only and has no `workflow_dispatch`.
+Its dispatch job holds `actions: write` and its reporter `issues: write`, and
+GitHub runs a `schedule` event from the latest commit on the default branch,
+so a topic branch cannot supply the code that runs with those tokens. A
+`workflow_dispatch` can select any branch and runs that branch's copy. For a
+manual Linux run, dispatch `build.yml` directly; it reports no off-gate
+outcome:
+
+```bash
+gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
+```
+
+`tools/scripts/test_workflow_lint.py` fails a workflow that pairs a write
+permission with a ref-selectable trigger (`workflow_dispatch`, `push`,
+`pull_request`, `merge_group`), except the workflows listed there that had
+that shape before the check. The list may only shrink.

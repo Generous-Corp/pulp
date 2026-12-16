@@ -8,7 +8,8 @@ job has a step named `dispatch-correlation <id>`, so exactly one run carries tha
 step name. This looks for it among the dispatch runs created since `--started`.
 
 Prints the run id and creation time as `<id> <created_at>` and exits 0 when the
-run is found, and exits 1 when it never appears before the deadline.
+run is found, and exits 1 when it never appears before the deadline. A failed
+GitHub read is retried until the deadline, never taken as "no run".
 """
 from __future__ import annotations
 
@@ -60,15 +61,24 @@ def main(argv=None) -> int:
                   "--jq", "[.jobs[].steps[]?.name]")
         return json.loads(out)
 
-    deadline = time.monotonic() + args.timeout
+    return poll(candidates, job_names, args.nonce, args.timeout, args.interval)
+
+
+def poll(candidates, job_names, nonce, timeout, interval, clock=time.monotonic, sleep=time.sleep) -> int:
+    """Bind ``nonce`` until ``timeout`` seconds pass; a failed read is retried."""
+    deadline = clock() + timeout
     while True:
-        run = bind(candidates(), job_names, args.nonce)
+        try:
+            run = bind(candidates(), job_names, nonce)
+        except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
+            print(f"bind_dispatch_run: read failed, retrying: {error}", file=sys.stderr)
+            run = None
         if run:
             print(run["id"], run["created_at"])
             return 0
-        if time.monotonic() >= deadline:
+        if clock() >= deadline:
             return 1
-        time.sleep(args.interval)
+        sleep(interval)
 
 
 if __name__ == "__main__":

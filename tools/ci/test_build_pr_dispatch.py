@@ -13,6 +13,8 @@ throwaway git repository.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -1215,7 +1217,10 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
         self.assertEqual(launcher[True]["schedule"], [{"cron": "7 10 * * *"}])
         job = launcher["jobs"]["dispatch"]
-        self.assertEqual(job["if"], "github.repository == 'Generous-Corp/pulp'")
+        self.assertEqual(job["if"], "github.repository == 'Generous-Corp/pulp' && github.event_name == 'schedule'")
+        # Schedule only: a dispatch would run the selected ref's copy with
+        # actions: write (13793-r4-f1); a schedule runs from main.
+        self.assertEqual(set(launcher[True]), {"schedule"})
         watch = next(step for step in job["steps"] if step.get("id") == "watch")
         script = " ".join(watch["run"].replace("\\\n", " ").split())
         self.assertIn('gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main '
@@ -1278,6 +1283,45 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         lane = next(item for item in lanes if item["lane"] == "linux-nightly")
         self.assertEqual((lane["workflow"], lane["job"]), ("linux-nightly.yml", "offgate-report"))
         self.assertLessEqual(lane["max_hours"], 36)
+        # Freshness counts only scheduled runs, so a manual run cannot hide a
+        # broken cron.
+        self.assertEqual(lane["event"], "schedule")
+        # The watch waits for a completed status and retries a failed read; it
+        # never reads a still-running child's empty conclusion as the outcome.
+        self.assertIn("--json status,conclusion", script)
+        self.assertIn('if [ "${state%% *}" = "completed" ]; then', script)
+        self.assertNotIn("|| true", script)
+
+    def test_the_binder_retries_a_failed_read_until_its_deadline(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bind_dispatch_run", ROOT / "tools/ci/bind_dispatch_run.py")
+        binder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(binder)
+        now = [0.0]
+        calls = []
+
+        def candidates():
+            calls.append(now[0])
+            if len(calls) < 3:
+                raise subprocess.CalledProcessError(1, ["gh", "run", "list"])
+            return [{"id": 7, "created_at": "2026-12-16T10:07:00Z"}]
+
+        names = {7: [binder.JOB_PREFIX + "n1"]}
+        sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(binder.poll(candidates, names.__getitem__, "n1", 600, 15,
+                                         clock=lambda: now[0], sleep=sleep), 0)
+        self.assertEqual(out.getvalue().split(), ["7", "2026-12-16T10:07:00Z"])
+        self.assertEqual(len(calls), 3)
+        # Reads that keep failing end at the deadline as "never appeared".
+        def broken():
+            raise subprocess.CalledProcessError(1, ["gh"])
+        now[0] = 0.0
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(binder.poll(broken, names.__getitem__, "n1", 60, 15,
+                                         clock=lambda: now[0], sleep=sleep), 1)
+        self.assertGreaterEqual(now[0], 60)
 
 
 if __name__ == "__main__":

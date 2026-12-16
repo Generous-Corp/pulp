@@ -10,18 +10,26 @@ name: Linux nightly
 # terminal outcome and reports it through offgate-report.yml, so a failed,
 # cancelled or never-started Linux run opens the `off-gate red: linux-nightly`
 # issue. The lane is registered in tools/ci/offgate-lanes.json, so
-# offgate-heartbeat.yml reports it if it stops running.
+# offgate-heartbeat.yml reports it if its scheduled run stops.
+#
+# Schedule only, never workflow_dispatch. This workflow holds `actions: write`
+# and its reporter `issues: write`. GitHub runs a `schedule` event from the
+# latest commit on the default branch, so no topic branch can supply the code
+# that runs with those tokens; a workflow_dispatch can select any ref and run
+# that ref's copy. For a manual Linux run, dispatch build.yml directly (it
+# reports no off-gate outcome):
+#   gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
+# tools/scripts/test_workflow_lint.py fails a new workflow that pairs a
+# write permission with a ref-selectable trigger.
 
 on:
   schedule:
     # 10:07 UTC: after the 09:13 nightly full build starts, when the fleet is
     # quiet. Odd minute avoids the top-of-hour scheduler stampede.
     - cron: '7 10 * * *'
-  workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: linux-nightly
@@ -30,9 +38,12 @@ concurrency:
 jobs:
   dispatch:
     name: Dispatch and watch the Linux-only build
-    if: github.repository == 'Generous-Corp/pulp'
+    if: github.repository == 'Generous-Corp/pulp' && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
     outputs:
       conclusion: ${{ steps.watch.outputs.conclusion }}
       run_url: ${{ steps.watch.outputs.run_url }}
@@ -70,8 +81,21 @@ jobs:
           run_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id"
           echo "run_url=$run_url" >> "$GITHUB_OUTPUT"
           echo "Watching $run_url (created $created_at, correlation $nonce)" >> "$GITHUB_STEP_SUMMARY"
-          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 60 >/dev/null || true
-          conclusion="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json conclusion --jq '.conclusion')"
+          # Poll until the run is completed. A failed read is retried, never
+          # taken as the outcome. Past the deadline (inside the job's
+          # 120-minute timeout) the outcome stays "missing", which is red.
+          conclusion=""
+          deadline=$(( $(date +%s) + 105 * 60 ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            if state="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" \
+                --json status,conclusion --jq '.status + " " + .conclusion')"; then
+              if [ "${state%% *}" = "completed" ]; then
+                conclusion="${state#* }"
+                break
+              fi
+            fi
+            sleep 60
+          done
           echo "conclusion=${conclusion:-missing}" >> "$GITHUB_OUTPUT"
           echo "Linux-only build concluded: ${conclusion:-missing}" >> "$GITHUB_STEP_SUMMARY"
           [ "$conclusion" = "success" ]
