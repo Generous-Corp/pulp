@@ -2178,7 +2178,7 @@ class VerifiedBumpLandingTest(unittest.TestCase):
         _git(self.repo, "config", "user.name", "dev")
         _git(self.repo, "config", "user.email", "dev@example.com")
         _git(self.repo, "config", "commit.gpgsign", "false")
-        (self.repo / "tools/scripts").mkdir(parents=True)
+        (self.repo / val.RELEASE_BOT_SIGNING_PIN).parent.mkdir(parents=True)
         shutil.copy(HERE / "versioning.json",
                     self.repo / "tools/scripts/versioning.json")
         (self.repo / val.RELEASE_BOT_SIGNING_PIN).write_text(json.dumps(

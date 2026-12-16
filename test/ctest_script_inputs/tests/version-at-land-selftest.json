@@ -17,7 +17,6 @@
    "tools/agent-capabilities/fingerprints",
    "tools/agent-capabilities/fingerprints/pulp/midi/strum.hpp.json",
    "tools/agent-capabilities/history",
-   "tools/scripts",
    "tools/scripts/agent_capability_manifest.py",
    "tools/scripts/build_migration_index.py",
    "tools/scripts/connected_git_history.py",
