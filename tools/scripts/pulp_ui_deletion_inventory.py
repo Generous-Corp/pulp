@@ -548,7 +548,7 @@ def inventory(root: Path) -> dict:
                 parsed[path] = cmake_calls(path, source)
             except ValueError as exc:
                 unparsed[path] = str(exc)
-    render = RenderBoundary.from_build(parsed)
+    render = RenderBoundary.from_build(parsed, {path: texts[path] for path in unparsed})
 
     # Host references also belong to core/view's legacy platform cutover.
     render_stems = render.deletion_stems | render.held_stems

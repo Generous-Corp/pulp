@@ -298,6 +298,13 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
             stage("tools/wgsl/CMakeLists.txt",
                   "add_library(pulp-wgsl src/wgsl_compile.cpp src/wgsl_diagnostics.cpp)\n")
             document = check_counts(37, 32)
+            # A CMake file the lexer cannot read is not evidence that WGSL left core/render.
+            broken = "tools/legacy-render/CMakeLists.txt"
+            stage(broken, "add_library(pulp-render-extra src/wgsl_compile.cpp\n")
+            self.assertIn(broken, inventory(root)["unparsed_cmake"])
+            check_counts(43, 38)
+            subprocess.run(["git", "rm", "-q", "--cached", "--", broken], cwd=root, check=True)
+            document = check_counts(37, 32)
             self.assertIn(f"{header_dir}/gpu_pass.hpp", document["deletion_paths"]["core/render"])
             self.assertNotIn(f"{header_dir}/wgsl_diagnostics.hpp",
                              document["deletion_paths"]["core/render"])

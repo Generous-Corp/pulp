@@ -10,12 +10,16 @@ migration happened, so a file added to the tree cannot release it:
 - renderer3d: both of the above hold, core/render builds no renderer3d library
   source, and every probe target links pulp-vellum-renderer3d and not the
   legacy renderer.
+
+A CMake file the lexer cannot parse is not evidence of absence: when its text
+names a held source or a probe target, the hold stays.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+import re
 
 RENDER_2D = frozenset("""
     atlas_inventory dirty_tracker gpu_capabilities graphite_image_provider
@@ -39,6 +43,9 @@ BUILT_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx", ".m", ".mm"})
 LINK_COMMANDS = frozenset({"target_link_libraries", "pulp_add_test_suite", "pulp_add_test_group"})
 
 Calls = dict[str, list[tuple[str, list[str]]]]
+HELD_SOURCE = re.compile(
+    r"(?<![\w.+-])(" + "|".join(sorted(RENDER_HOLD)) + r")\.(?:"
+    + "|".join(suffix[1:] for suffix in sorted(BUILT_SUFFIXES)) + r")(?![\w.+-])")
 
 
 def built_sources(parsed: Calls) -> set[tuple[bool, str]]:
@@ -71,8 +78,13 @@ class RenderBoundary:
     relocated_targets: frozenset[str]
 
     @classmethod
-    def from_build(cls, parsed: Calls) -> RenderBoundary:
+    def from_build(cls, parsed: Calls, unparsed: dict[str, str] | None = None) -> RenderBoundary:
         built = built_sources(parsed)
+        # Fail closed: a held source named in an unparseable CMake file counts
+        # as built from core/render, and a probe named there as not relocated.
+        unreadable = (unparsed or {}).values()
+        built |= {(True, match[1]) for text in unreadable for match in HELD_SOURCE.finditer(text)}
+        probes_unreadable = any(probe in text for text in unreadable for probe in RENDERER3D_PROBES)
 
         def in_render(stems: frozenset[str]) -> bool:
             return any(inside and stem in stems for inside, stem in built)
@@ -84,7 +96,7 @@ class RenderBoundary:
         wgsl_moved = not in_render(WGSL_STEMS) and outside_render(WGSL_STEMS)
         relocated = WGSL_STEMS if wgsl_moved else frozenset()
         targets = frozenset({"pulp-wgsl-validate"}) if wgsl_moved else frozenset()
-        consumers_moved = all(
+        consumers_moved = not probes_unreadable and all(
             VELLUM_RENDERER3D in links and not links & LEGACY_RENDERER
             for links in (target_links(parsed, probe) for probe in RENDERER3D_PROBES))
         legacy_3d = (RENDERER3D_STEMS if ported and wgsl_moved and consumers_moved
