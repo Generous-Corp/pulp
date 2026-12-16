@@ -22,6 +22,8 @@ if(PULP_ENABLE_GPU)
 
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_gpu_device_closure_tests.cmake")
 
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_wgsl_closure_tests.cmake")
+
     # The 3D renderer is part of pulp-render, which the in-tree Vellum UI mode
     # leaves to Vellum; the mode reports both manifests as retired.
     pulp_tests_retired_in_vellum_mode(_pulp_retired

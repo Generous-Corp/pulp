@@ -320,6 +320,9 @@ Tracing-only archives are the exception: `pulp-perfetto` and
 `pulp-vellum-tracing` (the bridge's forwarder to the Vellum foundation's
 Perfetto) install only from a `PULP_TRACING=ON` tree, which never produces a
 release, so they stay out of `release_product_matrix.json`.
+A library the export carries only because another target links it, such as
+`pulp-wgsl` (pulp-render links it), installs its archive but no headers:
+register the stem, and there is no public header to classify.
 
 Keep both separate from the unified runtime control platform. This contract may
 describe what an SDK can design or generate; it must never contain runtime

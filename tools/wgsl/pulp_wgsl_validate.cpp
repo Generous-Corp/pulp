@@ -17,7 +17,7 @@
 //       on a validation adapter; tests run without --stamp and report a skip.
 //
 // Built from the same compile helper GpuDevice::create_shader_module() uses
-// (core/render/src/wgsl_compile.cpp). It links only the device layer, never
+// (core/render/src/wgsl_compile.cpp, compiled into pulp-wgsl). It links only the device layer, never
 // pulp-render, so pulp-render's own shaders can be validated while it builds.
 
 #include <pulp/render/gpu_surface.hpp>
