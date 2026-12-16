@@ -824,3 +824,7 @@ GitHub's rate limit, so local and external-cloner use is unchanged.
 ## The release-path darwin leg runs nightly, not per PR
 
 `release-path-pr-gate.yml` builds darwin-arm64 only on its daily schedule and on `workflow_dispatch`; a PR or merge-queue batch builds linux-x64 alone. After a Skia, Dawn or V8 pin change, dispatch the workflow to prove the darwin leg before the tag, rather than expecting the PR run to cover it.
+
+## iOS archives come from the attested release
+
+The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.

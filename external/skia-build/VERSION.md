@@ -17,9 +17,8 @@ The Skia branch tip is
 `be7d7c3e996e567eda7dc9774274f7a0103cdb8c`. The Vellum renderer lock selects
 `chrome/m158-attested.2` for Linux, Windows, Android and macOS. The selected
 archives were published by [Build Skia](https://github.com/danielraffel/skia-builder/actions/runs/44466524149)
-with skia-builder commit `a9c9f37255121d4b3d0fe8931fdd81c9eca97da2`. The iOS
-and Wasm selectors use `chrome/m158` archives from the same Skia and Dawn
-source revisions. Both selected Windows archives ship pure target-architecture
+with skia-builder commit `a9c9f37255121d4b3d0fe8931fdd81c9eca97da2`. The iOS selectors use `chrome/m158-attested.2` archives from the same Skia and Dawn
+source revisions. The Wasm selector uses the `chrome/m158` archive. Both selected Windows archives ship pure target-architecture
 libraries. ARM64EC and ARM64X consumers require dedicated slices.
 The bundled build reports Dawn SHA1
 `1716e88cc9e58398fab5d4473f7f2e858667b677` (`include/dawn/dawn_version.h`).
@@ -194,8 +193,8 @@ Or run: `./tools/build-skia.sh <platform>` to build from source.
 |-------|---------|
 | `skia-build-android-arm64-v8a-gpu-release.zip` | `d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734` |
 | `skia-build-android-x86_64-gpu-release.zip` | `17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1` |
-| `skia-build-ios-device-arm64-gpu-release.zip` | `56a76f22b30a2a045e7dc72bf645221b403408a2d8aaf01081ffe05937e052ca` |
-| `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip` | `e446cbfa3302026ce055dd9eae980f466cac89f8f9ad50b07e5b2aa4989d1488` |
+| `skia-build-ios-device-arm64-gpu-release.zip` | `a7fa6acf1a9ca0f7d208e7ec913bbfe65d8acef1b0cf909e84c00b5dbb8c5070` |
+| `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip` | `c112e1f0866891cd356c096c05b435f26e11381e4e81de81fb0cbf36dd2a4cb8` |
 | `skia-build-linux-arm64-gpu-release.zip` | `368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349` |
 | `skia-build-linux-x64-gpu-release.zip` | `ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc` |
 | `manifest-key-mac-arm64--skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
