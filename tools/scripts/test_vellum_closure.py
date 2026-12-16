@@ -3617,5 +3617,35 @@ class WgslShaderClosureTests(unittest.TestCase):
                           if row["path"].endswith(".validated")], [])
 
 
+class GeneratorUtilityTargetTests(unittest.TestCase):
+    def manifest(self, extra_dependency):
+        from vellum_closure import target_manifest
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "vellum-unit-headers.txt").write_text("", encoding="utf-8")
+            targets = {
+                "rt-id": {"name": "pulp-runtime", "type": "STATIC_LIBRARY", "sources": [],
+                          "sourceGroups": [], "compileGroups": [], "dependencies": []},
+                "zc-id": {"name": "ZERO_CHECK", "type": "UTILITY", "sources": [],
+                          "sourceGroups": [], "compileGroups": [], "dependencies": []},
+                "ev-id": {"name": "pulp-events", "type": "STATIC_LIBRARY", "sources": [],
+                          "sourceGroups": [], "compileGroups": [],
+                          "dependencies": [{"id": "rt-id"}, {"id": "zc-id"}] + extra_dependency},
+            }
+            with unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, targets)):
+                return target_manifest(REPO_ROOT, build, ["pulp-events"])
+
+    def test_generator_utility_targets_are_not_link_targets(self):
+        manifest = self.manifest([{"id": "all-id"}])
+        link_targets = manifest["targets"][0]["link_targets"]
+        self.assertEqual(link_targets, ["all-id", "pulp-runtime"])
+        self.assertNotIn("ZERO_CHECK", link_targets)
+        self.assertNotIn("ZERO_CHECK", manifest.get("transitive_link_targets", []))
+
+    def test_a_real_target_that_is_not_a_generator_utility_stays(self):
+        manifest = self.manifest([])
+        self.assertEqual(manifest["targets"][0]["link_targets"], ["pulp-runtime"])
+
+
 if __name__ == "__main__":
     unittest.main()

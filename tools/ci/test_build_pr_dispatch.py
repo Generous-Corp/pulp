@@ -945,7 +945,7 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("build", "Install build-time Node dependencies"): ((), "workspace-local install, as on a PR run"),
     ("build", "Build"): ((), "the build itself; ccache writes stay in the PR-head pool's namespace"),
     ("build", "Ccache stats"): ((), "prints ccache stats"),
-    ("build", "Test (non-Windows)"): ((), "the full suite, as on any dispatch"),
+    ("build", "Test (non-Windows)"): (("pr_number",), "the full suite; pr_number only selects the verified merge base for the A2T soft budget"),
     ("build", "Announce A2T scope-history headroom"): ((), "annotation only"),
     ("build", "Observe ctest non-runs (non-Windows)"): ((), "writes the job summary"),
     ("build", "Quarantined flaky tests (advisory)"): ((), "runs only on a count from Resolve flake quarantine, which is merge_group or full-tier pull_request only: dead on this path"),

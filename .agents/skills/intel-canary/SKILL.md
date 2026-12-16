@@ -314,3 +314,7 @@ When a lock or resolver module changes how it names the Darwin arm64 platform, r
 the entries in `tools/scripts/intel_canary_allowlist.txt` in the same change and say why
 each remaining occurrence is arch-aware (a script-mode default, a name normalisation, or
 a legacy path); never delete an entry without running `intel_canary_lint.py`.
+
+`fetch_skia_for_release.py` lists its archive layout per selector in one table,
+so the `darwin-arm64` row is allowlisted by its exact text beside the x64 and
+universal rows. Edit the allowlist line together with that table.
