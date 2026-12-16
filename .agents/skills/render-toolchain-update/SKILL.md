@@ -820,3 +820,7 @@ lacks the field. Rules that keep the anchor honest:
 nor `GITHUB_TOKEN` is, so a release job fails early instead of hitting a 403
 late. Outside CI it prints a one-line warning and fetches anonymously within
 GitHub's rate limit, so local and external-cloner use is unchanged.
+
+## The release-path darwin leg runs nightly, not per PR
+
+`release-path-pr-gate.yml` builds darwin-arm64 only on its daily schedule and on `workflow_dispatch`; a PR or merge-queue batch builds linux-x64 alone. After a Skia, Dawn or V8 pin change, dispatch the workflow to prove the darwin leg before the tag, rather than expecting the PR run to cover it.
