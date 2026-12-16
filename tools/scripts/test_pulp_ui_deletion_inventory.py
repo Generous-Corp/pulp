@@ -61,8 +61,13 @@ def summary_of(root):
 class DeletionInventoryTest(unittest.TestCase):
     def test_cli_inventory_and_summary_agree(self):
         script = ROOT / "tools/scripts/pulp_ui_deletion_inventory.py"
-        full = subprocess.check_output([sys.executable, str(script)], cwd=ROOT)
-        summary_bytes = subprocess.check_output([sys.executable, str(script), "--summary"], cwd=ROOT)
+        # Each CLI run scans the whole tree (about 27 s), so the two run side by side: the
+        # test then costs one scan of wall time, not two, and stays well inside the 120 s gate limit.
+        full_run = subprocess.Popen([sys.executable, str(script)], cwd=ROOT, stdout=subprocess.PIPE)
+        summary_run = subprocess.Popen([sys.executable, str(script), "--summary"], cwd=ROOT, stdout=subprocess.PIPE)
+        full, _ = full_run.communicate()
+        summary_bytes, _ = summary_run.communicate()
+        self.assertEqual((full_run.returncode, summary_run.returncode), (0, 0))
         summary = json.loads(summary_bytes)
         data = json.loads(full)
         self.assertEqual(summary["full_inventory_sha256"], hashlib.sha256(full).hexdigest())
