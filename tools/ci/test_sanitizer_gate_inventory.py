@@ -285,7 +285,7 @@ class SanitizerLaneScriptSelftestTests(unittest.TestCase):
         gate = subprocess.run(
             [sys.executable, str(REPO / "tools" / "ci" / "ctest_gate_args.py"),
              "--event-name", "merge_group", "--runner-os", "macOS"],
-            capture_output=True, text=True, check=True).stdout
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout
         excluded = set(re.search(r"label_exclude='([^']*)'", gate).group(1).split("|"))
         self.assertIn("source-selftest", excluded)
         source = {entry["name"] for entry in json.loads(

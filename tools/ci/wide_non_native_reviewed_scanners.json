@@ -4,6 +4,7 @@
   "scanners": {
     "tools/ci/source_selftests.py": "walks test/**/*.cmake for ctest registrations; test/ routes to the native build",
     "tools/ci/test_source_selftests.py": "walks temporary trees",
+    "tools/ci/test_sanitizer_gate_inventory.py": "globs test/cmake/*.cmake and .github/workflows/*.yml for ctest registrations and exclusions; reads nothing under tools/scripts, tools/testing or tools/import-validation",
     "tools/scripts/test_configure_only.py": "walks the temporary build trees it configures",
     "tools/scripts/test_check_apple_bundle_signing.py": "walks the temporary bundles it builds",
     "tools/scripts/test_check_vellum_sdk_staging.py": "walks the temporary SDK staging trees it builds",
