@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "event_id": "20261216-main-thread-callout-bound",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-16T21:10:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/platform/src/main_thread.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Bounds each shared-source callout to the scopes pending when it started, so a task that re-posts to itself or to another scope cannot keep the main run loop from turning. Vellum is past its framework transfer, so it re-ports main_thread.cpp itself into framework/ at the merged commit, together with the change in 20261215-main-thread-shared-source.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1219"
+}
