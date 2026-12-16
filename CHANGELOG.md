@@ -9,6 +9,14 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12960"></a>
+## [1.296.0] - 2026-12-16
+
+- release/version bump ([#13827](https://github.com/Generous-Corp/pulp/pull/13827))
+- dl2 actionlint bump ([#13787](https://github.com/Generous-Corp/pulp/pull/13787))
+- fix/vellum lane cg image pin ([#13824](https://github.com/Generous-Corp/pulp/pull/13824))
+- ci/families guard fresh ([#13820](https://github.com/Generous-Corp/pulp/pull/13820))
+
 <a id="v12953"></a>
 ## [1.295.3] - 2026-12-16
 
@@ -14836,6 +14844,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.296.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.296.0
 [1.295.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.3
 [1.295.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.2
 [1.295.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.1
