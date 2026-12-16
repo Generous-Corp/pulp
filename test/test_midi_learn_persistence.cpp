@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cmath>
 #include <cstring>
 
 using namespace pulp::state;
@@ -224,6 +225,74 @@ TEST_CASE("json: round trip and tolerant parsing", "[state][midi-learn][persiste
     CHECK(midi_mappings_from_json(R"({"version":1})").status == Status::corrupt);
     CHECK(midi_mappings_from_json(R"({"version":7,"mappings":[]})").status ==
           Status::newer_version);
+}
+
+TEST_CASE("json: out-of-range numbers drop the entry without a narrowing cast",
+          "[state][midi-learn][persistence][json]") {
+    // Each bad entry sits between two good ones: neighbours are kept, the bad one is counted.
+    const auto out = midi_mappings_from_json(R"({"version":1,"mappings":[
+        {"source":{"kind":"cc7","channel":0,"number":1},"param":1},
+        {"source":{"kind":"cc7","channel":0,"number":1e30},"param":2},
+        {"source":{"kind":"cc7","channel":0,"number":-1},"param":3},
+        {"source":{"kind":"cc7","channel":0,"number":2},"param":-5},
+        {"source":{"kind":"cc7","channel":0,"number":3},"param":1e30},
+        {"source":{"kind":"cc7","channel":0,"number":4},"param":4294967296},
+        {"source":{"kind":"cc7","channel":1e30,"number":5},"param":6},
+        {"source":{"kind":"cc7","channel":0,"number":6},"param":7}]})");
+    CHECK(out.status == Status::ok);
+    CHECK(out.dropped == 6);
+    REQUIRE(out.mappings.size() == 2);
+    CHECK(out.mappings[0].id == 1);
+    CHECK(out.mappings[0].source.number == 1);
+    CHECK(out.mappings[1].id == 7);
+    CHECK(out.mappings[1].source.number == 6);
+}
+
+TEST_CASE("json: float fields beyond float range are limited, not undefined",
+          "[state][midi-learn][persistence][json]") {
+    const auto out = midi_mappings_from_json(R"({"version":1,"mappings":[
+        {"source":{"kind":"cc7","channel":0,"number":1},"param":1,"min":-1e300,"max":1e300,
+         "relative":{"step":1e300,"acceleration":-1e300}},
+        {"source":{"kind":"cc7","channel":0,"number":2},"param":2,"min":1e300,"max":-1e300}]})");
+    CHECK(out.status == Status::ok);
+    REQUIRE(out.mappings.size() == 2);
+    CHECK_THAT(out.mappings[0].scale.min, WithinAbs(0.0f, 1e-6f));
+    CHECK_THAT(out.mappings[0].scale.max, WithinAbs(1.0f, 1e-6f));
+    CHECK(std::isfinite(out.mappings[0].relative.step));
+    CHECK(std::isfinite(out.mappings[0].relative.acceleration));
+    CHECK_THAT(out.mappings[1].scale.min, WithinAbs(1.0f, 1e-6f));
+    CHECK_THAT(out.mappings[1].scale.max, WithinAbs(0.0f, 1e-6f));
+}
+
+TEST_CASE("chunk and json: corrupt input never yields partial or invalid records",
+          "[state][midi-learn][persistence]") {
+    const auto in = sample();
+    const auto good = serialize_midi_mappings(in);
+    { // Bad magic
+        auto bytes = good;
+        bytes[0] ^= 0xFF;
+        const auto out = parse_midi_mappings(bytes);
+        CHECK(out.status == Status::corrupt);
+        CHECK(out.mappings.empty());
+    }
+    { // Bad checksum with intact records
+        auto bytes = good;
+        bytes.back() ^= 0x55;
+        const auto out = parse_midi_mappings(bytes);
+        CHECK(out.status == Status::corrupt);
+        CHECK(out.mappings.empty());
+    }
+    { // Truncated mid-record
+        auto bytes = good;
+        bytes.resize(bytes.size() - 5);
+        const auto out = parse_midi_mappings(bytes);
+        CHECK(out.status == Status::corrupt);
+        CHECK(out.mappings.empty());
+    }
+    { // A round trip through both forms keeps every valid record
+        check_same(parse_midi_mappings(good).mappings, in);
+        check_same(midi_mappings_from_json(midi_mappings_to_json(in)).mappings, in);
+    }
 }
 
 TEST_CASE("engine: save and load a state chunk", "[state][midi-learn][persistence][engine]") {

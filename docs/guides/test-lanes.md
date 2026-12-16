@@ -10,7 +10,7 @@ single source of truth for that model.
 | Lane | Trigger | Gates the PR? | Builds examples? | What it runs |
 |------|---------|---------------|------------------|--------------|
 | **Required core gate** (`macos`) | every PR + every merge group | **yes** (blocking) | Actions: no; Shipyard opt-in `mac` lane (`--target mac`): yes | merge group: all core tests **except** the `validation`, `slow`, `performance`, `bench`, and `quality-lab` labels; PR head: the build plus only the `pr-fast` tier (see below), plus a non-gating full run on a head that is armed for auto-merge on the current `main` so it can issue a receipt; an unchanged exact PR merge tree may reuse that artifact-bound result after protected-base verification; a merge group whose own entry is `docs-only` skips the native build when the live queue rule is ALLGREEN and `PULP_DOCS_ENTRY_DELTA` is `enforce` (local CI guide, "Docs-only entry delta under ALLGREEN") |
-| **Source selftests** (`Enforce version & skill sync`, which needs the *Source-only selftests* step and the two *Exclusive source selftests* shards) | every PR + every merge group | **yes** (blocking) | no build at all | the ~140 Python registrations in `tools/ci/source_selftests.json` (label `source-selftest`), which the `macos` gate excludes on gate events; see [below](#the-source-selftest-lane) |
+| **Source selftests** (`Enforce version & skill sync`, which needs the *Source-only selftests* step and the two *Exclusive source selftests* shards) | every PR + every merge group | **yes** (blocking) | no build at all | the Python registrations listed in `tools/ci/source_selftests.json` (label `source-selftest`), which the `macos` gate excludes on gate events; see [below](#the-source-selftest-lane) |
 | **Example-validation** (`example-validation`) | PRs touching `examples/**`, state/format headers, core CMake, or shared dependency infrastructure | advisory pending promotion (see status below) | yes — Linux + macOS | Linux compiles every example artifact; hosted macOS runs auval + built-in CLAP dlopen checks; pluginval/clap-validator require an operator-dispatched advisory image |
 | **RmlUi native adapter** (`rmlui-native`) | PRs touching `integrations/rmlui-native/**`, `integrations/pulp-native/**`, `integrations/CMakeLists.txt`, the root `CMakeLists.txt`, `setup.sh`, `tools/ci/governed-build.sh`, `tools/ci/rmlui_native_lane.sh`, `tools/deps/manifest.json`, the adapter and native-surface tests, or the editor-host contract, session and AppKit key headers (the workflow's `paths:` list is the source of truth) | advisory (not required) | no | hosted `macos-15` (whether it provides a Metal device is unverified): builds Vellum's `rmlui/` project at the commit `vellum-rmlui-sdk` pins in `tools/deps/manifest.json` (cached by the pin and build options), then builds and runs `pulp-test-rmlui-native-surface` without the `[performance]` cases; fails if the program is absent, a case fails or skips (`PULP_REQUIRE_METAL` makes a missing device a failure), and a negative control proves it. The Metal renderer suite is not in it yet |
 | **API contracts** (`api-contracts`) | every PR + every merge group | advisory pending promotion (see below) | no | the Doxygen strict pass over the catalogued public headers, ~3 s of work |
@@ -582,15 +582,15 @@ one may be left behind after such a finding.
 Roughly a sixth of the ctest registrations the gate configures are Python
 scripts that read nothing but the checkout: CI-tooling selftests, source lints,
 drift checks. Measured on five merge-group `macos` jobs on 2026-09-24
-(107757339345, 107743043020, 107730781122, 107729256710, 107666303648), the 137
-now in the lane cost ~580 s of the ~2,700 serial test-seconds, and five of them
+(107757339345, 107743043020, 107730781122, 107729256710, 107666303648), the
+first 137 lane members cost ~580 s of the ~2,700 serial test-seconds, and five
 (`PROCESSORS 8`, e.g. `gpu-dpr-v2-evidence-selftest`) ran alone in the serial
 tail for ~100 s per run. None of that needs the build that
 dominates the gate.
 
-So they run in the required `Enforce version & skill sync` job instead, which
-has no build, reports on `merge_group`, and takes minutes. Three pieces share one
-manifest, `tools/ci/source_selftests.json`:
+The registrations in the manifest run without a build under the
+required `Enforce version & skill sync` check on pull requests and merge groups.
+Three pieces share the manifest in `tools/ci/source_selftests.json`.
 
 - `test/cmake/source_selftest_lane_tests.cmake` labels each listed registration
   `source-selftest` (included last in `test/CMakeLists.txt`).
