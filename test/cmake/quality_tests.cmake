@@ -1138,7 +1138,8 @@ if(Python3_Interpreter_FOUND)
         # and runtime closures), and build.yml's wiring of it.
         add_test(NAME reuse-record-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_reuse_record.py")
-        set_tests_properties(reuse-record-selftest PROPERTIES TIMEOUT 120)
+        set_tests_properties(reuse-record-selftest PROPERTIES TIMEOUT 120
+            RESOURCE_LOCK pulp_python_heavy_selftests)
         # The local mac lane's own record: the test-stage wrapper and the
         # changed-surface runner's recording, and the generator guard that
         # keeps the lane on Ninja, whose dependency log the record reads.

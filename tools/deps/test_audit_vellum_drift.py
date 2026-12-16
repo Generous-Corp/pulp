@@ -478,6 +478,14 @@ class GpuRuntimePinTests(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
                     self.assertFlags("FetchContent takes vellum_gpu_runtime from")
 
+    def test_tree_failure_skips_the_cmake_driver(self) -> None:
+        self.edit(self.GPU, "    include(FetchContent)",
+                  '    include(FetchContent)\n    set(FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME "/x")')
+        with mock.patch.object(audit, "gpu_runtime_cmake_problems") as cmake:
+            found = audit.gpu_runtime_pin_agreement(self.entry(), self.root)
+        self.assertTrue(found)
+        cmake.assert_not_called()
+
     def test_an_include_the_driver_cannot_evaluate_fails(self) -> None:
         (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")
         self.edit(self.GPU, "    include(FetchContent)",
