@@ -1193,16 +1193,39 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   read or publish this file. Invalid data is ignored, so ctest keeps its
   default ordering. Successful trusted runs publish the updated file for the
   next ephemeral VM.
-- **The budget sits under the reaper's cutoff.** The job has
-  `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
-  ctest. A run that overruns now ends in a named step timeout. The reaper's
+- **The suite is split across runners.** The hosted runner has 3 cores, and
+  at -j3 the tests that configure and build whole trees slow each other 2-4x,
+  so one runner ran out of ctest time with about 1,700 tests unrun. The
+  `full-build` job is a matrix of ctest shards: each builds the full tree and
+  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
+  whole suite once. A final `report` job reads each shard's recorded status,
+  decides the run and maintains the tracking issue.
+- **The budget sits under the reaper's cutoff.** Each shard has
+  `timeout-minutes: 216`, with step budgets of 108 for the build and 90 for
+  ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
+  is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
+  for queueing stays under the cutoff), so a shard that runs out its budget still
+  leaves the report job time to file the tracking issue before the cutoff. A run that overruns now ends in a named step timeout. The reaper's
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
-  budget reaches it.
-- **An unfinished ctest is a failure, a failing test is not.** A ctest killed
-  by its timeout or a cancel writes no status, and `Compute result` reads that
-  as an incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking
-  issue then names the tests still running when it stopped.
+  budget reaches it. When the suite outgrows two shards, add a shard.
+- **Other tiers call it.** The workflow is also `workflow_call`-able. Its
+  `result` output is the report job's verdict (a called workflow whose jobs
+  all skipped still reports success, so read `result`). The `report_issue`
+  input, default true, gates the tracking issue; schedule and dispatch runs
+  have no input and always report (the gate compares `format('{0}', ...)`,
+  because expressions treat null and false as equal). The concurrency group carries
+  `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
+  shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
+- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
+  killed by its timeout or a cancel writes no status, and the report job reads
+  that, or a shard with no record, as an incomplete suite
+  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
+  tests still running when it stopped. A shard also counts as incomplete when its
+  log does not show exactly one distinct result per selected test (ordinals 1..N
+  once each), when a test ended `Not Run` (a missing or unstartable executable; only
+  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
+  disagrees with the failing results, or when `tee` failed while writing the log.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that
