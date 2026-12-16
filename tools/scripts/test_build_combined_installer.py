@@ -5,15 +5,44 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
+
+import combined_installer_payload as payload
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "scripts" / "build_combined_installer.sh"
+
+
+class BundleManifestTest(unittest.TestCase):
+    def test_read_and_enumeration_errors_never_emit_a_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "sidecar").write_bytes(b"signed resource")
+            for operation in ("file_digest", "os.scandir"):
+                with self.subTest(operation=operation):
+                    with mock.patch.object(sys, "argv", ["payload", "digest", str(bundle)]), \
+                         mock.patch("combined_installer_payload." + operation,
+                                    side_effect=OSError("injected sidecar failure")), \
+                         mock.patch("sys.stdout") as output:
+                        self.assertEqual(payload.main(), 2)
+                        output.write.assert_not_called()
+
+    def test_literal_newline_file_contributes_its_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            resource = bundle / "line\nbreak"
+            resource.write_bytes(b"original")
+            before = payload.bundle_digest(bundle, [])
+            resource.write_bytes(b"changed")
+            self.assertNotEqual(before, payload.bundle_digest(bundle, []))
 
 
 class NotarizationHeartbeatTest(unittest.TestCase):
@@ -52,7 +81,9 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             path.write_text("#!/bin/bash\n" + body)
             path.chmod(0o755)
 
+        tool("mktemp", 'if [[ "$*" == -d ]]; then exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
         tool("codesign", "exit 0\n")
+        tool("strip", "exit 0\n")
         tool("dsymutil", 'out=""; want=0\n'
                          'for a in "$@"; do [[ $want == 1 ]] && out="$a"; want=0;'
                          ' [[ "$a" == "-o" ]] && want=1; done\n'
@@ -72,18 +103,24 @@ class NotarizationHeartbeatTest(unittest.TestCase):
              'fi\n'
              'exit 0\n')
         # Bundle relocation validation is outside what these tests cover.
-        tool("python3", "exit 0\n")
-        tool("pkgbuild", 'last=""\nfor a in "$@"; do last="$a"; done\n'
-                         'mkdir -p "$(dirname "$last")"\n: > "$last"\n')
-        tool("productbuild", 'last=""\nfor a in "$@"; do last="$a"; done\n'
+        tool("python3", f'[[ "$1" == *combined_installer_payload.py ]] && exec {sys.executable} "$@"\nexit 0\n')
+        tool("pkgbuild", 'root=""; ident=""; location=""; prev=""\n'
+             'for a in "$@"; do\n'
+             ' case "$prev" in --root) root="$a";; --identifier) ident="$a";; --install-location) location="$a";; esac\n'
+             ' prev="$a"; last="$a"\ndone\n'
+             'printf "%s\\n" "$root" "$last" "$ident" "$location" > "$CAPTURE_PKG_COMPONENTS"\n'
+             'mkdir -p "$(dirname "$last")"\n: > "$last"\n')
+        tool("productbuild", 'last=""; prev=""\nfor a in "$@"; do [[ "$prev" == --distribution ]] && cp "$a" "$CAPTURE_XML"; prev="$a"; last="$a"; done\n'
                              'mkdir -p "$(dirname "$last")"\n: > "$last"\n')
         tool("productsign", 'last=""\nfor a in "$@"; do last="$a"; done\n'
                             'mkdir -p "$(dirname "$last")"\n: > "$last"\n')
         tool("pkgutil", '[[ "${1:-}" == "--expand-full" ]] || exit 2\n'
              'expanded="$3"; [[ ! -e "$expanded" ]] || { echo "destination already exists" >&2; exit 1; }; mkdir -p "$expanded"\n'
-             'root="${PAYLOAD_BUNDLE_ROOTS}"; bundle="$(basename "$root")"\n'
-             'mkdir -p "$expanded/Payload"\n'
-             'cp -R "$root" "$expanded/Payload/"\n')
+             'cp "$CAPTURE_XML" "$expanded/Distribution"\n'
+             '{ read -r root; read -r pkg; read -r ident; read -r location; } < "$CAPTURE_PKG_COMPONENTS"\n'
+             'component="$expanded/$(basename "$pkg")"; mkdir -p "$component/Payload"\n'
+             'cp -Rp "$root"/. "$component/Payload/"\n'
+             'printf \'<pkg-info identifier="%s" install-location="%s"/>\' "$ident" "$location" > "$component/PackageInfo"\n')
         # The stand-in for Apple. `submit --wait` sleeps (standing in for the
         # dark poll phase), prints what notarytool prints, and exits with the
         # status under test. `staple` records that it ran at all — that record
@@ -143,7 +180,8 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             "PULP_SIGN_P12_PW": "test-p12-password",
             "PULP_SIGN_IDENTITY_HASH": "ABC",
             "PULP_NOTARIZE_HEARTBEAT_SECS": "1",
-            "PAYLOAD_BUNDLE_ROOTS": str(bundle),
+            "CAPTURE_PKG_COMPONENTS": str(tmp / "components.txt"),
+            "CAPTURE_XML": str(tmp / "distribution.xml"),
         }
         Path(env["PULP_NOTARY_KEY_PATH"]).touch()
         Path(env["PULP_SIGN_KEYCHAIN"]).touch()
@@ -289,6 +327,8 @@ class CombinedInstallerTest(unittest.TestCase):
         refused_after_verification: bool = False,
         payload_gate_failure: bool = False,
         payload_mode: str = "match",
+        metadata_sidecars: bool = False,
+        newline_sidecar: bool = False,
         wraptool: str = "pass",
         allow_unverified_aax_wrap: bool = False,
         macho_plugins: bool = False,
@@ -321,6 +361,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 )
                 wraptool_path.chmod(0o755)
 
+            self._write_tool(fake_bin, "mktemp",
+                             'if [[ "$*" == -d ]]; then exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
             # `codesign --verify` passes for every bundle except those named
             # in UNSIGNED_BUNDLES (space-separated bundle leaf names), which
             # models a bundle that never went through a signing step.
@@ -357,22 +399,41 @@ class CombinedInstallerTest(unittest.TestCase):
                 fake_bin,
                 "python3",
                 "# Bundle relocation validation is outside this graph test.\n"
-                "exit 0\n",
+                f'[[ "$1" == *combined_installer_payload.py ]] && exec {sys.executable} "$PAYLOAD_LAUNCHER" "$@"\nexit 0\n',
+            )
+            launcher = tmp / "payload-launcher.py"
+            launcher.write_text(
+                "import os, pathlib, runpy, sys\n"
+                "original_open = pathlib.Path.open\n"
+                "def checked_open(path, *args, **kwargs):\n"
+                "    if os.environ.get('PAYLOAD_MODE') == 'read_failure' and path.name == 'faceplate.svg':\n"
+                "        raise OSError('injected sidecar read failure')\n"
+                "    return original_open(path, *args, **kwargs)\n"
+                "pathlib.Path.open = checked_open\n"
+                "sys.argv.pop(0)\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                encoding="utf-8",
+            )
+            self._write_tool(
+                fake_bin, "shasum",
+                'if [[ "$PAYLOAD_MODE" == read_failure && "${!#}" == *faceplate.svg ]]; then\n'
+                '  echo "injected sidecar read failure" >&2; exit 2\n'
+                'fi\nexec /usr/bin/shasum "$@"\n',
             )
             self._write_tool(
                 fake_bin,
                 "pkgbuild",
                 'printf "BEGIN\\n" >> "$CAPTURE_PKG_ARGV"\n'
                 'printf "%s\\n" "$@" >> "$CAPTURE_PKG_ARGV"\n'
-                'last=""\nanalyze=0\nroot=""\ncomponent_plist=""\nwant_root=0\nwant_component_plist=0\nwant_component=0\n'
+                'last=""\nident=""\nlocation=""\nprev=""\nanalyze=0\nroot=""\ncomponent_plist=""\nwant_root=0\nwant_component_plist=0\n'
                 'for arg in "$@"; do\n'
+                '  case "$prev" in --identifier) ident="$arg";; --install-location) location="$arg";; esac\n'
+                '  prev="$arg"\n'
                 '  if [[ "$want_root" == 1 ]]; then root="$arg"; want_root=0; fi\n'
                 '  if [[ "$want_component_plist" == 1 ]]; then component_plist="$arg"; want_component_plist=0; fi\n'
-                '  if [[ "$want_component" == 1 ]]; then printf "%s\\n" "$arg" >> "$CAPTURE_PKG_COMPONENTS"; want_component=0; fi\n'
                 '  [[ "$arg" == "--root" ]] && want_root=1\n'
                 '  [[ "$arg" == "--analyze" ]] && analyze=1\n'
                 '  [[ "$arg" == "--component-plist" ]] && want_component_plist=1\n'
-                '  [[ "$arg" == "--component" ]] && want_component=1\n'
                 '  last="$arg"\n'
                 'done\n'
                 'if [[ "$analyze" == 1 ]]; then\n'
@@ -403,7 +464,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 '"$component_plist" >> "$CAPTURE_APP_RELOCATION"\n'
                 'fi\n'
                 'if [[ -n "$root" && -n "${CAPTURE_PKG_COMPONENTS:-}" ]]; then\n'
-                '  find "$root" -type d \\( -name "*.component" -o -name "*.clap" -o -name "*.vst3" -o -name "*.aaxplugin" \\) -print >> "$CAPTURE_PKG_COMPONENTS"\n'
+                '  printf "%s\\n" "$root" "$last" "$ident" "$location" >> "$CAPTURE_PKG_COMPONENTS"\n'
                 'fi\n'
                 'mkdir -p "$(dirname "$last")"\n: > "$last"\n',
             )
@@ -427,40 +488,60 @@ class CombinedInstallerTest(unittest.TestCase):
                 'last=""\nfor arg in "$@"; do last="$arg"; done\n'
                 'mkdir -p "$(dirname "$last")"\n: > "$last"\n',
             )
-            # A small pkgutil stand-in that materializes the component payload
-            # the real productbuild/pkgutil path produces, from the bundles the
-            # pkgbuild stand-in was handed (the stripped staged copies when the
-            # installer strips).  pkgbuild puts a
-            # component bundle directly under Payload; the install location
-            # is PackageInfo metadata, not a directory in the payload.
+            # Keep the paths passed to pkgbuild --root underneath each Payload,
+            # just as pkgutil --expand-full does for a real product archive.
             self._write_tool(
                 fake_bin,
                 "pkgutil",
                 '[[ "${1:-}" == "--expand-full" ]] || exit 2\n'
                 'archive="$2"; expanded="$3"; [[ ! -e "$expanded" ]] || { echo "destination already exists" >&2; exit 1; }; mkdir -p "$expanded"\n'
+                'cp "$CAPTURE_XML" "$expanded/Distribution"\n'
                 'idx=0\n'
-                'roots=()\n'
-                'if [[ -s "${CAPTURE_PKG_COMPONENTS:-}" ]]; then\n'
-                '  while IFS= read -r root; do roots+=("$root"); done < "$CAPTURE_PKG_COMPONENTS"\n'
-                'else\n'
-                '  IFS=: read -r -a roots <<< "${PAYLOAD_BUNDLE_ROOTS:-}"\n'
-                'fi\n'
-                'for root in "${roots[@]}"; do\n'
-                '  [[ -n "$root" ]] || continue\n'
+                'while IFS= read -r root && IFS= read -r pkg && IFS= read -r ident && IFS= read -r location; do\n'
+                '  component="$expanded/$(basename "$pkg")"\n'
+                '  payload="$component/Payload"\n'
+                '  mkdir -p "$payload"\n'
+                '  cp -Rp "$root"/. "$payload/"\n'
+                '  printf \'<pkg-info identifier="%s" install-location="%s"/>\' "$ident" "$location" > "$component/PackageInfo"\n'
+                '  find "$payload" -type f \\( -name "._*" -o -name .DS_Store \\) -delete\n'
+                '  root="$(find "$payload" -type d \\( -name "*.component" -o -name "*.clap" -o -name "*.vst3" -o -name "*.aaxplugin" -o -name "*.app" \\) -print -quit)"\n'
+                '  [[ -n "$root" ]] || { idx=$((idx+1)); continue; }\n'
                 '  bundle="$(basename "$root")"\n'
                 "  exec_name=\"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \"$root/Contents/Info.plist\")\"\n"
-                '  mkdir -p "$expanded/Payload"\n'
-                '  if [[ "${PAYLOAD_MODE:-match}" != "missing" || "$idx" != 0 ]]; then\n'
-                '    cp -R "$root" "$expanded/Payload/"\n'
-                '    dest="$expanded/Payload/$bundle/Contents/MacOS/$exec_name"\n'
-                '    if [[ "${PAYLOAD_MODE:-match}" == "stale" && "$idx" == 0 ]]; then\n'
-                '      printf "stale payload\\n" > "$dest"\n'
-                '    elif [[ "${PAYLOAD_MODE:-match}" == "stale_asset" && "$idx" == 0 ]]; then\n'
-                '      printf "<svg data-fixture=\\"stale\\"/>\\n" > "$expanded/Payload/$bundle/Contents/Resources/faceplate.svg"\n'
-                '    fi\n'
+                '  if [[ "$idx" == 0 ]]; then\n'
+                '    case "${PAYLOAD_MODE:-match}" in\n'
+                '      missing) rm "$root/Contents/MacOS/$exec_name";;\n'
+                '      misplaced) mv "$root" "$payload/$bundle";;\n'
+                '      stale) printf "stale payload\\n" > "$root/Contents/MacOS/$exec_name";;\n'
+                '      stale_asset) printf "<svg data-fixture=\\"stale\\"/>\\n" > "$root/Contents/Resources/faceplate.svg";;\n'
+                '      wrong_component) mv "$component" "$expanded/unrelated.pkg";;\n'
+                '      wrong_identifier) sed -i "" "s/$ident/another.identifier/g" "$component/PackageInfo";;\n'
+                '      missing_outline) sed -E -i "" \'s|<line choice="[^"]*"/>||\' "$expanded/Distribution";;\n'
+                '      wrong_location) sed -i "" \'s|install-location="/"|install-location="/elsewhere"|\' "$component/PackageInfo";;\n'
+                '      wrong_reference) sed -i "" "s|$(basename "$pkg")|unrelated.pkg|g" "$expanded/Distribution";;\n'
+                '      embedded_reference) sed -i "" "s|>$(basename "$pkg")<|>#$(basename "$pkg")<|g" "$expanded/Distribution";;\n'
+                '      embedded_wrong_reference) sed -i "" "s|>$(basename "$pkg")<|>#unrelated.pkg<|g" "$expanded/Distribution";;\n'
+                '      linked_directory) mv "$payload" "$component/actual"; ln -s actual "$payload";;\n'
+                '      no_execute) chmod a-x "$root/Contents/MacOS/$exec_name";;\n'
+                '      missing_link) rm "$root/Contents/Frameworks/Sparkle.framework/Versions/Current";;\n'
+                '      changed_link) ln -snf Elsewhere "$root/Contents/Frameworks/Sparkle.framework/Versions/Current";;\n'
+                '    esac\n'
                 '  fi\n'
                 '  idx=$((idx+1))\n'
-                'done\n',
+                'done < "$CAPTURE_PKG_COMPONENTS"\n'
+                'if [[ "$PAYLOAD_MODE" == overlapping_component ]]; then\n'
+                '  target="$expanded/Woodwind.app.pkg/Payload/Library/Audio/Plug-Ins/CLAP"\n'
+                '  mkdir -p "$target"\n'
+                '  cp -Rp "$expanded/Kick.clap.pkg/Payload/Library/Audio/Plug-Ins/CLAP/Kick.clap" "$target/"\n'
+                '  printf "stale overwrite\\n" > "$target/Kick.clap/Contents/MacOS/Kick"\n'
+                'elif [[ "$PAYLOAD_MODE" == overlapping_app ]]; then\n'
+                '  target="$expanded/Kick.clap.pkg/Payload/Applications"\n'
+                '  mkdir -p "$target"\n'
+                '  cp -Rp "$expanded/Woodwind.app.pkg/Payload/Applications/Woodwind.app" "$target/"\n'
+                '  printf "stale overwrite\\n" > "$target/Woodwind.app/Contents/MacOS/Woodwind"\n'
+                'elif [[ "$PAYLOAD_MODE" == overlapping_ancestor ]]; then\n'
+                '  ln -s /missing "$expanded/Woodwind.app.pkg/Payload/Library"\n'
+                'fi\n',
             )
 
             # Records each strip and marks the file it was given, so a case can
@@ -588,9 +669,19 @@ class CombinedInstallerTest(unittest.TestCase):
                     hook.write_text("#!/bin/bash\nexit 0\n")
                     hook.chmod(0o755)
                     args.extend(("--plugin-scripts", kind, plugin_name, str(scripts)))
-            for title, app_name in apps or []:
+            def make_app(app_name: str) -> Path:
                 bundle = tmp / f"{app_name}.app"
-                (bundle / "Contents" / "MacOS").mkdir(parents=True)
+                contents = bundle / "Contents"
+                macos = contents / "MacOS"
+                macos.mkdir(parents=True)
+                (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": app_name}))
+                binary = macos / app_name
+                binary.write_bytes(b"#!/bin/bash\nexit 0\n")
+                binary.chmod(0o755)
+                return bundle
+
+            for title, app_name in apps or []:
+                bundle = make_app(app_name)
                 if embed_framework_in == app_name:
                     # Sparkle 2's on-disk shape: a versioned framework whose
                     # Versions/B carries helper code that must be signed first.
@@ -619,8 +710,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     args.extend(("--app-scripts", title, str(scripts)))
             # Apps nested under a product group, which are also forced on.
             for group, title, app_name in grouped_apps or []:
-                bundle = tmp / f"{app_name}.app"
-                (bundle / "Contents" / "MacOS").mkdir(parents=True)
+                bundle = make_app(app_name)
                 args.extend(("--app-for", group, title, str(bundle)))
                 if title in (scripted_apps or set()):
                     scripts = tmp / f"{title}-scripts"
@@ -631,6 +721,15 @@ class CombinedInstallerTest(unittest.TestCase):
                     args.extend(("--app-scripts", title, str(scripts)))
             for bundle_name, title in product_titles or []:
                 args.extend(("--product-title", bundle_name, title))
+
+            for bundle in tmp.glob("*.*"):
+                if not (bundle / "Contents").is_dir():
+                    continue
+                if metadata_sidecars:
+                    (bundle / "Contents" / ".DS_Store").write_bytes(b"Finder metadata")
+                    (bundle / "Contents" / "._sidecar").write_bytes(b"AppleDouble")
+                if newline_sidecar:
+                    (bundle / "Contents" / "line\nbreak.txt").write_bytes(b"literal filename")
 
             env = {
                 "PATH": f"{fake_bin}:/usr/bin:/bin",
@@ -650,6 +749,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 "ANALYZE_OMITS_RELOCATABLE": "1" if analyze_omits_relocatable else "0",
                 "UNSIGNED_BUNDLES": " ".join(sorted(unsigned_bundles or set())),
                 "PAYLOAD_MODE": payload_mode,
+                "PAYLOAD_LAUNCHER": str(launcher),
                 # A fake PACE wraptool, so no test depends on PACE's tooling:
                 # "pass" verifies every bundle, "fail" rejects every bundle,
                 # and "absent" names a path that does not exist.
@@ -661,7 +761,6 @@ class CombinedInstallerTest(unittest.TestCase):
             }
             Path(env["PULP_SIGN_KEYCHAIN"]).touch()
             Path(env["PULP_SIGN_P12"]).touch()
-            env["PAYLOAD_BUNDLE_ROOTS"] = ":".join(str(p) for p in plugin_bundles)
             completed = subprocess.run(
                 args,
                 cwd=ROOT,
@@ -817,6 +916,63 @@ class CombinedInstallerTest(unittest.TestCase):
             self._last_installer_output,
         )
 
+    def test_component_identity_and_install_root_are_bound(self) -> None:
+        for mode in ("wrong_component", "wrong_identifier", "wrong_location", "wrong_reference", "embedded_wrong_reference", "missing_outline"):
+            for app in (False, True):
+                with self.subTest(mode=mode, app=app):
+                    self._run_installer(plugins=[] if app else [("Kick", "clap")],
+                              apps=[("Standalone", "Woodwind")] if app else [],
+                              payload_mode=mode, expect_success=False,
+                              refused_after_verification=True, payload_gate_failure=True)
+
+    def test_embedded_component_reference_matches_exact_filename(self) -> None:
+        self._run_installer(plugins=[("Kick", "clap")], payload_mode="embedded_reference")
+        self._run_installer(plugins=[], apps=[("Standalone", "Woodwind")],
+                            payload_mode="embedded_reference")
+
+    def test_option_like_executable_names_cannot_bypass_component_checks(self) -> None:
+        for name in ("--help", "-h", "-Synth"):
+            with self.subTest(name=name):
+                self._run_installer(plugins=[(name, "clap")])
+                self._run_installer(
+                    plugins=[(name, "clap")], payload_mode="wrong_identifier",
+                    expect_success=False, refused_after_verification=True,
+                    payload_gate_failure=True,
+                )
+
+    def test_another_component_cannot_overwrite_a_verified_bundle(self) -> None:
+        for mode in ("overlapping_component", "overlapping_app", "overlapping_ancestor"):
+            with self.subTest(mode=mode):
+                output, _ = self._run_installer(
+                    plugins=[("Kick", "clap")], apps=[("Standalone", "Woodwind")],
+                    payload_mode=mode, expect_success=False,
+                    refused_after_verification=True, payload_gate_failure=True,
+                )
+                self.assertIn("another component overwrites verified payload", output)
+
+    def test_filesystem_shape_and_modes_are_bound(self) -> None:
+        for mode in ("linked_directory", "no_execute", "missing_link", "changed_link"):
+            with self.subTest(mode=mode):
+                self._run_installer(plugins=[], apps=[("Standalone", "Woodwind")],
+                          embed_framework_in="Woodwind", payload_mode=mode,
+                          expect_success=False, refused_after_verification=True,
+                          payload_gate_failure=True)
+
+    def test_excluded_metadata_is_tolerated_for_plugins_and_apps(self) -> None:
+        self._run_installer(plugins=[("Kick", "clap")], apps=[("Standalone", "Woodwind")],
+                  metadata_sidecars=True)
+
+    def test_sidecar_read_failure_prevents_productsign(self) -> None:
+        output, _ = self._run_installer(
+            plugins=[("Kick", "clap")], payload_mode="read_failure",
+            expect_success=False, refused_after_verification=True,
+        )
+        self.assertIn("injected sidecar read failure", output)
+
+    def test_literal_pattern_and_newline_names_are_preserved(self) -> None:
+        self._run_installer(plugins=[("Lead[1]", "clap")], apps=[("Standalone", "App[1]")],
+                  newline_sidecar=True)
+
     def test_stale_product_payload_is_rejected_before_productsign(self) -> None:
         output, _ = self._run_installer(
             [("Kick", "clap")],
@@ -846,7 +1002,28 @@ class CombinedInstallerTest(unittest.TestCase):
             refused_after_verification=True,
             payload_gate_failure=True,
         )
-        self.assertIn("expected exactly one packaged payload executable", output)
+        self.assertIn("packaged payload verification", output)
+
+    def test_identical_payload_at_wrong_install_path_is_rejected(self) -> None:
+        output, _ = self._run_installer(
+            [("Kick", "clap")],
+            payload_mode="misplaced",
+            expect_success=False,
+            refused_after_verification=True,
+            payload_gate_failure=True,
+        )
+        self.assertIn("packaged payload verification", output)
+
+    def test_stale_standalone_is_rejected_before_productsign(self) -> None:
+        output, _ = self._run_installer(
+            [],
+            apps=[("Woodwind", "Woodwind")],
+            payload_mode="stale",
+            expect_success=False,
+            refused_after_verification=True,
+            payload_gate_failure=True,
+        )
+        self.assertIn("packaged payload hash mismatch for Woodwind.app/Woodwind", output)
 
     def test_multi_plugin_packages_are_unique_and_grouped_by_plugin(self) -> None:
         xml, _ = self._run_installer(

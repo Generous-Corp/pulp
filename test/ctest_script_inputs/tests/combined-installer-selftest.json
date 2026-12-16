@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_build_combined_installer.py",
   "inputs": [
+   "tools/scripts/combined_installer_payload.py",
    "tools/scripts/test_build_combined_installer.py"
   ],
   "kind": "python"
