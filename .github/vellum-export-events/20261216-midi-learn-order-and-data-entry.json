@@ -13,5 +13,7 @@
   "rationale": "Learn classification picks the earliest controller in a burst and treats unconsumed data-entry CCs as ordinary controllers; repeated selector bytes keep the data transaction; apply_relative has no int-abs overflow. Vellum is past its framework transfer, so it re-ports these headers itself into framework/ at the merged commit.",
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum#1224",
-  "covers_commits": []
+  "covers_commits": [
+    "38786eb3eb8f0cd716179dc1ee26ed2d4fde9cfc"
+  ]
 }
