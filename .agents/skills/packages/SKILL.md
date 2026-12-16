@@ -673,3 +673,7 @@ differ. Edit the lock and the row together.
 ## Commit IDs are 40 or 64 hex
 
 `validate_registry.py` accepts a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 as a package commit.
+
+## iOS Skia archives use the attested release
+
+The `ios-device-arm64` and `ios-simulator-arm64-x86_64` rows in `tools/deps/manifest.json` take their URL and `release_tag` from `chrome/m158-attested.2`, the same release as the other platforms. Change the archive digest in the manifest and `external/skia-build/VERSION.md` together.
