@@ -44,15 +44,22 @@ from version_bump_heuristics import surface_trailer_override  # noqa: E402
 from version_bump_surfaces import load_config  # noqa: E402
 from version_at_land import (  # noqa: E402
     PLUGIN_PATCH_MAX_HOLD_MINUTES,
+    RELEASE_MIN_SPACING_MINUTES,
+    SPACING_ENV,
+    _first_parent_boundary,
+    _spacing_arg,
     last_applied_marker,
     first_unheld_landing_epoch,
     oldest_intent_epoch,
+    verified_last_bump_landing,
 )
 
 POSITIVE_LEVELS = ("patch", "minor", "major")
 # Above version-at-land's coalescing window (COALESCE_WINDOW_MINUTES) plus
 # its 15-minute scheduled drain and a bump PR's merge-queue validation, so
-# a bump held to coalesce merges never reads as a stuck bot.
+# a bump held to coalesce merges never reads as a stuck bot. On the PR route
+# the grace counts from the moment release spacing makes the intent eligible
+# (see `spacing_eligible_epoch`), so it never has to cover the spacing itself.
 DEFAULT_GRACE_MINUTES = 210
 
 
@@ -63,12 +70,12 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout
 
 
-def oldest_pending_intent_epoch(
+def oldest_pending_intent_commit(
     repo: Path, base: str, head: str, cfg, surface: str
-) -> int | None:
-    """Committer epoch of the OLDEST non-merge commit in ``base..head`` that
-    declares a positive ``Version-Bump: <surface>=<level>`` intent, or None if
-    none does. Oldest, because that is when the pending window started."""
+) -> tuple[str, int] | None:
+    """``(sha, committer epoch)`` of the OLDEST non-merge commit in
+    ``base..head`` that declares a positive ``Version-Bump: <surface>=<level>``
+    intent, or None if none does."""
     out = _git(
         repo, "log", "--no-merges", "--reverse", "--format=%H %ct",
         f"{base}..{head}",
@@ -81,14 +88,46 @@ def oldest_pending_intent_epoch(
         if surface_trailer_override(
             trailers, cfg.trailer_version_bump, surface
         ) in POSITIVE_LEVELS:
-            return int(ct)
+            return sha, int(ct)
     return None
+
+
+def oldest_pending_intent_epoch(
+    repo: Path, base: str, head: str, cfg, surface: str
+) -> int | None:
+    """Committer epoch of the OLDEST non-merge commit in ``base..head`` that
+    declares a positive ``Version-Bump: <surface>=<level>`` intent, or None if
+    none does. Oldest, because that is when the pending window started."""
+    found = oldest_pending_intent_commit(repo, base, head, cfg, surface)
+    return found[1] if found else None
+
+
+def _landing_epoch(repo: Path, sha: str, head: str) -> int | None:
+    """Committer time of the first-parent commit on ``head`` that landed
+    ``sha`` (the merge, not the feature commit)."""
+    landed = _first_parent_boundary(repo, sha, head)
+    stamp = _git(repo, "log", "-1", "--format=%ct", landed).strip()
+    return int(stamp) if stamp.isdigit() else None
+
+
+def spacing_eligible_epoch(intent_landed: int, last_bump_landed: int | None,
+                           spacing_minutes: int) -> int:
+    """When version-at-land's release spacing first lets a new bump PR carry an
+    intent that landed at ``intent_landed``: the later of that landing and the
+    last verified bump landing plus the spacing. With no verified landing the
+    drain holds (it fails closed), so the clock starts one spacing after the
+    intent landed and the alarm still fires."""
+    gap = spacing_minutes * 60
+    if last_bump_landed is None:
+        return intent_landed + gap
+    return max(intent_landed, last_bump_landed + gap)
 
 
 def assess(
     repo: Path, config_path: Path, head: str = "HEAD",
     grace_minutes: int = DEFAULT_GRACE_MINUTES, now_epoch: int | None = None,
-    route: str = "direct",
+    route: str = "direct", spacing_minutes: int = 0,
+    landing_reader=None,
 ) -> dict:
     """Pure detection. Returns a dict:
         {"overdue": [ {surface, level, age_minutes} ... ],
@@ -98,6 +137,11 @@ def assess(
 
     ``route`` is the version-at-land landing route. Only the PR route holds
     plugin-only patches, so only it gives them the longer bound.
+
+    ``spacing_minutes`` is the release spacing version-at-land applies on the
+    PR route (the same PULP_RELEASE_MIN_SPACING_MINUTES value). There every
+    row's clock starts when the spacing makes it eligible, measured from the
+    intent's landing on main, so the alarm and the drain share one deadline.
     """
     now_epoch = now_epoch if now_epoch is not None else int(time.time())
     cfg = load_config(config_path)
@@ -118,17 +162,21 @@ def assess(
     # decision uses, not the feature commit's committer time.
     unheld_epoch = (first_unheld_landing_epoch(repo, cfg, base, head)
                     if holds else None)
+    spaced = holds and spacing_minutes > 0
+    last_bump = ((landing_reader or verified_last_bump_landing)(repo, cfg, head)
+                 if spaced else None)
     for surface in cfg.surfaces:
         level = surface_trailer_override(
             trailers, cfg.trailer_version_bump, surface.name
         )
         if level not in POSITIVE_LEVELS:
             continue
-        started = oldest_pending_intent_epoch(
+        found = oldest_pending_intent_commit(
             repo, base, head, cfg, surface.name
         )
-        if started is None:
+        if found is None:
             continue
+        intent_sha, started = found
         row_grace = grace_minutes
         if holds and surface.name == "plugin":
             landed = oldest_intent_epoch(repo, cfg, base, head)
@@ -138,6 +186,11 @@ def assess(
                 started = landed + PLUGIN_PATCH_MAX_HOLD_MINUTES * 60
                 if unheld_epoch is not None:
                     started = min(started, unheld_epoch)
+        if spaced:
+            landed_at = _landing_epoch(repo, intent_sha, head)
+            if landed_at is not None:
+                started = max(started, spacing_eligible_epoch(
+                    landed_at, last_bump, spacing_minutes))
         age_min = max(0, (now_epoch - started) // 60)
         row = {"surface": surface.name, "level": level, "age_minutes": age_min}
         (overdue if age_min >= row_grace else pending).append(row)
@@ -161,6 +214,12 @@ def main(argv: list[str]) -> int:
                                    DEFAULT_GRACE_MINUTES)),
     )
     ap.add_argument(
+        "--release-spacing-minutes", type=_spacing_arg,
+        default=os.environ.get(SPACING_ENV, str(RELEASE_MIN_SPACING_MINUTES)),
+        help="version-at-land's PR-route release spacing (the same "
+             f"{SPACING_ENV} value the drain reads).",
+    )
+    ap.add_argument(
         "--route", choices=["direct", "pr"],
         default=("pr" if os.environ.get("PULP_BUMP_ROUTE") == "pr" else "direct"),
         help="version-at-land landing route; only `pr` holds plugin-only patches.",
@@ -169,7 +228,8 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
 
     result = assess(args.repo, args.config, args.head, args.grace_minutes,
-                    route=args.route)
+                    route=args.route,
+                    spacing_minutes=args.release_spacing_minutes)
     if args.json:
         import json
         print(json.dumps(result))
