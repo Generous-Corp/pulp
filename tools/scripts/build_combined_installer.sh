@@ -507,7 +507,7 @@ verify_product_payload_identities() {
     digest="${P_PAYLOAD_DIGEST[$i]}"
     # The selected choice must reference this exact component and receipt at /.
     # The helper rejects linked ancestors before any file is opened.
-    python3 "$HERE/combined_installer_payload.py" component "$expanded" \
+    python3 "$HERE/combined_installer_payload.py" component -- "$expanded" \
       "${P_PAYLOAD_PACKAGE[$i]}" "${P_PAYLOAD_ID[$i]}" "${P_PAYLOAD_CHOICE[$i]}" \
       "$install_dir" "$bundle" "$executable" || exit 2
     component="$expanded/${P_PAYLOAD_PACKAGE[$i]}"

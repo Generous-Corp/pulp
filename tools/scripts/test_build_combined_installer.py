@@ -515,6 +515,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 '      stale_asset) printf "<svg data-fixture=\\"stale\\"/>\\n" > "$root/Contents/Resources/faceplate.svg";;\n'
                 '      wrong_component) mv "$component" "$expanded/unrelated.pkg";;\n'
                 '      wrong_identifier) sed -i "" "s/$ident/another.identifier/g" "$component/PackageInfo";;\n'
+                '      missing_outline) sed -E -i "" \'s|<line choice="[^"]*"/>||\' "$expanded/Distribution";;\n'
                 '      wrong_location) sed -i "" \'s|install-location="/"|install-location="/elsewhere"|\' "$component/PackageInfo";;\n'
                 '      wrong_reference) sed -i "" "s|$(basename "$pkg")|unrelated.pkg|g" "$expanded/Distribution";;\n'
                 '      embedded_reference) sed -i "" "s|>$(basename "$pkg")<|>#$(basename "$pkg")<|g" "$expanded/Distribution";;\n'
@@ -902,7 +903,7 @@ class CombinedInstallerTest(unittest.TestCase):
         )
 
     def test_component_identity_and_install_root_are_bound(self) -> None:
-        for mode in ("wrong_component", "wrong_identifier", "wrong_location", "wrong_reference", "embedded_wrong_reference"):
+        for mode in ("wrong_component", "wrong_identifier", "wrong_location", "wrong_reference", "embedded_wrong_reference", "missing_outline"):
             for app in (False, True):
                 with self.subTest(mode=mode, app=app):
                     self._run_installer(plugins=[] if app else [("Kick", "clap")],
@@ -914,6 +915,16 @@ class CombinedInstallerTest(unittest.TestCase):
         self._run_installer(plugins=[("Kick", "clap")], payload_mode="embedded_reference")
         self._run_installer(plugins=[], apps=[("Standalone", "Woodwind")],
                             payload_mode="embedded_reference")
+
+    def test_option_like_executable_names_cannot_bypass_component_checks(self) -> None:
+        for name in ("--help", "-h", "-Synth"):
+            with self.subTest(name=name):
+                self._run_installer(plugins=[(name, "clap")])
+                self._run_installer(
+                    plugins=[(name, "clap")], payload_mode="wrong_identifier",
+                    expect_success=False, refused_after_verification=True,
+                    payload_gate_failure=True,
+                )
 
     def test_filesystem_shape_and_modes_are_bound(self) -> None:
         for mode in ("linked_directory", "no_execute", "missing_link", "changed_link"):

@@ -78,8 +78,11 @@ def verify_component(expanded: Path, package: str, identifier: str, choice: str,
     distribution = ET.parse(expanded / "Distribution").getroot()
     refs = [ref for ref in distribution.findall("pkg-ref") if ref.get("id") == identifier]
     choices = [node for node in distribution.findall("choice") if node.get("id") == choice]
+    outline_entries = [node for node in distribution.findall("./choices-outline//line")
+                       if node.get("choice") == choice]
     if (len(refs) != 1 or (refs[0].text or "").strip() not in (package, "#" + package)
             or len(choices) != 1
+            or len(outline_entries) != 1
             or [ref.get("id") for ref in choices[0].findall("pkg-ref")] != [identifier]):
         raise ValueError(f"packaged component choice/reference mismatch: {package}")
 
