@@ -533,16 +533,20 @@ carries a required context's name.
   run executing and replaces any older pending run with the newest, so
   `select` always sees the previous run finished and decides for the newest
   tip.
-- **The last tested run** (`tools/ci/postsubmit.py last-run`) is the newest
-  run of `postsubmit.yml` itself that concluded `success`, on this
-  repository's `main` (not a fork's branch of that name), started by a push,
-  the schedule or a dispatch, read through that run's own
-  `postsubmit-verdict` artifact. A run with a red, skipped or cancelled lane
-  concludes `failure` or `cancelled`, so it does not count, and the next push
-  or cron tick tests again; while `main` is red, every run that `select` sees
-  tests. A same-named artifact from another workflow or run is never read. No
-  such run among the newest 25, two verdict artifacts on one run, or a failed
-  lookup all mean `select` tests the commit.
+- **History** (`tools/ci/postsubmit.py last-run`) comes only from runs of
+  `postsubmit.yml` itself on this repository's `main` (not a fork's branch of
+  that name), started by a push, the schedule or a dispatch. It reads two
+  separate facts. The cadence baseline is the newest run that concluded
+  `success` and uploaded its own `postsubmit-verdict` artifact: the last
+  green test. The latest attempt is the newest completed run at this commit
+  that tested it: green, or red when it did not conclude `success`. A run
+  that decided not to test is passed over. `select` skips a commit whose
+  latest attempt is green and tests one whose latest attempt is red or
+  cancelled, even when an older run of it was green. Other commits follow
+  the cadence from the baseline. A same-named artifact from another workflow
+  or run is never read. These all mean `select` tests the commit: no
+  baseline among the newest 25 runs, two verdict artifacts on one run, or a
+  failed lookup.
 - **Backstop and dispatch.** The 6 hours make a tip eligible; a push or a
   cron tick still has to start the run. A 6-hourly cron catches an idle `main`
   whose last tip was covered by a push that decided not to run (this
@@ -572,18 +576,20 @@ carries a required context's name.
   release a commit yet.
 - **Budget.** The run must end before the stale-run reaper's 240-minute cutoff
   or it is cancelled whole. The `select` job, a queue allowance, the longest
-  `needs` chain of each lane and the verdict job stay under it, for every
-  event that starts the tier (push, schedule and dispatch). A called job is
-  left out only when its `if:` is provably false for that event and the
-  caller's inputs; a condition the check cannot decide counts.
+  `needs` chain of each lane and the verdict job stay under it. Every job the
+  run can start counts at its timeout, whatever its condition, and each
+  matrix counts at full size. The full suite's chain, tracker included, ends
+  exactly at the cutoff, and the reaper cancels only runs older than it. A
+  new called job needs the budget raised or the run split.
 
 `tools/scripts/test_postsubmit_workflow.py` holds the structure and the
-`select`, `last-run` and verdict rules. It parses each `if:` rather than
-matching text: the fork guard and the dependence on `select` must be
-top-level conjuncts, which an `||` cannot override, the concurrency group is
-compared exactly, the verdict's lane input must be the exact result
-expression, and the tracking-issue writer's own condition must be provably
-false under `report_issue: false`.
+`select`, `last-run` and verdict rules. It checks only contracts it can check
+exactly. The guard, lane and verdict conditions, the lane inputs and the
+verdict step are compared whole. Each concurrency group is rendered for the
+postsubmit run, each lane called from it and each lane run on its own, and
+the rendered names must differ. Every job declares its permissions, and only
+the tracker job of the nightly, along with the caller's call of it, holds
+`issues: write`.
 
 ## The fuzz lanes
 

@@ -13,9 +13,10 @@ name: Postsubmit
 # workflow-level concurrency below (cancel-in-progress: false) keeps one run
 # executing and lets GitHub replace any older pending run with the newest, so
 # select always sees the previous run finished and decides for the newest tip.
-# The last tested run is the newest green run of this workflow on main (see
-# postsubmit.py last-run), so a red or cancelled run does not count and the
-# next push or tick tests again. The 6 hours make a tip eligible; something
+# The cadence baseline is the newest green run of this workflow on main (see
+# postsubmit.py last-run). Separately, a commit whose latest attempt here was
+# red or cancelled is tested again at the next push or tick, even when an
+# older run of it was green. The 6 hours make a tip eligible; something
 # still has to start a run. The schedule catches an idle main whose last tip
 # was covered by a push that decided not to run, so an idle changed tip is
 # tested at the first cron tick after it becomes eligible, which can be a few
@@ -72,13 +73,14 @@ jobs:
           set -euo pipefail
           args=(select --event "$EVENT" --sha "$SHA" --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
           # A dispatch always tests, so it reads no history and cannot be
-          # stopped by a failed lookup. Otherwise the last tested run is the
-          # newest green run of this workflow file on this repository's main,
-          # read through its own run id (postsubmit.py last-run). No evidence,
-          # or a failed lookup, leaves last.json unwritten and select tests.
+          # stopped by a failed lookup. Otherwise postsubmit.py last-run reads
+          # this workflow file's own runs on this repository's main: the
+          # newest green run (the cadence baseline) and the latest completed
+          # attempt at this commit. No evidence, or a failed lookup, leaves
+          # last.json unwritten and select tests.
           if [ "$EVENT" != "workflow_dispatch" ]; then
             python3 tools/ci/postsubmit.py last-run --repo "$GITHUB_REPOSITORY" \
-              --run-id "$GITHUB_RUN_ID" --out last.json || true
+              --run-id "$GITHUB_RUN_ID" --sha "$SHA" --out last.json || true
           fi
           if [ -s last.json ]; then
             args+=(--last-run last.json)
@@ -110,6 +112,8 @@ jobs:
     if: always() && needs.select.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:

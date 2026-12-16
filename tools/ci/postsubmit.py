@@ -8,23 +8,33 @@ uploads its verdict as an advisory artifact. Nothing consumes that verdict yet.
 Three subcommands:
 
 ``last-run``
-    Find the last tested run: the newest successful run of this workflow file
-    (``.github/workflows/postsubmit.yml``) on ``main`` of this repository,
-    started by push, schedule or dispatch, that uploaded its own
-    ``postsubmit-verdict`` artifact. Runs of other workflows, runs from a fork,
-    runs on other branches and runs that did not conclude ``success`` are not
-    evidence. A run whose verdict was not green concludes ``failure``, so the
-    last tested run is the last green one. Missing or ambiguous evidence (no
-    such run among the newest few, two verdict artifacts, a failed lookup)
-    writes nothing, and ``select`` then tests the commit.
+    Read two facts from this workflow's own runs (``.github/workflows/
+    postsubmit.yml``) on ``main`` of this repository, started by push,
+    schedule or dispatch. Runs of other workflows, runs from a fork and runs
+    on other branches are never evidence.
+
+    The cadence baseline is the newest run that concluded ``success`` and
+    uploaded its own ``postsubmit-verdict`` artifact: the last green test. A
+    run whose verdict was not green concludes ``failure``.
+
+    The head attempt is the outcome of the latest completed attempt at this
+    commit: ``green`` (it concluded ``success`` with a verdict), ``red`` (it
+    did not conclude ``success``), or ``none``. A green run with no verdict
+    decided not to test and is passed over. It is read separately, so a
+    failed retest of a commit is not hidden by an older green run of it.
+
+    Missing or ambiguous evidence (no baseline among the newest few, two
+    verdict artifacts, a failed lookup) writes nothing, and ``select`` then
+    tests the commit.
 
 ``select``
     Decide whether this run executes the tier. A run is cheap to start and
     expensive to execute, so a push to main starts one and this decides. It
-    executes when the commit is not the last tested one and either
-    ``max_hours`` have passed since the last tested run started or at least
-    ``min_merges`` merges have landed since its commit (first-parent count).
-    With no earlier tested run, it executes. A manual dispatch always does,
+    skips a commit whose latest attempt is green and tests one whose latest
+    attempt is red. Otherwise it executes when either ``max_hours`` have
+    passed since the baseline run started or at least ``min_merges`` merges
+    have landed since its commit (first-parent count). With no baseline, it
+    executes. A manual dispatch always does,
     without reading any history. The workflow's concurrency means no other run
     is executing when this decides.
 
@@ -35,7 +45,7 @@ Three subcommands:
 
 Usage:
 
-    postsubmit.py last-run --repo <owner/name> --run-id <this run> --out last.json
+    postsubmit.py last-run --repo <owner/name> --run-id <this run> --sha <sha> --out last.json
     postsubmit.py select --event push --sha <sha> --now <iso> \\
         [--last-run last.json --compare compare.json]
     postsubmit.py verdict --sha <sha> --run-url <url> --lane full-suite=success \\
@@ -113,14 +123,14 @@ def first_parent_merges(compare: dict, head: str, base: str) -> int | None:
 
 
 def eligible_runs(runs: dict, repo: str, workflow_id: int | None,
-                  current_run_id: int | None = None) -> list[dict]:
+                  current_run_id: int | None = None, any_conclusion: bool = False) -> list[dict]:
     """The runs that can stand as evidence, newest first.
 
     ``runs`` is a ``GET /repos/{repo}/actions/workflows/{file}/runs`` payload
     and ``workflow_id`` that workflow's id. A run qualifies only when it is a
     run of this workflow file, on this repository's ``main`` (not a fork's
-    branch of the same name), from a push, schedule or dispatch, and concluded
-    ``success``.
+    branch of the same name), from a push, schedule or dispatch, completed,
+    and (unless ``any_conclusion``) concluded ``success``.
     """
     keep = []
     for run in runs.get("workflow_runs") or []:
@@ -133,7 +143,7 @@ def eligible_runs(runs: dict, repo: str, workflow_id: int | None,
                 and head_repo.get("full_name") == repo
                 and base_repo.get("full_name") == repo
                 and run.get("status") == "completed"
-                and run.get("conclusion") == "success"
+                and (any_conclusion or run.get("conclusion") == "success")
                 and run.get("id") != current_run_id
                 and run.get("head_sha") and run.get("run_started_at")):
             keep.append(run)
@@ -163,10 +173,13 @@ def verdict_artifact(run: dict, artifacts: dict) -> tuple[str, dict | None]:
 
 def last_tested(fetch: Callable[[str], dict], repo: str, current_run_id: int | None,
                 limit: int = MAX_CANDIDATE_RUNS, deadline: float = LOOKUP_DEADLINE_SECONDS,
-                clock: Callable[[], float] = time.monotonic) -> tuple[dict | None, str]:
-    """``{"sha", "started_at", "run_id"}`` of the last tested run, or None
-    with the reason. ``fetch`` takes an API path and returns its JSON. Past
-    ``deadline`` seconds the lookup gives up with None."""
+                clock: Callable[[], float] = time.monotonic,
+                sha: str | None = None) -> tuple[dict | None, str]:
+    """``{"sha", "started_at", "run_id", "head_attempt"}``: the cadence
+    baseline and, when ``sha`` is given, the outcome of the latest completed
+    attempt at ``sha``. None with the reason when there is no baseline or the
+    evidence is ambiguous. ``fetch`` takes an API path and returns its JSON.
+    Past ``deadline`` seconds the lookup gives up with None."""
     stop = clock() + deadline
     raw_fetch = fetch
 
@@ -176,13 +189,34 @@ def last_tested(fetch: Callable[[str], dict], repo: str, current_run_id: int | N
         return raw_fetch(path)
 
     try:
-        return _last_tested(fetch, repo, current_run_id, limit)
+        return _last_tested(fetch, repo, current_run_id, limit, sha)
     except TimeoutError as exc:
         return None, str(exc)
 
 
+def head_attempt(fetch: Callable[[str], dict], repo: str, workflow_id: int | None, sha: str,
+                 current_run_id: int | None, limit: int = MAX_CANDIDATE_RUNS) -> str:
+    """"green", "red", "none" or "ambiguous" for the latest completed attempt at ``sha``."""
+    workflow_file = WORKFLOW_PATH.rsplit("/", 1)[1]
+    runs = fetch(f"repos/{repo}/actions/workflows/{workflow_file}/runs"
+                 f"?branch=main&head_sha={sha}&status=completed&exclude_pull_requests=true&per_page=50")
+    attempts = [run for run in eligible_runs(runs, repo, workflow_id, current_run_id, any_conclusion=True)
+                if run["head_sha"] == sha]
+    for run in attempts[:limit]:
+        if run.get("conclusion") != "success":
+            return "red"
+        state, _ = verdict_artifact(run, fetch(
+            f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={VERDICT_ARTIFACT}&per_page=10"))
+        if state == "found":
+            return "green"
+        if state == "ambiguous":
+            return "ambiguous"
+        # A green run without a verdict decided not to test; look further back.
+    return "none"
+
+
 def _last_tested(fetch: Callable[[str], dict], repo: str, current_run_id: int | None,
-                 limit: int) -> tuple[dict | None, str]:
+                 limit: int, sha: str | None = None) -> tuple[dict | None, str]:
     workflow_file = WORKFLOW_PATH.rsplit("/", 1)[1]
     workflow = fetch(f"repos/{repo}/actions/workflows/{workflow_file}")
     if workflow.get("path") != WORKFLOW_PATH:
@@ -195,8 +229,12 @@ def _last_tested(fetch: Callable[[str], dict], repo: str, current_run_id: int | 
         if state == "ambiguous":
             return None, f"run {run['id']} has ambiguous verdict evidence"
         if state == "found":
-            return {"sha": run["head_sha"], "started_at": run["run_started_at"], "run_id": run["id"]}, \
-                f"last tested run {run['id']}"
+            attempt = "none" if sha is None else head_attempt(
+                fetch, repo, workflow.get("id"), sha, current_run_id, limit)
+            if attempt == "ambiguous":
+                return None, f"the latest attempt at {sha} has ambiguous verdict evidence"
+            return {"sha": run["head_sha"], "started_at": run["run_started_at"], "run_id": run["id"],
+                    "head_attempt": attempt}, f"baseline run {run['id']}, latest attempt at this commit {attempt}"
     return None, f"no green run with a verdict among the newest {limit} eligible runs"
 
 
@@ -216,8 +254,11 @@ def select(event: str, sha: str, now: str, last_run: dict | None, compare: dict 
         return True, "manual dispatch"
     if not last_run or not last_run.get("sha"):
         return True, "no earlier tested run"
-    if last_run["sha"] == sha:
-        return False, f"{sha} is already the last tested commit"
+    attempt = last_run.get("head_attempt", "none")
+    if attempt == "green":
+        return False, f"the latest attempt at {sha} is green"
+    if attempt != "none":
+        return True, f"the latest attempt at {sha} is {attempt}; testing again"
     hours = (_parse_time(now) - _parse_time(last_run["started_at"])).total_seconds() / 3600
     if hours >= cadence["max_hours"]:
         return True, f"{hours:.1f} h since the last tested run started (>= {cadence['max_hours']})"
@@ -270,6 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     last = sub.add_parser("last-run")
     last.add_argument("--repo", required=True)
     last.add_argument("--run-id", type=int, required=True, help="this run, never its own evidence")
+    last.add_argument("--sha", required=True, help="this run's commit, for its latest attempt")
     last.add_argument("--out", type=pathlib.Path, required=True)
 
     ver = sub.add_parser("verdict")
@@ -284,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "last-run":
         # Never fails the job: no evidence means select tests the commit.
         try:
-            found, reason = last_tested(_gh_fetch, args.repo, args.run_id)
+            found, reason = last_tested(_gh_fetch, args.repo, args.run_id, sha=args.sha)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             found, reason = None, f"history lookup failed: {exc}"
         if found:

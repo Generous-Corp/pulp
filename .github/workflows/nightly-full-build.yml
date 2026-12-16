@@ -55,9 +55,9 @@ on:
         description: 'success when every shard built and every shard ctest finished; failure otherwise'
         value: ${{ jobs.report.outputs.result }}
 
+# Every job declares its own permissions; only the tracker writes issues.
 permissions:
   contents: read
-  issues: write
 
 # Keyed on the workflow name so a caller never queues behind the nightly's own
 # group, or the nightly behind a caller.
@@ -76,6 +76,8 @@ jobs:
     # needs chain. Step budgets: setup <= 13 (about 7 measured), build 108
     # (about 90 measured), ctest 90, recording and uploads 5.
     timeout-minutes: 216
+    permissions:
+      contents: read
     strategy:
       # One shard's failure must not cancel the other's half of the suite.
       fail-fast: false
@@ -274,6 +276,8 @@ jobs:
     if: always() && (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO)
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
     outputs:
       # The full-suite verdict; also the workflow_call `result` output.
       result: ${{ steps.report.outputs.result }}
@@ -363,6 +367,9 @@ jobs:
       && format('{0}', inputs.report_issue) != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
     # One writer at a time, so two failures cannot both see no issue and create two.
     concurrency:
       group: nightly-full-build-tracker-${{ github.repository }}

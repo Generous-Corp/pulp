@@ -3,25 +3,28 @@
 tools/ci/postsubmit.py.
 
 The tier calls other workflows on a tip of main. A called workflow inherits the
-caller's event, ref and github context, so the properties that keep it honest
-are structural: every lane in tools/ci/postsubmit_tier.json is a real call of a
-callable workflow, the caller grants what the called workflow declares, a
-called workflow's concurrency group cannot collide with its own standalone
-run, the run fits under the stale-run reaper for every event that starts it,
-and the verdict reads every lane from evidence that a skipped workflow cannot
-fake. The script tests cover the rule that a skipped or cancelled lane is not
-green and the provenance of the last tested run.
+caller's event, ref and github context. This lint checks only contracts it can
+check exactly, by equality, never by evaluating or searching a condition:
 
-Conditions are checked by parsing them, not by looking for text in them. A
-guard is enforced only when it is a top-level conjunct of the job's `if:`; the
-same text inside an `||` can be overridden. The budget drops a job only when a
-small evaluator proves its `if:` false for the event and the caller's inputs;
-anything the evaluator cannot decide counts as runnable.
+- the guard, select and verdict conditions, the lane call's inputs and the
+  verdict step are each compared whole against the text below;
+- every concurrency group is rendered for each run that can hold it (the
+  postsubmit run, each lane called from it, each lane run on its own) and the
+  rendered groups must differ;
+- every job declares its permissions, and only the named reporter job of a
+  lane (and the caller's call of that lane) holds issues: write;
+- the reaper budget counts every job the workflow can start, whatever its
+  condition, each matrix at full size, at its timeout.
+
+What it cannot check exactly is listed in the follow-up issue for this tier,
+not approximated here. The script tests cover the select, last-run and
+verdict rules.
 """
 from __future__ import annotations
 
 import copy
 import json
+import math
 import pathlib
 import re
 import sys
@@ -42,10 +45,48 @@ DEFAULT_JOB_TIMEOUT = 360
 # Minutes a postsubmit run may wait for a hosted runner before its longest
 # lane starts. The reaper ages a run from its start, queue time included.
 QUEUE_ALLOWANCE = 5
-POSTSUBMIT_GROUP = "postsubmit-${{ github.ref }}"
-STATUS_FUNCTIONS = {"always", "success", "failure", "cancelled"}
-ISSUE_WRITE = re.compile(r"\bgh\s+issue\s+(create|comment|close|edit|reopen|delete|lock|transfer)\b"
-                         r"|/issues\b|actions/github-script")
+PRIMARY = "Generous-Corp/pulp"
+
+# The exact contracts. Change them here and in postsubmit.yml together.
+SELECT_IF = "github.repository == vars.PULP_PRIMARY_REPO && github.ref == 'refs/heads/main'"
+LANE_IF = "needs.select.outputs.run == 'true'"
+# always() so a red or cancelled lane still gets a verdict; the only other
+# term is select's decision, never a lane's success.
+VERDICT_IF = "always() && needs.select.outputs.run == 'true'"
+LANE_WITH = {"full-suite": {"report_issue": False}}
+# Each lane's job that may write issues, and that job's exact condition.
+REPORTERS = {"nightly-full-build.yml": (
+    "tracker",
+    "always() && github.ref == 'refs/heads/main' && github.repository == vars.PULP_PRIMARY_REPO "
+    "&& format('{0}', inputs.report_issue) != 'false'")}
+LANE_RESULT_OUTPUT = "${{ jobs.report.outputs.result }}"
+VERDICT_ENV = {
+    "SHA": "${{ github.sha }}",
+    "RUN_URL": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+    "FULL_SUITE": "${{ needs.full-suite.result == 'success' && (needs.full-suite.outputs.result "
+                  "|| 'no-result') || needs.full-suite.result }}",
+}
+VERDICT_RUN = """set -euo pipefail
+status=0
+python3 tools/ci/postsubmit.py verdict --sha "$SHA" --run-url "$RUN_URL" \\
+  --lane "full-suite=${FULL_SUITE}" \\
+  --out postsubmit-verdict.json || status=$?
+{
+  echo "## Postsubmit verdict for \\`${SHA}\\`"
+  echo
+  echo '```json'
+  cat postsubmit-verdict.json 2>/dev/null || echo '(no verdict written)'
+  echo '```'
+} >> "$GITHUB_STEP_SUMMARY"
+exit "$status"
+"""
+VERDICT_UPLOAD = {
+    "name": "Upload verdict",
+    "if": "always()",
+    "uses": "actions/upload-artifact@v7.0.2",
+    "with": {"name": postsubmit.VERDICT_ARTIFACT, "path": "postsubmit-verdict.json",
+             "retention-days": 30, "if-no-files-found": "error"},
+}
 
 
 def load(name: str) -> dict:
@@ -72,397 +113,200 @@ def needs_of(job: dict) -> list[str]:
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-# --- A small parser for GitHub Actions expressions ---------------------------
-#
-# It covers the forms these workflows use: || && ! == != < <= > >=, parens,
-# 'strings', numbers, true/false/null, dotted context references and function
-# calls. Anything else is a parse error, which the structural checks treat as
-# a failure.
-
-_TOKEN = re.compile(r"""\s*(?:
-    (?P<op>\|\||&&|==|!=|<=|>=|<|>|!|\(|\)|,)
-  | '(?P<str>(?:[^']|'')*)'
-  | (?P<num>-?\d+(?:\.\d+)?)
-  | (?P<ident>[A-Za-z_][A-Za-z0-9_-]*(?:\.(?:[A-Za-z_][A-Za-z0-9_-]*|\*))*)
-)""", re.VERBOSE)
+def lane_workflows(tier: dict) -> dict[str, dict]:
+    return {lane: load(config["workflow"]) for lane, config in tier["lanes"].items()}
 
 
-class ExpressionError(ValueError):
-    pass
+# --- Budget ------------------------------------------------------------------
 
 
-def _tokens(text: str) -> list[tuple[str, str]]:
-    out, pos = [], 0
-    text = text.strip()
-    while pos < len(text):
-        match = _TOKEN.match(text, pos)
-        if not match or match.end() == pos:
-            raise ExpressionError(f"cannot parse {text[pos:]!r} in {text!r}")
-        pos = match.end()
-        kind = match.lastgroup
-        value = match.group(kind)
-        out.append((kind, value.replace("''", "'") if kind == "str" else value))
-    return out
+class Unbounded(ValueError):
+    """A job whose duration the lint cannot bound."""
 
 
-def parse_expression(text: str):
-    """Parse one expression (with or without its ${{ }}) into a tuple tree:
-    ("or", *ops), ("and", *ops), ("not", op), ("cmp", op, left, right),
-    ("str", s), ("num", n), ("lit", True|False|None), ("ref", "a.b"),
-    ("call", name, *args)."""
-    text = text.strip()
-    whole = re.fullmatch(r"\$\{\{(.*)\}\}", text, re.DOTALL)
-    if whole:
-        text = whole.group(1)
-    tokens = _tokens(text)
-    pos = 0
-
-    def peek():
-        return tokens[pos] if pos < len(tokens) else (None, None)
-
-    def take(kind=None, value=None):
-        nonlocal pos
-        token = peek()
-        if token[0] is None or (kind and token[0] != kind) or (value and token[1] != value):
-            raise ExpressionError(f"expected {value or kind} at token {pos} of {text!r}")
-        pos += 1
-        return token
-
-    def disjunction():
-        ops = [conjunction()]
-        while peek() == ("op", "||"):
-            take()
-            ops.append(conjunction())
-        return ops[0] if len(ops) == 1 else ("or", *ops)
-
-    def conjunction():
-        ops = [comparison()]
-        while peek() == ("op", "&&"):
-            take()
-            ops.append(comparison())
-        return ops[0] if len(ops) == 1 else ("and", *ops)
-
-    def comparison():
-        left = unary()
-        if peek()[0] == "op" and peek()[1] in {"==", "!=", "<", "<=", ">", ">="}:
-            op = take()[1]
-            return ("cmp", op, left, unary())
-        return left
-
-    def unary():
-        if peek() == ("op", "!"):
-            take()
-            return ("not", unary())
-        return primary()
-
-    def primary():
-        kind, value = peek()
-        if (kind, value) == ("op", "("):
-            take()
-            inner = disjunction()
-            take("op", ")")
-            return inner
-        if kind == "str":
-            take()
-            return ("str", value)
-        if kind == "num":
-            take()
-            return ("num", float(value))
-        if kind == "ident":
-            take()
-            if value in {"true", "false", "null"}:
-                return ("lit", {"true": True, "false": False, "null": None}[value])
-            if peek() == ("op", "("):
-                take()
-                args = []
-                if peek() != ("op", ")"):
-                    args.append(disjunction())
-                    while peek() == ("op", ","):
-                        take()
-                        args.append(disjunction())
-                take("op", ")")
-                return ("call", value.lower(), *args)
-            return ("ref", value)
-        raise ExpressionError(f"unexpected token {value!r} in {text!r}")
-
-    tree = disjunction()
-    if pos != len(tokens):
-        raise ExpressionError(f"trailing tokens in {text!r}")
-    return tree
+def job_minutes(name: str, job: dict) -> int:
+    """The longest a job can take: its timeout (GitHub's default when it sets
+    none) times the number of waves its matrix runs in. Every job counts,
+    whatever its `if:`."""
+    timeout = job.get("timeout-minutes", DEFAULT_JOB_TIMEOUT)
+    if not isinstance(timeout, int) or isinstance(timeout, bool):
+        raise Unbounded(f"{name}: timeout-minutes {timeout!r} is not a number")
+    matrix = (job.get("strategy") or {}).get("matrix")
+    if matrix is None:
+        return timeout
+    if not isinstance(matrix, dict):
+        raise Unbounded(f"{name}: matrix {matrix!r} is computed, so its size is unknown")
+    size = 1
+    for key, values in matrix.items():
+        if key in {"include", "exclude"}:
+            continue
+        if not isinstance(values, list):
+            raise Unbounded(f"{name}: matrix.{key} {values!r} is computed, so its size is unknown")
+        size *= len(values)
+    include = matrix.get("include") or []
+    if not isinstance(include, list):
+        raise Unbounded(f"{name}: matrix.include is computed, so its size is unknown")
+    # An include can add a combination; excludes are not subtracted.
+    size += len(include)
+    parallel = (job.get("strategy") or {}).get("max-parallel", size)
+    if not isinstance(parallel, int) or isinstance(parallel, bool) or parallel < 1:
+        parallel = 1  # an unknown limit may serialize the matrix
+    return math.ceil(size / parallel) * timeout
 
 
-def conjuncts(tree) -> list:
-    """The top-level && operands. An || at the top is one operand, so a guard
-    inside it is not a conjunct."""
-    if tree[0] == "and":
-        return [leaf for op in tree[1:] for leaf in conjuncts(op)]
-    return [tree]
+def longest_chain(jobs: dict, expand) -> int:
+    """The longest path through ``jobs`` along `needs`, a job costing
+    ``expand(name, job)`` minutes."""
+    memo: dict[str, int] = {}
+
+    def chain(name: str) -> int:
+        if name not in memo:
+            job = jobs[name]
+            memo[name] = max((chain(need) for need in needs_of(job) if need in jobs), default=0) \
+                + expand(name, job)
+        return memo[name]
+    return max((chain(name) for name in jobs), default=0)
 
 
-def template_expressions(template: str) -> list:
-    """The parsed ${{ }} segments of a string such as a concurrency group."""
-    return [parse_expression(body) for body in re.findall(r"\$\{\{(.*?)\}\}", str(template))]
+def run_minutes(caller: dict, lanes: dict[str, dict]) -> int:
+    """The queue allowance plus the longest chain of the caller's jobs, a
+    lane call costing its called workflow's longest chain."""
+    def expand(name: str, job: dict) -> int:
+        if name in lanes:
+            return longest_chain(lanes[name]["jobs"], job_minutes)
+        return job_minutes(name, job)
+    return QUEUE_ALLOWANCE + longest_chain(caller["jobs"], expand)
 
 
-def is_equality(tree, a, b) -> bool:
-    return tree[0] == "cmp" and tree[1] == "==" and {tree[2], tree[3]} == {a, b}
+# --- Concurrency ---------------------------------------------------------------
 
 
-UNKNOWN = object()
+def render(template, context: dict) -> str:
+    """A concurrency group as GitHub renders it for ``context``. Each ${{ }}
+    must be exactly one context name in ``context``; anything else raises."""
+    def value(match: re.Match) -> str:
+        key = match.group(1).strip()
+        if key not in context:
+            raise ValueError(f"cannot render {match.group(0)!r} exactly")
+        return context[key]
+    rendered = re.sub(r"\$\{\{(.*?)\}\}", value, str(template))
+    if "${{" in rendered:
+        raise ValueError(f"cannot render {template!r} exactly")
+    return rendered.lower()  # GitHub compares group names case-insensitively
 
 
-def _truthy(value) -> bool:
-    return value not in (False, None, "", 0)
+def workflow_group(workflow: dict):
+    concurrency = workflow.get("concurrency")
+    if concurrency is None:
+        return None
+    return concurrency.get("group") if isinstance(concurrency, dict) else concurrency
 
 
-def _render(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
+def context(workflow_name: str, event: str) -> dict:
+    return {"github.workflow": workflow_name, "github.ref": "refs/heads/main",
+            "github.repository": PRIMARY, "github.event_name": event}
 
 
-def evaluate(tree, env: dict, has_needs: bool = True):
-    """Evaluate with three values: a value, or UNKNOWN when it depends on
-    something env does not fix (a job result, an unbound context)."""
-    kind = tree[0]
-    if kind in {"str", "num", "lit"}:
-        return tree[1]
-    if kind == "ref":
-        return env.get(tree[1], UNKNOWN)
-    if kind == "not":
-        value = evaluate(tree[1], env, has_needs)
-        return UNKNOWN if value is UNKNOWN else not _truthy(value)
-    if kind == "and":
-        values = [evaluate(op, env, has_needs) for op in tree[1:]]
-        if any(v is not UNKNOWN and not _truthy(v) for v in values):
-            return False
-        return UNKNOWN if UNKNOWN in values else values[-1]
-    if kind == "or":
-        values = [evaluate(op, env, has_needs) for op in tree[1:]]
-        if any(v is not UNKNOWN and _truthy(v) for v in values):
-            return True
-        return UNKNOWN if UNKNOWN in values else values[-1]
-    if kind == "cmp":
-        left, right = evaluate(tree[2], env, has_needs), evaluate(tree[3], env, has_needs)
-        if left is UNKNOWN or right is UNKNOWN or type(left) is not type(right) or tree[1] not in {"==", "!="}:
-            return UNKNOWN
-        if isinstance(left, str):
-            left, right = left.lower(), right.lower()  # GitHub compares strings case-insensitively
-        return (left == right) if tree[1] == "==" else (left != right)
-    if kind == "call":
-        name, args = tree[1], tree[2:]
-        if name == "always":
-            return True
-        if name == "success":
-            return UNKNOWN if has_needs else True
-        if name == "failure":
-            return UNKNOWN if has_needs else False
-        if name == "cancelled":
-            return UNKNOWN  # a run can be cancelled whatever the needs
-        if name == "format":
-            values = [evaluate(arg, env, has_needs) for arg in args]
-            if UNKNOWN in values or not isinstance(values[0], str):
-                return UNKNOWN
-            return re.sub(r"\{(\d+)\}", lambda m: _render(values[1 + int(m.group(1))]), values[0])
-        return UNKNOWN
-    return UNKNOWN
-
-
-def _uses_status_function(tree) -> bool:
-    if tree[0] == "call" and tree[1] in STATUS_FUNCTIONS:
-        return True
-    return any(isinstance(op, tuple) and _uses_status_function(op) for op in tree[1:])
-
-
-def job_condition(job: dict, env: dict):
-    """True, False or UNKNOWN for whether the job runs. A condition without a
-    status function runs only on success() of its needs, as GitHub adds it."""
-    has_needs = bool(needs_of(job))
-    if "if" not in job:
-        return evaluate(("call", "success"), env, has_needs)
-    try:
-        tree = parse_expression(str(job["if"]))
-    except ExpressionError:
-        return UNKNOWN
-    if not _uses_status_function(tree):
-        tree = ("and", ("call", "success"), tree)
-    value = evaluate(tree, env, has_needs)
-    return value if value is UNKNOWN else _truthy(value)
-
-
-# The value select's guard fixes for both sides of
-# `github.repository == vars.PULP_PRIMARY_REPO`. Binding them equal is sound
-# only because test_select_is_fork_guarded... proves the guard is a top-level
-# conjunct of select's `if:`, and every other job needs select to have run.
-PRIMARY = "<primary repository>"
-
-
-def caller_env(event: str, caller_job: dict, called: dict) -> dict:
-    """The context a called workflow's jobs see when postsubmit calls them."""
-    env = {
-        "github.event_name": event,
-        "github.ref": "refs/heads/main",
-        "github.repository": PRIMARY,
-        "vars.PULP_PRIMARY_REPO": PRIMARY,
-    }
-    declared = (triggers(called).get("workflow_call") or {}).get("inputs") or {}
-    given = caller_job.get("with") or {}
-    for name, spec in declared.items():
-        env[f"inputs.{name}"] = given.get(name, (spec or {}).get("default"))
-    return env
-
-
-def runnable_jobs(called: dict, env: dict) -> dict:
-    """Every called job whose condition is not provably false."""
-    return {name: job for name, job in called["jobs"].items() if job_condition(job, env) is not False}
-
-
-def budget_overruns(caller: dict, lane: str, called: dict, cutoff: int) -> list[tuple[str, str, int]]:
-    """(event, job, minutes) for every needs chain that, with select, the
-    queue allowance and the verdict, reaches the reaper's cutoff, for every
-    event that starts the caller."""
-    overruns = []
-    for event in triggers(caller):
-        jobs = runnable_jobs(called, caller_env(event, caller["jobs"][lane], called))
-
-        def chain(name: str) -> int:
-            before = max((chain(need) for need in needs_of(jobs[name]) if need in jobs), default=0)
-            return before + jobs[name].get("timeout-minutes", DEFAULT_JOB_TIMEOUT)
-
-        for name in jobs:
-            total = (caller["jobs"]["select"]["timeout-minutes"] + QUEUE_ALLOWANCE + chain(name)
-                     + caller["jobs"]["verdict"]["timeout-minutes"])
-            if total >= cutoff:
-                overruns.append((event, name, total))
-    return overruns
-
-
-def concurrency_problems(workflow: dict, called: dict[str, dict]) -> list[str]:
-    """The caller's group must be exactly POSTSUBMIT_GROUP and must not be
-    cancelled in progress. A called workflow's group must have github.workflow
-    as one of its expressions (in a called workflow it is the caller's name),
-    so it cannot equal the group of the workflow's own standalone run."""
+def concurrency_problems(caller: dict, lanes: dict[str, dict]) -> list[str]:
+    """Render each workflow-level group for every run that can hold it and
+    require runs of different kinds never to share one."""
     problems = []
-    concurrency = workflow.get("concurrency") or {}
-    if not isinstance(concurrency, dict) or concurrency.get("group") != POSTSUBMIT_GROUP:
-        problems.append(f"postsubmit: concurrency group is not exactly {POSTSUBMIT_GROUP!r}")
-    elif concurrency.get("cancel-in-progress") is not False:
+    holders: dict[str, set[str]] = {}
+
+    def hold(kind: str, workflow: dict, name: str, events) -> None:
+        group = workflow_group(workflow)
+        if group is None:
+            return
+        for event in events:
+            try:
+                holders.setdefault(render(group, context(name, event)), set()).add(kind)
+            except ValueError as exc:
+                problems.append(f"{kind}: {exc}")
+
+    caller_events = [e for e in triggers(caller)]
+    hold("postsubmit", caller, caller["name"], caller_events)
+    for lane, workflow in lanes.items():
+        # A called workflow's github context is the caller's.
+        hold(f"{lane} called", workflow, caller["name"], caller_events)
+        hold(f"{lane} standalone", workflow, workflow["name"],
+             [e for e in triggers(workflow) if e != "workflow_call"])
+    for group, kinds in sorted(holders.items()):
+        if len(kinds) > 1:
+            problems.append(f"concurrency group {group!r} is shared by {sorted(kinds)}")
+    concurrency = caller.get("concurrency")
+    if not isinstance(concurrency, dict) or concurrency.get("cancel-in-progress") is not False:
         problems.append("postsubmit: cancel-in-progress is not false")
-    for name, lane in called.items():
-        lane_concurrency = lane.get("concurrency")
-        if lane_concurrency is None:
-            continue
-        group = lane_concurrency.get("group") if isinstance(lane_concurrency, dict) else lane_concurrency
-        try:
-            expressions = template_expressions(group)
-        except ExpressionError as exc:
-            problems.append(f"{name}: {exc}")
-            continue
-        if ("ref", "github.workflow") not in expressions:
-            problems.append(f"{name}: concurrency group has no ${{{{ github.workflow }}}} expression")
-        if group == POSTSUBMIT_GROUP:
-            problems.append(f"{name}: concurrency group equals the caller's")
     return problems
 
 
-def guard_problems(workflow: dict) -> list[str]:
-    """Where select's fork guard or a job's dependence on select can be bypassed."""
+# --- Exact contracts -------------------------------------------------------------
+
+
+def contract_problems(caller: dict, lanes: dict[str, dict]) -> list[str]:
     problems = []
-    jobs = workflow["jobs"]
-    select = conjuncts(parse_expression(str(jobs["select"].get("if", "true"))))
-    if not any(is_equality(c, ("ref", "github.repository"), ("ref", "vars.PULP_PRIMARY_REPO")) for c in select):
-        problems.append("select: the fork guard is not a top-level conjunct")
-    if not any(is_equality(c, ("ref", "github.ref"), ("str", "refs/heads/main")) for c in select):
-        problems.append("select: the main-only guard is not a top-level conjunct")
-    for name, job in jobs.items():
-        if name == "select":
-            continue
-        if "select" not in needs_of(job):
-            problems.append(f"{name}: does not need select")
-        condition = conjuncts(parse_expression(str(job.get("if", "true"))))
-        if not any(is_equality(c, ("ref", "needs.select.outputs.run"), ("str", "true")) for c in condition):
-            problems.append(f"{name}: needs.select.outputs.run == 'true' is not a top-level conjunct")
+    jobs = caller["jobs"]
+
+    def expect(where: str, actual, wanted) -> None:
+        if actual != wanted:
+            problems.append(f"{where}: {actual!r} is not exactly {wanted!r}")
+
+    expect("select.if", str(jobs["select"].get("if", "")).strip(), SELECT_IF)
+    for lane in lanes:
+        expect(f"{lane}.if", str(jobs[lane].get("if", "")).strip(), LANE_IF)
+        expect(f"{lane}.needs", needs_of(jobs[lane]), ["select"])
+        expect(f"{lane}.with", jobs[lane].get("with"), LANE_WITH.get(lane))
+        call = triggers(lanes[lane]).get("workflow_call") or {}
+        expect(f"{lane} workflow_call.outputs.result",
+               ((call.get("outputs") or {}).get("result") or {}).get("value"), LANE_RESULT_OUTPUT)
+    verdict = jobs["verdict"]
+    expect("verdict.if", str(verdict.get("if", "")).strip(), VERDICT_IF)
+    expect("verdict.needs", sorted(needs_of(verdict)), sorted(["select", *lanes]))
+    steps = verdict.get("steps") or []
+    combine = [s for s in steps if s.get("id") == "verdict"]
+    if len(combine) != 1:
+        problems.append("verdict: no single step with id verdict")
+    else:
+        expect("verdict step run", combine[0].get("run"), VERDICT_RUN)
+        expect("verdict step env", combine[0].get("env"), VERDICT_ENV)
+        expect("verdict step if", combine[0].get("if"), None)
+    uploads = [s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    expect("verdict upload steps", uploads, [VERDICT_UPLOAD])
+    if steps and steps[-1] != VERDICT_UPLOAD:
+        problems.append("verdict: the upload is not the last step")
     return problems
 
 
-def lane_result_template(lane: str):
-    """The lane's verdict input: its own computed result when the call
-    succeeded, 'no-result' when it reported none, else the call's result."""
-    return parse_expression(
-        f"needs.{lane}.result == 'success' && (needs.{lane}.outputs.result || 'no-result') "
-        f"|| needs.{lane}.result")
-
-
-def verdict_wiring_problems(workflow: dict, lanes) -> list[str]:
+def permission_problems(caller: dict, lanes: dict[str, dict], tier: dict) -> list[str]:
+    """Every job declares its permissions as a mapping; issues: write appears
+    only on each lane's named reporter job and on the caller's call of that
+    lane, which must grant what the called job declares. No workflow-level
+    block grants issues: write. The reporter's own condition is exact."""
     problems = []
-    verdict = workflow["jobs"]["verdict"]
-    if ("call", "always") not in conjuncts(parse_expression(str(verdict.get("if", "true")))):
-        problems.append("verdict: always() is not a top-level conjunct, so a red lane skips it")
-    step = next((s for s in verdict.get("steps") or [] if "postsubmit.py verdict" in str(s.get("run", ""))), None)
-    if step is None:
-        return problems + ["verdict: no step runs postsubmit.py verdict"]
-    passed = re.findall(r'--lane "([A-Za-z0-9_-]+)=\$\{([A-Z_][A-Z0-9_]*)\}"', step["run"])
-    names = [lane for lane, _ in passed]
-    if sorted(names) != sorted(lanes):
-        problems.append(f"verdict: passes lanes {sorted(names)}, the tier has {sorted(lanes)}")
-    env = step.get("env") or {}
-    for lane, var in passed:
-        value = str(env.get(var, ""))
-        if not re.fullmatch(r"\s*\$\{\{.*\}\}\s*", value, re.DOTALL) or value.count("${{") != 1:
-            problems.append(f"verdict: {var} is not one expression")
-            continue
-        try:
-            tree = parse_expression(value)
-        except ExpressionError as exc:
-            problems.append(f"verdict: {var}: {exc}")
-            continue
-        if tree != lane_result_template(lane):
-            problems.append(f"verdict: {var} is not the {lane} result template")
+    allowed = {("postsubmit.yml", lane) for lane, config in tier["lanes"].items()
+               if config["workflow"] in REPORTERS}
+    for lane, config in tier["lanes"].items():
+        if config["workflow"] in REPORTERS:
+            allowed.add((config["workflow"], REPORTERS[config["workflow"]][0]))
+    files = {"postsubmit.yml": caller, **{tier["lanes"][lane]["workflow"]: wf for lane, wf in lanes.items()}}
+    for file, workflow in files.items():
+        top = workflow.get("permissions")
+        if not isinstance(top, dict) or top.get("issues", "none") != "none":
+            problems.append(f"{file}: the workflow-level permissions are not a mapping without issues")
+        for name, job in workflow["jobs"].items():
+            block = job.get("permissions")
+            if not isinstance(block, dict):
+                problems.append(f"{file}/{name}: no explicit permissions mapping")
+                continue
+            if block.get("issues", "none") != "none" and (file, name) not in allowed:
+                problems.append(f"{file}/{name}: issues: {block['issues']} outside the named reporter")
+    for file, (name, condition) in REPORTERS.items():
+        if file in files:
+            reporter = files[file]["jobs"].get(name)
+            if reporter is None:
+                problems.append(f"{file}: no reporter job {name!r}")
+            elif str(reporter.get("if", "")).strip() != condition:
+                problems.append(f"{file}/{name}: condition is not exactly {condition!r}")
     return problems
-
-
-def issue_writer_problems(caller: dict, lane: str, called: dict) -> list[str]:
-    """Every called job that writes issues must be provably off for every
-    caller event under the caller's inputs."""
-    writers = [name for name, job in called["jobs"].items()
-               if any(ISSUE_WRITE.search(str(step.get("run", "")) + str(step.get("uses", "")))
-                      for step in job.get("steps") or [])]
-    if not writers:
-        return [f"{lane}: found no issue-writing job, so this check read nothing"]
-    problems = []
-    for event in triggers(caller):
-        env = caller_env(event, caller["jobs"][lane], called)
-        for name in writers:
-            if job_condition(called["jobs"][name], env) is not False:
-                problems.append(f"{lane}/{name}: may write issues on {event}")
-    return problems
-
-
-class ExpressionTests(unittest.TestCase):
-    def test_parses_precedence_and_conjuncts(self):
-        tree = parse_expression("${{ a == 'x' && (b || c) && !d }}")
-        self.assertEqual(conjuncts(tree), [("cmp", "==", ("ref", "a"), ("str", "x")),
-                                           ("or", ("ref", "b"), ("ref", "c")), ("not", ("ref", "d"))])
-        self.assertEqual(len(conjuncts(parse_expression("a && b || c"))), 1)
-
-    def test_three_valued_evaluation(self):
-        env = {"github.event_name": "push", "inputs.report_issue": False}
-        self.assertIs(evaluate(parse_expression("format('{0}', inputs.report_issue) != 'false'"), env), False)
-        self.assertEqual(evaluate(parse_expression("format('{0}', inputs.x)"), {"inputs.x": None}), "")
-        self.assertIs(evaluate(parse_expression("github.event_name == 'schedule' || unknown.x"), env), UNKNOWN)
-        self.assertIs(evaluate(parse_expression("github.event_name == 'schedule' && unknown.x"), env), False)
-        self.assertIs(job_condition({"needs": "a"}, env), UNKNOWN)
-        self.assertIs(job_condition({"if": "github.event_name == 'push'"}, env), True)
-
-    def test_unparseable_is_rejected(self):
-        with self.assertRaises(ExpressionError):
-            parse_expression("a == ")
-        # A condition the evaluator cannot read counts as runnable.
-        self.assertIs(job_condition({"if": "a ==="}, {}), UNKNOWN)
 
 
 class PostsubmitWorkflowTests(unittest.TestCase):
@@ -470,6 +314,7 @@ class PostsubmitWorkflowTests(unittest.TestCase):
         self.workflow = load("postsubmit.yml")
         self.jobs = self.workflow["jobs"]
         self.tier = postsubmit.load_tier()
+        self.lanes = lane_workflows(self.tier)
 
     def test_triggers_are_main_pushes_a_backstop_cron_and_dispatch(self):
         on = triggers(self.workflow)
@@ -478,14 +323,18 @@ class PostsubmitWorkflowTests(unittest.TestCase):
         # The tier never reports on a pull request or merge group, where it
         # could be mistaken for a gate.
 
-    def test_pushes_coalesce_to_the_newest_tip(self):
-        # false keeps the executing run and lets GitHub replace an older
-        # pending run with the newest; true would cancel a run that is nearly
-        # done every time something merges.
-        self.assertEqual(concurrency_problems(self.workflow, {}), [])
+    def test_conditions_inputs_and_verdict_wiring_are_exact(self):
+        self.assertEqual(contract_problems(self.workflow, self.lanes), [])
 
-    def test_select_is_fork_guarded_and_every_other_job_follows_it(self):
-        self.assertEqual(guard_problems(self.workflow), [])
+    def test_rendered_concurrency_groups_never_collide(self):
+        # false keeps the executing run and lets GitHub replace an older
+        # pending run with the newest. A called workflow's group renders with
+        # the caller's github context, so it must still differ from the
+        # caller's group and from the lane's own run on main.
+        self.assertEqual(concurrency_problems(self.workflow, self.lanes), [])
+
+    def test_permissions_are_explicit_and_only_the_reporter_writes_issues(self):
+        self.assertEqual(permission_problems(self.workflow, self.lanes, self.tier), [])
 
     def test_every_lane_is_a_call_of_a_callable_workflow(self):
         for lane, config in self.tier["lanes"].items():
@@ -493,14 +342,12 @@ class PostsubmitWorkflowTests(unittest.TestCase):
                 job = self.jobs.get(lane)
                 self.assertIsNotNone(job, f"postsubmit.yml has no job {lane!r}")
                 self.assertEqual(job["uses"], f"./.github/workflows/{config['workflow']}")
-                called = load(config["workflow"])
-                self.assertIn("workflow_call", triggers(called),
+                self.assertIn("workflow_call", triggers(self.lanes[lane]),
                               f"{config['workflow']} is not callable (no on: workflow_call)")
 
     def test_caller_grants_what_each_called_workflow_declares(self):
         rank = {"none": 0, "read": 1, "write": 2}
-        for lane, config in self.tier["lanes"].items():
-            called = load(config["workflow"])
+        for lane, called in self.lanes.items():
             declared: dict[str, str] = {}
             for block in [called.get("permissions") or {}] + [
                     (job.get("permissions") or {}) for job in called["jobs"].values()]:
@@ -514,64 +361,13 @@ class PostsubmitWorkflowTests(unittest.TestCase):
                 with self.subTest(lane=lane, scope=scope):
                     self.assertGreaterEqual(rank.get(granted.get(scope, "none"), 0), rank[level])
 
-    def test_called_concurrency_cannot_collide_with_the_standalone_run(self):
-        # A called workflow's github context is the caller's. A group built
-        # only from github.ref is the same string for the caller's run and the
-        # workflow's own scheduled run on main, so one cancels the other.
-        # github.workflow must be one of the group's expressions, not text.
-        called = {config["workflow"]: load(config["workflow"]) for config in self.tier["lanes"].values()}
-        self.assertTrue(any(c.get("concurrency") for c in called.values()))  # control: a group was read
-        self.assertEqual(concurrency_problems(self.workflow, called), [])
-
-    def test_called_issue_reporting_is_off(self):
-        # The called nightly files and closes its own tracking issue. A
-        # postsubmit run is a different measurement and must leave it alone:
-        # the caller passes false and every issue-writing job's own predicate
-        # is provably false under it, for every event that starts postsubmit.
-        nightly_call = triggers(load("nightly-full-build.yml")).get("workflow_call") or {}
-        self.assertIn("report_issue", nightly_call.get("inputs") or {})
-        self.assertIs(self.jobs["full-suite"]["with"]["report_issue"], False)
-        for lane, config in self.tier["lanes"].items():
-            with self.subTest(lane=lane):
-                self.assertEqual(issue_writer_problems(self.workflow, lane, load(config["workflow"])), [])
-
-    def test_full_suite_is_judged_by_its_own_computed_result(self):
-        # A called workflow whose every job was skipped still reports success,
-        # so the verdict reads the result the full suite itself computed.
-        for lane, config in self.tier["lanes"].items():
-            with self.subTest(lane=lane):
-                called_call = triggers(load(config["workflow"])).get("workflow_call") or {}
-                output = (called_call.get("outputs") or {}).get("result") or {}
-                self.assertEqual(template_expressions(output.get("value", "")),
-                                 [("ref", "jobs.report.outputs.result")])
-
-    def test_verdict_reads_every_lane_and_runs_after_failures(self):
-        self.assertEqual(set(self.jobs["verdict"]["needs"]), {"select", *self.tier["lanes"]})
-        self.assertEqual(verdict_wiring_problems(self.workflow, self.tier["lanes"]), [])
-
     def test_run_fits_under_the_stale_run_reaper(self):
-        # Lanes run in parallel and a lane's jobs run along its `needs`
-        # chains, so the run lasts as long as the longest chain of any lane,
-        # then the verdict. A reaped run is cancelled whole and leaves no
-        # verdict. Every event that starts postsubmit is checked.
-        cutoff = reaper_cutoff()
-        for lane, config in self.tier["lanes"].items():
-            with self.subTest(lane=lane):
-                self.assertEqual(budget_overruns(self.workflow, lane, load(config["workflow"]), cutoff), [])
-
-    def test_every_gating_lane_runs_something_on_every_event(self):
-        # A called workflow whose every job is skipped reports success to the
-        # caller, so a gating lane must have a job that provably runs for
-        # every event that starts postsubmit.
-        for lane, config in self.tier["lanes"].items():
-            if not config["gates"]:
-                continue
-            called = load(config["workflow"])
-            for event in triggers(self.workflow):
-                with self.subTest(lane=lane, event=event):
-                    env = caller_env(event, self.jobs[lane], called)
-                    self.assertTrue(any(job_condition(job, env) is True and "steps" in job
-                                        for job in called["jobs"].values()))
+        # Every job the run can start counts, whatever its condition and for
+        # every event: a lane costs its longest needs chain, each matrix at
+        # full size. The reaper cancels a run whose age in whole minutes is
+        # above the cutoff (stale_run_reaper.py: `if age <= limit: continue`),
+        # so a run that ends at the cutoff survives.
+        self.assertLessEqual(run_minutes(self.workflow, self.lanes), reaper_cutoff())
 
     def test_no_job_can_be_mistaken_for_a_required_context(self):
         # The base health detector and the merge queue read required contexts
@@ -579,8 +375,8 @@ class PostsubmitWorkflowTests(unittest.TestCase):
         required = set(base_poison_detector.required_contexts())
         self.assertIn("macos", required)  # control: the contract was read
         names = {job.get("name", key) for key, job in self.jobs.items()}
-        for config in self.tier["lanes"].values():
-            names |= {job.get("name", key) for key, job in load(config["workflow"])["jobs"].items()}
+        for workflow in self.lanes.values():
+            names |= {job.get("name", key) for key, job in workflow["jobs"].items()}
         self.assertFalse(names & required, names & required)
 
 
@@ -590,105 +386,167 @@ class NegativeControlTests(unittest.TestCase):
 
     def setUp(self):
         self.workflow = load("postsubmit.yml")
-        self.nightly = load("nightly-full-build.yml")
         self.tier = postsubmit.load_tier()
+        self.lanes = lane_workflows(self.tier)
         self.cutoff = reaper_cutoff()
 
-    def mutated(self, job: str, key: str, value) -> dict:
+    def caller_with(self, job: str, key: str, value) -> dict:
         workflow = copy.deepcopy(self.workflow)
         workflow["jobs"][job][key] = value
         return workflow
 
-    def test_a_disjunct_cannot_override_the_fork_guard(self):
-        bypass = self.mutated("select", "if", self.workflow["jobs"]["select"]["if"]
-                              + " || github.event_name == 'workflow_dispatch'")
-        self.assertTrue(guard_problems(bypass))
-        paren = self.mutated("select", "if", "(" + self.workflow["jobs"]["select"]["if"] + ") || true")
-        self.assertTrue(guard_problems(paren))
+    def nightly_with(self, mutate) -> dict:
+        lanes = copy.deepcopy(self.lanes)
+        mutate(lanes["full-suite"])
+        return lanes
 
-    def test_a_disjunct_cannot_override_the_select_dependency(self):
-        for job in ("full-suite", "verdict"):
-            with self.subTest(job=job):
-                bypass = self.mutated(job, "if", self.workflow["jobs"][job]["if"] + " || always()")
-                self.assertTrue(guard_problems(bypass))
+    # Conditions and wiring.
 
-    def test_concurrency_key_is_compared_exactly(self):
-        for group in ("postsubmit-github.ref", "postsubmit-${{ github.ref }}-x", "${{ github.workflow }}"):
-            with self.subTest(group=group):
-                literal = copy.deepcopy(self.workflow)
-                literal["concurrency"]["group"] = group
-                self.assertTrue(concurrency_problems(literal, {}))
+    def test_a_disjunct_cannot_override_a_guard(self):
+        for job, value in (
+                ("select", SELECT_IF + " || github.event_name == 'workflow_dispatch'"),
+                ("select", "(" + SELECT_IF + ") || true"),
+                ("full-suite", LANE_IF + " || always()"),
+                ("verdict", VERDICT_IF + " || true")):
+            with self.subTest(job=job, value=value):
+                self.assertTrue(contract_problems(self.caller_with(job, "if", value), self.lanes))
+
+    def test_the_verdict_has_no_success_gate(self):
+        for value in ("success() && needs.select.outputs.run == 'true'",
+                      "always() && needs.select.outputs.run == 'true' && needs.full-suite.result == 'success'",
+                      "needs.select.outputs.run == 'true'"):
+            with self.subTest(value=value):
+                self.assertTrue(contract_problems(self.caller_with("verdict", "if", value), self.lanes))
+
+    def test_the_verdict_step_is_exact(self):
+        def with_step(**changes) -> dict:
+            workflow = copy.deepcopy(self.workflow)
+            step = next(s for s in workflow["jobs"]["verdict"]["steps"] if s.get("id") == "verdict")
+            step.update(changes)
+            return workflow
+        for name, workflow in {
+                "returns success without the output": with_step(env={**VERDICT_ENV, "FULL_SUITE": (
+                    "${{ needs.full-suite.result == 'success' && 'success' "
+                    "|| (needs.full-suite.outputs.result || 'no-result') }}")}),
+                "text holds the expression": with_step(env={**VERDICT_ENV, "FULL_SUITE": (
+                    "success # " + VERDICT_ENV["FULL_SUITE"])}),
+                "command ignores the lane": with_step(run=VERDICT_RUN.replace(
+                    '--lane "full-suite=${FULL_SUITE}"', '--lane "full-suite=success"')),
+                "command swallows the exit": with_step(run=VERDICT_RUN.replace('exit "$status"', "exit 0")),
+                "step is skippable": with_step(**{"if": "success()"}),
+        }.items():
+            with self.subTest(name=name):
+                self.assertTrue(contract_problems(workflow, self.lanes))
+        upload = copy.deepcopy(self.workflow)
+        upload["jobs"]["verdict"]["steps"][-1]["if"] = "success()"
+        self.assertTrue(contract_problems(upload, self.lanes))
+
+    def test_the_lane_result_output_is_exact(self):
+        lanes = self.nightly_with(lambda wf: triggers(wf)["workflow_call"]["outputs"]["result"].update(
+            value="${{ jobs.report.outputs.result || 'success' }}"))
+        self.assertTrue(contract_problems(self.workflow, lanes))
+
+    def test_the_lane_inputs_are_exact(self):
+        for value in ({"report_issue": "${{ github.event_name != 'push' }}"}, {}, {"report_issue": True}):
+            with self.subTest(value=value):
+                self.assertTrue(contract_problems(self.caller_with("full-suite", "with", value), self.lanes))
+
+    # Concurrency.
+
+    def test_rendered_groups_that_collide_are_caught(self):
+        def caller_group(group):
+            workflow = copy.deepcopy(self.workflow)
+            workflow["concurrency"]["group"] = group
+            return workflow
+
+        def lane_group(group):
+            return self.nightly_with(lambda wf: wf["concurrency"].update(group=group))
+        for name, caller, lanes in (
+                # Different templates, one rendered name (GitHub ignores case).
+                ("caller name vs workflow name", self.workflow, lane_group("${{ github.workflow }}-${{ github.ref }}")),
+                ("literal caller name", self.workflow, lane_group("postsubmit-${{ github.ref }}")),
+                # Same render for the called and the standalone lane.
+                ("no workflow in lane group", self.workflow, lane_group("nightly-full-suite-${{ github.ref }}")),
+                ("caller takes the lane's", caller_group("Postsubmit-full-suite-refs/heads/main"), self.lanes),
+                ("unrenderable", caller_group("postsubmit-${{ github.head_ref || github.ref }}"), self.lanes)):
+            with self.subTest(name=name):
+                self.assertTrue(concurrency_problems(caller, lanes))
         cancelling = copy.deepcopy(self.workflow)
         cancelling["concurrency"]["cancel-in-progress"] = True
-        self.assertTrue(concurrency_problems(cancelling, {}))
-        for group in ("nightly-github.workflow-${{ github.ref }}", "${{ github.ref }}",
-                      "nightly-${{ 'github.workflow' }}-${{ github.ref }}"):
-            with self.subTest(called_group=group):
-                nightly = copy.deepcopy(self.nightly)
-                nightly["concurrency"]["group"] = group
-                self.assertTrue(concurrency_problems(self.workflow, {"nightly-full-build.yml": nightly}))
+        self.assertTrue(concurrency_problems(cancelling, self.lanes))
 
-    def test_verdict_must_read_the_lane_output(self):
-        steps = copy.deepcopy(self.workflow["jobs"]["verdict"]["steps"])
-        step = next(s for s in steps if "env" in s and "FULL_SUITE" in s["env"])
-        for fake in (
-                # keeps the old substring and still returns success without the output
-                "${{ needs.full-suite.result == 'success' && 'success' "
-                "|| (needs.full-suite.outputs.result || 'no-result') }}",
-                "${{ needs.full-suite.result }}",
-                "success ${{ needs.full-suite.result == 'success' && (needs.full-suite.outputs.result "
-                "|| 'no-result') || needs.full-suite.result }}"):
-            with self.subTest(fake=fake):
-                step["env"]["FULL_SUITE"] = fake
-                self.assertTrue(verdict_wiring_problems(self.mutated("verdict", "steps", steps),
-                                                        self.tier["lanes"]))
+    # Permissions.
 
-    def test_verdict_must_run_after_failures(self):
-        self.assertTrue(verdict_wiring_problems(
-            self.mutated("verdict", "if", "needs.select.outputs.run == 'true'"), self.tier["lanes"]))
+    def test_issue_writes_outside_the_reporter_are_caught(self):
+        for name, lanes in (
+                ("report job writes", self.nightly_with(
+                    lambda wf: wf["jobs"]["report"]["permissions"].update(issues="write"))),
+                ("workflow level writes", self.nightly_with(
+                    lambda wf: wf["permissions"].update(issues="write"))),
+                ("a job without its own block", self.nightly_with(
+                    lambda wf: wf["jobs"]["full-build"].pop("permissions"))),
+                ("write-all", self.nightly_with(
+                    lambda wf: wf["jobs"]["full-build"].update(permissions="write-all"))),
+                ("reporter condition opened", self.nightly_with(
+                    lambda wf: wf["jobs"]["tracker"].update(
+                        **{"if": REPORTERS["nightly-full-build.yml"][1] + " || github.event_name == 'push'"})))):
+            with self.subTest(name=name):
+                self.assertTrue(permission_problems(self.workflow, lanes, self.tier))
+        select = self.caller_with("select", "permissions", {"contents": "read", "issues": "write"})
+        self.assertTrue(permission_problems(select, self.lanes, self.tier))
 
-    def test_issue_writer_predicate_must_be_provably_off(self):
-        for predicate in (
-                self.nightly["jobs"]["tracker"]["if"] + " || github.event_name == 'push'",
-                "always() && github.ref == 'refs/heads/main'"):
-            with self.subTest(predicate=predicate):
-                nightly = copy.deepcopy(self.nightly)
-                nightly["jobs"]["tracker"]["if"] = predicate
-                self.assertTrue(issue_writer_problems(self.workflow, "full-suite", nightly))
-        # And a caller that stops passing false turns it back on.
-        caller = copy.deepcopy(self.workflow)
-        caller["jobs"]["full-suite"]["with"] = {}
-        self.assertTrue(issue_writer_problems(caller, "full-suite", self.nightly))
+    # Budget: every job counts, whatever its condition.
 
-    def long_job(self, condition: str) -> dict:
-        nightly = copy.deepcopy(self.nightly)
-        nightly["jobs"]["late"] = {"needs": "report", "if": condition, "runs-on": "ubuntu-latest",
-                                   "timeout-minutes": 60, "steps": [{"run": "true"}]}
-        return nightly
+    def late_job(self, condition: str, **extra) -> dict:
+        def add(wf):
+            wf["jobs"]["late"] = {"needs": "report", "if": condition, "runs-on": "ubuntu-latest",
+                                  "timeout-minutes": 60, "steps": [{"run": "true"}], **extra}
+        return self.nightly_with(add)
 
-    def test_budget_keeps_a_report_issue_job_that_admits_false(self):
-        overruns = budget_overruns(self.workflow, "full-suite",
-                                   self.long_job("always() && format('{0}', inputs.report_issue) != 'true'"),
-                                   self.cutoff)
-        self.assertIn("late", {job for _, job, _ in overruns})
+    def assert_over(self, caller: dict, lanes: dict) -> None:
+        self.assertGreater(run_minutes(caller, lanes), self.cutoff)
 
-    def test_budget_keeps_schedule_only_and_dispatch_only_jobs(self):
+    def test_a_short_circuit_operand_is_counted(self):
+        self.assert_over(self.workflow, self.late_job("always() && !((github.event_name == 'schedule' || 'yes') == true)"))
+
+    def test_an_expression_valued_input_is_counted(self):
+        caller = self.caller_with("full-suite", "with", {"report_issue": "${{ github.event_name != 'push' }}"})
+        self.assert_over(caller, self.late_job("always() && format('{0}', inputs.report_issue) == 'true'"))
+
+    def test_a_typed_default_is_counted(self):
+        lanes = self.late_job("inputs.quiet != true")
+        triggers(lanes["full-suite"])["workflow_call"]["inputs"]["quiet"] = {"type": "boolean", "default": True}
+        self.assert_over(self.workflow, lanes)
+
+    def test_schedule_only_and_dispatch_only_jobs_are_counted(self):
         for event in ("schedule", "workflow_dispatch"):
             with self.subTest(event=event):
-                overruns = budget_overruns(self.workflow, "full-suite",
-                                           self.long_job(f"always() && github.event_name == '{event}'"),
-                                           self.cutoff)
-                self.assertEqual({(e, j) for e, j, _ in overruns}, {(event, "late")})
+                self.assert_over(self.workflow, self.late_job(f"github.event_name == '{event}'"))
 
-    def test_budget_drops_only_a_provably_false_job(self):
-        # The real tracker is provably off when the caller passes false, so
-        # even a long one adds nothing; the same job is counted when it is not.
-        nightly = copy.deepcopy(self.nightly)
-        nightly["jobs"]["tracker"]["timeout-minutes"] = 60
-        self.assertEqual(budget_overruns(self.workflow, "full-suite", nightly, self.cutoff), [])
-        caller = copy.deepcopy(self.workflow)
-        caller["jobs"]["full-suite"]["with"] = {"report_issue": True}
-        self.assertTrue(budget_overruns(caller, "full-suite", nightly, self.cutoff))
+    def test_a_serialized_matrix_is_counted_per_wave(self):
+        lanes = self.nightly_with(lambda wf: wf["jobs"]["full-build"]["strategy"].update({"max-parallel": 1}))
+        self.assertEqual(longest_chain(lanes["full-suite"]["jobs"], job_minutes),
+                         2 * 216 + 8 + 5)
+        self.assert_over(self.workflow, lanes)
+
+    def test_an_unbounded_job_fails(self):
+        for name, mutate in (
+                ("computed matrix", lambda wf: wf["jobs"]["full-build"]["strategy"].update(
+                    matrix="${{ fromJSON(needs.plan.outputs.matrix) }}")),
+                ("computed axis", lambda wf: wf["jobs"]["full-build"]["strategy"]["matrix"].update(
+                    shard="${{ fromJSON('[1,2,3]') }}")),
+                ("computed timeout", lambda wf: wf["jobs"]["report"].update(
+                    **{"timeout-minutes": "${{ inputs.minutes }}"}))):
+            with self.subTest(name=name), self.assertRaises(Unbounded):
+                run_minutes(self.workflow, self.nightly_with(mutate))
+
+    def test_a_job_without_a_timeout_costs_the_default(self):
+        lanes = self.nightly_with(lambda wf: wf["jobs"]["tracker"].pop("timeout-minutes"))
+        self.assertEqual(longest_chain(lanes["full-suite"]["jobs"], job_minutes), 216 + 8 + DEFAULT_JOB_TIMEOUT)
+
+    def test_the_real_budget_counts_the_skipped_tracker(self):
+        # The tracker is off for a postsubmit call but still counted.
+        self.assertEqual(run_minutes(self.workflow, self.lanes), QUEUE_ALLOWANCE + 3 + (216 + 8 + 5) + 3)
 
 
 REPO = "Generous-Corp/pulp"
@@ -717,7 +575,8 @@ class LastRunTests(unittest.TestCase):
     """Only a green run of this workflow file on the canonical main, with its
     own verdict artifact, is evidence; anything else means test."""
 
-    def last(self, runs: list[dict], artifacts: dict[int, list[dict]], current=None, workflow_path=None):
+    def last(self, runs: list[dict], artifacts: dict[int, list[dict]], current=None, workflow_path=None,
+             sha=None):
         def fetch(path: str) -> dict:
             if path.endswith("/actions/workflows/postsubmit.yml"):
                 return {"id": WORKFLOW_ID, "path": workflow_path or postsubmit.WORKFLOW_PATH}
@@ -727,13 +586,54 @@ class LastRunTests(unittest.TestCase):
             if match:
                 return {"artifacts": artifacts.get(int(match.group(1)), [])}
             raise AssertionError(path)
-        return postsubmit.last_tested(fetch, REPO, current)[0]
+        return postsubmit.last_tested(fetch, REPO, current, sha=sha)[0]
 
     def test_the_newest_green_run_with_a_verdict_is_the_evidence(self):
         older = run_payload(1, "2026-12-14T08:00:00Z")
         newer = run_payload(2, "2026-12-14T09:00:00Z")
         found = self.last([older, newer], {1: [artifact_payload(older)], 2: [artifact_payload(newer)]})
-        self.assertEqual(found, {"sha": "sha2", "started_at": "2026-12-14T09:00:00Z", "run_id": 2})
+        self.assertEqual(found, {"sha": "sha2", "started_at": "2026-12-14T09:00:00Z", "run_id": 2,
+                                 "head_attempt": "none"})
+
+    def test_a_red_retest_of_a_green_commit_is_the_latest_attempt(self):
+        # Run 1 tested X green; run 2, a manual retest of X, went red. The
+        # baseline stays run 1, but the latest attempt at X is red, so select
+        # tests X again instead of skipping it.
+        green = run_payload(1, "2026-12-14T08:00:00Z", head_sha="X")
+        red = run_payload(2, "2026-12-14T09:00:00Z", head_sha="X", conclusion="failure",
+                          event="workflow_dispatch")
+        found = self.last([red, green], {1: [artifact_payload(green)], 2: [artifact_payload(red)]}, sha="X")
+        self.assertEqual((found["run_id"], found["head_attempt"]), (1, "red"))
+        self.assertTrue(postsubmit.select("schedule", "X", "2026-12-14T10:00:00Z", found, None,
+                                          {"min_merges": 20, "max_hours": 6})[0])
+        cancelled = run_payload(2, "2026-12-14T09:00:00Z", head_sha="X", conclusion="cancelled")
+        self.assertEqual(self.last([cancelled, green], {1: [artifact_payload(green)]}, sha="X")["head_attempt"],
+                         "red")
+        # Then a green retest makes it green again.
+        again = run_payload(3, "2026-12-14T10:00:00Z", head_sha="X")
+        found = self.last([again, red, green], {1: [artifact_payload(green)], 3: [artifact_payload(again)]},
+                          sha="X")
+        self.assertEqual((found["run_id"], found["head_attempt"]), (3, "green"))
+        self.assertFalse(postsubmit.select("schedule", "X", "2026-12-15T10:00:00Z", found, None,
+                                           {"min_merges": 20, "max_hours": 6})[0])
+
+    def test_a_run_that_decided_not_to_test_is_not_an_attempt(self):
+        tested = run_payload(1, "2026-12-14T08:00:00Z", head_sha="X")
+        skipped = run_payload(2, "2026-12-14T09:00:00Z", head_sha="X")
+        self.assertEqual(self.last([skipped, tested], {1: [artifact_payload(tested)]}, sha="X")["head_attempt"],
+                         "green")
+        other = run_payload(3, "2026-12-14T09:30:00Z", head_sha="Y", conclusion="failure")
+        self.assertEqual(self.last([other, tested], {1: [artifact_payload(tested)]}, sha="X")["head_attempt"],
+                         "green")
+        fork = run_payload(4, "2026-12-14T09:40:00Z", head_sha="X", conclusion="failure",
+                           head_repository={"id": 9, "full_name": "someone/pulp"})
+        self.assertEqual(self.last([fork, tested], {1: [artifact_payload(tested)]}, sha="X")["head_attempt"],
+                         "green")
+
+    def test_an_ambiguous_latest_attempt_means_test(self):
+        tested = run_payload(1, "2026-12-14T08:00:00Z", head_sha="X")
+        self.assertIsNone(self.last([tested], {1: [artifact_payload(tested), artifact_payload(tested)]},
+                                    sha="X"))
 
     def test_a_run_that_decided_not_to_test_is_passed_over(self):
         tested = run_payload(1, "2026-12-14T08:00:00Z")
@@ -818,7 +718,7 @@ class LastRunTests(unittest.TestCase):
             postsubmit._gh_fetch = broken
             try:
                 self.assertEqual(postsubmit.main(["last-run", "--repo", REPO, "--run-id", "1",
-                                                  "--out", str(out)]), 0)
+                                                  "--sha", "X", "--out", str(out)]), 0)
             finally:
                 postsubmit._gh_fetch = original
             self.assertFalse(out.exists())
@@ -830,6 +730,7 @@ class LastRunTests(unittest.TestCase):
         self.assertNotIn("actions/artifacts", run)
         self.assertIn("postsubmit.py last-run", run)
         self.assertRegex(run, r'if \[ "\$EVENT" != "workflow_dispatch" \]; then\s+python3 tools/ci/postsubmit.py last-run')
+        self.assertIn('--sha "$SHA"', run)
 
 
 def compare_payload(chain: list[str], extra: dict[str, str] | None = None, status: str = "ahead",
@@ -862,8 +763,17 @@ class SelectTests(unittest.TestCase):
         self.assertTrue(self.select("x", last=None))
         self.assertTrue(self.select("base", event="workflow_dispatch"))
 
-    def test_the_last_tested_commit_is_never_retested(self):
-        self.assertFalse(self.select("base", now="2026-12-15T12:00:00Z"))
+    def test_a_commit_whose_latest_attempt_is_green_is_not_retested(self):
+        green = {**self.LAST, "head_attempt": "green"}
+        self.assertFalse(self.select("base", now="2026-12-15T12:00:00Z", last=green))
+
+    def test_a_commit_whose_latest_attempt_is_red_is_retested(self):
+        # Even when the cadence baseline is a green run of the same commit.
+        for attempt in ("red", "ambiguous"):
+            with self.subTest(attempt=attempt):
+                self.assertTrue(self.select("base", now="2026-12-14T10:30:00Z",
+                                            last={**self.LAST, "head_attempt": attempt},
+                                            compare={"status": "identical", "commits": [], "total_commits": 0}))
 
     def test_counts_first_parent_merges_not_pr_commits(self):
         # Two merges, each bringing side commits: 2 merges, under 3.
