@@ -7518,7 +7518,7 @@ down this list before touching build code:
    the capacity-1 VM ahead of a tagged release.
 3. **GitHub-hosted macOS concurrency is effectively ~1 job at a time.** The
    release's `darwin-x64` and universal-arch-gate legs both land on hosted
-   `macos-15`, where they queue behind *advisory* lanes — sanitizers (×4 per PR),
+   `macos-15`, where they queue behind *advisory* lanes — sanitizers (nightly and on dispatch),
    coverage, `sandbox-e2e`, Android, Intel-portability, consumer smoke. None of
    those are required checks; the release is. It loses to all of them.
 4. **The m5 `pulp-release` lane YIELDS to `Build and Test`.** Its tartci profile
@@ -7591,8 +7591,8 @@ Every advisory hosted lane that runs on `pull_request` already groups per PR ref
 with `cancel-in-progress` on for PR events, so a new push retires the previous
 head's runs. That includes `codeql-advanced.yml` (five hosted jobs, one on macOS; C++ runs
 nightly in 15 shards, see `analyze-cpp`), pinned by `tools/scripts/test_codeql_workflow_concurrency.py`. A backlog of
-Coverage / Sanitizers / CodeQL runs is therefore one run per *open PR*, not
-superseded heads; check `head_branch` for duplicates before reaching for more
+Coverage / CodeQL runs is therefore one run per *open PR*, not
+superseded heads (Sanitizers run nightly and on dispatch, not per PR); check `head_branch` for duplicates before reaching for more
 concurrency settings. Required checks keep their own non-cancelling groups.
 
 ### A step gated on `!= 'pull_request'` also fires on `merge_group`
@@ -11272,10 +11272,10 @@ alias layer is part of #462.
 - `AddressSanitizer (macOS ARM64)`
 - `ThreadSanitizer (macOS ARM64)`
 - `UndefinedBehaviorSanitizer (macOS ARM64)`
-- `RealtimeSanitizer (Linux x86_64, Clang 18)`
+- `RealtimeSanitizer (Linux x86_64, Clang 20)`
 
-These run via `.github/workflows/sanitizers.yml` on `workflow_dispatch`
-only and are tracked in the checked-in JSON under `advisory_status_checks`
+These run via `.github/workflows/sanitizers.yml`: ASan, TSan and UBSan on the
+nightly schedule and `workflow_dispatch`, RTSan on `workflow_dispatch` only. They are tracked in the checked-in JSON under `advisory_status_checks`
 for visibility/drift, never inside `rules[].required_status_checks`.
 
 **Drift enforcement:** `.github/workflows/ruleset-drift-check.yml` runs
@@ -14556,6 +14556,9 @@ render-stall verdict used by `superconvolver_runner.mjs`) before the
 SuperConvolver runner, so a change to that verdict is proven on synthetic
 timings rather than on a runner's scheduler.
 
+## Sanitizers run on schedule and dispatch only
+
+`sanitizers.yml` has no `pull_request` trigger: ASan, TSan and UBSan run from the nightly schedule and `workflow_dispatch`; RTSan runs on `workflow_dispatch` only. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The nightly has its own concurrency group and is never cancelled by a dispatch. A `verdict` job folds the job results and the `offgate-report` job (lane `sanitizers-nightly`, registered in `tools/ci/offgate-lanes.json`) opens one issue on a failed, cancelled or timed-out scheduled run and closes it on the next green one. The reporter writes only to issues filed by `github-actions[bot]`, never to a same-title issue from anyone else. The base-health detector only admits `merge_group` events and reads required contexts, so it is not the alert path.
 
 ## Off-gate lanes report through one workflow
 
