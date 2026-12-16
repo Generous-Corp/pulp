@@ -1,22 +1,24 @@
-# Lists a pull request head's review items for Shipyard's review-verdict rule
-# (`[auto_merge] review_items_check` / `review_items_workflow` in
-# .shipyard/config.toml; Shipyard's docs/review-verdict-status.md, "Review
-# items"). The `review-items` job prints exactly one `review-items` annotation,
-# and the required review-verdict status is success only when the deciding
-# exact-head APPROVE accepts every id in it.
+# Lists a pull request head's review items (tools/scripts/review_items.py).
+# The producer is inert: nothing in Pulp reads the list, `.shipyard/config.toml`
+# does not set Shipyard's `review_items_check` / `review_items_workflow`, and
+# the required review-verdict status does not depend on it. The `review-items`
+# job prints exactly one `review-items` annotation in the format Shipyard's
+# reader parses (Shipyard's docs/review-verdict-status.md, "Review items").
+# Enforcing items waits on the prerequisites in Generous-Corp/pulp issue 13784,
+# among them a reader that verifies this producer's revision and the analysed
+# head and rejects a receipt computed under a superseded policy.
 #
-# Shipyard reads the newest pull_request_target run of this file on the head
-# sha without binding it to a pull request, so this job keeps three rules:
+# The job keeps three rules so that its list could be trusted later:
 # 1. It analyses exactly github.event.pull_request.head.sha, never a branch or
 #    refs/pull/N/head.
 # 2. The list depends only on that sha and the default branch revision this
-#    run checked out (the checker, both ledgers and the merge-base all come
-#    from that one revision). It never reads the event's base, labels, title,
-#    body or number, so a second pull request on the same head cannot produce
-#    a shorter list.
+#    run checked out (the checker, the hotspot registry and the merge-base all
+#    come from that one revision). It never reads the event's base, labels,
+#    title, body or number, so a second pull request on the same head cannot
+#    produce a shorter list.
 # 3. Nothing head-derived reaches the job log: the checker's output goes to a
 #    file (uploaded as an artifact when the job fails), and the only line
-#    printed is the annotation built from registry paths and ledger names.
+#    printed is the annotation built from registry paths and the ledger name.
 # The pull request's code is fetched as git objects and never checked out or
 # run.
 name: Review items
@@ -37,11 +39,12 @@ permissions:
 jobs:
   review-items:
     name: review-items
-    # An `edited` event is a retarget into main only when the payload carries a
-    # base change; a title or body edit has no effect on the list.
+    # Every `edited` event recomputes, not only a retarget: a reader takes the
+    # newest run on the head, so a run whose job was skipped for a title or
+    # body edit would stand in for the real list. The list depends only on the
+    # head and main, so recomputing it is always safe.
     if: >-
       github.workflow_ref == format('{0}/.github/workflows/review-items.yml@refs/heads/main', github.repository)
-      && (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

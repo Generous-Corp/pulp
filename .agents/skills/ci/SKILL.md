@@ -937,12 +937,14 @@ fails everywhere. The header fan-out guard is unchanged.
 
 **The producer** is the `review-items` job of `review-items.yml`. It runs on
 `pull_request_target` for pull requests into `main` (opened, reopened, a new
-head, and a retarget, which is an `edited` event whose payload carries a base
-change), only as main's copy of the file, fetches only
+head, and every `edited` event, a retarget included; a skipped run would be
+the newest run on the head), only as main's copy of the file, fetches only
 `github.event.pull_request.head.sha` as git objects, and runs `review_items.py
 items --base HEAD` from the default-branch checkout. It prints one
-`review-items` annotation and nothing head-derived. `review-verdict.yml` is
-unchanged; no Pulp workflow reads the annotation.
+`review-items` annotation and nothing head-derived. No Pulp workflow reads
+the annotation. `review-verdict.yml` also runs on `edited`, so a pull request
+retargeted into `main` at the same head is re-judged instead of keeping the
+refusal its old base got.
 
 **Before items can be enforced** (tracked in the follow-up issue): the reader
 must verify the producer's workflow revision and match the receipt to the

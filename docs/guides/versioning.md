@@ -287,7 +287,8 @@ header only tests include in the repo, still needs the trailer.
 
 The same workflow's script-test step runs `test_review_items.py`, which covers
 the **review-items producer** (`review_items.py`, run by `review-items.yml` on
-pull requests into `main`: opened, reopened, a new head, and a retarget). It lists a
+pull requests into `main`: opened, reopened, a new head, and any edit, a retarget
+included). It lists a
 change to a serialized hotspot, including its deletion or a rename away, as
 `hotspot:<path>`, and a change to the hotspot registry as `ledger:<path>`. The
 producer is inert: nothing reads its list yet, and `hotspot_edit_guard.py` is

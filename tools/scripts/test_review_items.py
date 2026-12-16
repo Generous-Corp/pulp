@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for review_items.py (the review-items producer) and the two workflows
-that carry its list to Shipyard's review-verdict rule."""
+"""Tests for review_items.py (the inert review-items producer), its workflow,
+and the review-verdict workflow's triggers."""
 from __future__ import annotations
 
 import contextlib
@@ -223,20 +223,34 @@ class WorkflowShape(unittest.TestCase):
         # Any `statuses/` write here would be a second writer racing it.
         self.assertNotIn("statuses/", code(workflow("review-verdict.yml")))
 
-    def test_review_verdict_workflow_is_mains(self) -> None:
-        # Nothing reads review items yet, so the consumer workflow takes no new
-        # trigger and no new permission (no completion event, no second writer).
+    def test_review_verdict_adds_only_the_edited_trigger(self) -> None:
+        # Nothing reads review items yet, so the verdict workflow takes no
+        # completion event and no new permission (no second writer, r2-f2).
         text = workflow("review-verdict.yml")
         self.assertNotRegex(text, r"workflows: \[[^\]]*Review items")
         self.assertNotRegex(text, r"(?m)^\s+checks: read$")
         self.assertRegex(workflow("review-items.yml"), r"(?m)^name: Review items$")
 
-    def test_a_retarget_without_a_head_change_regenerates_the_receipt(self) -> None:
-        # r4-f1: an edited event carries a base change only for a retarget.
+    def test_a_retarget_re_judges_the_review_verdict(self) -> None:
+        # r4-f1: the pinned script refuses a pull request whose base is not the
+        # default branch; only `edited` re-judges it after a retarget into main
+        # at the same head. The job is never skipped for an edit, so no skipped
+        # `review-verdict` check run can land on the head.
+        text = code(workflow("review-verdict.yml"))
+        on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        target = on.split("  pull_request_target:\n", 1)[1].split("\n  issue_comment:", 1)[0]
+        self.assertRegex(target, r"types: \[[^\]]*\bedited\b[^\]]*\]")
+        self.assertNotIn("changes.base", text)
+        self.assertNotIn("github.event.action", text)
+
+    def test_every_edit_regenerates_the_receipt(self) -> None:
+        # r4-f1: a retarget is an `edited` event. A reader takes the newest run
+        # on the head, so no edit may leave a run whose job was skipped.
         text = code(workflow("review-items.yml"))
         on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertRegex(on, r"types: \[[^\]]*\bedited\b[^\]]*\]")
-        self.assertIn("github.event.action != 'edited' || github.event.changes.base != null", text)
+        self.assertNotIn("changes.base", text)
+        self.assertNotIn("github.event.action", text)
 
     def test_the_items_job_runs_only_on_pull_request_target(self) -> None:
         text = workflow("review-items.yml")
@@ -268,6 +282,29 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('> "$RUNNER_TEMP/fetch.log" 2>&1', text)
         self.assertEqual(re.findall(r"(?m)^\s+cat .*$", text), ['          cat "$RUNNER_TEMP/annotation.txt"'])
         self.assertNotIn("persist-credentials: true", text)
+
+
+
+class InertDocs(unittest.TestCase):
+    """r3-f2: nothing activates review items, so no doc may say config does."""
+
+    def test_the_guard_documents_no_config_activation(self) -> None:
+        import hotspot_edit_guard
+        source = (HERE / "hotspot_edit_guard.py").read_text(encoding="utf-8")
+        self.assertNotIn("review_items_check", source)
+        self.assertNotIn("review_items_workflow", source)
+        self.assertNotIn("config.toml", hotspot_edit_guard.__doc__)
+        self.assertIn("listed, not enforced", hotspot_edit_guard.__doc__)
+
+    def test_the_producer_says_it_is_inert(self) -> None:
+        self.assertIn("inert producer", ri.__doc__)
+        self.assertNotIn("The decision is Shipyard's", ri.__doc__)
+        self.assertNotRegex(ri.__doc__, r"status is\s+`success` only when")
+
+    def test_the_items_workflow_says_it_is_inert(self) -> None:
+        header = workflow("review-items.yml").split("\nname:", 1)[0]
+        self.assertIn("The producer is inert", header)
+        self.assertNotRegex(header, r"status is success only when")
 
 
 if __name__ == "__main__":

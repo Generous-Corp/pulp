@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
 """Review items: the exceptions a guard leaves for the standing reviewer.
 
-`hotspot_edit_guard.py` used to fail a change to a `serialized` hotspot until
-the author wrote its own exception into a commit (`Serialized-Hotspot:`). The
-guard exists so that a regeneration of a serialized aggregate is seen in
-review, so the exception belongs to the reviewer instead: each such change is
-a review item with a stable id, and the required `review-verdict` status is
-`success` only when the reviewer's exact-head APPROVE accepts every id. Ids:
+This is an inert producer. It lists the changes a guard could one day leave
+to the standing reviewer instead of to an author-written exception, each as a
+review item with a stable id:
 
   hotspot:<registered path>    a serialized hotspot changed (or was removed)
   ledger:<ledger path>         the branch changed the hotspot registry
 
-The decision is Shipyard's (`[auto_merge] review_items_check` and
-`review_items_workflow`, Shipyard's docs/review-verdict-status.md, "Review
-items"): the items come only from the `review-items` job of
-`.github/workflows/review-items.yml` on the exact head, as one `review-items`
-annotation, and only the deciding exact-head APPROVE comment's
-`accept-review-item: <id>` trailer accepts them. This script is the producer.
-It decides nothing about verdicts and reads no comments.
+Nothing enforces or reads the list yet. `hotspot_edit_guard.py` still fails a
+serialized change unless a `Serialized-Hotspot:` commit line names the path,
+and the required `review-verdict` status does not depend on these items. The
+`review-items` job of `.github/workflows/review-items.yml` prints the list as
+one `review-items` annotation in the format Shipyard's review-items reader
+parses (Shipyard's docs/review-verdict-status.md, "Review items"), but Pulp's
+`.shipyard/config.toml` does not turn that reader on. Before it may: the
+reader must verify the producer's workflow revision and the analysed head,
+reject and recompute a receipt computed under a superseded policy, and the
+rest of the prerequisites in Generous-Corp/pulp issue 13784 must hold. This
+script decides nothing about verdicts and reads no comments.
 
 The list depends only on the head commit and the base revision it is given.
 The hotspot registry is read from the base revision (`git show`), never from a
@@ -112,8 +113,9 @@ def _escape(text: str) -> str:
 
 
 def annotation(items: list[dict[str, Any]]) -> str:
-    """The `review-items` annotation command Shipyard reads: one
-    `review-item: <id>` line per item and a `review-items-count: <n>` line."""
+    """The `review-items` annotation command, in the format Shipyard's reader
+    parses (not read by any Pulp gate yet): one `review-item: <id>` line per
+    item and a `review-items-count: <n>` line, and nothing else."""
     lines = [f"review-item: {item['id']}" for item in sorted(items, key=lambda i: i["id"])]
     lines.append(f"review-items-count: {len(items)}")
     return f"::notice title={ANNOTATION_TITLE}::{_escape(chr(10).join(lines))}"
@@ -139,7 +141,8 @@ def cmd_items(a: argparse.Namespace) -> int:
         print(f"review-items: none for {a.head} against {a.base}")
     # Each acceptance line is printed bare, as the reviewer's verdict carries it.
     for item in items:
-        print(f"review-items: {item['kind']}; the exact-head APPROVE must carry:")
+        print(f"review-items: {item['kind']}; once items are enforced, the exact-head APPROVE "
+              "would carry:")
         print(f"accept-review-item: {item['id']}")
     return 0
 

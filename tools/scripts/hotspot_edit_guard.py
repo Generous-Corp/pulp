@@ -27,18 +27,12 @@ commit on the branch with the line
 
   Serialized-Hotspot: <registered path> reason=<why this branch is the writer>
 
-What the item does depends on the base revision's `.shipyard/config.toml`
-(the base's, never the branch's, so a branch cannot switch it):
-
-- With `[auto_merge] review_items_check` and `review_items_workflow` set,
-  Shipyard's review-verdict rule requires the reviewer's exact-head APPROVE to
-  accept the item (tools/scripts/review_items.py lists it for that rule). Here
-  it is reported as needing that acknowledgement and does not fail, because
-  no verdict exists before the push. The `Serialized-Hotspot:` line is then
-  review context only (`author_note`): commit text is the author's, so it
-  accepts nothing.
-- Without them nothing would enforce the item, so the change fails unless a
-  `Serialized-Hotspot:` line names its path.
+The item is listed, not enforced: no configuration, workflow, pin or event
+changes what this guard decides. A serialized change fails unless a
+`Serialized-Hotspot:` line names its path, in a pull request and in a merge
+group alike, as it did before review items existed. The items are written only
+for the inert producer (tools/scripts/review_items.py); nothing reads them, and
+enforcing them waits on the prerequisites in Generous-Corp/pulp issue 13784.
 
 `--review-items-json PATH` writes every review item as JSON.
 
@@ -53,10 +47,8 @@ context (a local run) it falls back to origin/main as the clone last fetched
 it, so on a stale clone it judges the branch against an old main; fetch first.
 
 Exit codes: 0 no registered hotspot edited, or only serialized changes that
-are review items or carry a `Serialized-Hotspot:` line where items are not
-enforced; 1 any other registered hotspot change; 2 the registry or the git
-range could not be read, or no base
-resolved; 77 no base resolved under --skip-without-base (the ctest
+each carry a `Serialized-Hotspot:` line; 1 any other registered hotspot
+change; 2 the registry or the git range could not be read, or no base resolved; 77 no base resolved under --skip-without-base (the ctest
 registration's SKIP_RETURN_CODE: a checkout with no base to diff against, such
 as a scheduled run on main, has no branch edit to judge; a skip, not a pass).
 """
@@ -185,9 +177,6 @@ def serialized_author_notes(root: Path, base: str, head: str) -> dict[str, str]:
     if res.returncode != 0:
         raise RuntimeError(f"git log {anchor}..{head} failed: {res.stderr.strip()}")
     return {m.group(1): m.group(2) for m in SERIALIZED_NOTE.finditer(res.stdout)}
-
-
-REVIEW_ITEM_KEYS = ("review_items_check", "review_items_workflow")
 
 
 def refused_statuses(spot: dict) -> tuple[str, ...]:
