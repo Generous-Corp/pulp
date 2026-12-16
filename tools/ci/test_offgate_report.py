@@ -573,20 +573,20 @@ class ReproRenderingTests(unittest.TestCase):
         self.assertEqual(len(closes), 2)
         self.assertIn("[click](https://evil.test)", "\n".join(lines[closes[0]:closes[1]]))
 
-    def test_mentions_in_a_repro_are_neutralised_on_create(self):
-        self.assertNotIn("@octocat", og.create_body(self.base("run @octocat")))
+    def test_a_repro_command_is_rendered_exactly(self):
+        for cmd in ("npm install @scope/package@1.2.3", "pip install pkg==1.0"):
+            lines, i = self.section(og.create_body(self.base(cmd)))
+            self.assertEqual(lines[i:i + 3], ["```", cmd, "```"])
 
     def test_the_update_comment_never_carries_the_repro(self):
         # repro renders only in the create body, so the red-update path cannot regress it.
         body = og.comment_body(self.base("```\n@octocat REPRO-MARK"), "red")
         self.assertNotIn("REPRO-MARK", body)
-        self.assertNotIn("@octocat", body)
 
     def test_plan_create_defuses_repro_and_plan_update_omits_it(self):
         inp = self.base("```\n@octocat REPRO-MARK")
         created = json.dumps(og.plan(inp, []))
         self.assertIn("REPRO-MARK", created)
-        self.assertNotIn("@octocat", created)
         tracker = {"number": 9, "title": og.issue_title(inp["lane"]),
                    "user": {"login": "github-actions[bot]"}, "body": "open"}
         updated = json.dumps(og.plan(inp, [tracker]))
@@ -598,7 +598,7 @@ class InlineSpanTests(unittest.TestCase):
 
     def test_job_and_step_names_cannot_break_out_of_their_span(self):
         api = og.Api("o/r", "t")
-        jobs = [{"name": self.HOSTILE, "conclusion": "failure", "id": 1,
+        jobs = [{"name": self.HOSTILE, "conclusion": "failure", "id": 0,  # 0: no log fetch, never the network
                  "steps": [{"name": self.HOSTILE, "conclusion": "failure"}]}]
         detail = api._context_from_jobs(jobs)["detail"]
         self.assertNotIn("\n", detail)

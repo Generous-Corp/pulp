@@ -77,9 +77,15 @@ MARKER = "<!-- offgate:{url}:{conclusion} -->"
 MENTION = re.compile(r"@(?=[A-Za-z0-9_])")
 
 
-def _fenced(value: str) -> list[str]:
-    """Render an untrusted value in a code fence it cannot close, with mentions defused."""
-    value = MENTION.sub("@\u200b", value)  # untrusted text must not ping anyone
+def _fenced(value: str, defuse_mentions: bool = True) -> list[str]:
+    """Render an untrusted value in a code fence it cannot close.
+
+    Mentions are defused by default. A copyable command passes False: GitHub sends no
+    notification for an @name inside a fenced block, and rewriting it would change
+    the command (``npm install @scope/pkg``).
+    """
+    if defuse_mentions:
+        value = MENTION.sub("@\u200b", value)
     runs = [len(m) for m in re.findall(r"`+", value)]
     fence = "`" * max(3, max(runs, default=0) + 1)  # CommonMark: longer than any backtick run inside
     return [fence, value, fence]
@@ -158,7 +164,7 @@ def create_body(inp: dict) -> str:
         *last_green_lines(inp),
     ]
     if inp.get("repro"):
-        lines += ["", "## Reproduce locally", "", *_fenced(inp["repro"])]
+        lines += ["", "## Reproduce locally", "", *_fenced(inp["repro"], defuse_mentions=False)]
     lines += [
         "",
         "## Pick up",
