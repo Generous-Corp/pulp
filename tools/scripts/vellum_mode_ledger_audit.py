@@ -508,6 +508,7 @@ def registration_trace(root, *, vellum, platform="windows"):
             f'set(PULP_ROOT_DIR "{root.as_posix()}")',
             'set(CMAKE_SOURCE_DIR "${PULP_ROOT_DIR}")',
             'set(CMAKE_CURRENT_SOURCE_DIR "${PULP_ROOT_DIR}/test")',
+            'set(PULP_VELLUM_LEDGER_AUDIT ON)',
             "_audit_target(pulp-gpu-device-api)\n_audit_target(pulp-platform)",
             *(f"set({name} ON)" for name in profile.facts),
             *(f"_audit_target({target})" for target in sorted(external_targets)),

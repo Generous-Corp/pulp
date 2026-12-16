@@ -18,6 +18,7 @@
    "core/view/include",
    "core/view/include/pulp/view/widgets.hpp",
    "core/view/src/reload_exports.cpp",
+   "integrations/legacy-platform-hosts/linux",
    "integrations/pulp-vellum/cmake",
    "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake",
    "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",

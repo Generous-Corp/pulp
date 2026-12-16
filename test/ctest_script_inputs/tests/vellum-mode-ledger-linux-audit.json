@@ -18,6 +18,7 @@
    "core/view/include",
    "core/view/include/pulp/view/widgets.hpp",
    "core/view/src/reload_exports.cpp",
+   "integrations/legacy-platform-hosts/linux",
    "integrations/pulp-vellum/cmake",
    "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake",
    "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
@@ -33,10 +34,7 @@
    "tools/scripts/test_vellum_mode_ledger_audit.py",
    "tools/scripts/vellum_mode_ledger_audit.py",
    "tools/scripts/vellum_policy.json",
-   "tools/scripts/vellum_policy.py",
-   "integrations/legacy-platform-hosts",
-   "integrations/pulp-native",
-   ".github/workflows/build.yml"
+   "tools/scripts/vellum_policy.py"
   ],
   "kind": "python"
  }
