@@ -334,12 +334,19 @@ jobs:
           # They overran their 120 s budget (retry included) at -j<ncpu> on the
           # hosted runner, as in the UBSan lane, which excludes them for the
           # same reason; the required `macos` gate still runs them at 120 s.
+          # Python and shell selftests that run no instrumented code (they drive
+          # git, cmake or their own nested builds) are left to the required macOS
+          # gate, which still runs them: on this 3-core runner the twelve named
+          # at the end of the regex cost 2,132 CPU-seconds of a 15,376 total
+          # (run 49644283261), and two of them timed out. tools/ci/
+          # test_sanitizer_gate_inventory.py pins the list and that no other
+          # workflow excludes them.
           ctest --test-dir build-asan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory|^sdk$|^installed-sdk$' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|^deps-audit-vellum-drift-selftest$|^clean-lane-builds-selftest$|^format-core-public-headers-ui-free-closure$'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|^deps-audit-vellum-drift-selftest$|^clean-lane-builds-selftest$|^format-core-public-headers-ui-free-closure$|^sample-region-compat-baseline$|^gpu-first-visible-role-producers-selftest$|^cmake-link-floor-selftest$|^script-test-inputs-selftest$|^confirm-failure-harness$|^version-at-land-selftest$|^agent-capability-manifest-selftest$|^clean-worktree-builds-selftest$|^governed-build-selftest$|^wide-non-native-selftest$|^setup-cache-lock$|^pulp-ui-deletion-inventory-selftest$'
 
   tsan:
     needs: resolve-runners
@@ -530,12 +537,19 @@ jobs:
           # budget on every run (retry included) when scheduled at -j<ncpu> on
           # the 3-core hosted runner. Raising their TIMEOUT would also raise it
           # on the required gate, so they stay there at 120 s and leave this lane.
+          # Python and shell selftests that run no instrumented code (they drive
+          # git, cmake or their own nested builds) are left to the required macOS
+          # gate, which still runs them: on this 3-core runner the twelve named
+          # at the end of the regex cost 2,132 CPU-seconds of a 15,376 total
+          # (run 49644283261), and two of them timed out. tools/ci/
+          # test_sanitizer_gate_inventory.py pins the list and that no other
+          # workflow excludes them.
           ctest --test-dir build-ubsan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-selftest|format-core-public-headers-ui-free-closure'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-selftest|format-core-public-headers-ui-free-closure|^sample-region-compat-baseline$|^gpu-first-visible-role-producers-selftest$|^cmake-link-floor-selftest$|^script-test-inputs-selftest$|^confirm-failure-harness$|^version-at-land-selftest$|^agent-capability-manifest-selftest$|^clean-worktree-builds-selftest$|^governed-build-selftest$|^wide-non-native-selftest$|^setup-cache-lock$|^pulp-ui-deletion-inventory-selftest$'
 
   rtsan:
     needs: resolve-runners
