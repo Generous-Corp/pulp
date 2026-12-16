@@ -4509,15 +4509,66 @@ nothing was compiled and the warm build directory is still sound. `pr-fast-tier-
 outside `pr-fast`, carries `needs-build`, or one of the four pinned drift checks
 loses the label, and if the step stops being the one immediately before `Build`.
 
+## macOS builds in the merge queue (`merge-queue` mode)
+
+Setting the repository variable `PULP_MACOS_PR_GATING` to exactly
+`merge-queue` changes one thing: which lane a pull request's macOS leg takes
+when it builds at all. A pull request into `main` takes the contract lane
+described below (configure, then the `pr-fast` tier minus `needs-build` and the
+`pr-guard` tier, with no build), so its required `macos` check is green in a
+few minutes and the steward can enqueue it once approved. The value is matched
+literally; a padded value is not this mode.
+
+Two kinds of pull request into `main` keep the full lane:
+
+- one whose changed files need the installed GPU-audio SDK
+  (`AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS` in
+  `tools/scripts/classify_changes.py`), because only a building pull-request
+  lane publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact
+  that downstream consumers validate against;
+- one whose changed-file list cannot be read in full.
+
+A pull request into any other base, such as `develop/**`, has no merge queue
+and keeps the full lane. `tools/ci/macos_pr_lane.py` holds the rule.
+
+Everything else about the `macos` check is unchanged. A skip-safe change still
+bypasses the macOS build on the pull request through the existing skip-safe
+path, the independent clean-merge lane (`PULP_CLEAN_MERGE_LANE_MODE`) still
+applies to a full-lane head, and a merge group's `macos` check is still
+satisfied by a full run, a skip-safe result or a verified exact-tree receipt.
+A contract-lane head leaves no exact-tree receipt, so unless a full run of the
+same tree left one (a `pr_number` dispatch, for example), a non-skip-safe merge
+group from such a head builds and runs the full suite, and a failure there
+ejects the pull request. Vellum's `gpu-macos-arm64` works the same way: a cheap lane on
+the pull request and the full GPU proof in the merge group, under one required
+context.
+
+This mode needs no `macos-ci` label and no full-lane dispatch. The approval
+machinery (`macos-ci-label-reset.yml`, `macos-ci-arm-refusal.yml`,
+`macos-ci-deferred-disarm.yml` and the contract lane's `Refuse a head armed
+before approval` step) acts only when the variable is exactly `true`, so it
+stays off. Pulp's `.shipyard/config.toml` names no `tiered_required_checks`,
+so Shipyard does not refuse a `deferred` tier at admission either.
+
+What it costs: a build break in a contract-lane head is caught in the merge
+group, where it ejects its batch, instead of on the pull request. To build a
+head before it is queued, dispatch `build.yml` on its branch with `pr_number`.
+
+Rollback: unset the variable. Native pull requests then choose their lane as
+before this mode existed: the full lane, subject to the same skip-safe and
+clean-merge paths.
+
 ## macOS on a pull request waits for approval
 
 **Off by default.** Everything in this section is behind the repository
 variable `PULP_MACOS_PR_GATING`. Do not set this variable until Shipyard #929
 (queue-arm-guard refuses a head whose required `macos` check is tier
 `deferred`) is merged AND verified live, by arming a deferred head and seeing
-the refusal. Unless it is exactly `true`, every pull request
-takes the full lane and `macos-ci-label-reset.yml` does nothing: today's
-behaviour. Switch it on only
+the refusal. With the variable unset, or any value but `true` or
+`merge-queue`, native pull requests choose their lane as before this switch
+existed (the full lane, subject to the skip-safe and clean-merge paths) and
+`macos-ci-label-reset.yml` does nothing. `merge-queue` is the separate mode
+described in the section above. Switch `true` on only
 after the arm side refuses a `deferred` green durably (a Shipyard
 queue-arm-guard change, tracked separately). The tartci interim sweep already
 refuses it. Turning it off again is the rollback.
@@ -4894,9 +4945,10 @@ is merge-group exposure to failures only a build reveals.
 
 ### Rollback
 
-Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true`. Every pull
-request then takes the full lane and the reset
-workflow does nothing. `pr-guard` keeps running on the full lane.
+Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true` or
+`merge-queue`. Native pull requests then choose their lane as before this
+switch existed: the full lane, subject to the skip-safe and clean-merge paths.
+The reset workflow does nothing, and `pr-guard` keeps running on the full lane.
 
 ## A clean merge of main takes the contract lane
 

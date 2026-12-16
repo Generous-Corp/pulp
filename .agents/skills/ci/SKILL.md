@@ -656,11 +656,30 @@ Each bootstrap job also writes a banner into its own job summary saying no
 build and no test step ran. A step count near three on a `macos` job is the
 tell.
 
+## `PULP_MACOS_PR_GATING=merge-queue`: macOS builds in the merge queue
+
+With the variable set to exactly `merge-queue`, a native pull request into
+`main` takes the contract lane (configure, `pr-fast` minus `needs-build`,
+`pr-guard`, no build) and is green in minutes; its merge group's `macos` is
+satisfied by a full run, a skip-safe result or a verified exact-tree receipt,
+and a failure there ejects the pull request. A
+pull request into another base, one whose files need the installed GPU-audio
+SDK artifact, or one whose file list cannot be read keeps the full lane.
+Skip-safe, clean-merge and exact-tree receipt paths are unchanged. No
+`macos-ci` label or full-lane dispatch is needed, and the approval workflows
+below stay off because they act only on exactly `true`. A green PR-head
+`macos` in this mode is not a build result: a compile break shows up as a
+merge-group ejection. To build a head before it is queued, dispatch
+`build.yml` on its branch with `pr_number`. Details: "macOS builds in the
+merge queue" in `docs/guides/local-ci.md`.
+
 ## macOS PR CI runs after approval; the arming path labels approved heads
 
-**Behind `PULP_MACOS_PR_GATING`, default off.** Until the repository variable is
-exactly `true`, every pull request runs the full macOS lane, label events do
-nothing, and none of the rest of this section applies. Do not set it until
+**Behind `PULP_MACOS_PR_GATING=true`, default off.** Unless the repository
+variable is exactly `true`, label events do nothing and none of the rest of this
+section applies: native pull requests choose their lane as before (the full
+lane, subject to the skip-safe and clean-merge paths), or as the `merge-queue`
+mode above says when it is set to that. Do not set it until
 Shipyard #929 (queue-arm-guard refuses a head whose required `macos` check is
 tier `deferred`) is merged AND verified live, by arming a deferred head and
 seeing the refusal. Design, measurements,
