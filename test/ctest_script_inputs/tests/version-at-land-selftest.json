@@ -6,6 +6,7 @@
    ".claude-plugin/marketplace.json",
    ".claude-plugin/plugin.json",
    ".github/workflows",
+   ".github/workflows/version-at-land.yml",
    "docs/status/agent-capabilities.json",
    "docs/status/agent-capability-surface",
    "docs/status/agent-capability-surface/headers/pulp/midi/strum.hpp.json",

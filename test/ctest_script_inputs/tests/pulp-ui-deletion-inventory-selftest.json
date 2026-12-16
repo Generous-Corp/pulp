@@ -78,7 +78,8 @@
    "tools/scripts/script_inputs_store.py",
    "tools/scripts/script_test_inputs.py",
    "tools/scripts/test_pulp_ui_deletion_inventory.py",
-   "tools/ui-build"
+   "tools/ui-build",
+   "tools/wgsl/CMakeLists.txt"
   ],
   "kind": "python"
  }
