@@ -62,6 +62,13 @@ worked example is `examples/midi-learn-demo/`.
   changed. The menu's choice lists are in enum order, so adding an enum value
   means adding its label. Invert swaps the mapping's window ends; do not store a
   separate flag.
+- Persisted data is untrusted. `load_json()` and the binary chunk drop a malformed
+  or out-of-range entry and count it in `dropped`; they never keep a partial
+  record. In the JSON reader, a number is narrowed to an integer only after its
+  range check passes, and float fields (`min`, `max`, `step`, `acceleration`) are
+  range-limited in double first, because converting an out-of-range double is
+  undefined behaviour. Do not cast before the check, and keep a test with a
+  1e30 value next to any new numeric field.
 
 ## Testing traps
 
