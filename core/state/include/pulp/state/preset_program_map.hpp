@@ -81,8 +81,9 @@ class ProgramMap {
     /// Empty a slot. False when it was already empty.
     bool clear(BankProgram position);
     bool set_bank_name(std::uint16_t number, const std::string& name);
-    /// Change a bank's number. False when `from` does not exist, `to` is out of
-    /// range or already taken.
+    /// Change a bank's number. False when `from` does not exist or `to` is out
+    /// of range or taken by a different bank. Renumbering a bank to its own
+    /// number is a successful no-op.
     bool renumber_bank(std::uint16_t from, std::uint16_t to);
 
     /// Give every listed key the map has not seen before the first free slot

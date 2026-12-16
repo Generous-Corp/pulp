@@ -25,7 +25,8 @@
 // a literal tab, line feed, carriage return (alone or in a CRLF pair) or other
 // control byte in a value reads as itself.
 // Anything after the first root element (another root, text, a comment) is
-// ignored; text before it is a parse error.
+// ignored, provided the whole file is well-formed XML: a malformed suffix is a
+// parse error like any other. Text before the root is a parse error.
 // Comments, blank lines, extra attributes, a VALUE without a name and any other
 // element are read past (and so dropped on the next save). A VALUE without a
 // val reads as an empty value. A name that appears twice keeps its first
@@ -35,6 +36,7 @@
 // - A name or value that is not valid UTF-8 (which only a hand-edited file can
 //   produce) is written with one U+FFFD reference, &#65533;, per invalid byte,
 //   rather than as a control-character reference built from the byte's bits.
+//   A NUL byte is written the same way, since a value cannot carry one.
 // - Fail closed. A file that is not well-formed XML, is empty, or has a root
 //   other than PROPERTIES does not load. The bytes are copied once to the
 //   backup path (never overwriting an existing backup) and the error is
@@ -42,7 +44,9 @@
 // - save() replaces the file atomically and leaves no temporary file behind,
 //   whether it succeeds or fails, and reports failure. By default it does not
 //   flush the drive cache (see XmlPropertiesDurability), so a save from a UI
-//   thread does not wait on the disk; the last write can be lost on power loss.
+//   thread skips the extra drive-cache wait; it still fsyncs the file and its
+//   directory, so it can block on filesystem I/O, and the last write can be
+//   lost on power loss.
 // - A save when no entry changed since the load, construction or last save
 //   writes nothing: the file's bytes, modification time and inode are
 //   untouched, and a missing file stays missing until it has an entry (or an
