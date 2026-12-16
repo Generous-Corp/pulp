@@ -1,0 +1,1 @@
+{"schema":"1","repo":"Generous-Corp/pulp","branch":"lane/pulp-prod-linux-ledger-audit","base":"main","head_sha":"6537788483b3b9ae273706ae71a516c037b703e0","pr_title":"Add Linux Vellum mode ledger audit","pr_body_file":"pr-body.md","gate_command":"~/bin/leased-build -- tools/scripts/gates.sh origin/main","claim_id":"lane/pulp-prod-linux-ledger-audit","status":"needs-host"}
