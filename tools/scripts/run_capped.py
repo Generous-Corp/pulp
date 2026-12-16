@@ -64,6 +64,18 @@ def target_niceness(current: int, requested: int) -> int:
     return max(current, requested)
 
 
+def note(message: str) -> None:
+    """Report a refusal on stderr, best effort.
+
+    A diagnostic is a courtesy: a closed or broken stderr must never stop the
+    gate before the suite runs, so a write failure here is dropped.
+    """
+    try:
+        os.write(2, f"run_capped: note: {message}\n".encode())
+    except (OSError, ValueError):
+        pass
+
+
 def apply_niceness(requested: int) -> bool:
     """Lower this process's priority. Returns False when the host refuses.
 
@@ -79,7 +91,7 @@ def apply_niceness(requested: int) -> bool:
         current = os.getpriority(os.PRIO_PROCESS, 0)
         os.setpriority(os.PRIO_PROCESS, 0, target_niceness(current, requested))
     except OSError as exc:
-        os.write(2, f"run_capped: note: cannot lower priority ({exc.strerror}); running at the caller's priority\n".encode())
+        note(f"cannot lower priority ({exc.strerror}); running at the caller's priority")
         return False
     return True
 
@@ -111,7 +123,7 @@ def main(argv: list[str]) -> int:
     shown = command[0]
     taskpolicy = shutil.which("taskpolicy") if args.background else None
     if taskpolicy and not clamp_available(taskpolicy):
-        print("run_capped: note: taskpolicy is denied here; running without the utility clamp", file=sys.stderr)
+        note("taskpolicy is denied here; running without the utility clamp")
         taskpolicy = None
     if taskpolicy:
         command = [taskpolicy, "-c", "utility", *command]

@@ -135,7 +135,11 @@ class GateHostPythonLanes(unittest.TestCase):
         probe = self.root / "tools/ci/source_selftests.py"
         probe.write_text("import os,sys\nopen(os.environ['RECORD'],'a').write('nice=%d\\n' % os.nice(0))\n", encoding="utf-8")
         _, calls = self.run_blocks("dev-overflow")
-        self.assertIn("nice=19", calls)
+        if priority_change_allowed():
+            self.assertIn("nice=19", calls)
+        else:
+            # A sandbox that denies setpriority runs the lane at the caller's niceness.
+            self.assertIn(f"nice={os.nice(0)}", calls)
 
     def test_a_lane_that_hits_the_wall_time_cap_is_not_checked_not_failed(self) -> None:
         proc, _ = self.run_blocks("dev-overflow", hang="pr-fast", PULP_GATES_GATE_HOST_CAP_S="1")
@@ -186,6 +190,22 @@ class GateHostPythonLanes(unittest.TestCase):
         self.assertIn("pulp_gate_host_configure_only_allowance", GATES)
         self.assertIn("Diff-coverage NOT run, and refused on this gate host", GATES)
         self.assertNotIn("local_diff_cover.sh", SRC_LANES + SYNC_JOB)
+
+
+def priority_change_allowed() -> bool:
+    """True when this host lets a process lower its own priority to 19."""
+    probe = subprocess.run([sys.executable, "-c", "import os; os.setpriority(os.PRIO_PROCESS, 0, 19)"],
+                           capture_output=True, check=False)
+    return probe.returncode == 0
+
+
+def taskpolicy_background_allowed() -> bool:
+    """True when `taskpolicy -b` can run a command here."""
+    exe = shutil.which("taskpolicy")
+    if not exe:
+        return False
+    probe = subprocess.run([exe, "-b", sys.executable, "-c", "pass"], capture_output=True, check=False)
+    return probe.returncode == 0
 
 
 class RunCappedTests(unittest.TestCase):
@@ -243,11 +263,22 @@ class RunCappedTests(unittest.TestCase):
             capped = run(1, "import time; time.sleep(60)")
             self.assertEqual(capped.returncode, 124, capped.stderr)
 
+            # A diagnostic that cannot be written must not stop the suite: with
+            # stderr closed, both refusal notes fail to write and the command
+            # still runs and returns its own status.
+            blind = ("import os\nos.close(2)\n" + denied)
+            quiet = subprocess.run(
+                [sys.executable, "-c", blind, "--seconds", "30", "--nice", "19", "--background", "--",
+                 sys.executable, "-c", "print('ran'); raise SystemExit(9)"],
+                capture_output=True, text=True, encoding="utf-8", check=False, env=env)
+            self.assertEqual((quiet.returncode, quiet.stdout.strip()), (9, "ran"), quiet.stderr)
+
     def run_capped(self, seconds: float, *cmd: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", str(seconds), "--", *cmd],
                               capture_output=True, text=True, encoding="utf-8", check=False)
 
-    @unittest.skipUnless(shutil.which("taskpolicy"), "taskpolicy is macOS only")
+    @unittest.skipUnless(taskpolicy_background_allowed(), "taskpolicy -b is not permitted on this host")
+    @unittest.skipUnless(priority_change_allowed(), "setpriority is denied on this host")
     def test_background_lowers_cpu_priority_without_throttling_disk_io(self) -> None:
         # PRIO_DARWIN_BG is what throttles a process's disk I/O; the lane must run without it.
         probe = "import os; print('nice=%d darwin_bg=%d' % (os.nice(0), os.getpriority(4, 0)))"
@@ -261,24 +292,29 @@ class RunCappedTests(unittest.TestCase):
         self.assertIn("darwin_bg=1", control.stdout, control.stderr)
 
     def test_background_runs_the_command_under_exactly_the_utility_clamp(self) -> None:
-        # A recording taskpolicy first on PATH: --background must run the command
-        # through it as `-c utility <command>`, and nothing else.
+        # A recording taskpolicy first on PATH. Each call appends its argv, so the
+        # probe and the real command are told apart: the real command has its own
+        # argv and must be the last call, run through `-c utility`.
         with tempfile.TemporaryDirectory() as tmp:
             record = Path(tmp) / "argv"
             fake = Path(tmp) / "taskpolicy"
-            fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$RECORD\"\nshift 2\nexec \"$@\"\n",
+            fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$RECORD\"\nshift 2\nexec \"$@\"\n",
                             encoding="utf-8")
             fake.chmod(0o755)
             env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "RECORD": str(record)}
-            command = [sys.executable, "-c", "pass"]
+            real = "pass  # the-real-command"
+            command = [sys.executable, "-c", real]
             run = lambda *flags: subprocess.run(  # noqa: E731
                 [sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", *flags, "--", *command],
                 capture_output=True, text=True, encoding="utf-8", check=False, env=env)
             proc = run("--background")
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(record.read_text(encoding="utf-8").splitlines(), ["-c", "utility", *command])
+            calls = record.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 2, calls)  # the availability probe, then the real command
+            self.assertNotIn("the-real-command", calls[0])
+            self.assertEqual(calls[1], f"-c utility {sys.executable} -c {real}")
             # Control: without --background the recorder is never run, so the
-            # argv above came from the clamp and not from any run.
+            # calls above came from the clamp and not from any run.
             record.unlink()
             self.assertEqual(run().returncode, 0)
             self.assertFalse(record.exists())
