@@ -143,11 +143,11 @@ struct LearnCandidate {
 ///    not by which pair completed first. A CC the protocol consumes (CC 6, 38,
 ///    96, 97 under a held selection) is never half of a pair.
 struct MultiCandidates {
-    static constexpr std::size_t kMax = 16;
-    std::array<LearnCandidate, kMax> nrpn{};
-    std::size_t nrpn_count = 0;
-    std::array<LearnCandidate, kMax> cc14{};
-    std::size_t cc14_count = 0;
+    /// The earliest-starting completed NRPN/RPN and 14-bit candidates. Only the
+    /// earliest of each kind can win, so nothing is capped or dropped however
+    /// many controllers the burst holds.
+    LearnCandidate nrpn{};
+    LearnCandidate cc14{};
 };
 
 inline MultiCandidates scan_multi(std::span<const RawMidi> burst) {
@@ -197,13 +197,8 @@ inline MultiCandidates scan_multi(std::span<const RawMidi> burst) {
 
         if (nrpn.feed(m, d)) {
             const LearnCandidate found{true, selection[ch].start, d.source};
-            // A sweep repeats one controller many times; keep each distinct one once.
-            const bool known = std::any_of(
-                out.nrpn.begin(), out.nrpn.begin() + out.nrpn_count, [&](const LearnCandidate& c) {
-                    return c.start == found.start && c.source == found.source;
-                });
-            if (!known && out.nrpn_count < out.nrpn.size())
-                out.nrpn[out.nrpn_count++] = found;
+            if (!out.nrpn.found || found.start < out.nrpn.start)
+                out.nrpn = found;
         }
 
         if (cc && !consumed && n < 64) {
@@ -213,13 +208,8 @@ inline MultiCandidates scan_multi(std::span<const RawMidi> burst) {
             if (cc14.feed(m, d) && d.max_raw == 16383) {
                 const LearnCandidate found{
                     true, static_cast<std::size_t>(first[ch][d.source.number]), d.source};
-                const bool known =
-                    std::any_of(out.cc14.begin(), out.cc14.begin() + out.cc14_count,
-                                [&](const LearnCandidate& c) {
-                                    return c.start == found.start && c.source == found.source;
-                                });
-                if (!known && out.cc14_count < out.cc14.size())
-                    out.cc14[out.cc14_count++] = found;
+                if (!out.cc14.found || found.start < out.cc14.start)
+                    out.cc14 = found;
             }
         }
     }
@@ -257,12 +247,10 @@ inline LearnResult classify_learn_sequence(std::span<const RawMidi> burst) {
     // (which contains the simple one) beats the 7-bit reading.
     detail::LearnCandidate best;
     const detail::MultiCandidates multi = detail::scan_multi(burst);
-    for (std::size_t k = 0; k < multi.nrpn_count; ++k)
-        if (!best.found || multi.nrpn[k].start < best.start)
-            best = multi.nrpn[k];
-    for (std::size_t k = 0; k < multi.cc14_count; ++k)
-        if (!best.found || multi.cc14[k].start < best.start)
-            best = multi.cc14[k];
+    if (multi.nrpn.found)
+        best = multi.nrpn;
+    if (multi.cc14.found && (!best.found || multi.cc14.start < best.start))
+        best = multi.cc14;
     if (simple.found && (!best.found || simple.start < best.start))
         best = simple;
     if (!best.found)

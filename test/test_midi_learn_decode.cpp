@@ -466,6 +466,37 @@ TEST_CASE("learn: start order beats completion order and ownership follows the p
     CHECK(r.source == MidiSource{MidiSourceKind::cc7, 0, 6});
 }
 
+TEST_CASE("learn: no controller is dropped however many complete in one burst",
+          "[state][midi-learn][classify][order]") {
+    // An early 14-bit MSB, then 20 other pairs, then the early pair's LSB: the early pair started first.
+    std::vector<RawMidi> burst{cc(0, 0, 5)};
+    for (uint8_t k = 1; k <= 20; ++k) {
+        burst.push_back(cc(0, k, 1));
+        burst.push_back(cc(0, static_cast<uint8_t>(k + 32), 2));
+    }
+    burst.push_back(cc(0, 32, 9));
+    auto r = classify_learn_sequence(burst);
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc14, 0, 0});
+
+    // The same with 20 NRPN selections on different channels completing first.
+    std::vector<RawMidi> nrpn{cc(0, 99, 1)};
+    for (uint8_t ch = 1; ch < 16; ++ch) {
+        nrpn.push_back(cc(ch, 99, 2));
+        nrpn.push_back(cc(ch, 98, 3));
+        nrpn.push_back(cc(ch, 6, 4));
+    }
+    for (uint8_t k = 0; k < 6; ++k) {
+        nrpn.push_back(cc(1, 98, static_cast<uint8_t>(10 + k)));
+        nrpn.push_back(cc(1, 6, 4));
+    }
+    nrpn.push_back(cc(0, 98, 2));
+    nrpn.push_back(cc(0, 6, 7));
+    r = classify_learn_sequence(nrpn);
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+}
+
 TEST_CASE("learn: the earliest controller wins whatever its protocol",
           "[state][midi-learn][classify][order]") {
     // A pitch bend, then a complete NRPN selection and data entry: the bend.
