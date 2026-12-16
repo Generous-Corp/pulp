@@ -27,6 +27,16 @@
       "platform": "any",
       "area": "ci",
       "max_hours": 192
+    },
+    {
+      "lane": "sanitizers-nightly",
+      "workflow": "sanitizers.yml",
+      "job": "offgate-report",
+      "severity": "main-broken",
+      "platform": "any",
+      "area": "ci",
+      "max_hours": 48,
+      "event": "schedule"
     }
   ]
 }

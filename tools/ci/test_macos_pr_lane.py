@@ -16,14 +16,16 @@ APP = lane.TRUSTED_ACTOR
 
 
 def decide(*, gating="true", event_name="pull_request", action="opened",
-           label_name="", sender="", labels=(), actor=None, lookups=None):
+           label_name="", sender="", labels=(), actor=None, lookups=None,
+           base_ref="main", sdk=False):
     def label_actor():
         if lookups is not None:
             lookups.append(1)
         return actor
     return lane.decide(gating=gating, event_name=event_name, action=action,
                        label_name=label_name, sender=sender, labels=list(labels),
-                       label_actor=label_actor)[0]
+                       label_actor=label_actor, base_ref=base_ref,
+                       sdk_required=lambda: sdk)[0]
 
 
 class MacosPrLaneTest(unittest.TestCase):
@@ -67,6 +69,52 @@ class MacosPrLaneTest(unittest.TestCase):
         self.assertEqual(decide(action="opened", labels=["queue-unblock"], actor=APP,
                                 lookups=lookups), "contract")
         self.assertEqual(lookups, [])
+
+    def test_merge_queue_mode_puts_every_pull_request_on_the_contract_lane(self) -> None:
+        lookups = []
+        for action in ("opened", "reopened", "synchronize", "labeled"):
+            for labels, actor in (([], None), ([lane.LABEL], APP)):
+                with self.subTest(action=action, labels=labels):
+                    self.assertEqual(decide(gating=lane.MERGE_QUEUE_MODE, action=action,
+                                            label_name=lane.LABEL, sender=APP,
+                                            labels=labels, actor=actor,
+                                            lookups=lookups), "contract")
+        self.assertEqual(lookups, [], "merge-queue mode never reads the label's actor")
+
+    def test_merge_queue_mode_keeps_the_queue_and_dispatch_on_the_full_lane(self) -> None:
+        for event in ("merge_group", "push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(decide(gating=lane.MERGE_QUEUE_MODE, event_name=event,
+                                        action="synchronize"), "full")
+
+    def test_merge_queue_mode_is_matched_exactly(self) -> None:
+        for gating in ("merge_queue", "Merge-Queue", "mq"):
+            with self.subTest(gating=gating):
+                self.assertEqual(decide(gating=gating, action="synchronize"), "full")
+
+    def test_merge_queue_mode_defers_only_pull_requests_into_main(self) -> None:
+        mode = lane.MERGE_QUEUE_MODE
+        self.assertEqual(decide(gating=mode, base_ref="main"), "contract")
+        for base in ("develop/next", "develop/gpu", "release/1.2", ""):
+            with self.subTest(base=base):
+                self.assertEqual(decide(gating=mode, base_ref=base), "full")
+
+    def test_merge_queue_mode_keeps_the_sdk_publishing_lane(self) -> None:
+        mode = lane.MERGE_QUEUE_MODE
+        self.assertEqual(decide(gating=mode, sdk=True), "full")
+        self.assertEqual(decide(gating=mode, sdk=None), "full", "an unread file list fails closed")
+        self.assertEqual(decide(gating=mode, sdk=False), "contract")
+
+    def test_sdk_rule_is_the_classifier_s(self) -> None:
+        self.assertTrue(lane.sdk_required_from(["core/audio/CMakeLists.txt"]))
+        self.assertTrue(lane.sdk_required_from(["tools/agent-capabilities/x.json"]))
+        self.assertFalse(lane.sdk_required_from(["core/audio/src/gain.cpp", "docs/a.md"]))
+        self.assertIsNone(lane.sdk_required_from(None))
+
+    def test_a_padded_merge_queue_value_takes_the_full_lane(self) -> None:
+        for gating in (" merge-queue", "merge-queue ", "merge-queue\n", "\tmerge-queue"):
+            with self.subTest(gating=repr(gating)):
+                self.assertEqual(decide(gating=gating, action="synchronize"), "full")
 
     def test_cli_prints_one_decision(self) -> None:
         proc = subprocess.run(

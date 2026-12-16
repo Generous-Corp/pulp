@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-midi-map-scale-clamp-endpoints",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T19:00:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/include/pulp/state/midi_map_scale.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "MidiMapScale now clamps its public endpoints and the input position at apply time so its output stays in [0, 1]. Vellum carries a byte-faithful port and re-ports this header once this merges.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1216"
+}
