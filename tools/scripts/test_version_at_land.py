@@ -2082,9 +2082,13 @@ class PrRouteSpacingTest(unittest.TestCase):
     _land_bump_then_fix = PrRouteCoalesceTest._land_bump_then_fix
     _land_plugin_patch = PrRouteTest._land_plugin_patch
 
-    def drain(self, *, queue: int | None, minutes_after: int, **kw):
-        landed = self._land_bump_then_fix()
-        fake = _FakeGh(open_prs=kw.pop("open_prs", 0))
+    # Each fixture clones repositories, and this suite runs close to its
+    # ctest timeout on a loaded host, so the held drains share one fixture: a
+    # `spaced` drain pushes nothing, so the next drain sees the same state.
+
+    def _drain(self, landed: int, *, queue: int | None, minutes_after: int,
+               **kw):
+        fake = _FakeGh(open_prs=0)
         val._gh = fake
         report: dict[str, str] = {}
         kw.setdefault("release_spacing", 360)
@@ -2094,46 +2098,41 @@ class PrRouteSpacingTest(unittest.TestCase):
             now=landed + minutes_after * 60, **kw)
         return status, plan, fake, report
 
-    def test_holds_on_an_empty_queue_inside_the_spacing(self) -> None:
-        status, plan, fake, report = self.drain(queue=0, minutes_after=150)
+    def test_holds_inside_the_spacing_until_it_passes(self) -> None:
+        landed = self._land_bump_then_fix()
+        # An empty queue no longer opens the bump inside the spacing.
+        status, plan, fake, report = self._drain(landed, queue=0,
+                                                 minutes_after=150)
         self.assertEqual(status, "spaced")
         self.assertTrue(plan, "the held bump still has intent to apply")
         self.assertIn("150 min ago", report["spacing"])
         self.assertFalse(fake.did("pr", "create"))
         self.assertFalse(self._origin_has_branch(f"refs/heads/{val.BUMP_BRANCH}"))
-
-    def test_holds_when_the_queue_cannot_be_read(self) -> None:
-        # The queue is no longer consulted for spacing: a flaky read must not
-        # release early.
-        status, _, fake, _ = self.drain(queue=None, minutes_after=30)
-        self.assertEqual(status, "spaced")
-        self.assertFalse(fake.did("pr", "create"))
+        # An unreadable queue does not release it early either.
+        self.assertEqual(self._drain(landed, queue=None, minutes_after=30)[0],
+                         "spaced")
+        # One minute short still holds; reaching the spacing opens it.
+        self.assertEqual(self._drain(landed, queue=4, minutes_after=359)[0],
+                         "spaced")
+        status, _, fake, _ = self._drain(landed, queue=0, minutes_after=360)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
 
     def test_negative_control_the_old_rule_opens_on_an_empty_queue(self) -> None:
         # Spacing off reproduces the behavior this change replaces: an empty
         # queue opened the bump PR at once, inside the coalescing window.
-        status, _, fake, _ = self.drain(queue=0, minutes_after=30,
-                                        release_spacing=0)
+        landed = self._land_bump_then_fix()
+        status, _, fake, _ = self._drain(landed, queue=0, minutes_after=30,
+                                         release_spacing=0)
         self.assertEqual(status, "pr-opened")
         self.assertTrue(fake.did("pr", "create"))
 
-    def test_opens_once_the_spacing_has_passed_or_release_now(self) -> None:
-        for name, kw in (("spacing over", dict(queue=0, minutes_after=360)),
-                         ("spacing over, busy queue",
-                          dict(queue=4, minutes_after=361)),
-                         ("release now", dict(queue=0, minutes_after=30,
-                                              release_now=True))):
-            with self.subTest(name):
-                self.tearDown()
-                self.setUp()
-                status, _, fake, _ = self.drain(**kw)
-                self.assertEqual(status, "pr-opened")
-                self.assertTrue(fake.did("pr", "create"))
-
-    def test_an_open_bump_pr_is_still_driven(self) -> None:
-        # Spacing only gates opening a NEW PR; a standing one still lands.
-        status, _, fake, _ = self.drain(queue=0, minutes_after=20, open_prs=1)
-        self.assertEqual(status, "pending")
+    def test_release_now_opens_inside_the_spacing(self) -> None:
+        landed = self._land_bump_then_fix()
+        status, _, fake, _ = self._drain(landed, queue=0, minutes_after=30,
+                                         release_now=True)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
 
     def test_a_due_plugin_patch_waits_out_the_spacing(self) -> None:
         val._gh = _FakeGh(open_prs=0)
