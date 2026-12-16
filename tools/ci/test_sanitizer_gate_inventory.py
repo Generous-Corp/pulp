@@ -155,28 +155,16 @@ class SanitizerWorkflowTests(unittest.TestCase):
 PYTHON_ONLY_SELFTESTS = ("deps-audit-vellum-drift-selftest", "clean-lane-builds-selftest",
                          "format-core-public-headers-ui-free-closure")
 
-# Python and shell selftests that run no instrumented code and take 75 s to 13 min on
-# the 3-core hosted runner. The required lanes keep running them (see SOURCE_LANE_SELFTESTS).
-SCRIPT_ONLY_SELFTESTS = ("sample-region-compat-baseline",
-                         "gpu-first-visible-role-producers-selftest",
-                         "cmake-link-floor-selftest",
-                         "script-test-inputs-selftest",
-                         "confirm-failure-harness",
-                         "version-at-land-selftest",
-                         "agent-capability-manifest-selftest",
-                         "clean-worktree-builds-selftest",
-                         "governed-build-selftest",
-                         "wide-non-native-selftest",
-                         "setup-cache-lock",
-                         "pulp-ui-deletion-inventory-selftest")
+# Python and shell selftests that run no instrumented code and are left to the required
+# lanes. The list is empty here: the guard below is the policy, and the names (with the
+# matching sanitizers.yml exclusions) arrive in a later change that only adds data.
+SCRIPT_ONLY_SELFTESTS: tuple[str, ...] = ()
+# Of those, the ones that are source selftests: the macOS ctest run excludes the
+# `source-selftest` label and the required context `Enforce version & skill sync`
+# runs them instead. Every other listed name must run in the macOS gate's ctest.
+SOURCE_LANE_SELFTESTS: frozenset[str] = frozenset()
 
 BUILD_WORKFLOW = REPO / ".github" / "workflows" / "build.yml"
-# Of the twelve, these six are source selftests: the macOS ctest run excludes the
-# `source-selftest` label and the required context `Enforce version & skill sync`
-# runs them instead. The other six run in the macOS gate's ctest.
-SOURCE_LANE_SELFTESTS = {"cmake-link-floor-selftest", "pulp-ui-deletion-inventory-selftest",
-                         "version-at-land-selftest", "agent-capability-manifest-selftest",
-                         "clean-worktree-builds-selftest", "governed-build-selftest"}
 
 
 def exclude_regex(workflow: str, build_dir: str) -> str:
@@ -233,85 +221,135 @@ class AsanExcludeSelectionTests(unittest.TestCase):
             exclude_regex("          ctest --test-dir build-asan -L lifecycle\n", "build-asan")
 
 
-class SanitizerLaneScriptSelftestTests(unittest.TestCase):
-    """The script-only selftests leave the ASan and UBSan lanes and stay in a required lane."""
-
-    def regex(self, build_dir: str) -> str:
-        return exclude_regex(WORKFLOW.read_text(encoding="utf-8"), build_dir)
-
-    def test_both_lanes_exclude_every_listed_selftest(self) -> None:
-        for build_dir in ("build-asan", "build-ubsan"):
-            for name in SCRIPT_ONLY_SELFTESTS:
-                with self.subTest(lane=build_dir, name=name):
-                    self.assertFalse(selected(self.regex(build_dir), name))
-
-    def test_control_without_the_alternatives_the_selftests_are_selected(self) -> None:
-        for build_dir in ("build-asan", "build-ubsan"):
-            old = "|".join(part for part in self.regex(build_dir).split("|")
-                            if part.strip("^$") not in SCRIPT_ONLY_SELFTESTS)
-            self.assertNotEqual(old, self.regex(build_dir))
-            for name in SCRIPT_ONLY_SELFTESTS:
-                with self.subTest(lane=build_dir, name=name):
-                    self.assertTrue(selected(old, name))
-
-    def test_names_match_whole_names_only(self) -> None:
-        for name in SCRIPT_ONLY_SELFTESTS:
+def script_only_problems(workflow: str, names, other_workflows: dict[str, str], gate_args: str,
+                         source: set[str], source_lane: set[str], cmake: str) -> list[str]:
+    """Policy for script-only selftests: out of ASan/UBSan, never out of a required lane."""
+    problems = []
+    for build_dir in ("build-asan", "build-ubsan"):
+        regex = exclude_regex(workflow, build_dir)
+        for name in names:
+            if selected(regex, name):
+                problems.append(f"{build_dir} still selects {name}")
             for lookalike in (f"{name}-negative", f"pre-{name}"):
-                with self.subTest(lookalike=lookalike):
-                    self.assertTrue(selected(self.regex("build-asan"), lookalike))
-                    self.assertTrue(selected(self.regex("build-ubsan"), lookalike))
+                if not selected(regex, lookalike):
+                    problems.append(f"{build_dir} exclusion of {name} also drops {lookalike}")
+    if any(name in exclude_regex(workflow, "build-tsan") for name in names):
+        problems.append("the tsan lane selection changed")
+    for wf, text in other_workflows.items():
+        for name in names:
+            if f"^{name}$" in text or re.search(rf"(?:exclude-regex|-E)\b[^\n]*{re.escape(name)}", text):
+                problems.append(f"{wf} excludes {name}")
+    match = re.search(r"label_exclude='([^']*)'", gate_args)
+    if not match or "source-selftest" not in match.group(1).split("|"):
+        problems.append("the gate does not exclude the source-selftest label")
+        return problems
+    excluded = set(match.group(1).split("|"))
+    if {n for n in names if n in source} != set(source_lane):
+        problems.append("the source-lane set does not match the source selftests listed")
+    for name in names:
+        registered = [m.group(1) for m in re.finditer(r"set_tests_properties\(([^)]*)\)", cmake, re.S)
+                      if re.search(rf"(?:^|\s){re.escape(name)}(?:\s|$)", m.group(1))]
+        if not (registered or re.search(rf"add_test\(\s*NAME\s+{re.escape(name)}\b", cmake)):
+            problems.append(f"{name} is not registered under test/")
+        if name in source:
+            continue
+        labels = {label for block in registered
+                  for group in re.findall(r'LABELS\s+"([^"]*)"', block)
+                  for label in group.split(";")}
+        if labels & excluded:
+            problems.append(f"{name} carries {sorted(labels & excluded)} and runs in no required lane")
+    return problems
 
-    def test_the_required_gate_and_other_lanes_do_not_carry_the_exclusion(self) -> None:
-        # No other workflow may name these tests in a ctest exclusion.
-        workflows = sorted((REPO / ".github" / "workflows").glob("*.yml"))
-        self.assertIn(BUILD_WORKFLOW, workflows)
-        for path in workflows:
-            if path == WORKFLOW:
-                continue
-            text = path.read_text(encoding="utf-8")
-            for name in SCRIPT_ONLY_SELFTESTS:
-                with self.subTest(workflow=path.name, name=name):
-                    self.assertNotIn(f"^{name}$", text)
-                    self.assertNotRegex(text, rf"(?:exclude-regex|-E)\b[^\n]*{re.escape(name)}")
 
-    def test_each_selftest_still_runs_in_a_required_lane(self) -> None:
-        """The required gate's effective selection, not just the absence of an exclusion.
+FIXTURE_NAMES = ("fx-script-a", "fx-script-b", "fx-source-c")
+FIXTURE_ASAN = "^fx-script-a$|^fx-script-b$|^fx-source-c$"
+FIXTURE_GATE = "label_exclude='slow|source-selftest'\n"
+FIXTURE_CMAKE = ('add_test(NAME fx-script-a COMMAND true)\n'
+                 'add_test(NAME fx-script-b COMMAND true)\n'
+                 'set_tests_properties(fx-script-b PROPERTIES LABELS "unit")\n'
+                 'add_test(NAME fx-source-c COMMAND true)\n')
 
-        The macOS gate's ctest run excludes the labels ctest_gate_args.py prints (it
-        leaves `source-selftest` entries to the build-free required context
-        `Enforce version & skill sync`, which runs tools/ci/source_selftests.json).
-        So each name must either be a source selftest, or carry none of the excluded labels.
-        """
+
+def fixture_workflow(asan: str = FIXTURE_ASAN, ubsan: str = FIXTURE_ASAN, tsan: str = "other") -> str:
+    def run(build_dir: str, regex: str) -> str:
+        return (f"          ctest --test-dir {build_dir} --output-on-failure \\\n"
+                f"            --exclude-regex '{regex}'\n")
+    return run("build-asan", asan) + run("build-ubsan", ubsan) + run("build-tsan", tsan)
+
+
+def fixture_problems(**override) -> list[str]:
+    args = dict(workflow=fixture_workflow(), names=FIXTURE_NAMES, other_workflows={"build.yml": "ctest -j4\n"},
+                gate_args=FIXTURE_GATE, source={"fx-source-c"}, source_lane={"fx-source-c"},
+                cmake=FIXTURE_CMAKE)
+    args.update(override)
+    return script_only_problems(**args)
+
+
+class ScriptOnlyGuardFixtureTests(unittest.TestCase):
+    """The guard, exercised on fixture data so it needs no real exclusion to be present."""
+
+    def test_a_correct_fixture_has_no_problems(self) -> None:
+        self.assertEqual(fixture_problems(), [])
+
+    def test_control_a_lane_still_selecting_a_name_is_reported(self) -> None:
+        for lane, kwargs in (("build-asan", {"asan": "^fx-script-a$|^fx-source-c$"}),
+                             ("build-ubsan", {"ubsan": "^fx-script-a$|^fx-source-c$"})):
+            with self.subTest(lane=lane):
+                found = fixture_problems(workflow=fixture_workflow(**kwargs))
+                self.assertEqual(found, [f"{lane} still selects fx-script-b"])
+
+    def test_control_an_unanchored_exclusion_is_reported(self) -> None:
+        loose = "fx-script-a|^fx-script-b$|^fx-source-c$"
+        found = fixture_problems(workflow=fixture_workflow(asan=loose))
+        self.assertTrue(any("also drops" in problem for problem in found))
+
+    def test_control_the_tsan_lane_changing_is_reported(self) -> None:
+        found = fixture_problems(workflow=fixture_workflow(tsan="^fx-script-a$"))
+        self.assertIn("the tsan lane selection changed", found)
+
+    def test_control_another_workflow_excluding_a_name_is_reported(self) -> None:
+        text = "ctest --exclude-regex '^fx-script-a$'\n"
+        self.assertEqual(fixture_problems(other_workflows={"build.yml": text}),
+                         ["build.yml excludes fx-script-a"])
+
+    def test_control_a_name_the_required_gate_would_skip_is_reported(self) -> None:
+        cmake = FIXTURE_CMAKE + 'set_tests_properties(fx-script-a PROPERTIES LABELS "slow;unit")\n'
+        found = fixture_problems(cmake=cmake)
+        self.assertEqual(len(found), 1)
+        self.assertIn("runs in no required lane", found[0])
+
+    def test_control_an_unregistered_name_is_reported(self) -> None:
+        found = fixture_problems(cmake=FIXTURE_CMAKE.replace("fx-script-a", "fx-gone"))
+        self.assertEqual(found, ["fx-script-a is not registered under test/"])
+
+    def test_control_a_gate_that_stops_excluding_source_selftests_is_reported(self) -> None:
+        found = fixture_problems(gate_args="label_exclude='slow'\n")
+        self.assertEqual(found, ["the gate does not exclude the source-selftest label"])
+
+    def test_control_a_wrong_source_lane_set_is_reported(self) -> None:
+        found = fixture_problems(source_lane=set())
+        self.assertEqual(found, ["the source-lane set does not match the source selftests listed"])
+
+
+class SanitizerLaneScriptSelftestTests(unittest.TestCase):
+    """The repository's own listed script-only selftests satisfy the guard."""
+
+    def test_the_repository_satisfies_the_guard(self) -> None:
         gate = subprocess.run(
             [sys.executable, str(REPO / "tools" / "ci" / "ctest_gate_args.py"),
              "--event-name", "merge_group", "--runner-os", "macOS"],
             capture_output=True, text=True, encoding="utf-8", check=True).stdout
-        excluded = set(re.search(r"label_exclude='([^']*)'", gate).group(1).split("|"))
-        self.assertIn("source-selftest", excluded)
         source = {entry["name"] for entry in json.loads(
             (REPO / "tools" / "ci" / "source_selftests.json").read_text(encoding="utf-8"))["tests"]}
         cmake = "".join(path.read_text(encoding="utf-8")
                         for path in [*sorted((REPO / "test" / "cmake").glob("*.cmake")),
                                      REPO / "test" / "CMakeLists.txt"])
-        in_source_lane = {name for name in SCRIPT_ONLY_SELFTESTS if name in source}
-        self.assertEqual(in_source_lane, SOURCE_LANE_SELFTESTS)
-        for name in SCRIPT_ONLY_SELFTESTS:
-            with self.subTest(name=name):
-                registered = [m.group(1) for m in re.finditer(r"set_tests_properties\(([^)]*)\)", cmake, re.S)
-                              if re.search(rf"(?:^|\s){re.escape(name)}(?:\s|$)", m.group(1))]
-                self.assertTrue(registered or re.search(rf"add_test\(\s*NAME\s+{re.escape(name)}\b", cmake),
-                                f"{name} is not registered under test/")
-                if name in source:
-                    continue  # runs in the `Enforce version & skill sync` required context
-                labels = {label for block in registered
-                          for group in re.findall(r'LABELS\s+"([^"]*)"', block)
-                          for label in group.split(";")}
-                self.assertFalse(labels & excluded, f"{name} carries {labels & excluded}")
-
-    def test_the_tsan_lane_selection_is_untouched(self) -> None:
-        for name in SCRIPT_ONLY_SELFTESTS:
-            with self.subTest(name=name):
-                self.assertNotIn(name, self.regex("build-tsan"))
+        workflows = {path.name: path.read_text(encoding="utf-8")
+                     for path in sorted((REPO / ".github" / "workflows").glob("*.yml")) if path != WORKFLOW}
+        self.assertIn(BUILD_WORKFLOW.name, workflows)
+        self.assertEqual(script_only_problems(
+            WORKFLOW.read_text(encoding="utf-8"), SCRIPT_ONLY_SELFTESTS, workflows, gate,
+            source, set(SOURCE_LANE_SELFTESTS), cmake), [])
 
 
 if __name__ == "__main__":
