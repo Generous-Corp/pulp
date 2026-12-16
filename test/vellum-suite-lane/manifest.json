@@ -119,7 +119,8 @@
    "disposition": "lane"
   },
   "pulp-test-canvas-cg-image": {
-   "disposition": "lane"
+   "disposition": "lane-queued",
+   "note": "asserts the upright decoded-image orientation fixed in Pulp's cg_canvas.mm; the lane's pinned Vellum (v0.2.6) predates Generous-Corp/vellum#1111, which carries the same fix. Return to lane when pulp.lock pins a Vellum release containing it"
   },
   "pulp-test-canvas-cg-paths": {
    "disposition": "lane"

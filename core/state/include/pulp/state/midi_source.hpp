@@ -39,7 +39,10 @@ struct MidiSource {
     /// True when `incoming` (a concrete message source, channel 0..15) is
     /// matched by this source, honouring an omni channel on this side.
     constexpr bool matches(const MidiSource& incoming) const {
-        return kind == incoming.kind && number == incoming.number &&
+        // Kinds without a number (pitch bend, channel pressure) match on kind
+        // and channel alone: a caller-built value with a stray number still
+        // identifies the same controller.
+        return kind == incoming.kind && (!has_number() || number == incoming.number) &&
                (channel == kOmni || channel == incoming.channel);
     }
 

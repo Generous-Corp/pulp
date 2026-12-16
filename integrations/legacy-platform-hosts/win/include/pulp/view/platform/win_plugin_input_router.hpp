@@ -295,10 +295,16 @@ public:
 
     void on_mouse_up(Point pt, MouseButton button, std::uint16_t modifiers) {
         if (!session_.accepts(button)) return;
+        // Hoisted so the catch handlers can finish THIS release's terminal
+        // frame. A second terminalize() returns owns_terminal=false, which
+        // would skip the capture release and leave the session terminal.
+        PointerSession::Terminal terminal;
+        bool terminalized = false;
         try {
             // Publish terminal before gesture/raw callbacks. Those callbacks
             // can synchronously pump capture-change or another button-up.
-            const auto terminal = session_.terminalize();
+            terminal = session_.terminalize();
+            terminalized = true;
             last_point_ = pt;
             View& root = host_.input_root();
             if (!drag_target_.live_in(root)) drag_target_.reset();
@@ -340,10 +346,10 @@ public:
         } catch (const std::exception& e) {
             runtime::log_warn("WinPluginInputRouter: mouse up handler threw: {}",
                               e.what());
-            cancel_gesture();
+            cancel_gesture(terminalized ? &terminal : nullptr);
         } catch (...) {
             runtime::log_warn("WinPluginInputRouter: mouse up handler threw");
-            cancel_gesture();
+            cancel_gesture(terminalized ? &terminal : nullptr);
         }
     }
 
@@ -481,8 +487,17 @@ public:
     /// End any live gesture, delivering the cancellation the widgets need.
     /// `noexcept` because detach/destroy call it and a throw there would cross
     /// a host boundary.
-    void cancel_gesture() noexcept {
-        const auto terminal = session_.terminalize();
+    ///
+    /// `owned` is the terminal token of a caller that already terminalized
+    /// this session and is unwinding (on_mouse_up after a throwing callback).
+    /// It is used only while the session is still in that frame's terminal
+    /// generation; otherwise this falls back to a fresh terminalize().
+    void cancel_gesture(const PointerSession::Terminal* owned = nullptr) noexcept {
+        const auto terminal =
+            (owned && owned->owns_terminal && session_.phase() == PointerSession::Phase::terminal &&
+             session_.generation() == owned->generation)
+                ? *owned
+                : session_.terminalize();
         try {
             View& root = host_.input_root();
             // Unpublish the cancelled generation before any gesture/user

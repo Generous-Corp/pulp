@@ -656,11 +656,30 @@ Each bootstrap job also writes a banner into its own job summary saying no
 build and no test step ran. A step count near three on a `macos` job is the
 tell.
 
+## `PULP_MACOS_PR_GATING=merge-queue`: macOS builds in the merge queue
+
+With the variable set to exactly `merge-queue`, a native pull request into
+`main` takes the contract lane (configure, `pr-fast` minus `needs-build`,
+`pr-guard`, no build) and is green in minutes; its merge group's `macos` is
+satisfied by a full run, a skip-safe result or a verified exact-tree receipt,
+and a failure there ejects the pull request. A
+pull request into another base, one whose files need the installed GPU-audio
+SDK artifact, or one whose file list cannot be read keeps the full lane.
+Skip-safe, clean-merge and exact-tree receipt paths are unchanged. No
+`macos-ci` label or full-lane dispatch is needed, and the approval workflows
+below stay off because they act only on exactly `true`. A green PR-head
+`macos` in this mode is not a build result: a compile break shows up as a
+merge-group ejection. To build a head before it is queued, dispatch
+`build.yml` on its branch with `pr_number`. Details: "macOS builds in the
+merge queue" in `docs/guides/local-ci.md`.
+
 ## macOS PR CI runs after approval; the arming path labels approved heads
 
-**Behind `PULP_MACOS_PR_GATING`, default off.** Until the repository variable is
-exactly `true`, every pull request runs the full macOS lane, label events do
-nothing, and none of the rest of this section applies. Do not set it until
+**Behind `PULP_MACOS_PR_GATING=true`, default off.** Unless the repository
+variable is exactly `true`, label events do nothing and none of the rest of this
+section applies: native pull requests choose their lane as before (the full
+lane, subject to the skip-safe and clean-merge paths), or as the `merge-queue`
+mode above says when it is set to that. Do not set it until
 Shipyard #929 (queue-arm-guard refuses a head whose required `macos` check is
 tier `deferred`) is merged AND verified live, by arming a deferred head and
 seeing the refusal. Design, measurements,
@@ -867,7 +886,7 @@ prefix) to match a glob, so only the scheduled standing pass approves; a HOLD
 from any session still counts. A reviewer tab outside that pass needs its
 session listed. The key only takes effect through the Shipyard commit pinned in
 `.github/workflows/review-verdict.yml`, so keep that pin at a version that reads it.
-The pin is Shipyard v0.407.0 (`44721a9f`): since v0.386.0 the commit status
+The pin is Shipyard v0.514.0 (`acb0339c`): since v0.386.0 the commit status
 is `pending` (`awaiting reviewer verdict for head <sha>`), not `failure`, while
 a head only awaits its reviewer; `failure` means a counted HOLD or an
 unreadable review. The check run itself stays red in both cases, so a pending
@@ -1242,6 +1261,10 @@ combined tree that failed it on 2026-11-10) and could not be made required. The
   inert, just like the workflow's former path filter; naming a script in a
   lint filter does not execute it in the native gate. Keep actual native
   workflow and action references blocking.
+- **Bumping the pinned actionlint action:** the `raven-actions/actionlint` SHA
+  is asserted verbatim by `test_actionlint_step_keeps_core_actionlint_enabled`
+  in `tools/scripts/test_workflow_lint.py`. Change both together, or the bump
+  fails workflow-lint.
 - **Adding a suite job:** give it `needs: scope` plus
   `if: needs.scope.outputs.run == 'true'`, add it to the aggregate's `needs`,
   and pass its result as a `--job name=result` to `workflow_lint_scope.py
@@ -1650,7 +1673,10 @@ an advisory hosted job that `needs: build` (`flake-exoneration-shadow`,
 `test-receipts-shadow`); what reads the build tree stays. Never add a file to
 the `test-receipts-macos` artifact: its readers refuse any archive that holds
 more than `test-receipts.json`, so the measurement travels as
-`test-receipts-eval-macos`. Editing `tools/ci/test_receipts_shadow.py`
+`test-receipts-eval-macos`. A pull-request head measurement travels as
+`test-receipts-eval-macos-pr` and is read only for the same PR, run id and
+repository (never a fork), after the run record is checked and with the decoded size capped;
+only runs of the full macOS CTest step produce one; it never becomes a trusted receipt. Editing `tools/ci/test_receipts_shadow.py`
 changes its policy digest, so every receipt key rotates once and
 `would_skip` reads near zero until new receipts accrue.
 
@@ -2307,7 +2333,7 @@ consequences worth knowing before you debug:
   platform-gated (`darwin`, `platform.system()`, `shutil.which("codesign")` and
   similar) or imports yaml/numpy/PIL: on Linux such a test skips its macOS half
   and still exits 0, which is a pass it never earned. Reproduce with
-  `python3.12 tools/ci/source_selftests.py run` after temporarily renaming
+  `python3 tools/ci/source_selftests.py run` after temporarily renaming
   `build/`, which is the lane's condition.
 - The lane is three jobs. `Version & skill sync checks` runs the shared part.
   `Exclusive source selftests 1/2` and `2/2` run the `PROCESSORS` > 1 entries,
@@ -2654,6 +2680,16 @@ never read it as coverage evidence. `PULP_DIFF_COVER_IGNORE_STARVATION=1` forces
 build, and a direct `tools/scripts/local_diff_cover.sh` or `pulp coverage diff`
 never skips.
 
+### Run the Pulp ledger against an unreleased Vellum build
+
+`vellum-product-smoke.yml` (workflow_dispatch) takes a platform
+(darwin-arm64, windows-x64, windows-arm64, linux-x64, linux-arm64) and, optionally,
+`vellum_run_id` plus `vellum_artifact` (`vellum-ci-sdk-<platform>`, an
+install tree carrying `vellum-artifact.json`). With both set, that run's SDK
+artifact replaces the `pulp.lock` pin and the ledger runs in Vellum mode
+against it. Leave them empty to smoke the pinned SDK. The artifact name must
+match the platform; `tools/ci/vellum_product_smoke.py` refuses any other.
+
 ### A PR does not re-pin `gpu-vellum-handoff.yaml` — the version bot does
 
 `docs/status/gpu-vellum-handoff.yaml` pins every referenced Pulp path to an
@@ -2944,7 +2980,7 @@ still require full history; changed-path classification does not.
 
 The preamble also cannot inherit its Python contract from an interactive shell.
 macOS LaunchAgents default to `/usr/bin:/bin:/usr/sbin:/sbin`; on hosts where
-`/usr/bin/python3` is 3.9, importing the classifier fails before it can request
+`/usr/bin/python3` is 3.9, importing the classifier fails before it can request <!-- toolchain-guard: skip describes the macOS system interpreter, not a command to run -->
 the conservative full build because `.shipyard/config.toml` requires
 `tomllib`. Keep the classifier step's explicit Homebrew/user-bin PATH, resolve
 one interpreter through `tools/ci/find_python311.py`, and use that exact
@@ -3899,6 +3935,13 @@ same tree write byte-identical lists, so never hand-drop `auval-*` entries
 or rename a build-dir path; if the two differ, the generator is wrong.
 `PULP_SCRIPT_INPUTS_STRICT=1` makes it block anywhere.
 
+Exception: `changed-surface-script-families-drift` is registered strict, so it blocks in
+a merge group too. #13762 was fresh on its branch, and stale combined with main's
+`a2t-repin-selftest` and `prepush-affected-tests` (they name the `tools/scripts`
+directory, so they read the new `toolchain_guard.py`); the advisory group run let it
+land and every later branch failed `gates.sh` "generated test manifests". If a
+group is ejected on it, regenerate with `--configure-only --write` and push once.
+
 ## The affected-tests shadow annotation selects nothing
 
 Merge-group `macos` jobs carry a `pulp-affected-tests-shadow/v1` notice
@@ -4090,9 +4133,10 @@ regeneration too.
 
 The merge-group and full-suite `macos` jobs carry one
 `a2t-scope-history-headroom` annotation (`tools/ci/a2t_headroom_annotation.py`,
-fed by the guard test via `PULP_A2T_HEADROOM_OUT`). A `::warning` from 60% of
-`A2T_SCOPE_HISTORY_LIMIT` is advance notice; past 75% the required gate is
-already red on every PR for a reason unrelated to any change. Re-pin only
+fed by the guard test via `PULP_A2T_HEADROOM_OUT`). The warning starts at 60%
+of `A2T_SCOPE_HISTORY_LIMIT`. Past 75%, the headroom check is advisory for
+PRs and merge groups whose diff touches no A2T scope path. The history walk
+still fails if the count exceeds the hard limit. Re-pin only
 `A2T_SCOPE_HISTORY_BASE` on protected main (contract row 22), choosing the base
 from a full-history checkout: m3's primary checkout is shallow and a blob:none
 partial clone, so a local walk there can miscount. Do not re-pin the GPU
@@ -7543,7 +7587,7 @@ down this list before touching build code:
    the capacity-1 VM ahead of a tagged release.
 3. **GitHub-hosted macOS concurrency is effectively ~1 job at a time.** The
    release's `darwin-x64` and universal-arch-gate legs both land on hosted
-   `macos-15`, where they queue behind *advisory* lanes — sanitizers (×4 per PR),
+   `macos-15`, where they queue behind *advisory* lanes — sanitizers (nightly and on dispatch),
    coverage, `sandbox-e2e`, Android, Intel-portability, consumer smoke. None of
    those are required checks; the release is. It loses to all of them.
 4. **The m5 `pulp-release` lane YIELDS to `Build and Test`.** Its tartci profile
@@ -7616,8 +7660,8 @@ Every advisory hosted lane that runs on `pull_request` already groups per PR ref
 with `cancel-in-progress` on for PR events, so a new push retires the previous
 head's runs. That includes `codeql-advanced.yml` (five hosted jobs, one on macOS; C++ runs
 nightly in 15 shards, see `analyze-cpp`), pinned by `tools/scripts/test_codeql_workflow_concurrency.py`. A backlog of
-Coverage / Sanitizers / CodeQL runs is therefore one run per *open PR*, not
-superseded heads; check `head_branch` for duplicates before reaching for more
+Coverage / CodeQL runs is therefore one run per *open PR*, not
+superseded heads (Sanitizers run nightly and on dispatch, not per PR); check `head_branch` for duplicates before reaching for more
 concurrency settings. Required checks keep their own non-cancelling groups.
 
 ### A step gated on `!= 'pull_request'` also fires on `merge_group`
@@ -10173,7 +10217,7 @@ What it does:
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
 a test target PR CI never compiles, or the ctest step did not finish. Download
-the `nightly-full-build-logs` artifact for the full failure list; the tracker
+the `nightly-full-build-logs-shard-*` artifacts for the full failure list; the tracker
 body names the tests still running when an unfinished run stopped.
 
 Budget rules (the nightly was cancelled in 20 of 30 runs when its serial ctest
@@ -10181,13 +10225,29 @@ outgrew the reaper's 240-minute cutoff):
 
 - ctest runs `-j` at the governed share (`governed-build.sh --probe-jobs`,
   capped at 4) with `--timeout 120`; never a whole-machine count.
-- The job's `timeout-minutes` stays below `stale-run-reaper.yml`'s cutoff, so a
-  slow run ends in a named step timeout, not an anonymous reap.
+- One runner cannot finish the suite: the hosted runner has 3 cores, and at
+  -j3 the tests that configure and build whole trees slow each other 2-4x
+  (`cmake-ios-*` went from 464-744 s serial to 1900-2200 s), so ctest ran out
+  of its 95 minutes with 1,700 tests unrun. The suite is split into ctest
+  shards (`-I k,,N`, matrix `shard`, `CTEST_SHARDS`), each its own runner with
+  its own full build; a final `report` job combines the shards' recorded
+  statuses and owns the tracking issue. Add a shard rather than raising a
+  budget when the suite grows; the repo is public, so hosted minutes are free.
+- Each shard's `timeout-minutes` plus the report job's, plus 10 minutes of
+  queueing, stays below `stale-run-reaper.yml`'s cutoff (the reaper counts from
+  the run's start), so a slow run ends in a named step timeout and a filed
+  tracking issue, not an anonymous reap.
   `test_nightly_full_build_workflow.py` fails if they drift. Do not raise the
   reaper's global cutoff to fit the nightly.
-- A ctest that produced no status (timeout or cancel) fails the run;
-  individually failing tests stay informational
-  (`tools/ci/nightly_ctest_report.py`).
+- The workflow is `workflow_call`-able for other tiers: output `result` (the
+  report job's verdict; read it, since an all-skipped call reports success),
+  input `report_issue` (default true) gating the tracking issue, a concurrency
+  group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
+  `nightly-ctest-junit-shard-<k>`.
+- A shard whose ctest produced no status (timeout or cancel), or that recorded
+  nothing at all, fails the run; individually failing tests stay
+  informational (`tools/ci/nightly_ctest_report.py decide`, one
+  `--build`/`--test` pair per shard).
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
 
@@ -10605,7 +10665,7 @@ on any V8 or choc change before landing.
 The `macOS local smoke` job resolves `runs-on` from
 `PULP_LOCAL_MACOS_RUNS_ON_JSON` first and falls back to hosted `macos-15` only
 when the local selector variable is absent. On the persistent local runner,
-this job deliberately uses the installed `python3.12` and a worktree-local venv
+this job deliberately uses the installed `python3.12` and a worktree-local venv <!-- toolchain-guard: skip names the installed interpreter on the persistent local runner -->
 instead of `actions/setup-python`, because that action defaults to GitHub's
 hosted `/Users/runner` toolcache path and can fail before tests start.
 
@@ -11281,10 +11341,10 @@ alias layer is part of #462.
 - `AddressSanitizer (macOS ARM64)`
 - `ThreadSanitizer (macOS ARM64)`
 - `UndefinedBehaviorSanitizer (macOS ARM64)`
-- `RealtimeSanitizer (Linux x86_64, Clang 18)`
+- `RealtimeSanitizer (Linux x86_64, Clang 20)`
 
-These run via `.github/workflows/sanitizers.yml` on `workflow_dispatch`
-only and are tracked in the checked-in JSON under `advisory_status_checks`
+These run via `.github/workflows/sanitizers.yml`: ASan, TSan and UBSan on the
+nightly schedule and `workflow_dispatch`, RTSan on `workflow_dispatch` only. They are tracked in the checked-in JSON under `advisory_status_checks`
 for visibility/drift, never inside `rules[].required_status_checks`.
 
 **Drift enforcement:** `.github/workflows/ruleset-drift-check.yml` runs
@@ -13401,9 +13461,10 @@ produces, a one-line `int main` included, sits at 70% CPU forever with a
 The Linux nightly keeps the default `fuzzer,address`.
 
 ```sh
+LLVM_PREFIX="$(brew --prefix llvm@21)"
 cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DCMAKE_C_COMPILER=/opt/homebrew/opt/llvm@21/bin/clang \
-  -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm@21/bin/clang++ \
+  -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \
+  -DCMAKE_CXX_COMPILER="$LLVM_PREFIX/bin/clang++" \
   -DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)" \
   -DPULP_BUILD_TESTS=ON -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=OFF \
   -DPULP_ENABLE_FUZZING=ON -DPULP_FUZZ_SANITIZERS=fuzzer
@@ -14564,6 +14625,9 @@ render-stall verdict used by `superconvolver_runner.mjs`) before the
 SuperConvolver runner, so a change to that verdict is proven on synthetic
 timings rather than on a runner's scheduler.
 
+## Sanitizers run on schedule and dispatch only
+
+`sanitizers.yml` has no `pull_request` trigger: ASan, TSan and UBSan run from the nightly schedule and `workflow_dispatch`; RTSan runs on `workflow_dispatch` only. A sanitizer regression therefore surfaces on the nightly run, not on the PR that caused it. The nightly has its own concurrency group and is never cancelled by a dispatch. A `verdict` job folds the job results and the `offgate-report` job (lane `sanitizers-nightly`, registered in `tools/ci/offgate-lanes.json`) opens one issue on a failed, cancelled or timed-out scheduled run and closes it on the next green one. The reporter writes only to issues filed by `github-actions[bot]`, never to a same-title issue from anyone else. The base-health detector only admits `merge_group` events and reads required contexts, so it is not the alert path.
 
 ## Off-gate lanes report through one workflow
 
@@ -14574,3 +14638,7 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 ## Python test entrypoint last
 
 `tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.
+
+## A merge group runs the macOS leg only
+
+`resolve-provider` leaves the Linux leg out of the `merge_group` matrix, as it does Windows. That leg was advisory (`continue-on-error`) and failed 86 of 86 runs in two days; the `pull_request` Linux leg and `linux` alias are unchanged. A merge-group run that shows no `Linux (x64)` job is expected. Restore the leg when the `PARKED/linux` issues are closed.

@@ -426,19 +426,19 @@ class SanitizerCadenceTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.workflow = load_workflow(SANITIZERS)
 
-    def test_automatic_matrix_is_pr_plus_nightly_not_post_merge(self) -> None:
+    def test_automatic_matrix_is_nightly_only(self) -> None:
         triggers = trigger_map(self.workflow)
-        self.assertIn("pull_request", triggers)
         self.assertIn("schedule", triggers)
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertNotIn("pull_request", triggers)
         self.assertNotIn("push", triggers)
 
-    def test_pr_trigger_is_core_only_and_tsan_is_nightly_dispatch(self) -> None:
-        pr = trigger_map(self.workflow)["pull_request"]
-        self.assertEqual(pr["types"], ["opened", "synchronize", "ready_for_review"])
-        self.assertEqual(pr["paths"], ["core/**"])
-        self.assertIn("github.event_name != 'pull_request'", self.workflow["jobs"]["tsan"]["if"])
-        for name in ("asan", "ubsan"):
-            self.assertIn("github.event.pull_request.draft == false", self.workflow["jobs"][name]["if"])
+    def test_sanitizer_jobs_carry_no_pull_request_conditions(self) -> None:
+        for name in ("asan", "tsan", "ubsan"):
+            with self.subTest(job=name):
+                self.assertNotIn(
+                    "pull_request", str(self.workflow["jobs"][name].get("if", ""))
+                )
 
     def test_nightly_entry_job_is_fork_guarded(self) -> None:
         condition = self.workflow["jobs"]["resolve-runners"]["if"]
