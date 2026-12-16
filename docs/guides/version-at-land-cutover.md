@@ -318,8 +318,8 @@ tag instead of main HEAD.
    cheap no-op, so correctness wins. The **pending-intent liveness alarm**
    (`.github/workflows/pending-intent-liveness.yml` +
    `tools/scripts/pending_intent_liveness.py`) is the time-based backstop: it
-   pages if a positive intent stays unapplied past a grace window (210
-   minutes, above the PR route's coalescing window), catching a
+   pages if a positive intent stays unapplied past a grace window (480
+   minutes, above the PR route's release spacing), catching a
    disabled/failed bot, a bot-permission failure, or an exhausted `--ff-only`
    retry — the whole "X exists, Y never arrives, detector quiet" class.
 
@@ -456,14 +456,28 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     `coalesce_decision` in `version_at_land.py`, covered by
     `test_version_at_land.py` (`CoalesceDecisionTest`,
     `PrRouteCoalesceTest`).
+  - **Release spacing.** Every bump PR that lands is tagged, and every tag
+    runs `release-cli.yml`'s Mac legs (about 40 to 50 Mac job-minutes) on the
+    shared self-hosted pool, where a release job outranks merge-queue work.
+    The merge queue is often empty, so the coalescing rule above rarely held
+    and main released every hour or two. So when no bump PR is open, the drain
+    also holds a new one (`spaced`, exit 0 with a `::notice::`) until
+    `PULP_RELEASE_MIN_SPACING_MINUTES` have passed since the last bump landed
+    (default 360, about four releases a day; `0` disables), whatever the queue
+    holds. Only `release_now: true` bypasses it; a due plugin patch waits too.
+    An unreadable last landing opens the bump. An already-open bump PR is not
+    held. The predicate is `spacing_decision` in `version_at_land.py`, covered
+    by `test_version_at_land.py` (`SpacingDecisionTest`,
+    `PrRouteSpacingTest`).
   - **Liveness grace stays above the window.** The pending-intent alarm
     (row 10 of `.agents/contract.toml`) pages when an intent stays unapplied
-    past its grace. That grace is 210 minutes: above the 120-minute window, the
-    15-minute drain cadence and a bump PR's queue validation, so a coalesced
-    bump never reads as a stuck bot. `test_pending_intent_liveness.py` fails if
-    the grace drops under that sum or the workflow default and the script
-    default disagree. Raising `PULP_BUMP_COALESCE_MINUTES` means raising the
-    grace with it.
+    past its grace. That grace is 480 minutes: above the 360-minute release
+    spacing (the longer hold), the 15-minute drain cadence and a bump PR's
+    queue validation, so a held bump never reads as a stuck bot.
+    `test_pending_intent_liveness.py` fails if the grace drops under that sum
+    or the workflow default and the script default disagree. Raising
+    `PULP_BUMP_COALESCE_MINUTES` or `PULP_RELEASE_MIN_SPACING_MINUTES` means
+    raising the grace with it.
   - **Plugin-only patch intents are held.** With no bump PR open and only
     `plugin=patch` pending, the PR-route drain reports `held` and opens no bump
     PR: a plugin patch number only signals a marketplace update. The intent is
@@ -475,14 +489,15 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     `release_now: true` bypasses the hold, and an open bump PR is always
     driven. Every merged intent is still applied and released; only
     plugin-only patches are batched. The pending-intent alarm allows such an
-    intent 24 hours plus the normal 210-minute grace (1650 minutes), aged from
+    intent 24 hours plus the normal 480-minute grace (1920 minutes), aged from
     the time the change landed on main, the same clock the drain decision
     uses, and only on the PR route (the direct route never holds, so it keeps
-    210 minutes; the alarm reads `PULP_BUMP_ROUTE`). Once any other intent
-    lands, the plugin intent gets the normal 210-minute grace counted from
+    480 minutes; the alarm reads `PULP_BUMP_ROUTE`). Once any other intent
+    lands, the plugin intent gets the normal 480-minute grace counted from
     that landing, but the deadline never moves later than the one it already
     had. The hold needs a confirmed absence of a bump PR (a failed lookup does
-    not hold), and a due release skips new-PR coalescing.
+    not hold), and a due release skips new-PR coalescing but not the
+    release spacing.
   - **No regression / no double-bump.** `_strictly_increasing` drops any
     assignment that does not exceed the surface's version at the fresh head, so a
     stale drain can never walk a version backward (independent of whether the

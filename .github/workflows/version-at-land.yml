@@ -187,6 +187,14 @@ jobs:
           # the queue drains or the window ends;
           # pending-intent-liveness.yml's grace sits above window + cadence.
           PULP_BUMP_COALESCE_MINUTES: ${{ vars.PULP_BUMP_COALESCE_MINUTES || '120' }}
+          # PR route: open no NEW bump PR until this many minutes after the
+          # last bump landed, even on an empty merge queue. Every landed bump
+          # is tagged, and every tag runs release-cli.yml's Mac legs on the
+          # shared pool, where a release job outranks merge-queue work. 360
+          # caps releases at about four a day; 1440 makes them daily (raise
+          # pending-intent-liveness.yml's grace above it first). 0 disables.
+          # `release_now` bypasses it.
+          PULP_RELEASE_MIN_SPACING_MINUTES: ${{ vars.PULP_RELEASE_MIN_SPACING_MINUTES || '360' }}
           PULP_BUMP_RELEASE_NOW: ${{ github.event.inputs.release_now || 'false' }}
         run: |
           # The PR-route MUST use a real PAT: a PR opened by GITHUB_TOKEN does

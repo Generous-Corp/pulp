@@ -6370,11 +6370,17 @@ bisectable.
       (120) ago, so one bump PR covers many merges instead of each merge
       spending a queue validation on its own. It opens when the queue drains,
       the window ends (the `*/15` drain), or on a `release_now: true` dispatch.
-      The pending-intent grace (210 min) must stay above window + cadence +
-      queue validation; raise both together. Do not name a test file's stem in
+      The pending-intent grace (480 min) must stay above the longer hold +
+      cadence + queue validation; raise them together. Do not name a test file's stem in
       a comment of a reachable script such as `version_at_land.py`: the
       changed-surface reachability scan treats the mention as a call and
       unmaps that test and everything it imports from its bounded family.
+  - **A green `spaced` drain is a deliberate hold, not a lost bump.** Every
+      landed bump is a tagged release build on the shared Macs, so with no
+      bump PR open the drain holds a new one until
+      `PULP_RELEASE_MIN_SPACING_MINUTES` (360) have passed since the last bump
+      landed, even on an empty merge queue. Only a `release_now: true`
+      dispatch bypasses it (a due plugin patch waits too).
   - **A plugin-only patch intent is held, not lost.** With no bump PR open
       and only `plugin=patch` pending, the PR-route drain reports `held` and
       opens nothing. The intent rides the next bump another surface needs (or
@@ -6383,13 +6389,13 @@ bisectable.
       before the latest 06:00 UTC; an intent landing after that moment waits
       for the next one. `release_now` bypasses the hold, and an open bump PR
       is always driven. The pending-intent alarm allows a plugin-only patch
-      24h + 210 min (1650 min), aged from the landed unit's time like the drain
+      24h + 480 min (1920 min), aged from the landed unit's time like the drain
       decision, on the PR route only (the alarm reads `PULP_BUMP_ROUTE`; the
       direct route never holds). Once any other intent lands, the plugin intent
-      gets the normal 210 min counted from that landing, but never a later
+      gets the normal 480 min counted from that landing, but never a later
       deadline than it already had. The hold needs a confirmed absence of a
       bump PR (a failed lookup does not hold), and a due release skips new-PR
-      coalescing.
+      coalescing but not the release spacing.
   - **Intent is read `--no-merges`-scoped.** `version_at_land.intent_trailers`
     reads `Version-Bump:` trailers only from the range's NON-merge commits
     (`git_range_trailers(..., no_merges=True)`). A "Merge origin/main into

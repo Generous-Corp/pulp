@@ -89,6 +89,14 @@ BUMP_BRANCH = "release/version-bump"
 # bump landed. The pending-intent liveness grace sits above this window plus
 # the drain cadence; the liveness alarm's own tests check that margin.
 COALESCE_WINDOW_MINUTES = 120
+# PR-route release spacing. Every bump PR that lands is tagged, and every tag
+# runs the release build on the shared self-hosted Macs, where a release job
+# outranks merge-queue work. The coalescing window above only holds while the
+# merge queue is busy, so on a quiet queue a bump opened after every merge and
+# main released every hour or two. This floor holds a NEW bump PR until this
+# many minutes have passed since the last bump landed, whatever the queue holds.
+# Only `release_now` bypasses it. 0 disables it.
+RELEASE_MIN_SPACING_MINUTES = 360
 PLUGIN_PATCH_HOLD_MESSAGE = (
     "held: plugin-only patch (next other bump, 24 hours, or the 06:00 UTC drain)"
 )
@@ -195,6 +203,28 @@ def coalesce_decision(*, other_queue_entries: int | None,
     return True, (f"{other_queue_entries} other PR(s) in the merge queue and the "
                   f"last bump landed {minutes_since_last_bump} min ago; the bump "
                   f"opens once the queue drains or at {window_minutes} min")
+
+
+def spacing_decision(*, minutes_since_last_bump: int | None,
+                     spacing_minutes: int, release_now: bool) -> tuple[bool, str]:
+    """Whether the release spacing holds a new bump PR, as `(hold, reason)`.
+
+    It holds while the last bump landed under `spacing_minutes` ago. A release
+    that needs the number, a spacing of 0, or a last landing that cannot be
+    read never holds: an unknown fact opens the bump, as before spacing."""
+    if release_now:
+        return False, "a release needs the number now"
+    if spacing_minutes <= 0:
+        return False, "release spacing is off"
+    if minutes_since_last_bump is None:
+        return False, "no earlier bump landing to measure from"
+    if minutes_since_last_bump >= spacing_minutes:
+        return False, (f"the last bump landed {minutes_since_last_bump} min ago "
+                       f"(release spacing {spacing_minutes} min)")
+    return True, (f"the last bump landed {minutes_since_last_bump} min ago; "
+                  f"releases are spaced at least {spacing_minutes} min apart, "
+                  f"so the bump opens at {spacing_minutes} min (dispatch "
+                  "version-at-land with release_now to release sooner)")
 
 
 def _other_merge_queue_entries(repo: Path, branch: str) -> int | None:
@@ -1534,6 +1564,7 @@ def apply_via_pr(
     report: dict[str, str] | None = None,
     coalesce_window: int = 0,
     release_now: bool = False,
+    release_spacing: int = 0,
     queue_reader: Callable[[Path, str], int | None] | None = None,
     now: int | None = None,
 ) -> tuple[str, list[Assignment]]:
@@ -1578,6 +1609,13 @@ def apply_via_pr(
                      an unknown state, or a dead end (ejected from the merge
                      queue, held, or a required check failed) with the heal
                      off. The run fails.
+      "spaced"     — no bump PR is open, but `spacing_decision` holds a new
+                     one: the last bump landed under `release_spacing` minutes
+                     ago. The run is green; a later drain opens the PR once the
+                     spacing has passed, and it covers every merge since the
+                     last marker. Only `release_now` bypasses it (a due plugin
+                     patch does not). `release_spacing` 0 (the default) never
+                     holds.
       "coalesced"  — no bump PR is open, but `coalesce_decision` holds a new
                      one: other PRs are waiting in the merge queue and the last
                      bump landed under `coalesce_window` minutes ago. The run is
@@ -1634,6 +1672,18 @@ def apply_via_pr(
             if report is not None:
                 report["hold"] = PLUGIN_PATCH_HOLD_MESSAGE
             return "held", plan
+    if ok and existing is None and release_spacing > 0:
+        # Every landed bump is a tagged release build on the shared Macs, so a
+        # new bump PR waits out the spacing even on an empty merge queue. A due
+        # plugin patch waits too; only an explicit `release_now` skips it.
+        stamp = now if now is not None else int(time.time())
+        hold, why = spacing_decision(
+            minutes_since_last_bump=_minutes_since_last_bump(repo, head, stamp),
+            spacing_minutes=release_spacing, release_now=release_now)
+        if report is not None:
+            report.update(spacing=why)
+        if hold:
+            return "spaced", plan
     if ok and existing is None and coalesce_window > 0:
         # Only a CONFIRMED absence of a bump PR is held; an open PR keeps its
         # re-arm / wait / heal handling below, and an unknown lookup opens as
@@ -1849,6 +1899,15 @@ def main(argv: list[str]) -> int:
                          "needs a higher version (0 disables). Default "
                          "PULP_BUMP_COALESCE_MINUTES or "
                          f"{COALESCE_WINDOW_MINUTES}.")
+    ap.add_argument("--release-spacing-minutes", type=int,
+                    default=int(os.environ.get("PULP_RELEASE_MIN_SPACING_MINUTES",
+                                               RELEASE_MIN_SPACING_MINUTES)),
+                    help="With --route pr: open no new bump PR (and so cut no "
+                         "release) until this many minutes after the last bump "
+                         "landed, even on an empty merge queue (0 disables). "
+                         "Only --release-now bypasses it. Default "
+                         "PULP_RELEASE_MIN_SPACING_MINUTES or "
+                         f"{RELEASE_MIN_SPACING_MINUTES}.")
     ap.add_argument("--release-now", action="store_true",
                     default=os.environ.get("PULP_BUMP_RELEASE_NOW", "") == "true",
                     help="With --route pr: open the bump PR now, ignoring "
@@ -1874,6 +1933,7 @@ def main(argv: list[str]) -> int:
                 fallback_base=args.base, heal_stale=args.heal_stale_pr,
                 report=report, coalesce_window=args.coalesce_minutes,
                 release_now=args.release_now,
+                release_spacing=args.release_spacing_minutes,
             )
         else:
             status, plan = apply_and_push(
@@ -1912,6 +1972,13 @@ def main(argv: list[str]) -> int:
             line = (f"version-at-land: leaving bump PR #{report.get('pr')} as it "
                     f"is ({report.get('reason')}). Its landing re-runs the "
                     "drain, which bumps the rest.")
+            print(f"::notice title=version-at-land::{line}")
+            _write_step_summary(line)
+        elif status == "spaced":
+            # A deliberate hold, not a failure: a later drain opens the bump PR
+            # once the spacing has passed, and it covers this merge too.
+            line = ("version-at-land: holding the bump PR to space releases: "
+                    f"{report.get('spacing')}.")
             print(f"::notice title=version-at-land::{line}")
             _write_step_summary(line)
         elif status == "coalesced":

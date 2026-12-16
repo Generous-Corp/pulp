@@ -50,10 +50,11 @@ from version_at_land import (  # noqa: E402
 )
 
 POSITIVE_LEVELS = ("patch", "minor", "major")
-# Above version-at-land's coalescing window (COALESCE_WINDOW_MINUTES) plus
-# its 15-minute scheduled drain and a bump PR's merge-queue validation, so
-# a bump held to coalesce merges never reads as a stuck bot.
-DEFAULT_GRACE_MINUTES = 210
+# Above version-at-land's release spacing (RELEASE_MIN_SPACING_MINUTES, the
+# longer of its two holds; COALESCE_WINDOW_MINUTES is the other) plus its
+# 15-minute scheduled drain and a bump PR's merge-queue validation, so a bump
+# held to space releases never reads as a stuck bot.
+DEFAULT_GRACE_MINUTES = 480
 
 
 def _git(repo: Path, *args: str) -> str:

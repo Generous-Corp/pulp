@@ -12,6 +12,7 @@ re-sync merge commit (``--no-merges`` scoping).
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,25 @@ class GraceAboveCoalescingWindowTests(unittest.TestCase):
         floor = (val.COALESCE_WINDOW_MINUTES + self.DRAIN_CADENCE_MINUTES
                  + self.QUEUE_VALIDATION_MINUTES)
         self.assertGreater(pil.DEFAULT_GRACE_MINUTES, floor)
+
+    def test_the_default_grace_clears_the_release_spacing(self) -> None:
+        """A new bump PR also waits out the release spacing, the longer
+        hold, so the grace must clear it plus the drain and validation."""
+        import version_at_land as val
+        floor = (max(val.RELEASE_MIN_SPACING_MINUTES, val.COALESCE_WINDOW_MINUTES)
+                 + self.DRAIN_CADENCE_MINUTES + self.QUEUE_VALIDATION_MINUTES)
+        self.assertGreater(pil.DEFAULT_GRACE_MINUTES, floor)
+
+    def test_the_workflow_grace_clears_the_workflow_spacing(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        val_wf = (root / ".github/workflows/version-at-land.yml").read_text(
+            encoding="utf-8")
+        m = re.search(r"PULP_RELEASE_MIN_SPACING_MINUTES \|\| '(\d+)'", val_wf)
+        self.assertIsNotNone(m, "version-at-land.yml lost its spacing default")
+        spacing = int(m.group(1))
+        self.assertGreater(pil.DEFAULT_GRACE_MINUTES,
+                           spacing + self.DRAIN_CADENCE_MINUTES
+                           + self.QUEUE_VALIDATION_MINUTES)
 
     def test_the_workflow_grace_matches_the_script_default(self) -> None:
         wf = (Path(__file__).resolve().parents[2]

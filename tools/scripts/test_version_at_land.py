@@ -2026,6 +2026,130 @@ class PrRouteCoalesceTest(unittest.TestCase):
         self.assertEqual(status, "pr-opened")
 
 
+class SpacingDecisionTest(unittest.TestCase):
+    """`spacing_decision`: a new bump PR waits until the release spacing has
+    passed since the last bump landed, and nothing but `release_now`, a
+    spacing of 0 or an unreadable last landing opens it sooner."""
+
+    def decide(self, **overrides):
+        args = dict(minutes_since_last_bump=30, spacing_minutes=360,
+                    release_now=False)
+        args.update(overrides)
+        return val.spacing_decision(**args)
+
+    def test_holds_inside_the_spacing(self) -> None:
+        hold, why = self.decide()
+        self.assertTrue(hold)
+        self.assertIn("360 min", why)
+        self.assertIn("release_now", why)
+
+    def test_one_minute_inside_the_spacing_still_holds(self) -> None:
+        self.assertTrue(self.decide(minutes_since_last_bump=359)[0])
+
+    def test_each_opening_condition_opens_the_bump(self) -> None:
+        # Negative controls: change exactly one input of the holding case.
+        for name, overrides in (
+                ("spacing reached", dict(minutes_since_last_bump=360)),
+                ("spacing passed", dict(minutes_since_last_bump=2000)),
+                ("release needs the number", dict(release_now=True)),
+                ("spacing off", dict(spacing_minutes=0)),
+                ("no earlier bump", dict(minutes_since_last_bump=None))):
+            with self.subTest(name):
+                hold, why = self.decide(**overrides)
+                self.assertFalse(hold, why)
+
+    def test_the_workflow_default_matches_the_script_default(self) -> None:
+        wf = (Path(__file__).resolve().parents[2]
+              / ".github/workflows/version-at-land.yml").read_text(encoding="utf-8")
+        self.assertIn("PULP_RELEASE_MIN_SPACING_MINUTES || "
+                      f"'{val.RELEASE_MIN_SPACING_MINUTES}'", wf)
+
+    def test_the_spacing_caps_releases_at_four_a_day(self) -> None:
+        self.assertGreaterEqual(val.RELEASE_MIN_SPACING_MINUTES, 6 * 60)
+
+
+class PrRouteSpacingTest(unittest.TestCase):
+    """`apply_via_pr` with release spacing on. On 2026-12-15/16 the merge queue
+    was usually empty, so the coalescing window never held and a bump PR (and
+    with it a Mac release build) opened after nearly every merge. The spacing
+    holds a new bump PR even on an empty queue."""
+
+    setUp = PrRouteTest.setUp
+    tearDown = PrRouteTest.tearDown
+    _config = staticmethod(PrRouteTest._config)
+    _cfg = PrRouteTest._cfg
+    _origin_has_branch = PrRouteTest._origin_has_branch
+    _land_bump_then_fix = PrRouteCoalesceTest._land_bump_then_fix
+    _land_plugin_patch = PrRouteTest._land_plugin_patch
+
+    def drain(self, *, queue: int | None, minutes_after: int, **kw):
+        landed = self._land_bump_then_fix()
+        fake = _FakeGh(open_prs=kw.pop("open_prs", 0))
+        val._gh = fake
+        report: dict[str, str] = {}
+        kw.setdefault("release_spacing", 360)
+        status, plan = val.apply_via_pr(
+            self.clone, self._cfg(), report=report, coalesce_window=120,
+            queue_reader=lambda repo, branch: queue,
+            now=landed + minutes_after * 60, **kw)
+        return status, plan, fake, report
+
+    def test_holds_on_an_empty_queue_inside_the_spacing(self) -> None:
+        status, plan, fake, report = self.drain(queue=0, minutes_after=150)
+        self.assertEqual(status, "spaced")
+        self.assertTrue(plan, "the held bump still has intent to apply")
+        self.assertIn("150 min ago", report["spacing"])
+        self.assertFalse(fake.did("pr", "create"))
+        self.assertFalse(self._origin_has_branch(f"refs/heads/{val.BUMP_BRANCH}"))
+
+    def test_holds_when_the_queue_cannot_be_read(self) -> None:
+        # The queue is no longer consulted for spacing: a flaky read must not
+        # release early.
+        status, _, fake, _ = self.drain(queue=None, minutes_after=30)
+        self.assertEqual(status, "spaced")
+        self.assertFalse(fake.did("pr", "create"))
+
+    def test_negative_control_the_old_rule_opens_on_an_empty_queue(self) -> None:
+        # Spacing off reproduces the behavior this change replaces: an empty
+        # queue opened the bump PR at once, inside the coalescing window.
+        status, _, fake, _ = self.drain(queue=0, minutes_after=30,
+                                        release_spacing=0)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_opens_once_the_spacing_has_passed_or_release_now(self) -> None:
+        for name, kw in (("spacing over", dict(queue=0, minutes_after=360)),
+                         ("spacing over, busy queue",
+                          dict(queue=4, minutes_after=361)),
+                         ("release now", dict(queue=0, minutes_after=30,
+                                              release_now=True))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                status, _, fake, _ = self.drain(**kw)
+                self.assertEqual(status, "pr-opened")
+                self.assertTrue(fake.did("pr", "create"))
+
+    def test_an_open_bump_pr_is_still_driven(self) -> None:
+        # Spacing only gates opening a NEW PR; a standing one still lands.
+        status, _, fake, _ = self.drain(queue=0, minutes_after=20, open_prs=1)
+        self.assertEqual(status, "pending")
+
+    def test_a_due_plugin_patch_waits_out_the_spacing(self) -> None:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(age_seconds=25 * 3600)  # past 24 h and the cutoff
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, _ = val.apply_via_pr(self.clone, self._cfg(),
+                                     release_spacing=360,
+                                     queue_reader=lambda repo, branch: 0)
+        self.assertEqual(status, "spaced")
+        self.assertFalse(fake.did("pr", "create"))
+
+
 class BumpPrLivenessTest(unittest.TestCase):
     """`_bump_pr_liveness` against realistic GraphQL payloads for the
     merge-queue ejection history."""

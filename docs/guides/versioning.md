@@ -515,10 +515,14 @@ release-cli.yml  (build binaries, compose_release_notes.py, GitHub Release body)
 bump PR per merge. While other PRs are waiting in the merge queue and the last
 bump landed under two hours ago (`PULP_BUMP_COALESCE_MINUTES`, default 120), it
 holds the new bump PR, which then covers every merge since the last marker.
-Dispatch `version-at-land.yml` with `release_now: true` when a release needs
-the number sooner. The pending-intent liveness alarm's grace (210 minutes)
-sits above that window. Details: `docs/guides/version-at-land-cutover.md`,
-"Coalescing".
+Releases are also spaced: no new bump PR opens until six hours after the last
+bump landed (`PULP_RELEASE_MIN_SPACING_MINUTES`, default 360), even when the
+merge queue is empty, because every landed bump is a tagged release build on
+the shared self-hosted Macs. Dispatch `version-at-land.yml` with
+`release_now: true` when a release needs the number sooner. The
+pending-intent liveness alarm's grace (480 minutes) sits above both holds.
+Details: `docs/guides/version-at-land-cutover.md`, "Coalescing" and "Release
+spacing".
 
 The standing PR description is reconciled with its bump commit whenever the
 drain keeps or replaces that head. A failed description read or REST update is
