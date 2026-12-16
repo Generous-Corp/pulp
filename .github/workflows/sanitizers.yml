@@ -335,12 +335,15 @@ jobs:
           # hosted runner, as in the UBSan lane, which excludes them for the
           # same reason; the required `macos` gate still runs them at 120 s.
           # Python and shell selftests that run no instrumented code (they drive
-          # git, cmake or their own nested builds) are left to the required macOS
-          # gate, which still runs them: on this 3-core runner the twelve named
-          # at the end of the regex cost 2,132 CPU-seconds of a 15,376 total
-          # (run 49644283261), and two of them timed out. tools/ci/
-          # test_sanitizer_gate_inventory.py pins the list and that no other
-          # workflow excludes them.
+          # git, cmake or their own nested builds) are left to the required lanes:
+          # seven run in the macOS gate's ctest, and five carry the source-selftest
+          # label, which that ctest skips, and run in the required `Enforce version
+          # & skill sync` context instead (tools/ci/source_selftests.json). On this
+          # 3-core runner the twelve named at the end of the regex cost 2,132
+          # CPU-seconds of a 15,376 total (run 49644283261), and two of them timed
+          # out. tools/ci/test_sanitizer_gate_inventory.py pins the list, checks the
+          # gate's effective label selection for each, and that no other workflow
+          # excludes them.
           ctest --test-dir build-asan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
@@ -538,12 +541,15 @@ jobs:
           # the 3-core hosted runner. Raising their TIMEOUT would also raise it
           # on the required gate, so they stay there at 120 s and leave this lane.
           # Python and shell selftests that run no instrumented code (they drive
-          # git, cmake or their own nested builds) are left to the required macOS
-          # gate, which still runs them: on this 3-core runner the twelve named
-          # at the end of the regex cost 2,132 CPU-seconds of a 15,376 total
-          # (run 49644283261), and two of them timed out. tools/ci/
-          # test_sanitizer_gate_inventory.py pins the list and that no other
-          # workflow excludes them.
+          # git, cmake or their own nested builds) are left to the required lanes:
+          # seven run in the macOS gate's ctest, and five carry the source-selftest
+          # label, which that ctest skips, and run in the required `Enforce version
+          # & skill sync` context instead (tools/ci/source_selftests.json). On this
+          # 3-core runner the twelve named at the end of the regex cost 2,132
+          # CPU-seconds of a 15,376 total (run 49644283261), and two of them timed
+          # out. tools/ci/test_sanitizer_gate_inventory.py pins the list, checks the
+          # gate's effective label selection for each, and that no other workflow
+          # excludes them.
           ctest --test-dir build-ubsan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
