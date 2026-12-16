@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261216-midi-learn-order-and-data-entry",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-16T01:30:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/include/pulp/state/midi_decode.hpp",
+    "core/state/include/pulp/state/midi_learn.hpp",
+    "core/state/include/pulp/state/midi_source.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Learn classification picks the earliest controller in a burst and treats unconsumed data-entry CCs as ordinary controllers; repeated selector bytes keep the data transaction; apply_relative has no int-abs overflow. Vellum is past its framework transfer, so it re-ports these headers itself into framework/ at the merged commit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1224",
+  "covers_commits": []
+}

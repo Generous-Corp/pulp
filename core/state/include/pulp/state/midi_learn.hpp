@@ -9,6 +9,7 @@
 /// `StateStore`, so a learn UI, a test, or the audio thread can call them.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -99,11 +100,90 @@ inline LearnResult classify_cc7_values(std::span<const uint8_t> v, LearnResult b
 
 } // namespace detail
 
+namespace detail {
+
+/// Visit the messages of a burst that stand alone as controllers, in order,
+/// with their index. A message the NRPN/RPN protocol consumes is skipped: the
+/// parameter-selection CCs (98..101) always, and CC 6, 38, 96 and 97 while a
+/// complete selection is held on their channel. Any other CC, including 6, 38
+/// and 96/97 with nothing selected, is a plain 7-bit controller.
+template <typename Fn> void for_each_standalone(std::span<const RawMidi> burst, Fn&& fn) {
+    NrpnDecoder nrpn;
+    DecodedMidi sink;
+    for (std::size_t i = 0; i < burst.size(); ++i) {
+        const RawMidi& m = burst[i];
+        if (m.type() == 0xB0) {
+            const uint8_t n = m.data1 & 0x7F;
+            const bool selector = n >= kCcNrpnLsb && n <= kCcRpnMsb;
+            const bool held = nrpn.selected(m.channel());
+            (void)nrpn.feed(m, sink);
+            if (selector || (held && is_data_entry_cc(n)))
+                continue;
+        }
+        fn(i, m);
+    }
+}
+
+/// A learnable controller found in a burst, with where it began.
+struct LearnCandidate {
+    bool found = false;
+    std::size_t start = 0; ///< Index of the first message that belongs to it.
+    MidiSource source{};
+};
+
+/// The first NRPN/RPN data entry or increment, started at its first selector.
+inline LearnCandidate first_nrpn(std::span<const RawMidi> burst) {
+    NrpnDecoder nrpn;
+    DecodedMidi d;
+    std::array<std::ptrdiff_t, 16> selector_start;
+    selector_start.fill(-1);
+    for (std::size_t i = 0; i < burst.size(); ++i) {
+        const RawMidi& m = burst[i];
+        const uint8_t n = m.data1 & 0x7F;
+        if (m.type() == 0xB0 && n >= kCcNrpnLsb && n <= kCcRpnMsb &&
+            selector_start[m.channel()] < 0)
+            selector_start[m.channel()] = static_cast<std::ptrdiff_t>(i);
+        if (nrpn.feed(m, d)) {
+            const auto from = selector_start[m.channel()];
+            return {true, from < 0 ? i : static_cast<std::size_t>(from), d.source};
+        }
+    }
+    return {};
+}
+
+/// The first 14-bit CC pair with both halves seen, started at its first half.
+inline LearnCandidate first_cc14(std::span<const RawMidi> burst) {
+    Cc14Decoder cc14;
+    DecodedMidi d;
+    std::array<std::array<std::ptrdiff_t, 32>, 16> first;
+    for (auto& row : first)
+        row.fill(-1);
+    for (std::size_t i = 0; i < burst.size(); ++i) {
+        const RawMidi& m = burst[i];
+        const uint8_t n = m.data1 & 0x7F;
+        if (m.type() == 0xB0 && n < 64) {
+            auto& at = first[m.channel()][n % 32];
+            if (at < 0)
+                at = static_cast<std::ptrdiff_t>(i);
+        }
+        if (cc14.feed(m, d) && d.max_raw == 16383)
+            return {true, static_cast<std::size_t>(first[m.channel()][d.source.number]), d.source};
+    }
+    return {};
+}
+
+} // namespace detail
+
 /// Decide which controller a burst of messages came from and, for a 7-bit CC,
 /// whether it is a relative encoder. Recognises NRPN/RPN (selection + data or
 /// increment/decrement), 14-bit CC pairs, 7-bit CC, pitch bend, channel
 /// pressure, poly pressure, and program change. Ignores notes and anything
-/// else; the first learnable controller in the burst wins.
+/// else. The controller whose first message comes earliest in the burst wins;
+/// a multi-message controller (NRPN, 14-bit pair) counts from its first
+/// message, and when it starts with the same message as a 7-bit CC it wins
+/// over that CC. A CC the NRPN/RPN protocol is not consuming (CC 6, 38, 96,
+/// 97 with nothing selected) is an ordinary 7-bit controller; the selector
+/// CCs 98..101 alone, an incomplete selection, learn nothing.
 ///
 /// Detection floor: relative detection needs at least 3 events from the same
 /// controller. With fewer, or when the values pass through the middle of the
@@ -111,52 +191,37 @@ inline LearnResult classify_cc7_values(std::span<const uint8_t> v, LearnResult b
 /// from an absolute control parked at that value; the confidence reports that.
 inline LearnResult classify_learn_sequence(std::span<const RawMidi> burst) {
     LearnResult out;
-    DecodedMidi d;
 
-    NrpnDecoder nrpn;
-    for (const auto& m : burst) {
-        if (nrpn.feed(m, d)) {
-            out.valid = true;
-            out.source = d.source;
-            out.confidence = 0.9f;
-            return out;
-        }
-    }
-
-    Cc14Decoder cc14;
-    for (const auto& m : burst) {
-        if (cc14.feed(m, d) && d.max_raw == 16383) {
-            out.valid = true;
-            out.source = d.source;
-            out.confidence = 0.9f;
-            return out;
-        }
-    }
-
-    bool have_primary = false;
-    for (const auto& m : burst) {
+    detail::LearnCandidate simple;
+    detail::for_each_standalone(burst, [&](std::size_t i, const RawMidi& m) {
         DecodedMidi s;
-        if (!decode_simple(m, s, /*include_data_entry_ccs=*/false))
-            continue;
-        if (!have_primary) {
-            have_primary = true;
-            out.valid = true;
-            out.source = s.source;
-            out.confidence = 0.9f;
-            break;
-        }
-    }
-    if (!have_primary)
+        if (!simple.found && decode_simple(m, s, /*include_data_entry_ccs=*/true))
+            simple = {true, i, s.source};
+    });
+
+    // Earliest start wins; at the same start the multi-message controller
+    // (which contains the simple one) beats the 7-bit reading.
+    detail::LearnCandidate best = detail::first_nrpn(burst);
+    const detail::LearnCandidate pair = detail::first_cc14(burst);
+    if (pair.found && (!best.found || pair.start < best.start))
+        best = pair;
+    if (simple.found && (!best.found || simple.start < best.start))
+        best = simple;
+    if (!best.found)
         return out;
+
+    out.valid = true;
+    out.source = best.source;
+    out.confidence = 0.9f;
 
     if (out.source.kind == MidiSourceKind::cc7) {
         uint8_t values[64];
         std::size_t n = 0;
-        for (const auto& m : burst) {
+        detail::for_each_standalone(burst, [&](std::size_t, const RawMidi& m) {
             DecodedMidi s;
-            if (decode_simple(m, s, false) && s.source == out.source && n < 64)
+            if (decode_simple(m, s, true) && s.source == out.source && n < 64)
                 values[n++] = static_cast<uint8_t>(s.raw);
-        }
+        });
         out = detail::classify_cc7_values(std::span<const uint8_t>(values, n), out);
     }
     return out;

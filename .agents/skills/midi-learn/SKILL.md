@@ -96,6 +96,17 @@ worked example is `examples/midi-learn-demo/`.
 - A `docs/reference/widgets.md` row is required for every developer-facing View
   primitive (`check-docs`).
 
+## Learn classification gotchas
+
+- `classify_learn_sequence` picks the controller whose first message comes
+  earliest in the burst, whatever its protocol. An NRPN or 14-bit pair counts
+  from its first message and wins over a 7-bit CC that starts at the same one.
+- CC 6, 38, 96 and 97 are ordinary 7-bit controllers unless a complete
+  NRPN/RPN selection is held on their channel (`NrpnDecoder::selected`). The
+  selector CCs 98..101 are never learned as 7-bit controllers.
+- Replaying the same selector bytes keeps the data transaction; a different
+  selection forgets the data MSB and LSB.
+
 ## Forge reachability
 
 MIDI Learn is a plug-in-instance feature: it maps a controller to a parameter of
