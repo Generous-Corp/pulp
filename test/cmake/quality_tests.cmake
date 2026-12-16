@@ -1030,7 +1030,15 @@ if(Python3_Interpreter_FOUND)
     # store's reported capacity, floor when none) with a stub tartci — no
     # compile, no lease store, no host-size dependency. UNIX-only: it drives a
     # bash script, and the wrapper only runs on the macOS/Linux CI hosts.
+    # One decision for the whole block: the same variable gates the block and
+    # tells ctest-scheduling-contract which heavy selftests this configuration
+    # does not register (reuse-record-selftest below lives in it), so the
+    # contract cannot drift from the condition.
+    set(_pulp_unix_selftests_registered OFF)
     if(UNIX)
+        set(_pulp_unix_selftests_registered ON)
+    endif()
+    if(_pulp_unix_selftests_registered)
         add_test(NAME governed-build-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_governed_build.py")
         # The pull-request head step that runs the ctests a diff reaches: its
@@ -1401,9 +1409,15 @@ if(Python3_Interpreter_FOUND)
     # COST so ctest starts them first, and every Chrome-launching test shares
     # the `browser` lock instead of RUN_SERIAL, so neither shape can reappear
     # as a serial tail at the end of the gate's test step.
+    set(_pulp_scheduling_contract_absent_args "")
+    if(NOT _pulp_unix_selftests_registered)
+        list(APPEND _pulp_scheduling_contract_absent_args
+            "--not-registered=reuse-record-selftest")
+    endif()
     add_test(NAME ctest-scheduling-contract COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_ctest_scheduling_contract.py"
-        --build-dir "${CMAKE_BINARY_DIR}")
+        --build-dir "${CMAKE_BINARY_DIR}"
+        ${_pulp_scheduling_contract_absent_args})
     set_tests_properties(ctest-scheduling-contract PROPERTIES TIMEOUT 120)
 
     # CoreMIDI endpoints are server-global, so every suite that creates them

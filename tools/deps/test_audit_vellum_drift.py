@@ -476,7 +476,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                           f"    include(FetchContent)\n    {override}")
                 # In CI the source guard stops before the driver can record FetchContent.
                 with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
-                    self.assertFlags("FetchContent takes vellum_gpu_runtime from")
+                    self.assertFlags("source-override variable, and the pin file must not set it")
 
     def test_tree_failure_skips_the_cmake_driver(self) -> None:
         self.edit(self.GPU, "    include(FetchContent)",
@@ -684,8 +684,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                     path.write_text(text, encoding="utf-8")
                 self.assertFlags("must define pulp_register_fetchcontent_source() exactly once")
                 if text is None:
-                    self.assertFlags("PulpFetchContent.cmake is missing, so the shared-cache "
-                                     "selection")
+                    self.assertFlags("PulpFetchContent.cmake static scan: file not found in the tree")
 
     def test_the_audit_ignores_the_developers_environment(self) -> None:
         env = {"PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME": "/elsewhere",
