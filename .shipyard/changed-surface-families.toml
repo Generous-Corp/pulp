@@ -10252,6 +10252,7 @@ risk_class = "low"
 name = "script-readers-test_toolchain_guard"
 paths = ["tools/scripts/test_toolchain_guard.py"]
 tests = [
+  "a2t-repin-selftest",
   "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
@@ -10276,6 +10277,7 @@ tests = [
   "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
   "prepush-receipt",
   "prepush-refresh-push",
   "probe-guard-lint",
@@ -11802,6 +11804,7 @@ risk_class = "low"
 name = "script-readers-toolchain_guard"
 paths = ["tools/scripts/toolchain_guard.py"]
 tests = [
+  "a2t-repin-selftest",
   "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
@@ -11826,6 +11829,7 @@ tests = [
   "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
   "prepush-receipt",
   "prepush-refresh-push",
   "probe-guard-lint",
