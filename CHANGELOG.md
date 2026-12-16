@@ -9,6 +9,27 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12950"></a>
+## [1.295.0] - 2026-12-15
+
+- release/version bump ([#13798](https://github.com/Generous-Corp/pulp/pull/13798))
+- feature/vellum watch selftest parallel ([#13701](https://github.com/Generous-Corp/pulp/pull/13701))
+- ci/linux mg tests off merge group ([#13792](https://github.com/Generous-Corp/pulp/pull/13792))
+- lane/endgame mise lint w2 ([#13762](https://github.com/Generous-Corp/pulp/pull/13762))
+- lane/hc2 pulp prhead receipts shadow ([#13776](https://github.com/Generous-Corp/pulp/pull/13776))
+- feature/l5 vellum dir artifact ([#13775](https://github.com/Generous-Corp/pulp/pull/13775))
+- lane/pulp bookkeeping red r2 ([#13773](https://github.com/Generous-Corp/pulp/pull/13773))
+- fix/build fingerprint internal linkage ([#13790](https://github.com/Generous-Corp/pulp/pull/13790))
+- pulp/asan au compact timing ([#13783](https://github.com/Generous-Corp/pulp/pull/13783))
+- fix/closure drop generator utility targets ([#13769](https://github.com/Generous-Corp/pulp/pull/13769))
+- lane/pulp headroom early warning r2 ([#13772](https://github.com/Generous-Corp/pulp/pull/13772))
+- pulp/fix ubsan collect control ([#13781](https://github.com/Generous-Corp/pulp/pull/13781))
+- lane/l12a ui inventory scope ([#13778](https://github.com/Generous-Corp/pulp/pull/13778))
+- fix/bench report test dangling chunk ([#13777](https://github.com/Generous-Corp/pulp/pull/13777))
+- lane/pulp prepush affected build dir r2 ([#13771](https://github.com/Generous-Corp/pulp/pull/13771))
+- ci/review verdict shipyard v0.514.0 ([#13779](https://github.com/Generous-Corp/pulp/pull/13779))
+- fix/regen changed surface families ([#13770](https://github.com/Generous-Corp/pulp/pull/13770))
+
 <a id="v12947"></a>
 ## [1.294.7] - 2026-12-15
 
@@ -14782,6 +14803,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.295.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.0
 [1.294.7]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.7
 [1.294.6]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.6
 [1.294.5]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.5
