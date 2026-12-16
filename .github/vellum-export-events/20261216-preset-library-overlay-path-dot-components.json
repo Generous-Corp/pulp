@@ -10,7 +10,7 @@
   "vellum_inherits": false,
   "rationale": "Maps . and .. to a safe name in the preset library overlay path so a hostile manufacturer or plug-in name cannot leave the application-data root. Vellum is past its framework transfer, so it re-ports the file itself into framework/ at the merged commit.",
   "vellum_needs_basis": "vellum_ref",
-  "vellum_ref": "Generous-Corp/vellum#1223",
+  "vellum_ref": "Generous-Corp/vellum#1222",
   "covers_commits": [
     "9f879cf6a0b0593b6ea75640120fee15a0a98f1c"
   ]
