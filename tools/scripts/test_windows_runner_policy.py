@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import re
 import subprocess
 import sys
@@ -456,6 +457,49 @@ class WindowsMergeQueueGatingTests(unittest.TestCase):
         push = {**self.GATED, "PR_EVENT_ACTION": "synchronize"}
         self.assertEqual(self._macos_lanes("pull_request", **push), ["contract"])
         self.assertIn("linux", self._matrix_keys("pull_request", **push))
+
+    def _fake_gh(self, tmp: str, files: list[str]) -> dict:
+        """A `gh` on PATH that answers the PR file listing the lane rule reads."""
+        script = Path(tmp) / "gh"
+        script.write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            f'  *"/files?"*) printf "%s" {shlex.quote("".join(f + chr(9) + chr(10) for f in files))} ;;\n'
+            f'  *changed_files*) echo {len(files)} ;;\n'
+            "  *) exit 1 ;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        return {"PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}",
+                "GITHUB_REPOSITORY": "Generous-Corp/pulp", "PR_NUMBER": "42"}
+
+    def test_merge_queue_mode_runs_main_pull_requests_on_the_contract_lane(self) -> None:
+        """`merge-queue`: no label needed, and the queue still builds."""
+        mode = {"PULP_MACOS_PR_GATING": "merge-queue", "PR_BASE_REF": "main"}
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = self._fake_gh(tmp, ["core/audio/src/gain.cpp"])
+            for action in ("opened", "synchronize", "reopened"):
+                with self.subTest(action=action):
+                    self.assertEqual(self._macos_lanes(
+                        "pull_request", **mode, **gh, PR_EVENT_ACTION=action), ["contract"])
+            self.assertIn("linux", self._matrix_keys(
+                "pull_request", **mode, **gh, PR_EVENT_ACTION="synchronize"))
+            # Another base, a missing base, or a change needing the installed
+            # SDK keeps the full lane.
+            for base in ("develop/next", ""):
+                with self.subTest(base=base):
+                    self.assertEqual(self._macos_lanes(
+                        "pull_request", **{**mode, "PR_BASE_REF": base}, **gh,
+                        PR_EVENT_ACTION="synchronize"), ["full"])
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = self._fake_gh(tmp, ["core/audio/CMakeLists.txt"])
+            self.assertEqual(self._macos_lanes(
+                "pull_request", **mode, **gh, PR_EVENT_ACTION="synchronize"), ["full"])
+        # No readable file list: full.
+        self.assertEqual(self._macos_lanes(
+            "pull_request", **mode, PR_EVENT_ACTION="synchronize"), ["full"])
+        self.assertEqual(self._macos_lanes("merge_group", **mode), ["full"])
 
     def test_gating_defaults_off(self) -> None:
         """Unset or not exactly `true`: every pull request takes the full lane."""

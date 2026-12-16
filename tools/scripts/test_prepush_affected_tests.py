@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import prepush_affected_tests as gate
@@ -237,6 +238,22 @@ class PrepushAffectedTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(gate.build_affected_targets(
                     self.root, self.root / "build", ["required"]), 2)
+
+    def test_the_whole_suite_runner_is_told_to_report_unbuilt_prerequisites_as_not_checked(self) -> None:
+        plan = SimpleNamespace(mode="all", tests=[], source_tests=[], targets=[], target_sources=[])
+        seen: list[list[str]] = []
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            seen.append(command)
+            return subprocess.CompletedProcess(command, 77, "", "")
+
+        with (patch.object(affected_targets, "policy_families", return_value=[]),
+              patch.object(inventory, "project_working_diff", return_value=plan),
+              patch.object(gate.subprocess, "run", side_effect=run),
+              contextlib.redirect_stderr(io.StringIO())):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 77)
+        self.assertIn("pr_head_affected_tests.py", seen[-1][1])
+        self.assertIn("--unbuilt-not-checked", seen[-1])
 
 
 if __name__ == "__main__":

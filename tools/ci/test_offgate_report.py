@@ -116,9 +116,28 @@ class PlanTests(unittest.TestCase):
             issue["pull_request"] = {}
         self.assertEqual(ops(og.plan(fixture["input"], fixture["open_issues"])), ["ensure_labels", "create"])
 
+    def test_a_same_title_issue_from_an_ordinary_user_is_never_written_to(self):
+        title = "off-gate red: dsp-throughput-bench"
+        stranger = {"number": 3, "title": title, "user": {"login": "someone"}, "labels": [{"name": "ci-offgate"}]}
+        unattributed = {"number": 4, "title": title, "labels": [{"name": "ci-offgate"}]}
+        for kind, name in (("red", "second_red_comments.json"), ("green", "green_closes.json")):
+            fixture = load(name)
+            fixture["open_issues"] = [stranger, unattributed]
+            result = og.plan(fixture["input"], fixture["open_issues"])
+            with self.subTest(kind=kind):
+                self.assertNotIn("comment", ops(result))
+                self.assertNotIn("close", ops(result))
+                if kind == "red":
+                    self.assertEqual(ops(result), ["ensure_labels", "create"])
+        fixture = load("second_red_comments.json")
+        fixture["open_issues"].insert(0, stranger)
+        # The real tracker is still found behind the impostor, which has the lower number.
+        stranger["number"] = 1
+        self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"][0]["number"], 42)
+
     def test_duplicates_resolve_to_the_oldest_issue(self):
         fixture = load("second_red_comments.json")
-        fixture["open_issues"].append({"number": 5, "title": "off-gate red: dsp-throughput-bench"})
+        fixture["open_issues"].append({"user": {"login": "github-actions[bot]"}, "number": 5, "title": "off-gate red: dsp-throughput-bench"})
         self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"][0]["number"], 5)
 
 
@@ -206,6 +225,125 @@ class HeartbeatTests(unittest.TestCase):
         stale = json.loads(out.getvalue())["stale"]
         self.assertEqual({s["lane"] for s in stale}, {"weekly-bench", "weekly-audit"})
         self.assertTrue(all(s["ops"] == ["ensure_labels", "create"] for s in stale))
+
+
+class ScheduledLaneHeartbeatTests(unittest.TestCase):
+    """A lane with `event: schedule` is held to its scheduled runs alone."""
+
+    def setUp(self):
+        self.recorded = load("heartbeat_scheduled.json")
+        self.lanes = self.recorded["manifest"]["lanes"]
+        self.now = dt.datetime.fromisoformat(self.recorded["now"].replace("Z", "+00:00"))
+
+    def test_a_fresh_manual_dispatch_does_not_reset_a_stopped_schedule(self):
+        stale = {s["lane"]["lane"]: s["detail"] for s in og.stale_lanes(self.lanes, self.recorded["latest_run"], self.now)}
+        self.assertEqual(set(stale), {"sched-stopped"})
+        self.assertIn("schedule run of sched-stopped.yml", stale["sched-stopped"])
+        # Control: judged by the workflow's newest run of ANY event, the same lane looks fresh.
+        any_event = [{k: v for k, v in lane.items() if k != "event"} for lane in self.lanes]
+        self.assertEqual(og.stale_lanes(any_event[:1], self.recorded["latest_run"], self.now), [])
+
+    def test_a_red_scheduled_run_with_no_tracker_is_filed_by_the_heartbeat(self):
+        failed = {f["lane"]["lane"] for f in og.failed_event_lanes(self.lanes, self.recorded["latest_conclusion"])}
+        self.assertEqual(failed, {"sched-red", "sched-red-filed"})
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = pathlib.Path(tmp) / "lanes.json"
+            manifest.write_text(json.dumps(self.recorded["manifest"]), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                og.main(["heartbeat", "--manifest", str(manifest), "--fixture", str(FIXTURES / "heartbeat_scheduled.json")])
+        reported = {r["lane"]: r["ops"] for r in json.loads(out.getvalue())["stale"]}
+        # stopped schedule and unfiled red run create; an already-filed red run and a green one do not.
+        self.assertEqual(set(reported), {"sched-stopped", "sched-red"})
+        self.assertTrue(all(ops == ["ensure_labels", "create"] for ops in reported.values()))
+
+    def test_event_must_be_a_non_empty_string(self):
+        bad = copy.deepcopy(self.recorded["manifest"])
+        bad["lanes"][0]["event"] = ""
+        self.assertTrue(og.validate_manifest(bad))
+        self.assertEqual(og.validate_manifest(self.recorded["manifest"]), [])
+
+    def test_the_sanitizer_lane_is_scheduled_and_its_report_never_gets_an_empty_conclusion(self):
+        lane = next(l for l in json.loads(og.MANIFEST.read_text(encoding="utf-8"))["lanes"] if l["lane"] == "sanitizers-nightly")
+        self.assertEqual(lane["event"], "schedule")
+        job = job_block("sanitizers.yml", "offgate-report")
+        self.assertIn("conclusion: ${{ needs.verdict.outputs.conclusion || needs.verdict.result }}", job)
+        # A failed or cancelled verdict job reports through its own result.
+        self.assertEqual(og.classify("failure"), "red")
+        self.assertEqual(og.classify("cancelled"), "red")
+
+
+class FakeHeartbeatApi:
+    """Stands in for the GitHub API: a fresh manual run and an old red scheduled run."""
+
+    calls: list = []
+    empty = False
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def call(self, method, path, body=None, query=None):
+        FakeHeartbeatApi.calls.append((method, path, body, query))
+        if method == "GET" and path.endswith("/runs"):
+            if self.empty:
+                return {"workflow_runs": []}
+            if (query or {}).get("event") == "schedule":
+                return {"workflow_runs": [{"created_at": "2026-12-19T10:00:00Z", "conclusion": "failure",
+                                           "head_sha": "a" * 40, "html_url": "https://example.test/runs/7"}]}
+            return {"workflow_runs": [{"created_at": "2026-12-19T23:00:00Z", "conclusion": "success",
+                                       "head_sha": "b" * 40, "html_url": "https://example.test/runs/9"}]}
+        return None
+
+    def open_offgate_issues(self):
+        return []
+
+
+class LiveHeartbeatWiringTests(unittest.TestCase):
+    """The non-fixture heartbeat: request parameters and the resulting issue write."""
+
+    def run_heartbeat(self):
+        import tempfile
+        lane = {"lane": "sched-live", "workflow": "sched-live.yml", "job": "offgate-report",
+                "severity": "main-broken", "platform": "any", "max_hours": 48, "event": "schedule"}
+        FakeHeartbeatApi.calls = []
+        real = og.Api
+        og.Api = FakeHeartbeatApi
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest = pathlib.Path(tmp) / "lanes.json"
+                manifest.write_text(json.dumps({"schema": 1, "lanes": [lane]}), encoding="utf-8")
+                env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "GITHUB_REF": og.MAIN_REF,
+                       "GITHUB_SHA": "c" * 40, "GITHUB_SERVER_URL": "https://example.test"}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    og.cmd_heartbeat(env, manifest, None)
+        finally:
+            og.Api = real
+        return FakeHeartbeatApi.calls
+
+    def test_queries_only_scheduled_runs_and_files_the_failed_run_identity(self):
+        calls = self.run_heartbeat()
+        reads = [c for c in calls if c[0] == "GET" and c[1].endswith("/runs")]
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads[0][3]["event"], "schedule")
+        self.assertEqual(reads[0][3]["branch"], "main")
+        creates = [c for c in calls if c[0] == "POST" and c[1] == "/issues"]
+        self.assertEqual(len(creates), 1)
+        body = creates[0][2]["body"]
+        self.assertIn("`" + "a" * 40 + "`", body)  # the failed run's head, not the heartbeat's GITHUB_SHA
+        self.assertIn("https://example.test/runs/7", body)  # the failed run, not the workflow listing
+        self.assertIn("concluded failure", body)
+        self.assertNotIn("c" * 40, body)
+
+    def test_a_missing_run_is_not_attributed_to_the_heartbeat_commit(self):
+        FakeHeartbeatApi.empty = True
+        try:
+            calls = self.run_heartbeat()
+        finally:
+            FakeHeartbeatApi.empty = False
+        body = next(c for c in calls if c[0] == "POST" and c[1] == "/issues")[2]["body"]
+        self.assertIn("Head: `unknown`", body)
+        self.assertNotIn("c" * 40, body)
 
 
 class WorkflowWiringTests(unittest.TestCase):

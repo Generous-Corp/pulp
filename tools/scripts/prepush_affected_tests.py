@@ -100,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.executable, str(root / "tools/ci/pr_head_affected_tests.py"),
             "--build-dir", str(build), "--base", args.base, "--head", "HEAD",
             "--budget-secs", str(args.budget_secs), "--jobs", str(args.jobs),
+            # A configured but unbuilt tree cannot run every selected test; say so
+            # instead of reporting the missing artifact as a failure. CI never sets this.
+            "--unbuilt-not-checked",
         ]
         return subprocess.run(command, cwd=root, check=False).returncode
     if build == local_build and (build / "build.ninja").is_file():
