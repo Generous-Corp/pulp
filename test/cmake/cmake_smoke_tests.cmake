@@ -1441,6 +1441,23 @@ if(UNIX)
     add_test(NAME pulp-test-timeout-scaling
         COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_test_timeout.cmake)
     set_tests_properties(pulp-test-timeout-scaling PROPERTIES TIMEOUT 60)
+
+    # Direction check for the AddressSanitizer detector that relaxes the widget
+    # bridge depth-cap assertions.
+    add_executable(pulp-test-address-sanitizer-build-guard
+        test_address_sanitizer_build_guard.cpp)
+    target_link_libraries(pulp-test-address-sanitizer-build-guard PRIVATE
+        Catch2::Catch2WithMain)
+    target_include_directories(pulp-test-address-sanitizer-build-guard PRIVATE
+        ${CMAKE_SOURCE_DIR}/test)
+    if(PULP_SANITIZER STREQUAL "address")
+        target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
+            PULP_TEST_EXPECT_ASAN=1)
+    endif()
+    catch_discover_tests(pulp-test-address-sanitizer-build-guard)
+    add_test(NAME pulp-header-weight-sanitizer-gating
+        COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_header_weight.cmake)
+    set_tests_properties(pulp-header-weight-sanitizer-gating PROPERTIES TIMEOUT 120)
     # Coverage flags are driver-specific: clang-cl rejects -g1, so the
     # Windows coverage leg broke on every -Werror dependency.
     add_test(NAME pulp-coverage-instrumentation-flags
