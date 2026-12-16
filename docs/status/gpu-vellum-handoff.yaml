@@ -2735,8 +2735,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/pulp-vellum-change-routing/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "2a3df250bb2e7b1db3f45f3108acb55036bf66fb",
-          "object_id": "1f9b38bb4f8ae68d8d09cf3e334b6923f4d05df3",
+          "revision": "c3c724f67d5a979cf4317c98499492c89388acce",
+          "object_id": "e9bd54d81da6cfba404dc33aece8998b202212bc",
           "object_type": "blob"
         },
         {
@@ -2751,8 +2751,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/skia-gpu-build/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "002c111a5fe7edb62b7ee72e08219a860f564470",
-          "object_id": "a118cd7633701ac3dce3bce3d1d7a417daa54aa6",
+          "revision": "74bfb936bd33688261532d3b4d880f366622cea7",
+          "object_id": "5b99533f7e3d4ffeed3f0a52a8206d304f39c900",
           "object_type": "blob"
         },
         {

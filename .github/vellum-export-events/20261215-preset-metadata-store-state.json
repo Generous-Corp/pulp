@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-preset-metadata-store-state",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T07:57:22Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/src/preset_metadata_store.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Fixes four state bugs in the shared preset metadata store (lost program-map clear, reuse of tombstoned metadata, stale existence check, dangling tag reference). Vellum is past its framework transfer, so it re-ports the file itself into framework/ at the merged commit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1195",
+  "covers_commits": [
+    "36eaec7ac9b356793018c2a60d5c002d12ad8e39",
+    "e355bf76441998e9dc33189eb8d5c845bd33d706"
+  ]
+}

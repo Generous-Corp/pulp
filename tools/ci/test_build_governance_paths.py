@@ -216,6 +216,60 @@ class BuildGovernancePathTests(unittest.TestCase):
             build_lines[0], r"cmake --build[^\n]*(?:-j\S*|--parallel(?:=|\s))"
         )
 
+    def test_sanitizers_are_schedule_only(self) -> None:
+        sanitizer = read_source(".github/workflows/sanitizers.yml")
+        self.assertNotIn("  pull_request:", sanitizer)
+        self.assertIn("  schedule:", sanitizer)
+
+    def _fold(self, **results: str) -> dict[str, str]:
+        import os
+        import subprocess
+        import tempfile
+        text = read_source(".github/workflows/sanitizers.yml")
+        block = text.split("\n  verdict:\n", 1)[1].split("\n  offgate-report:\n", 1)[0]
+        script = re.sub(r"(?m)^          ", "", block.split("        run: |\n", 1)[1])
+        env = {"RESOLVE_RESULT": "success", "ASAN_RESULT": "success", "TSAN_RESULT": "success",
+               "UBSAN_RESULT": "success", "RTSAN_RESULT": "skipped"}
+        env.update({f"{name.upper()}_RESULT": value for name, value in results.items()})
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out")
+            Path(out).write_text("", encoding="utf-8")
+            proc = subprocess.run(["bash", "-c", script], env={**os.environ, **env, "GITHUB_OUTPUT": out},
+                                  capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return dict(line.split("=", 1) for line in Path(out).read_text(encoding="utf-8").splitlines())
+
+    def test_nightly_verdict_folds_job_results(self) -> None:
+        self.assertEqual(self._fold()["conclusion"], "success")
+        self.assertEqual(self._fold(ubsan="failure")["conclusion"], "failure")
+        self.assertIn("ubsan", self._fold(ubsan="failure")["detail"])
+        self.assertEqual(self._fold(resolve="failure")["conclusion"], "failure")
+        # A cancelled job is red, not ignored; failure still wins over it.
+        self.assertEqual(self._fold(tsan="cancelled")["conclusion"], "cancelled")
+        self.assertEqual(self._fold(tsan="cancelled", asan="failure")["conclusion"], "failure")
+        # Skipped jobs prove nothing, so they report nothing.
+        self.assertEqual(self._fold(tsan="skipped")["conclusion"], "skipped")
+        self.assertEqual(self._fold(asan="skipped", tsan="skipped", ubsan="skipped")["conclusion"], "skipped")
+
+    def test_nightly_reports_through_the_shared_trusted_reporter(self) -> None:
+        text = read_source(".github/workflows/sanitizers.yml")
+        self.assertNotIn("\n  watchdog:\n", text)
+        verdict = text.split("\n  verdict:\n", 1)[1].split("\n  offgate-report:\n", 1)[0]
+        self.assertIn("\n    if: always()\n", verdict)
+        report = text.split("\n  offgate-report:\n", 1)[1]
+        self.assertIn("uses: ./.github/workflows/offgate-report.yml", report)
+        self.assertIn("lane: sanitizers-nightly", report)
+        self.assertIn("conclusion: ${{ needs.verdict.outputs.conclusion || needs.verdict.result }}", report)
+        self.assertIn("report_issue: ${{ github.event_name == 'schedule'", report)
+        manifest = json.loads(read_source("tools/ci/offgate-lanes.json"))["lanes"]
+        self.assertIn(("sanitizers-nightly", "sanitizers.yml", "offgate-report"),
+                      [(lane["lane"], lane["workflow"], lane["job"]) for lane in manifest])
+
+    def test_a_manual_dispatch_cannot_cancel_the_nightly_run(self) -> None:
+        head = read_source(".github/workflows/sanitizers.yml").split("\njobs:\n", 1)[0]
+        self.assertIn("group: sanitizers-${{ github.ref }}-${{ github.event_name }}", head)
+        self.assertIn("cancel-in-progress: ${{ github.event_name != 'schedule' }}", head)
+
     def test_sanitizer_workflow_builds_use_governor(self) -> None:
         source = read_source(".github/workflows/sanitizers.yml")
         build_lines = [line for line in source.splitlines() if "cmake --build" in line]

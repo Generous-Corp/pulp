@@ -47,6 +47,42 @@ VELLUM_STUB_ARGV="$work/argv" PULP_VELLUM_CLI="$work/vellum" \
 grep -q "Equivalent: vellum import pencil panel.pen" "$work/out" ||
   fail "import-design spelling absent: $(cat "$work/out")"
 [ ! -e "$work/argv" ] || fail "import-design must not forward its arguments"
+
+# Installed Pulp includes a sibling legacy importer. Project imports must
+# reach Vellum, while legacy file imports still use that sibling.
+cat > "$work/bin/pulp-import-design" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" > "$LEGACY_STUB_ARGV"
+exit 8
+STUB
+chmod +x "$work/bin/pulp-import-design"
+export LEGACY_STUB_ARGV="$work/legacy-argv"
+for spelling in separate equals; do
+  if [ "$spelling" = separate ]; then
+    set -- --project "vellum project"
+  else
+    set -- "--project=vellum project"
+  fi
+  status=0
+  VELLUM_STUB_ARGV="$work/argv" PULP_VELLUM_CLI="$work/vellum" \
+    "$work/bin/pulp-cpp" import-design "$@" --source-type html --interaction-plan "plan file.json" \
+    --fail-on-unbound-interactions "Instrument Design.dc.html" > "$work/out" 2>&1 || status=$?
+  [ "$status" = 7 ] || fail "project import-design returned $status, expected the stub's 7"
+  [ ! -e "$work/legacy-argv" ] || fail "project mode invoked the legacy helper"
+  printf '%s\n' import "$@" --source-type html --interaction-plan "plan file.json" \
+    --fail-on-unbound-interactions "Instrument Design.dc.html" > "$work/expected"
+  cmp -s "$work/argv" "$work/expected" || fail "project import argv differs: $(cat "$work/argv")"
+done
+
+rm -f "$work/argv"
+status=0
+VELLUM_STUB_ARGV="$work/argv" PULP_VELLUM_CLI="$work/vellum" \
+  "$work/bin/pulp-cpp" import-design --from pencil --file panel.pen > "$work/out" 2>&1 || status=$?
+[ "$status" = 8 ] || fail "legacy import-design returned $status, expected the helper's 8"
+printf '%s\n' --from pencil --file panel.pen > "$work/expected"
+cmp -s "$work/legacy-argv" "$work/expected" || fail "legacy import argv differs: $(cat "$work/legacy-argv")"
+[ ! -e "$work/argv" ] || fail "legacy file import invoked Vellum"
+
 # The bundled Vellum: <prefix>/share/pulp/vellum-sdk/<pin>/vellum_cli.py beside
 # <prefix>/bin/pulp-cpp, run by python3 with VELLUM_SDK_ROOT set.
 sdk="$work/share/pulp/vellum-sdk/$pin"

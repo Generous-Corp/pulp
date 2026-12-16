@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-midi-learn-persistence-json-casts",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T21:00:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/src/midi_learn_persistence.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Range-limits the JSON reader's integer and float narrowing so out-of-range numbers drop the entry instead of invoking undefined behaviour. Vellum is past its framework transfer, so it re-ports the file itself into framework/ at the merged commit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1199",
+  "covers_commits": [
+    "62f989cff75094101139f7a72ad866b208a9a5a3"
+  ]
+}

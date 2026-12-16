@@ -1115,7 +1115,7 @@ class MacosApprovalGateTest(unittest.TestCase):
     def test_the_contract_lanes_green_is_marked_deferred(self) -> None:
         body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
         self.assertIn('label_exclude="${label_exclude}|^needs-build$"', body)
-        self.assertIn('"tier":"deferred"', body)
+        self.assertIn('\\"tier\\":\\"deferred\\"', body)
         self.assertIn('"tier":"fast"', body, "control: the full lane keeps its own tier")
         self.assertEqual(
             self.steps["Test fast deterministic tier (pull request head)"]["env"]["PULP_MACOS_LANE"],
@@ -1283,6 +1283,36 @@ class CleanMergeLaneTest(unittest.TestCase):
         self.assertIn('\\"carried_from\\":\\"$PULP_CLEAN_MERGE_FROM\\"', body)
         # One tier notice per lane: deferred, clean-merge, or fast.
         self.assertEqual(body.count("title=shipyard-test-tier::"), 3)
+
+    def test_merge_queue_wording_names_every_way_a_merge_group_passes(self) -> None:
+        body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
+        summary = body[body.index("contract lane, the merge queue builds and tests"):]
+        summary = summary[:summary.index("GITHUB_STEP_SUMMARY")]
+        for path in ("a full build and test", "a skip-safe result", "exact-tree receipt"):
+            self.assertIn(path, summary)
+        root = Path(__file__).resolve().parents[2]
+        for doc in ("docs/guides/local-ci.md", ".agents/skills/ci/SKILL.md"):
+            text = " ".join((root / doc).read_text(encoding="utf-8").split())
+            with self.subTest(doc=doc):
+                # Stale since `merge-queue` exists: unset is not "every pull request full".
+                self.assertNotIn("Unless it is exactly `true`, every pull request takes the full lane", text)
+                self.assertNotIn("exactly `true`, every pull request runs the full macOS lane", text)
+                self.assertNotIn("Every pull request then takes the full lane", text)
+
+    def test_the_contract_lanes_notice_is_valid_json_in_both_modes(self) -> None:
+        body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
+        script = body[body.index('if [ "$PULP_MACOS_LANE" = contract ]; then'):]
+        script = script[:script.index('elif [ "$PULP_CLEAN_MERGE_LANE" = clean-merge ]')] + "fi\n"
+        base = {"schema": "shipyard-test-tier/v1", "tier": "deferred",
+                "selector": "pr-fast+pr-guard", "full_suite_runs_in": "merge_group"}
+        for mode, expected in (("merge-queue", base), ("true", {**base, "label": "macos-ci"})):
+            with self.subTest(mode=mode):
+                out = subprocess.run(
+                    ["bash", "-c", "set -euo pipefail\n" + script], capture_output=True,
+                    text=True, encoding="utf-8", check=True,
+                    env={**os.environ, "PULP_MACOS_LANE": "contract",
+                         "PULP_MACOS_PR_GATING": mode, "GITHUB_STEP_SUMMARY": "/dev/null"})
+                self.assertEqual(json.loads(out.stdout.strip().split("::", 2)[2]), expected)
 
     def test_the_tier_notice_is_valid_json(self) -> None:
         body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
