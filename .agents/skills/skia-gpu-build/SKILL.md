@@ -96,6 +96,8 @@ For Android x64 closure prebuilts, pass `android-x86_64` to
 expects `build/android-gpu-x86_64/lib/Release/libskia.a`. With `android-x64`,
 the plain fetch warns and skips the download. Keyed-cache mode fails.
 
+The fetcher keeps each selector's archive layout in one table (`_PLATFORM_LAYOUT`), and `test_fetch_skia_for_release.py` pins both Android layouts and manifest keys. A new selector needs a row in the layout table and in `MATRIX_TO_MANIFEST`, or the fetch exits on an unknown selector.
+
 Android source builds take one governed host lease per ABI for both Skia Ninja
 and nested Dawn CMake. The Dawn-directory check must run after Ninja inside the
 governed command because that graph can create `cmake_dawn`; set

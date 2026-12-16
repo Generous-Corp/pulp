@@ -1160,6 +1160,17 @@ therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
 
+## A merge group runs the macOS leg only
+
+The advisory Linux leg of a merge group (`continue-on-error`, never a required
+context) failed 86 of 86 completed runs on 2026-12-14 and 2026-12-15, about 670
+runner-minutes a day, mostly on `generic browser HTML supplies the reference for
+--fail-below` (Chromium capture), the X11 popup focus test and, earlier,
+`pulp.vellum-closure-policy-selftest`. `resolve-provider` therefore leaves the
+Linux leg out of the matrix on `merge_group`, as it already does for Windows.
+Pull requests keep their Linux leg and `linux` alias. Linux full-suite coverage
+is tracked in the `PARKED/linux` issues; restore the leg once those pass.
+
 ## The nightly full build has a time budget and a freshness alarm
 
 `nightly-full-build.yml` is the only run of every test label the per-PR gate

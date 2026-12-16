@@ -125,7 +125,11 @@ std::optional<BankProgram> ProgramMap::position_of(std::string_view key) const {
     return std::nullopt;
 }
 
-bool ProgramMap::assign(BankProgram position, const std::string& key) {
+bool ProgramMap::assign(BankProgram position, const std::string& key_in) {
+    // The caller may pass a reference into this map (banks() hands them out).
+    // Erasing the held slot or inserting a bank would invalidate it, so work
+    // from a copy.
+    const std::string key = key_in;
     if (position.bank > kMaxProgramBank || position.program > kMaxProgramNumber || key.empty())
         return false;
     if (const auto held = position_of(key)) {
@@ -152,10 +156,12 @@ bool ProgramMap::set_bank_name(std::uint16_t number, const std::string& name) {
 }
 
 bool ProgramMap::renumber_bank(std::uint16_t from, std::uint16_t to) {
-    if (to > kMaxProgramBank || find_bank(to) || !find_bank(from))
+    if (to > kMaxProgramBank || !find_bank(from))
         return false;
     if (from == to)
         return true;
+    if (find_bank(to))
+        return false;
     auto it = std::find_if(banks_.begin(), banks_.end(),
                            [&](const ProgramBank& b) { return b.number == from; });
     ProgramBank moved = std::move(*it);
@@ -213,7 +219,11 @@ bool ProgramMap::pin_defaults(const std::vector<ProgramPinGroup>& groups) {
     return changed;
 }
 
-bool ProgramMap::rekey(const std::string& old_key, const std::string& new_key) {
+bool ProgramMap::rekey(const std::string& old_key_in, const std::string& new_key_in) {
+    // Either key may reference a slot string of this map, which the loop below
+    // rewrites; compare and erase from copies.
+    const std::string old_key = old_key_in;
+    const std::string new_key = new_key_in;
     if (old_key == new_key || position_of(new_key))
         return false;
     bool moved = false;

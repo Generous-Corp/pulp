@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-preset-program-map-fixes",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T20:30:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/include/pulp/state/preset_program_map.hpp",
+    "core/state/src/preset_program_map.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Fixes renumber_bank rejecting a bank renumbered to its own number and assign/rekey reading references into the map after mutating it. Vellum is past its framework transfer, so it re-ports the files itself into framework/ at the merged commit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1198",
+  "covers_commits": [
+    "c84cca767ca0366d0b0e6cd8fac38ff0c000a764"
+  ]
+}
