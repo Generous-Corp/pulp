@@ -296,6 +296,7 @@ jobs:
           PR_SENDER: ${{ github.event.sender.login }}
           PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         # Uses the shared resolver at tools/scripts/resolve_runs_on.py so the
         # same precedence (explicit input → repo var → provider fallback) is
         # reused by sanitizers.yml and any future workflow. See that script's
@@ -971,7 +972,8 @@ jobs:
                    "--sender", os.environ.get("PR_SENDER", ""),
                    "--labels-json", os.environ.get("PR_LABELS_JSON", "") or "[]",
                    "--repo", REPOSITORY,
-                   "--number", os.environ.get("PR_NUMBER", "")],
+                   "--number", os.environ.get("PR_NUMBER", ""),
+                   "--base-ref", os.environ.get("PR_BASE_REF", "")],
                   check=False, capture_output=True, text=True,
               )
               if lane_result.returncode != 0:
@@ -3452,12 +3454,13 @@ jobs:
               {
                 echo "### macos: contract lane, the merge queue builds and tests"
                 echo
-                echo "Pull requests take the macOS contract lane (PULP_MACOS_PR_GATING=merge-queue):"
-                echo "this leg configured without building and ran only the \`pr-fast\` and"
-                echo "\`pr-guard\` tiers. Its green is not a macOS build or test result. The"
-                echo "merge group builds and runs the full suite on the commit that lands, and"
-                echo "a failure there ejects the pull request. To build this head now,"
-                echo "dispatch \`build.yml\` on this branch with \`pr_number\`."
+                echo "This pull request into main took the macOS contract lane"
+                echo "(PULP_MACOS_PR_GATING=merge-queue): this leg configured without building"
+                echo "and ran only the \`pr-fast\` and \`pr-guard\` tiers. Its green is not a"
+                echo "macOS build or test result. Its merge group's \`macos\` check builds and"
+                echo "tests the commit that lands unless that commit is skip-safe, and a failure"
+                echo "there ejects the pull request. To build this head now, dispatch"
+                echo "\`build.yml\` on this branch with \`pr_number\`."
               } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             else
               {
