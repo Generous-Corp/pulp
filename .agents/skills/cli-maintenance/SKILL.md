@@ -8,6 +8,15 @@ requires:
 
 # CLI Maintenance
 
+## Project design import delegation
+
+`pulp import-design --project` forwards to `vellum import` before resolving
+the legacy `pulp-import-design` helper. Exercise both routes with the legacy
+helper present, as it is in release archives. Project imports preserve the
+interaction plan and strict unresolved-binding flag as well as Vellum's
+exit code. Verify strict import against a Vellum CLI that provides
+`--fail-on-unbound-interactions`; older bundles lack that flag.
+
 ## Plugin benchmark delegation
 
 `pulp bench` is C++-owned. Both front ends dispatch it before update or broker
