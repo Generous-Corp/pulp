@@ -9,7 +9,7 @@ name: Off-gate report
 #
 # Never a required check, and it can never turn a lane red: the script runs
 # with continue-on-error, every GitHub write is best effort, the token holds
-# only `issues: write` and `contents: read`, and writes happen only when
+# `issues: write`, `contents: read` and `actions: read` (to quote the failing log), and writes happen only when
 # `report_issue` is true and the ref is refs/heads/main (never keyed on the
 # event name, so a manual dispatch on main reports and one on a branch does
 # not).
@@ -18,7 +18,7 @@ name: Off-gate report
 #   offgate-report:
 #     needs: [<the lane's jobs>]
 #     if: always()
-#     permissions: {contents: read, issues: write}
+#     permissions: {contents: read, issues: write, actions: read}
 #     uses: ./.github/workflows/offgate-report.yml
 #     with:
 #       lane: <name in offgate-lanes.json>
@@ -69,6 +69,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
 
 jobs:
   report:
@@ -90,7 +91,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           lfs: false
-          sparse-checkout: tools/ci/offgate_report.py
+          sparse-checkout: |
+            tools/ci/offgate_report.py
+            tools/ci/offgate-lanes.json
 
       - name: Report lane result
         id: report

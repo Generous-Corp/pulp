@@ -1,10 +1,52 @@
 {
   "schema": 1,
   "lanes": [
-    {"lane": "dsp-throughput-bench", "workflow": "dsp-throughput-bench.yml", "job": "offgate-report", "severity": "advisory", "platform": "macos", "max_hours": 192},
-    {"lane": "release-dry-run", "workflow": "release-dry-run.yml", "job": "offgate-report", "severity": "release", "platform": "macos", "max_hours": 192},
-    {"lane": "dependency-audit", "workflow": "dependency-audit.yml", "job": "offgate-report", "severity": "advisory", "platform": "any", "max_hours": 192},
-    {"lane": "linux-nightly", "workflow": "linux-nightly.yml", "job": "offgate-report", "severity": "advisory", "platform": "linux", "max_hours": 36, "event": "schedule"},
-    {"lane": "sanitizers-nightly", "workflow": "sanitizers.yml", "job": "offgate-report", "severity": "main-broken", "platform": "any", "max_hours": 48, "event": "schedule"}
+    {
+      "lane": "dsp-throughput-bench",
+      "workflow": "dsp-throughput-bench.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "macos",
+      "area": "dsp",
+      "max_hours": 192
+    },
+    {
+      "lane": "release-dry-run",
+      "workflow": "release-dry-run.yml",
+      "job": "offgate-report",
+      "severity": "release",
+      "platform": "macos",
+      "area": "release",
+      "max_hours": 192
+    },
+    {
+      "lane": "dependency-audit",
+      "workflow": "dependency-audit.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "any",
+      "area": "ci",
+      "max_hours": 192
+    },
+    {
+      "lane": "linux-nightly",
+      "workflow": "linux-nightly.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "linux",
+      "area": "ci",
+      "max_hours": 36,
+      "event": "schedule"
+    },
+    {
+      "lane": "sanitizers-nightly",
+      "workflow": "sanitizers.yml",
+      "job": "offgate-report",
+      "severity": "main-broken",
+      "platform": "any",
+      "area": "ci",
+      "max_hours": 48,
+      "event": "schedule"
+    }
   ]
 }
