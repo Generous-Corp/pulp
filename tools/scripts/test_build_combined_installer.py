@@ -411,7 +411,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 "    return original_open(path, *args, **kwargs)\n"
                 "pathlib.Path.open = checked_open\n"
                 "sys.argv.pop(0)\n"
-                "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                encoding="utf-8",
             )
             self._write_tool(
                 fake_bin, "shasum",
