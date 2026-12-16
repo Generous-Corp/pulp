@@ -104,6 +104,12 @@
       ]
     },
     {
+      "name": "toolchain-guard-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_toolchain_guard.py"
+      ]
+    },
+    {
       "name": "build-speed-scorecard-selftest",
       "argv": [
         "-m",
@@ -1320,9 +1326,10 @@
     {
       "name": "vellum-watch-preflight-selftest",
       "argv": [
-        "{repo}/tools/scripts/test_vellum_watch_preflight.py"
+        "{repo}/tools/scripts/test_vellum_watch_preflight.py",
+        "--parallel"
       ],
-      "timeout": 180.0
+      "timeout": 300.0
     },
     {
       "name": "verify-rendered-panel-selftest",

@@ -406,7 +406,7 @@ hold on its own: tartci's tool-freshness watchdog sees the host as behind and
 reinstalls the newest soaked release (the bad one) within hours. On every
 rolled-back host, also set `auto_apply = false` under `[tools.shipyard]` in
 `~/.config/tartci/tool-freshness.toml`, and remove it once a fixed release
-ships. An unaccepted Xcode license turns `/usr/bin/python3` and `/usr/bin/git`
+ships. An unaccepted Xcode license turns `/usr/bin/python3` and `/usr/bin/git` <!-- toolchain-guard: skip describes the macOS system shim, not a command to run -->
 into shims that exit 69, which breaks `fleet-update` and several tartci
 commands until someone runs `sudo xcodebuild -license accept` on that host.
 
