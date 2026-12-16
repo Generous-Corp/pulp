@@ -150,5 +150,63 @@ class SanitizerWorkflowTests(unittest.TestCase):
         self.assertEqual(len(sanitizer_problems(workflow, {"a-drift"})), 1)
 
 
+PYTHON_ONLY_SELFTESTS = ("deps-audit-vellum-drift-selftest", "clean-lane-builds-selftest",
+                         "format-core-public-headers-ui-free-closure")
+
+
+def exclude_regex(workflow: str, build_dir: str) -> str:
+    """The --exclude-regex of the ctest run over `build_dir`."""
+    found = []
+    for command in ctest_commands(workflow):
+        args = shlex.split(command)
+        if build_dir in args and "--exclude-regex" in args:
+            found.append(args[args.index("--exclude-regex") + 1])
+    if len(found) != 1:
+        raise AssertionError(f"expected one --exclude-regex run over {build_dir}, found {len(found)}")
+    return found[0]
+
+
+def selected(regex: str, name: str) -> bool:
+    """Whether ctest --exclude-regex leaves `name` selected (ctest searches, not matches)."""
+    return re.search(regex, name) is None
+
+
+class AsanExcludeSelectionTests(unittest.TestCase):
+    """The effective ASan selection: three Python-only selftests are out, nothing else moves."""
+
+    def regex(self) -> str:
+        return exclude_regex(WORKFLOW.read_text(encoding="utf-8"), "build-asan")
+
+    def test_the_three_python_only_selftests_are_excluded(self) -> None:
+        for name in PYTHON_ONLY_SELFTESTS:
+            with self.subTest(name=name):
+                self.assertFalse(selected(self.regex(), name))
+
+    def test_control_the_previous_filter_selected_them(self) -> None:
+        # The filter before the exclusion: the new regex without the three alternatives.
+        old = "|".join(part for part in self.regex().split("|")
+                        if part.strip("^$") not in PYTHON_ONLY_SELFTESTS)
+        self.assertNotEqual(old, self.regex())
+        for name in PYTHON_ONLY_SELFTESTS:
+            with self.subTest(name=name):
+                self.assertTrue(selected(old, name))
+
+    def test_unaffected_tests_stay_selected(self) -> None:
+        for name in ("pulp-test-au-plugin-state", "format-core-public-headers-ui-free-symbols",
+                     "deps-audit-selftest"):
+            with self.subTest(name=name):
+                self.assertTrue(selected(self.regex(), name))
+
+    def test_the_new_alternatives_match_whole_names_only(self) -> None:
+        for name in PYTHON_ONLY_SELFTESTS:
+            for lookalike in (f"{name}-extra", f"pre-{name}"):
+                with self.subTest(lookalike=lookalike):
+                    self.assertTrue(selected(self.regex(), lookalike))
+
+    def test_control_a_run_with_no_exclude_regex_is_reported(self) -> None:
+        with self.assertRaises(AssertionError):
+            exclude_regex("          ctest --test-dir build-asan -L lifecycle\n", "build-asan")
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

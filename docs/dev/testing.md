@@ -11,7 +11,7 @@ builds are unaffected.
 | **ThreadSanitizer** | `-DPULP_SANITIZER=thread` | Data races, lock ordering | Advisory |
 | UndefinedBehaviorSanitizer | `-DPULP_SANITIZER=undefined` | Signed overflow, null deref, alignment | On-demand (`scripts/run_ubsan.sh`) |
 | MemorySanitizer | `-DPULP_SANITIZER=memory` | Uninitialized reads (Clang only; requires all-deps instrumented) | Manual |
-| RealtimeSanitizer | `-DPULP_SANITIZER=realtime` | Malloc / lock / syscall inside an RT section (Clang 18+) | Manual |
+| RealtimeSanitizer | `-DPULP_SANITIZER=realtime` | Malloc / lock / syscall inside an RT section (Clang 20+ in CI; Apple Clang has no RTSan) | Manual |
 
 Coverage and sanitizers are **mutually exclusive**. Use separate build
 directories (`build-coverage/`, `build-asan/`, etc.) so they coexist.
@@ -118,8 +118,11 @@ Common fixes:
 
 ### CI
 
-`sanitizers.yml` runs ASan + UBSan on `pull_request` and blocks on any
-report. Runners: Linux + macOS.
+`sanitizers.yml` runs ASan, TSan and UBSan on the nightly schedule and manual
+`workflow_dispatch`, RTSan on dispatch only, and nothing on `pull_request`. A
+failed scheduled run opens the `off-gate red: sanitizers-nightly` issue via the
+shared off-gate report, and a fully executed green run closes it.
+Runners: Linux + macOS.
 
 ### Known ASan exception: loading several CLAP plugins
 

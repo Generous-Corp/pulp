@@ -12,6 +12,7 @@
 #include "harness/rt_allocation_probe.hpp"
 
 #include <array>
+#include <limits>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -229,4 +230,28 @@ TEST_CASE("MidiParameterMap scaled apply path does not allocate",
         }
         CHECK(probe.allocation_count() == 0);
     }
+}
+
+TEST_CASE("MidiMapScale output stays in [0, 1] for out-of-range endpoints and positions",
+          "[midi-map-scale]") {
+    MidiMapScale wide{-0.5f, 1.5f};
+    CHECK_THAT(wide.apply(uint8_t{0}), WithinAbs(0.0f, 1e-6));
+    CHECK_THAT(wide.apply(uint8_t{127}), WithinAbs(1.0f, 1e-6));
+    CHECK_THAT(wide.apply_normalized(0.5f), WithinAbs(0.5f, 1e-6));
+
+    MidiMapScale unit;
+    CHECK_THAT(unit.apply_normalized(-2.0f), WithinAbs(0.0f, 1e-6));
+    CHECK_THAT(unit.apply_normalized(3.0f), WithinAbs(1.0f, 1e-6));
+    CHECK_THAT(unit.apply_normalized(std::numeric_limits<float>::quiet_NaN()),
+               WithinAbs(0.0f, 1e-6));
+
+    // Inversion still works inside the range.
+    MidiMapScale inverted{1.0f, 0.0f};
+    CHECK_THAT(inverted.apply(uint8_t{0}), WithinAbs(1.0f, 1e-6));
+    CHECK_THAT(inverted.apply(uint8_t{127}), WithinAbs(0.0f, 1e-6));
+
+    MidiMapScale nan_end{std::numeric_limits<float>::quiet_NaN(), 1.0f};
+    const float v = nan_end.apply(uint8_t{64});
+    CHECK(v >= 0.0f);
+    CHECK(v <= 1.0f);
 }
