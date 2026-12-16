@@ -9,6 +9,21 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12952"></a>
+## [1.295.2] - 2026-12-16
+
+- release/version bump ([#13813](https://github.com/Generous-Corp/pulp/pull/13813))
+
+<a id="v12951"></a>
+## [1.295.1] - 2026-12-16
+
+- release/version bump ([#13810](https://github.com/Generous-Corp/pulp/pull/13810))
+- lane/a1 android selectors ([#13800](https://github.com/Generous-Corp/pulp/pull/13800))
+- fix/program map renumber aliasing ([#13791](https://github.com/Generous-Corp/pulp/pull/13791))
+- l11b/xml properties backup no follow ([#13788](https://github.com/Generous-Corp/pulp/pull/13788))
+- pulp/asan python only timeouts ([#13785](https://github.com/Generous-Corp/pulp/pull/13785))
+- fix/preset metadata store state ([#13761](https://github.com/Generous-Corp/pulp/pull/13761))
+
 <a id="v12950"></a>
 ## [1.295.0] - 2026-12-15
 
@@ -14803,6 +14818,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.295.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.2
+[1.295.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.1
 [1.295.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.0
 [1.294.7]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.7
 [1.294.6]: https://github.com/Generous-Corp/pulp/releases/tag/v1.294.6
