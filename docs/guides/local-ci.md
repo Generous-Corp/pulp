@@ -1193,16 +1193,39 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   read or publish this file. Invalid data is ignored, so ctest keeps its
   default ordering. Successful trusted runs publish the updated file for the
   next ephemeral VM.
-- **The budget sits under the reaper's cutoff.** The job has
-  `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
-  ctest. A run that overruns now ends in a named step timeout. The reaper's
+- **The suite is split across runners.** The hosted runner has 3 cores, and
+  at -j3 the tests that configure and build whole trees slow each other 2-4x,
+  so one runner ran out of ctest time with about 1,700 tests unrun. The
+  `full-build` job is a matrix of ctest shards: each builds the full tree and
+  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
+  whole suite once. A final `report` job reads each shard's recorded status,
+  decides the run and maintains the tracking issue.
+- **The budget sits under the reaper's cutoff.** Each shard has
+  `timeout-minutes: 216`, with step budgets of 108 for the build and 90 for
+  ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
+  is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
+  for queueing stays under the cutoff), so a shard that runs out its budget still
+  leaves the report job time to file the tracking issue before the cutoff. A run that overruns now ends in a named step timeout. The reaper's
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
-  budget reaches it.
-- **An unfinished ctest is a failure, a failing test is not.** A ctest killed
-  by its timeout or a cancel writes no status, and `Compute result` reads that
-  as an incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking
-  issue then names the tests still running when it stopped.
+  budget reaches it. When the suite outgrows two shards, add a shard.
+- **Other tiers call it.** The workflow is also `workflow_call`-able. Its
+  `result` output is the report job's verdict (a called workflow whose jobs
+  all skipped still reports success, so read `result`). The `report_issue`
+  input, default true, gates the tracking issue; schedule and dispatch runs
+  have no input and always report (the gate compares `format('{0}', ...)`,
+  because expressions treat null and false as equal). The concurrency group carries
+  `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
+  shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
+- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
+  killed by its timeout or a cancel writes no status, and the report job reads
+  that, or a shard with no record, as an incomplete suite
+  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
+  tests still running when it stopped. A shard also counts as incomplete when its
+  log does not show exactly one distinct result per selected test (ordinals 1..N
+  once each), when a test ended `Not Run` (a missing or unstartable executable; only
+  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
+  disagrees with the failing results, or when `tee` failed while writing the log.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that
@@ -4486,15 +4509,66 @@ nothing was compiled and the warm build directory is still sound. `pr-fast-tier-
 outside `pr-fast`, carries `needs-build`, or one of the four pinned drift checks
 loses the label, and if the step stops being the one immediately before `Build`.
 
+## macOS builds in the merge queue (`merge-queue` mode)
+
+Setting the repository variable `PULP_MACOS_PR_GATING` to exactly
+`merge-queue` changes one thing: which lane a pull request's macOS leg takes
+when it builds at all. A pull request into `main` takes the contract lane
+described below (configure, then the `pr-fast` tier minus `needs-build` and the
+`pr-guard` tier, with no build), so its required `macos` check is green in a
+few minutes and the steward can enqueue it once approved. The value is matched
+literally; a padded value is not this mode.
+
+Two kinds of pull request into `main` keep the full lane:
+
+- one whose changed files need the installed GPU-audio SDK
+  (`AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS` in
+  `tools/scripts/classify_changes.py`), because only a building pull-request
+  lane publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact
+  that downstream consumers validate against;
+- one whose changed-file list cannot be read in full.
+
+A pull request into any other base, such as `develop/**`, has no merge queue
+and keeps the full lane. `tools/ci/macos_pr_lane.py` holds the rule.
+
+Everything else about the `macos` check is unchanged. A skip-safe change still
+bypasses the macOS build on the pull request through the existing skip-safe
+path, the independent clean-merge lane (`PULP_CLEAN_MERGE_LANE_MODE`) still
+applies to a full-lane head, and a merge group's `macos` check is still
+satisfied by a full run, a skip-safe result or a verified exact-tree receipt.
+A contract-lane head leaves no exact-tree receipt, so unless a full run of the
+same tree left one (a `pr_number` dispatch, for example), a non-skip-safe merge
+group from such a head builds and runs the full suite, and a failure there
+ejects the pull request. Vellum's `gpu-macos-arm64` works the same way: a cheap lane on
+the pull request and the full GPU proof in the merge group, under one required
+context.
+
+This mode needs no `macos-ci` label and no full-lane dispatch. The approval
+machinery (`macos-ci-label-reset.yml`, `macos-ci-arm-refusal.yml`,
+`macos-ci-deferred-disarm.yml` and the contract lane's `Refuse a head armed
+before approval` step) acts only when the variable is exactly `true`, so it
+stays off. Pulp's `.shipyard/config.toml` names no `tiered_required_checks`,
+so Shipyard does not refuse a `deferred` tier at admission either.
+
+What it costs: a build break in a contract-lane head is caught in the merge
+group, where it ejects its batch, instead of on the pull request. To build a
+head before it is queued, dispatch `build.yml` on its branch with `pr_number`.
+
+Rollback: unset the variable. Native pull requests then choose their lane as
+before this mode existed: the full lane, subject to the same skip-safe and
+clean-merge paths.
+
 ## macOS on a pull request waits for approval
 
 **Off by default.** Everything in this section is behind the repository
 variable `PULP_MACOS_PR_GATING`. Do not set this variable until Shipyard #929
 (queue-arm-guard refuses a head whose required `macos` check is tier
 `deferred`) is merged AND verified live, by arming a deferred head and seeing
-the refusal. Unless it is exactly `true`, every pull request
-takes the full lane and `macos-ci-label-reset.yml` does nothing: today's
-behaviour. Switch it on only
+the refusal. With the variable unset, or any value but `true` or
+`merge-queue`, native pull requests choose their lane as before this switch
+existed (the full lane, subject to the skip-safe and clean-merge paths) and
+`macos-ci-label-reset.yml` does nothing. `merge-queue` is the separate mode
+described in the section above. Switch `true` on only
 after the arm side refuses a `deferred` green durably (a Shipyard
 queue-arm-guard change, tracked separately). The tartci interim sweep already
 refuses it. Turning it off again is the rollback.
@@ -4871,9 +4945,10 @@ is merge-group exposure to failures only a build reveals.
 
 ### Rollback
 
-Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true`. Every pull
-request then takes the full lane and the reset
-workflow does nothing. `pr-guard` keeps running on the full lane.
+Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true` or
+`merge-queue`. Native pull requests then choose their lane as before this
+switch existed: the full lane, subject to the skip-safe and clean-merge paths.
+The reset workflow does nothing, and `pr-guard` keeps running on the full lane.
 
 ## A clean merge of main takes the contract lane
 

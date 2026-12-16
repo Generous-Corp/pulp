@@ -1838,8 +1838,14 @@ if(Python3_Interpreter_FOUND)
                     "${CMAKE_SOURCE_DIR}/tools/scripts/changed_surface_script_families.py"
                     --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
                 # Diff-scoped like script-test-inputs-drift; see PULP_DIFF_SCOPED there.
+                # Strict in a merge group too (the script-inputs check keeps its
+                # advisory group run): a change can be fresh on its own branch and
+                # stale combined with one already on main, and a stale families
+                # file bounds later pull requests' tests wrongly and fails every
+                # branch's gates. Diff-scoped drift only: unrelated groups still pass.
                 set_tests_properties(changed-surface-script-families-drift PROPERTIES
-                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE)
+                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE
+                    ENVIRONMENT PULP_SCRIPT_INPUTS_STRICT=1)
                 # gate-inventory: see script-test-inputs-drift.
                 set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                     LABELS gate-inventory)
