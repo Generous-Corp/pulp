@@ -479,7 +479,7 @@ TEST_CASE("learn: no controller is dropped however many complete in one burst",
     REQUIRE(r.valid);
     CHECK(r.source == MidiSource{MidiSourceKind::cc14, 0, 0});
 
-    // The same with 20 NRPN selections on different channels completing first.
+    // The same with NRPN selections on 15 other channels, and a run of data entries, completing first.
     std::vector<RawMidi> nrpn{cc(0, 99, 1)};
     for (uint8_t ch = 1; ch < 16; ++ch) {
         nrpn.push_back(cc(ch, 99, 2));
@@ -495,6 +495,50 @@ TEST_CASE("learn: no controller is dropped however many complete in one burst",
     r = classify_learn_sequence(nrpn);
     REQUIRE(r.valid);
     CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+}
+
+TEST_CASE("learn: a selection's start follows the decoder's own selection state",
+          "[state][midi-learn][classify][order]") {
+    // Replacing the MSB while the LSB stays held starts a new selection at the
+    // replacing message, after the bend.
+    auto r = classify_learn_sequence(std::vector<RawMidi>{
+        cc(0, 99, 1), cc(0, 98, 2), cc(0, 98, 3), bend(0, 0, 64), cc(0, 99, 4), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // The same replacing the LSB while the MSB stays held.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), bend(0, 0, 64),
+                                                     cc(0, 98, 5), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // Filling in the missing half keeps the start of the first selector.
+    r = classify_learn_sequence(
+        std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), cc(0, 6, 10), bend(0, 0, 64)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+
+    // The null RPN empties the selection: an RPN chosen after it starts at its
+    // own first selector, not at the earlier one, so the bend between wins.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 101, 0), cc(0, 100, 1), cc(0, 101, 127),
+                                                     cc(0, 100, 127), bend(0, 0, 64), cc(0, 101, 0),
+                                                     cc(0, 100, 2), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // After the null RPN the decoder holds nothing, so the same selector value
+    // sent again begins a new selection after the bend, not at the null's own bytes.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 101, 127), cc(0, 100, 127),
+                                                     bend(0, 0, 64), cc(0, 101, 127), cc(0, 100, 5),
+                                                     cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // Switching from NRPN to RPN starts over as well.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), bend(0, 0, 64),
+                                                     cc(0, 101, 0), cc(0, 100, 3), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
 }
 
 TEST_CASE("learn: the earliest controller wins whatever its protocol",

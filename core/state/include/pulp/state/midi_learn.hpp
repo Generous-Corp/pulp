@@ -131,14 +131,16 @@ struct LearnCandidate {
     MidiSource source{};
 };
 
-/// Every multi-message controller in a burst that completed, each with where
-/// it began. The scan makes one pass so that both kinds share the protocol's
+/// The earliest completed multi-message controllers in a burst, ranked by where
+/// each began. The scan makes one pass so that both kinds share the protocol's
 /// notion of which messages belong to an NRPN/RPN transaction:
-///  - an NRPN/RPN data entry or increment starts at the first selector of its
-///    *current* selection. A selection that is replaced (a different selector
-///    value, or the other family) starts over; an abandoned partial one does
-///    not lend its position to the next, and repeating the same selector
-///    bytes keeps the position;
+///  - an NRPN/RPN data entry or increment starts at the selector message that
+///    began its current selection. That is read from the decoder's own
+///    selection state around each selector, so the two cannot disagree: a
+///    selector that fills a missing half keeps the start, while one that
+///    replaces a held half (or switches NRPN/RPN, or follows an empty
+///    selection) starts over. Repeating the same bytes changes nothing, and
+///    the null RPN, which empties the selection, ends it;
 ///  - a 14-bit pair starts at its first half and is judged by where it began,
 ///    not by which pair completed first. A CC the protocol consumes (CC 6, 38,
 ///    96, 97 under a held selection) is never half of a pair.
@@ -151,20 +153,15 @@ struct MultiCandidates {
 };
 
 inline MultiCandidates scan_multi(std::span<const RawMidi> burst) {
-    struct Selection {
+    struct Start {
         bool any = false;
-        bool is_nrpn = true;
-        bool has_msb = false;
-        bool has_lsb = false;
-        uint8_t msb = 0;
-        uint8_t lsb = 0;
-        std::size_t start = 0;
+        std::size_t index = 0;
     };
     MultiCandidates out;
     NrpnDecoder nrpn;
     Cc14Decoder cc14;
     DecodedMidi d;
-    std::array<Selection, 16> selection{};
+    std::array<Start, 16> started{};
     std::array<std::array<std::ptrdiff_t, 32>, 16> first;
     for (auto& row : first)
         row.fill(-1);
@@ -177,26 +174,22 @@ inline MultiCandidates scan_multi(std::span<const RawMidi> burst) {
         const bool selector = cc && n >= kCcNrpnLsb && n <= kCcRpnMsb;
         const bool consumed = cc && (selector || (nrpn.selected(ch) && is_data_entry_cc(n)));
 
+        const NrpnDecoder::SelectionState before = nrpn.selection(ch);
+        const bool fed = nrpn.feed(m, d);
         if (selector) {
-            Selection& sel = selection[ch];
-            const bool is_nrpn = n == kCcNrpnMsb || n == kCcNrpnLsb;
+            const NrpnDecoder::SelectionState after = nrpn.selection(ch);
             const bool is_msb = n == kCcNrpnMsb || n == kCcRpnMsb;
-            const uint8_t v = m.data2 & 0x7F;
-            const bool replaces =
-                sel.any && sel.is_nrpn == is_nrpn &&
-                (is_msb ? sel.has_msb && sel.msb != v : sel.has_lsb && sel.lsb != v);
-            if (!sel.any || sel.is_nrpn != is_nrpn || replaces) {
-                sel = {};
-                sel.any = true;
-                sel.is_nrpn = is_nrpn;
-                sel.start = i;
-            }
-            (is_msb ? sel.has_msb : sel.has_lsb) = true;
-            (is_msb ? sel.msb : sel.lsb) = v;
+            const bool replaced = is_msb ? before.has_msb && before.msb != after.msb
+                                         : before.has_lsb && before.lsb != after.lsb;
+            if (after.empty())
+                started[ch].any = false; // null RPN
+            else if (!started[ch].any || before.empty() || before.is_nrpn != after.is_nrpn ||
+                     replaced)
+                started[ch] = {true, i};
         }
 
-        if (nrpn.feed(m, d)) {
-            const LearnCandidate found{true, selection[ch].start, d.source};
+        if (fed) {
+            const LearnCandidate found{true, started[ch].any ? started[ch].index : i, d.source};
             if (!out.nrpn.found || found.start < out.nrpn.start)
                 out.nrpn = found;
         }

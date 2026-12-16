@@ -232,6 +232,25 @@ class NrpnDecoder {
         return chans_[channel & 0x0F].ready();
     }
 
+    /// The parameter selection the decoder holds on `channel`, whole or partial.
+    /// A caller that needs to know when a selection began reads this around a
+    /// selector message instead of mirroring the decoder's rules.
+    struct SelectionState {
+        bool is_nrpn = true;
+        bool has_msb = false;
+        bool has_lsb = false;
+        uint8_t msb = 0;
+        uint8_t lsb = 0;
+        bool empty() const {
+            return !has_msb && !has_lsb;
+        }
+        friend constexpr bool operator==(const SelectionState&, const SelectionState&) = default;
+    };
+    SelectionState selection(uint8_t channel) const {
+        const Chan& c = chans_[channel & 0x0F];
+        return {c.is_nrpn, c.has_sel_msb, c.has_sel_lsb, c.sel_msb, c.sel_lsb};
+    }
+
   private:
     struct Chan {
         bool is_nrpn = true;
