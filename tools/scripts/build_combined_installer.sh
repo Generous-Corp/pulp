@@ -437,23 +437,13 @@ PLUGIN_ENTRIES=""    # one "pluginIndex<TAB>pluginName<TAB>choiceId" line per fo
 # Release provenance captured after the source bundle has been signed.  These
 # hashes are the guard against the failure mode where pkgbuild/productbuild
 # silently packages a different bundle than the signed source bundle.
-declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_DIR=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=()
+declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_DIR=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=() P_PAYLOAD_PACKAGE=() P_PAYLOAD_ID=() P_PAYLOAD_CHOICE=()
 
-# Produce a stable digest for every regular file in a bundle.  The executable
-# hash catches stale embedded UI, but a plugin can also carry sidecar artwork,
-# presets, or other resources.  Those bytes are part of the shipped payload and
-# must be bound to the exact signed source bundle as well.
-bundle_payload_digest() {  # $1=bundle
-  local bundle="$1" file rel
-  (
-    cd "$bundle" || exit 1
-    find . -type f -print | LC_ALL=C sort | while IFS= read -r file; do
-      rel="${file#./}"
-      printf '%s\0' "$rel"
-      shasum -a 256 "$file" | awk '{print $1}'
-      printf '\n'
-    done
-  ) | shasum -a 256 | awk '{print $1}'
+# The helper enumerates literal names and propagates read/traversal failures.
+# Pass the exact pkgbuild exclusion arguments so signed metadata sidecars do
+# not make the source manifest differ from the intentionally filtered payload.
+bundle_payload_digest() {
+  python3 "$HERE/combined_installer_payload.py" digest "$1" "${APPLEDOUBLE_FILTER_ARGS[@]}"
 }
 
 bundle_executable_path() {  # $1=bundle; prints the exact signed executable
@@ -471,7 +461,7 @@ bundle_executable_path() {  # $1=bundle; prints the exact signed executable
   printf '%s\n' "$executable"
 }
 
-record_bundle_payload_identity() {  # $1=bundle $2=install directory inside Payload
+record_bundle_payload_identity() {  # bundle, install directory, package filename, choice id
   local bundle="$1" executable sha digest
   executable="$(bundle_executable_path "$bundle")" || exit 2
   sha="$(shasum -a 256 "$executable" | awk '{print $1}')" || exit 2
@@ -486,6 +476,9 @@ record_bundle_payload_identity() {  # $1=bundle $2=install directory inside Payl
   }
   P_PAYLOAD_BUNDLE+=("$(basename "$bundle")")
   P_PAYLOAD_DIR+=("$2")
+  P_PAYLOAD_PACKAGE+=("$3")
+  P_PAYLOAD_ID+=("com.pulp.$NAME.$4.pkg")
+  P_PAYLOAD_CHOICE+=("$4")
   P_PAYLOAD_EXECUTABLE+=("$(basename "$executable")")
   P_PAYLOAD_SHA256+=("$sha")
   P_PAYLOAD_DIGEST+=("$digest")
@@ -498,7 +491,7 @@ verify_product_payload_identities() {
   # a stale component payload. Match the package's actual installed path as
   # well as the executable, so correct bytes in the wrong directory fail.
   local archive="$1" expanded="$STAGE/expanded-product" i bundle install_dir executable expected digest
-  local component candidate match count got packaged_digest
+  local component candidate match got packaged_digest
   [[ "${#P_PAYLOAD_BUNDLE[@]}" -gt 0 ]] || return 0
   # pkgutil --expand-full requires a destination that does not already exist.
   # Do not pre-create it: the real macOS tool rejects an existing directory,
@@ -512,20 +505,14 @@ verify_product_payload_identities() {
     install_dir="${P_PAYLOAD_DIR[$i]}"
     expected="${P_PAYLOAD_SHA256[$i]}"
     digest="${P_PAYLOAD_DIGEST[$i]}"
-    # pkgbuild --root preserves the staged Applications or Library subtree.
-    # Check literal filenames in each component, including names with spaces.
-    count=0; match=""
-    for component in "$expanded" "$expanded"/*.pkg; do
-      candidate="$component/Payload$install_dir/$bundle/Contents/MacOS/$executable"
-      if [[ -f "$candidate" && ! -L "$candidate" ]]; then
-        count=$((count + 1))
-        match="$candidate"
-      fi
-    done
-    [[ "$count" == 1 ]] || {
-      echo "error: expected exactly one packaged payload executable for $bundle/$executable; found $count" >&2
-      exit 2
-    }
+    # The selected choice must reference this exact component and receipt at /.
+    # The helper rejects linked ancestors before any file is opened.
+    python3 "$HERE/combined_installer_payload.py" component "$expanded" \
+      "${P_PAYLOAD_PACKAGE[$i]}" "${P_PAYLOAD_ID[$i]}" "${P_PAYLOAD_CHOICE[$i]}" \
+      "$install_dir" "$bundle" "$executable" || exit 2
+    component="$expanded/${P_PAYLOAD_PACKAGE[$i]}"
+    candidate="$component/Payload$install_dir/$bundle"
+    match="$candidate/Contents/MacOS/$executable"
     got="$(shasum -a 256 "$match" | awk '{print $1}')"
     [[ "$got" == "$expected" ]] || {
       echo "error: packaged payload hash mismatch for $bundle/$executable" >&2
@@ -533,7 +520,7 @@ verify_product_payload_identities() {
       echo "  archive: $got ($match)" >&2
       exit 2
     }
-    packaged_digest="$(bundle_payload_digest "${match%/Contents/MacOS/$executable}")"
+    packaged_digest="$(bundle_payload_digest "$candidate")"
     [[ "$packaged_digest" == "$digest" ]] || {
       echo "error: packaged bundle digest mismatch for $bundle" >&2
       echo "  source:  $digest" >&2
@@ -681,7 +668,6 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   # copies this exact bundle; the product-level gate later proves the archive
   # still contains this executable byte-for-byte.
   install_dir="$(plugin_dir "$k")"
-  record_bundle_payload_identity "$p" "$install_dir"
   pname="$(basename "$p")"; pname="${pname%.*}"        # e.g. VaDrum
   plugin_idx=-1
   for ((j=0; j<${#PLUGIN_NAMES[@]}; j++)); do
@@ -693,6 +679,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   fi
   cid="plugin-${plugin_idx}-${k}"                       # unique per plugin+format
   f="${pname}.${k}.pkg"
+  record_bundle_payload_identity "$p" "$install_dir" "$f" "$cid"
   plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}"
   plugin_dest="$plugin_root$install_dir/$(basename "$p")"
   mkdir -p "$(dirname "$plugin_dest")"
@@ -738,7 +725,6 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     UNINSTALL_PLACED=1
   fi
   deep_sign "$p" "$ent"
-  record_bundle_payload_identity "$p" /Applications
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
   r="$STAGE/root-$id"; mkdir -p "$r/Applications"
   # Keep the signed app while excluding resource forks and Finder metadata
@@ -769,6 +755,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     exit 2
   }
   f="$(basename "$p").pkg"
+  record_bundle_payload_identity "$p" /Applications "$f" "$id"
   # Components that need to write outside their payload root (for example,
   # user-specific Rack modules) may carry pkgbuild scripts. Match by title so
   # callers can attach scripts to either --app or --app-for entries without

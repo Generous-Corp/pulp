@@ -2254,7 +2254,13 @@ The combined recipe uses `pkgbuild --root`. After `pkgutil --expand-full`, a
 component's `Payload` contains the staged `Applications` or `Library` directory.
 Keep those directories in test fixtures. The recipe verifies the executable
 hash and bundle digest of every signed app and plug-in at its exact payload
-path before `productsign`. A byte-identical bundle at a different path fails.
+path before `productsign`. Bind it to the selected choice's package filename,
+receipt identifier, and `PackageInfo` install-location; identical bytes in a
+different selectable component do not count. All install-path directories must
+be real directories. Bundle manifests compare entry types, permissions and
+symlink targets as well as regular-file bytes, and fail on enumeration/read
+errors. Use literal filenames and the same exclusion arguments as `pkgbuild`
+so intentionally omitted Finder metadata does not cause a mismatch.
 
 The script also accepts bundles from multiple products in one installer. Every
 component package and `pkg-ref` is keyed by the plugin's deterministic
