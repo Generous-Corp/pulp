@@ -212,6 +212,8 @@ PR, or dequeue it through the guarded `ghapp` path with a stated reason
 
 ## CI workflow
 
+The `Version & skill sync checks` job exports `PULP_VERIFIED_PR_AUTHOR` from `github.event.pull_request.user.login`. The Dependabot uses-only exemption in `gate_common.py` applies only when that value is `dependabot[bot]`; commit author and committer fields are not evidence, because any committer can set them. Outside CI the variable is unset and the exemption never applies. The exempt range must also be a content-only modification of regular workflow files, checked per path from `git diff --raw`.
+
 `.github/workflows/version-skill-check.yml` runs on every PR to `main` or `develop`. It fetches full history (so `origin/base_ref` is reachable) and invokes the two scripts in `report` mode. Failure blocks merge. Its `concurrency` uses **`cancel-in-progress: false`** (2026-07-21): because it posts the *required* `Enforce version & skill sync` check, cancelling an in-flight run under a churning main would leave that required check stuck at `cancelled` (never `success`), silently blocking merge. Do not flip a required-check gate back to `cancel-in-progress: true`.
 
 Same-repository PR and merge-group runs select the restricted organization
@@ -368,7 +370,9 @@ There is deliberately no bypass in CI other than the commit trailers. The audit 
 
 Pulp ships on macOS; other platforms are "know they don't break," not the
 product. So CI runs on a per-platform CADENCE, not per-branch: the macOS gate
-+ macOS sanitizers + the required checks run on EVERY PR; heavy advisory /
++ the required checks run on EVERY PR; ASan, TSan and UBSan run on the nightly
+schedule and manual dispatch, and RTSan on manual dispatch only, with an
+off-gate issue opened when a scheduled run fails; heavy advisory /
 secondary-platform lanes (coverage, non-skia-build-guard, android,
 visual-harness, tracing-build, sandbox-e2e, install-consumer-smoke,
 pulp-react-build) moved OFF `pull_request` to `push: main` + nightly +

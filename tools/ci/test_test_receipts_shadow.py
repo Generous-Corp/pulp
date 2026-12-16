@@ -268,9 +268,22 @@ class AlwaysRunAndVerdictTests(unittest.TestCase):
         self.assertEqual(v["would_skip"], 2)  # a, b; lint-check is always-run, c has no receipt
         self.assertEqual(v["would_skip_seconds"], 5.0)
         self.assertEqual((v["would_skip_failed"], v["would_skip_failed_names"]), (1, ["b"]))
+        self.assertEqual((v["would_skip_trusted"], v["would_skip_same_pr"]), (2, 0))
+        self.assertEqual(v["would_skip_trusted_failed"], 1)
         self.assertEqual(v["ran_reasons"], {"no-receipt": 1, "tree-reader-or-probe": 1, "unkeyed": 1})
         self.assertIsNone(v["would_force_full"])
         self.assertIn("would skip 2 of 5 tests", trs.summary_line(v))
+
+    def test_trusted_and_same_pr_receipts_are_counted_separately(self) -> None:
+        tests = [t("a"), t("b")]
+        keys = {"a": ("ka", "binary"), "b": ("kb", "binary")}
+        v = trs.evaluate(tests, keys,
+                         [{"run_id": "trusted", "passed": {"ka": {}}, "failed": []}],
+                         {"a": ("pass", 2.0), "b": ("pass", 3.0)}, {}, False, 123,
+                         same_pr=[{"run_id": "head", "passed": {"kb": {}}, "failed": []}])
+        self.assertEqual((v["would_skip_trusted"], v["would_skip_trusted_seconds"]), (1, 2.0))
+        self.assertEqual((v["would_skip_same_pr"], v["would_skip_same_pr_seconds"]), (1, 3.0))
+        self.assertEqual(v["would_skip"], v["would_skip_trusted"])
 
     def test_a_recent_failure_is_never_skipped(self) -> None:
         prior = [{"run_id": "9", "passed": {"ka": {}}, "failed": []},
@@ -314,7 +327,8 @@ def receipt_zip(run_id, schema=trs.RECEIPT_SCHEMA, name=trs.RECEIPT_FILE) -> byt
 
 def run_rec(rid, event="merge_group", path=trs.WORKFLOW_PATH, head="O/R"):
     return {"id": rid, "event": event, "path": path, "repository": {"full_name": "O/R"},
-            "head_repository": {"full_name": head}}
+            "head_repository": {"full_name": head},
+            "pull_requests": ([{"number": 7}] if event == "pull_request" else [])}
 
 
 class StorageTests(unittest.TestCase):
@@ -385,6 +399,102 @@ class StorageTests(unittest.TestCase):
             self.assertEqual((refused, failed), ([], []))
             self.assertEqual([r["run_id"] for r in got], ["4"])
             self.assertEqual(server.blob_saw_authorization, [False])
+
+    def test_same_pr_measurement_requires_run_binding_and_pr(self) -> None:
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr(trs.PR_EVAL_FILE, json.dumps({
+                "schema": trs.EVAL_INPUTS_SCHEMA, "event": "pull_request", "pr_number": 7,
+                "run_id": "99", "keys": {"a": ["ka", "binary"]},
+                "results": {"a": ["pass", 1.0]},
+            }))
+        arts = [{"name": trs.PR_EVAL_ARTIFACT_NAME, "expired": False,
+                 "created_at": "2026-09-14T00:00:00Z", "workflow_run": {"id": 1},
+                 "archive_download_url": "u/1"}]
+        runs = {1: run_rec(1, event="pull_request")}
+        def fetch(url, token):
+            return {"artifacts": arts} if "/actions/artifacts?" in url else runs[1]
+        got, refused, errors = trs.load_same_pr_measurements(
+            "O/R", "t", "7", None, fetch=fetch,
+            download=lambda url, token: archive.getvalue())
+        self.assertEqual((got, errors), ([], []))
+        self.assertEqual(len(refused), 1)
+
+
+class SamePrLookupTests(unittest.TestCase):
+    """Same-PR artifacts: provenance before download, bounded decoding,
+    fork exclusion, per-entry validation and an honest incomplete search."""
+
+    @staticmethod
+    def archive(measurement: dict, filename: str = trs.PR_EVAL_FILE, payload: str | None = None) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(filename, payload if payload is not None else json.dumps(measurement))
+        return buf.getvalue()
+
+    @staticmethod
+    def measurement(run_id: int, pr: int = 7, **extra) -> dict:
+        return {"schema": trs.EVAL_INPUTS_SCHEMA, "event": "pull_request", "pr_number": str(pr),
+                "run_id": str(run_id), "keys": {"a": ["ka", "binary"]},
+                "results": {"a": ["pass", 1.0]}, **extra}
+
+    def load(self, runs: dict, archives: dict, **kw):
+        arts = [{"name": trs.PR_EVAL_ARTIFACT_NAME, "expired": False,
+                 "created_at": f"2026-09-{10 + rid:02d}T00:00:00Z", "workflow_run": {"id": rid},
+                 "archive_download_url": f"u/{rid}"} for rid in runs]
+        downloaded = []
+
+        def fetch(url, token):
+            return {"artifacts": arts} if "/actions/artifacts?" in url else runs[int(url.rsplit("/", 1)[1])]
+
+        def download(url, token):
+            downloaded.append(url)
+            return archives[url]
+        got, refused, errors = trs.load_same_pr_measurements("O/R", "t", "7", None, fetch=fetch,
+                                                             download=download, **kw)
+        return got, refused, errors, downloaded
+
+    def test_matching_archive_is_accepted_and_counted_wrong_pr_and_fork_never_downloaded(self) -> None:
+        runs = {1: run_rec(1, event="pull_request"),
+                2: {**run_rec(2, event="pull_request"), "pull_requests": [{"number": 8}]},
+                3: run_rec(3, event="pull_request", head="fork/R")}
+        archives = {f"u/{i}": self.archive(self.measurement(i)) for i in runs}
+        got, refused, errors, downloaded = self.load(runs, archives)
+        self.assertEqual([m["run_id"] for m in got], ["1"])
+        self.assertEqual((refused, errors), ([], []))
+        self.assertEqual(downloaded, ["u/1"], "runs of another PR or a fork are never downloaded")
+        receipt = trs.measurement_receipt(got[0])
+        self.assertEqual(list(receipt["passed"]), ["ka"])
+
+    def test_expanded_size_is_capped_before_and_while_decoding(self) -> None:
+        big = self.archive({}, payload=json.dumps({"pad": "a" * 5000}))
+        self.assertLess(len(big), 1000)
+        with mock.patch.object(trs, "MAX_EXPANDED_BYTES", 1000):
+            self.assertIsNone(trs._unzip_json(big, trs.PR_EVAL_FILE))
+        self.assertIsNotNone(trs._unzip_json(big, trs.PR_EVAL_FILE))
+        with mock.patch.object(trs, "MAX_RECEIPT_BYTES", 50):
+            self.assertIsNone(trs._unzip_json(big, trs.PR_EVAL_FILE))
+
+    def test_one_malformed_measurement_is_refused_without_losing_the_rest(self) -> None:
+        runs = {1: run_rec(1, event="pull_request"), 2: run_rec(2, event="pull_request")}
+        bad = {**self.measurement(2), "results": {"a": "pass"}}
+        archives = {"u/1": self.archive(self.measurement(1)), "u/2": self.archive(bad)}
+        got, refused, errors, _ = self.load(runs, archives)
+        self.assertEqual([m["run_id"] for m in got], ["1"])
+        self.assertEqual(len(refused), 1)
+        self.assertIn("run 2", refused[0])
+
+    def test_incomplete_search_is_reported(self) -> None:
+        with mock.patch.object(trs, "MAX_ARTIFACT_PAGES", 1):
+            arts = [{"name": trs.PR_EVAL_ARTIFACT_NAME, "expired": False, "created_at": f"2026-09-01T00:00:{i % 60:02d}Z",
+                     "workflow_run": {"id": 1000 + i}, "archive_download_url": "u"} for i in range(100)]
+            got, refused, errors = trs.load_same_pr_measurements(
+                "O/R", "t", "7", None,
+                fetch=lambda url, token: {"artifacts": arts} if "/actions/artifacts?" in url
+                else {"id": int(url.rsplit("/", 1)[1]), "event": "push"},
+                download=lambda url, token: self.fail("nothing may be downloaded"))
+        self.assertEqual((got, errors), ([], []))
+        self.assertTrue(any(r.startswith("search incomplete") for r in refused))
 
 
 class CliTests(unittest.TestCase):

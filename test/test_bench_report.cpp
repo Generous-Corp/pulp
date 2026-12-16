@@ -60,7 +60,8 @@ TEST_CASE("Bench replay keeps a superseded open chunk interrupted and sample-fre
           "[bench-report]") {
     bench_fixture::Harness h;
     REQUIRE(run_chunk(h.batch, h.hooks()).finished);
-    const auto& chunk = h.batch.chunks.front();
+    // Copy: the second run_chunk grows h.batch.chunks, which would leave a reference dangling.
+    const auto chunk = h.batch.chunks.front();
     // An interrupted chunk followed by a resume begin is the designed resume journal.
     // The earlier chunk must stay "interrupted" (never sealed) and contribute no samples.
     h.journal = chunk_begin_json(chunk) + row_json(chunk.id, chunk.rows[0]);

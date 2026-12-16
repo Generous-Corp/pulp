@@ -76,9 +76,9 @@ budget time for it and do not take the first run's duration as normal.
 you — macOS ships 3.9, and several checks misreport on it:
 
 ```sh
-brew install python@3.12 && python3.12 -m pip install --user diff-cover
+brew install python@3.12 && python3.12 -m pip install --user diff-cover  # toolchain-guard: skip bootstrap for a contributor without mise
 # then run the check under it:
-PYTHON=python3.12 tools/scripts/contributor_check.sh <targets>
+PYTHON=python3.12 tools/scripts/contributor_check.sh <targets>  # toolchain-guard: skip bootstrap for a contributor without mise
 ```
 
 **If your Mac exports `SDKROOT`** pointing at a CommandLineTools SDK, the build
