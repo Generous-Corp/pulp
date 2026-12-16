@@ -9,6 +9,24 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12953"></a>
+## [1.295.3] - 2026-12-16
+
+- release/version bump ([#13823](https://github.com/Generous-Corp/pulp/pull/13823))
+- ci/macos mq only ([#13818](https://github.com/Generous-Corp/pulp/pull/13818))
+- backlog/pu sanitizer schedule only ([#13669](https://github.com/Generous-Corp/pulp/pull/13669))
+- fix/preset library dot components ([#13806](https://github.com/Generous-Corp/pulp/pull/13806))
+- fix/midi map scale endpoints ([#13805](https://github.com/Generous-Corp/pulp/pull/13805))
+- test/asan only relaxations ([#13802](https://github.com/Generous-Corp/pulp/pull/13802))
+- fix/midi learn persistence casts ([#13794](https://github.com/Generous-Corp/pulp/pull/13794))
+- fix/prepush unbuilt prerequisite ([#13782](https://github.com/Generous-Corp/pulp/pull/13782))
+- fix/win router mouseup terminal ([#13795](https://github.com/Generous-Corp/pulp/pull/13795))
+- feature/rekey docstring rebuilt path ([#13731](https://github.com/Generous-Corp/pulp/pull/13731))
+- feature/ui inventory render stages ([#13786](https://github.com/Generous-Corp/pulp/pull/13786))
+- lane/pr1 pulp selftests r1 ([#13780](https://github.com/Generous-Corp/pulp/pull/13780))
+- ci/nightly ctest shards ([#13710](https://github.com/Generous-Corp/pulp/pull/13710))
+- lane/ui deletion selftest timeout ([#13817](https://github.com/Generous-Corp/pulp/pull/13817))
+
 <a id="v12952"></a>
 ## [1.295.2] - 2026-12-16
 
@@ -14818,6 +14836,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.295.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.3
 [1.295.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.2
 [1.295.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.1
 [1.295.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.295.0
