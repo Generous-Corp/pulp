@@ -79,9 +79,13 @@ PUBLIC_ROOTS = (
 # added, and `--check` stays green while it is.
 REVIEWED_HOST_HEADERS = (
     'pulp/host/control_index_nodes.hpp',
+    'pulp/host/timeline_offline_renderer.hpp',
     'pulp/host/graph_patch.hpp',
     'pulp/host/graph_file_reload.hpp',
+    'pulp/host/mixer_routing.hpp',
     'pulp/host/signal_graph_control.hpp',
+    'pulp/host/monitor_click_controls.hpp',
+    'pulp/host/timeline_monitor_session.hpp',
     'pulp/host/graph_event_contract.hpp',
     'pulp/host/plugin_identity.hpp',
     'pulp/host/plugin_slot.hpp',
@@ -101,6 +105,8 @@ REVIEWED_HOST_HEADERS = (
     'pulp/host/sample_region_authoring.hpp',
     'pulp/host/sample_region_proof.hpp',
     'pulp/host/sample_region_parameters.hpp',
+    'pulp/host/recording_track_parameters.hpp',
+    'pulp/host/track_mixer_parameters.hpp',
     'pulp/host/catalog_descriptor.hpp',
     'pulp/host/signal_graph_subgraph.hpp',
     'pulp/host/voice_bank_binding.hpp',
@@ -108,6 +114,7 @@ REVIEWED_HOST_HEADERS = (
 # The reviewed-host table is its own domain. It was previously recorded as
 # `signal`, which mislabeled anything here that is not sample-region work.
 REVIEWED_HOST_DOMAIN = 'host'
+REVIEWED_TIMELINE_HEADERS = ("pulp/timeline/track_audibility.hpp",)
 
 DISPOSITIONS = {
     "capability_entrypoint",
@@ -170,13 +177,15 @@ def discover_headers(root: pathlib.Path) -> dict[str, dict[str, str]]:
                 "source": path.relative_to(root).as_posix(),
                 "fingerprint": file_fingerprint(path),
             }
-    for include in REVIEWED_HOST_HEADERS:
-        path = root / "core/host/include" / include
-        if not path.is_file():
-            raise RuntimeError(f"reviewed host header is missing: {path}")
-        headers[include] = {"domain": REVIEWED_HOST_DOMAIN,
-                            "source": path.relative_to(root).as_posix(),
-                            "fingerprint": file_fingerprint(path)}
+    for domain, reviewed in ((REVIEWED_HOST_DOMAIN, REVIEWED_HOST_HEADERS),
+                             ("timeline", REVIEWED_TIMELINE_HEADERS)):
+        for include in reviewed:
+            path = root / "core" / domain / "include" / include
+            if not path.is_file():
+                raise RuntimeError(f"reviewed {domain} header is missing: {path}")
+            headers[include] = {"domain": domain,
+                                "source": path.relative_to(root).as_posix(),
+                                "fingerprint": file_fingerprint(path)}
     return headers
 
 
@@ -391,7 +400,7 @@ def surface_counts(headers: list[dict[str, Any]]) -> dict[str, Any]:
     """Header totals by disposition and domain, derived from the ledger rows."""
     by_disposition = {name: 0 for name in sorted(DISPOSITIONS)}
     by_domain: dict[str, dict[str, int]] = {}
-    for domain in [root_["domain"] for root_ in PUBLIC_ROOTS] + [REVIEWED_HOST_DOMAIN]:
+    for domain in [root_["domain"] for root_ in PUBLIC_ROOTS] + [REVIEWED_HOST_DOMAIN, "timeline"]:
         by_domain[domain] = {
             "public_headers": 0,
             "reviewed_headers": 0,

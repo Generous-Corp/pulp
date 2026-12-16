@@ -225,6 +225,26 @@
       "loss_class": "dropped",
       "loss": "the writer does not emit a channel volume, so an authored track gain is dropped and the track exports at unity"
     },
+    "mixer.track-mute": {
+      "level": "drop",
+      "loss_class": "dropped",
+      "loss": "the writer omits explicit track mute, so muted material may sound after export"
+    },
+    "mixer.track-solo": {
+      "level": "drop",
+      "loss_class": "dropped",
+      "loss": "the writer omits track solo selection, so material suppressed by solo may sound after export"
+    },
+    "mixer.track-solo-safe": {
+      "level": "drop",
+      "loss_class": "dropped",
+      "loss": "the writer omits the track solo-safe exemption"
+    },
+    "mixer.track-phase-invert": {
+      "level": "drop",
+      "loss_class": "dropped",
+      "loss": "the writer omits track polarity inversion"
+    },
     "mixer.track-pan": {
       "level": "drop",
       "loss_class": "dropped",

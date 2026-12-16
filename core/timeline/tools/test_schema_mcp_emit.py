@@ -128,6 +128,24 @@ def main() -> int:
         ]
         == ["pulp_timeline_render"],
     )
+    render_schema = _tool(document, "pulp_timeline_render")["inputSchema"]
+    stems = render_schema["properties"].get("stems", {})
+    check(
+        "render accepts an optional boolean stems flag with a master-only default",
+        stems.get("type") == "boolean"
+        and stems.get("default") is False
+        and "stems" not in render_schema["required"]
+        and "new directory" in render_schema["properties"]["output"]["description"],
+    )
+    check(
+        "render tick bounds are optional non-negative integers",
+        all(
+            render_schema["properties"].get(name, {}).get("type") == "integer"
+            and render_schema["properties"][name]["minimum"] == 0
+            and name not in render_schema["required"]
+            for name in ("start_tick", "end_tick")
+        ),
+    )
 
     defs = manifest["$defs"]
     expected_documents = sorted(

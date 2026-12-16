@@ -1,11 +1,15 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/host/track_mixer_parameters.hpp>
 #include <pulp/inspect/control_state_write_executor.hpp>
+
+#include "timeline_command_test_helpers.hpp"
 
 #include <choc/text/choc_JSON.h>
 
 #include <stdexcept>
+#include <string>
 
 using namespace pulp::inspect;
 namespace state = pulp::state;
@@ -190,4 +194,60 @@ TEST_CASE("writer arriving inside the claimed gesture is preserved and requires 
         CHECK(identical.get_normalized(7) == Catch::Approx(0.75f));
         CHECK(identical.state_generation() == 6);
     }
+}
+
+TEST_CASE("Live mixer gestures reach guarded document commands through registered parameters",
+          "[inspect][control][mixer]") {
+    using pulp::host::TrackMixerParameters;
+    using pulp::timeline::TrackMixerParameter;
+    state::StateStore store;
+    const pulp::host::TrackMixerParameterIds ids{1, 2, 7, 8, 9, 10};
+    auto controls = TrackMixerParameters::bind(store, ids);
+    REQUIRE(controls);
+    REQUIRE(store.all_params().size() == 6);
+    for (const auto& parameter : store.all_params())
+        REQUIRE(state::is_automatable_param(parameter));
+    REQUIRE(controls->automation_target(7)->parameter == TrackMixerParameter::Mute);
+    REQUIRE(controls->automation_target(1)->parameter == TrackMixerParameter::Gain);
+    REQUIRE(controls->automation_target(2)->parameter == TrackMixerParameter::Pan);
+    REQUIRE_FALSE(controls->automation_target(8));
+    REQUIRE_FALSE(controls->automation_target(99));
+    REQUIRE_FALSE(TrackMixerParameters::bind(store, {11, 12, 13, 14, 15, 7}));
+    REQUIRE_FALSE(store.param_reader(11).valid());
+    REQUIRE_FALSE(TrackMixerParameters::bind(store, {11, 12, 13, 14, 15, 11}));
+    REQUIRE_FALSE(store.param_reader(11).valid());
+    auto created = pulp::timeline::DocumentSession::create(timeline_test::make_project());
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    auto registered = session->register_writer();
+    REQUIRE(registered);
+    auto writer = std::move(registered).value();
+    seed_generation(store, 4);
+    auto executor = make_control_state_write_executor(
+        [&](const ControlAdmissionPlan&) { return std::optional{target(store)}; });
+    pulp::timeline::TrackMixer expected;
+    for (const auto id : {7, 8, 9, 10}) {
+        auto admission = plan();
+        admission.expected_state_generation = store.state_generation();
+        auto gesture = request();
+        gesture.expected_state_generation = store.state_generation();
+        gesture.params_json = "{\"idempotency_key\":\"mixer-" + std::to_string(id) +
+                              "\",\"normalized_value\":1,\"parameter_id\":" + std::to_string(id) +
+                              "}";
+        REQUIRE(executor(admission, gesture, context()).terminal_state ==
+                ControlReceiptState::Completed);
+        const auto command = controls->command({3}, {4}, expected);
+        REQUIRE(command.expected == expected);
+        REQUIRE(session->submit(
+            writer, timeline_test::session_transaction(writer, session->revision(), {command})));
+        expected = command.replacement;
+        REQUIRE(session->snapshot()->find_sequence({3})->find_track({4})->mixer() == expected);
+    }
+    REQUIRE(expected.muted);
+    REQUIRE(expected.soloed);
+    REQUIRE(expected.solo_safe);
+    REQUIRE(expected.phase_inverted);
+    const auto stale = controls->command({3}, {4}, {});
+    REQUIRE_FALSE(session->submit(
+        writer, timeline_test::session_transaction(writer, session->revision(), {stale})));
 }

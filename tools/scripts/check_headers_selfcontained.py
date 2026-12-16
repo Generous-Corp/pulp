@@ -46,6 +46,9 @@ SKIP_FRAGMENTS = ("/external/", "/build", "/_deps/", "_gen.hpp", ".gen.hpp")
 HEADER_OWNER_TARGETS = {
     "core/dataplane/include/pulp/dataplane/audio_bridge.hpp": "pulp-dataplane-audio",
     "core/dataplane/include/pulp/dataplane/visualization_bridge.hpp": "pulp-dataplane-audio",
+    # Projects a playback transport snapshot into a ProcessContext. pulp-format-core
+    # does not depend on pulp-playback; pulp-host links both and is the consumer.
+    "core/format/include/pulp/format/playback_context_projection.hpp": "pulp-host",
 }
 
 # Match a module root like "core/<module>" so a header's flags can be borrowed

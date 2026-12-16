@@ -68,4 +68,10 @@ runtime::Result<SchemaWriteSuccess, PersistenceError>
 migrate_track_v9_to_v8(std::string_view source, BoundedJsonSink& output,
                        const void* context) noexcept;
 
+runtime::Result<SchemaWriteSuccess, PersistenceError>
+migrate_track_v9_to_v10(std::string_view source, BoundedJsonSink& output, const void*) noexcept;
+
+runtime::Result<SchemaWriteSuccess, PersistenceError>
+migrate_track_v10_to_v9(std::string_view source, BoundedJsonSink& output, const void*) noexcept;
+
 } // namespace pulp::timeline::detail

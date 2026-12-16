@@ -70,6 +70,10 @@ struct TrackSummary {
     std::string content_sha256;
     OmissionSummary omitted;
     std::vector<ClipSummary> clips;
+    bool muted = false;
+    bool soloed = false;
+    bool solo_safe = false;
+    bool phase_inverted = false;
 };
 
 struct SequenceSummary {

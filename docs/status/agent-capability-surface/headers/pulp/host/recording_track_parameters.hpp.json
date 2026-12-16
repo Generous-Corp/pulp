@@ -1,0 +1,9 @@
+{
+  "domain": "host",
+  "source": "core/host/include/pulp/host/recording_track_parameters.hpp",
+  "fingerprint": "sha256:96343b1ce30029e3d24566679521f3a2ba465593d7bca2c09c56ea2530011f42",
+  "include": "pulp/host/recording_track_parameters.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Host-side StateStore parameter registration and command relay for recording arm and monitor mode. The host assigns stable IDs and owns live session authority."
+}

@@ -358,6 +358,8 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
     // outcome the format refuses to make possible. So the flag and the reader
     // floor move together, and both are fixed by the counts, which keeps one
     // program at one encoding.
+    bool carries_mixer_flags = false;
+    bool carries_mute_automation = false;
     const bool carries_controllers = layout.counts[ProgramWireSection::ControllerEvents] != 0;
     for (std::size_t i = 0; i < kSectionCount; ++i) {
         ProgramWireSectionEntry entry;
@@ -402,6 +404,10 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
                                       : std::span<const std::shared_ptr<const AutomationProgram>>{};
 
         const auto& mixer = track.mixer();
+        carries_mute_automation |= std::any_of(lanes.begin(), lanes.end(), [](const auto& lane) {
+            const auto* target = std::get_if<timeline::TrackMixerTarget>(&lane->target());
+            return target && target->parameter == timeline::TrackMixerParameter::Mute;
+        });
         const auto gain_lane = lane_index(lanes, mixer.gain_automation);
         const auto pan_lane = lane_index(lanes, mixer.pan_automation);
         if ((mixer.gain_automation && gain_lane == kProgramWireNoLane) ||
@@ -437,6 +443,11 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
         record.provider_available_mask = track.provider().available_mask;
         record.state_policy = static_cast<std::uint8_t>(track.state_policy());
         record.flags = automation ? kProgramWireTrackHasAutomationProgram : 0u;
+        if (!mixer.audible)
+            record.flags |= kProgramWireTrackInaudible;
+        if (mixer.phase_inverted)
+            record.flags |= kProgramWireTrackPhaseInverted;
+        carries_mixer_flags |= !mixer.audible || mixer.phase_inverted;
         writer.put(record, at(ProgramWireSection::Tracks, t));
 
         for (const auto id : track.ordered_clip_ids())
@@ -513,8 +524,16 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
     }
 
     ProgramWireHeader header;
-    header.min_reader_version = carries_controllers ? kProgramWireControllerMinReaderVersion
-                                                    : kProgramWireMinReaderVersion;
+    if (carries_mute_automation) {
+        header.version = kProgramWireMuteMinReaderVersion;
+        header.min_reader_version = kProgramWireMuteMinReaderVersion;
+    } else if (carries_mixer_flags) {
+        header.version = kProgramWireMixerMinReaderVersion;
+        header.min_reader_version = kProgramWireMixerMinReaderVersion;
+    } else {
+        header.min_reader_version = carries_controllers ? kProgramWireControllerMinReaderVersion
+                                                        : kProgramWireMinReaderVersion;
+    }
     header.header_bytes = static_cast<std::uint32_t>(sizeof(ProgramWireHeader));
     header.section_count = static_cast<std::uint32_t>(kSectionCount);
     header.payload_bytes = layout.payload_bytes;
@@ -803,9 +822,15 @@ ViewResult ProgramWireDecoder::decode(std::span<const std::byte> bytes) noexcept
                 Error{Code::InvalidLimits, section_id(ProgramWireSection::Tracks), t}));
         if (track.provider_selected > static_cast<std::uint8_t>(ProviderKind::ExternalInput) ||
             track.state_policy > static_cast<std::uint8_t>(RendererStatePolicy::CarryByItemId) ||
-            (track.flags & ~kProgramWireTrackHasAutomationProgram) != 0)
+            (track.flags & ~(kProgramWireTrackHasAutomationProgram | kProgramWireTrackInaudible |
+                             kProgramWireTrackPhaseInverted)) != 0)
             return ViewResult(
                 runtime::Err(Error{Code::InvalidEnum, section_id(ProgramWireSection::Tracks), t}));
+        if ((track.flags & (kProgramWireTrackInaudible | kProgramWireTrackPhaseInverted)) != 0 &&
+            (header.version < kProgramWireMixerMinReaderVersion ||
+             header.min_reader_version < kProgramWireMixerMinReaderVersion))
+            return ViewResult(runtime::Err(
+                Error{Code::UnsupportedVersion, section_id(ProgramWireSection::Tracks), t}));
         if (track.automation_lane_count != 0 &&
             (track.flags & kProgramWireTrackHasAutomationProgram) == 0)
             return ViewResult(runtime::Err(Error{Code::NonCanonicalRangeOwnership,
@@ -921,9 +946,16 @@ ViewResult ProgramWireDecoder::decode(std::span<const std::byte> bytes) noexcept
                 Error{Code::MalformedSegment, section_id(ProgramWireSection::AutomationLanes), l}));
         if (lane.target_kind > static_cast<std::uint8_t>(ProgramWireTargetKind::TrackMixer) ||
             lane.evaluation_rate > static_cast<std::uint8_t>(AutomationEvaluationRate::BlockRate) ||
-            lane.mixer_parameter > static_cast<std::uint8_t>(timeline::TrackMixerParameter::Pan))
+            lane.mixer_parameter > static_cast<std::uint8_t>(timeline::TrackMixerParameter::Mute))
             return ViewResult(runtime::Err(
                 Error{Code::InvalidEnum, section_id(ProgramWireSection::AutomationLanes), l}));
+        if (lane.target_kind == static_cast<std::uint8_t>(ProgramWireTargetKind::TrackMixer) &&
+            lane.mixer_parameter ==
+                static_cast<std::uint8_t>(timeline::TrackMixerParameter::Mute) &&
+            (header.version < kProgramWireMuteMinReaderVersion ||
+             header.min_reader_version < kProgramWireMuteMinReaderVersion))
+            return ViewResult(runtime::Err(Error{
+                Code::UnsupportedVersion, section_id(ProgramWireSection::AutomationLanes), l}));
         if ((lane.target_kind ==
                  static_cast<std::uint8_t>(ProgramWireTargetKind::DeviceParameter) &&
              (lane.device_placement_id == 0 || lane.mixer_parameter != 0)) ||
@@ -1191,7 +1223,9 @@ bool program_wire_matches(const ProgramWireView& view, const PlaybackProgram& pr
         }
 
         const auto& mixer = track.mixer();
-        if (record.mixer_gain_linear != mixer.gain_linear || record.mixer_pan != mixer.pan ||
+        if (((record.flags & kProgramWireTrackInaudible) == 0) != mixer.audible ||
+            ((record.flags & kProgramWireTrackPhaseInverted) != 0) != mixer.phase_inverted ||
+            record.mixer_gain_linear != mixer.gain_linear || record.mixer_pan != mixer.pan ||
             record.mixer_gain_lane != lane_index(lanes, mixer.gain_automation) ||
             record.mixer_pan_lane != lane_index(lanes, mixer.pan_automation))
             return false;

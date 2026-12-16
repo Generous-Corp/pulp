@@ -1,6 +1,7 @@
 #include <pulp/playback/audio_renderer.hpp>
 
 #include "audio_renderer_internal.hpp"
+#include "wide_unsigned.hpp"
 
 #include <pulp/audio/format_registry.hpp>
 #include <pulp/audio/sample_rate_conversion.hpp>
@@ -285,31 +286,10 @@ std::optional<std::int64_t> scale_position(std::int64_t value, timebase::Rationa
     return static_cast<std::int64_t>(std::floor(scaled));
 }
 
-struct WideUnsigned {
-    std::uint64_t high = 0;
-    std::uint64_t low = 0;
-};
-
-WideUnsigned multiply_wide(std::uint64_t lhs, std::uint64_t rhs) noexcept {
-    constexpr std::uint64_t mask = std::numeric_limits<std::uint32_t>::max();
-    const auto lhs_low = lhs & mask;
-    const auto lhs_high = lhs >> 32u;
-    const auto rhs_low = rhs & mask;
-    const auto rhs_high = rhs >> 32u;
-    const auto low_product = lhs_low * rhs_low;
-    const auto middle = lhs_high * rhs_low + (low_product >> 32u);
-    const auto middle_low = (middle & mask) + lhs_low * rhs_high;
-    return {lhs_high * rhs_high + (middle >> 32u) + (middle_low >> 32u),
-            (middle_low << 32u) | (low_product & mask)};
-}
-
-bool wide_less(WideUnsigned lhs, WideUnsigned rhs) noexcept {
-    return lhs.high < rhs.high || (lhs.high == rhs.high && lhs.low < rhs.low);
-}
-
-WideUnsigned subtract_wide(WideUnsigned lhs, WideUnsigned rhs) noexcept {
-    return {lhs.high - rhs.high - (lhs.low < rhs.low), lhs.low - rhs.low};
-}
+using detail::multiply_wide;
+using detail::subtract_wide;
+using detail::wide_less;
+using detail::WideUnsigned;
 
 struct WideDivision {
     WideUnsigned quotient;

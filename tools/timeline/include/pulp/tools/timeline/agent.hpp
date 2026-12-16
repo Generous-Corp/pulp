@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,18 @@ OperationResult explain(const ProjectSource& project, std::uint32_t sample_rate 
 /// at the sequence end, which is what an unflagged render produces.
 OperationResult render(const ProjectSource& project, const std::filesystem::path& output,
                        std::uint32_t sample_rate = 48'000, std::uint32_t tail_frames = 0);
+
+struct BounceOptions {
+    std::uint32_t sample_rate = 48'000;
+    std::uint32_t tail_frames = 0;
+    std::int64_t start_tick = 0;
+    std::optional<std::int64_t> end_tick;
+    /// Publish master.wav and track-ID WAVs together at a new directory.
+    bool stems = false;
+};
+
+OperationResult render(const ProjectSource& project, const std::filesystem::path& output,
+                       const BounceOptions& options);
 
 /// Plan a canonical project export without selecting or fabricating an output.
 ///

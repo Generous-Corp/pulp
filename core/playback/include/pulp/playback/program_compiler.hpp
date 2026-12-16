@@ -233,6 +233,7 @@ enum class CompileErrorCode : std::uint8_t {
     // is a product decision about whether nesting re-anchors such a leaf or
     // preserves it, not only a renderer construct.
     NestedAbsoluteChildUnsupported,
+    NestedMixerAudibilityUnsupported,
 };
 
 struct CompileError {

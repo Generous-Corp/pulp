@@ -23,6 +23,7 @@
 #include <pulp/host/signal_graph_prepared_topology_edit.hpp>
 #include <pulp/host/signal_graph_runtime.hpp>
 #include <pulp/host/tempo_param_binding.hpp>
+#include <pulp/host/track_mixer_parameters.hpp>
 #include <pulp/midi/arpeggiator.hpp>
 #include <pulp/midi/chord_memory.hpp>
 #include <pulp/midi/controller_utility_kernels.hpp>
@@ -46,6 +47,7 @@
 #include <pulp/music/spelling.hpp>
 #include <pulp/music/voicing.hpp>
 #include <pulp/playback/program.hpp>
+#include <pulp/playback/recording_coordinator.hpp>
 #include <pulp/sequence/host_transport_projector.hpp>
 #include <pulp/signal/additive_bank.hpp>
 #include <pulp/signal/analysis_frontends.hpp>
@@ -135,6 +137,7 @@
 #include <pulp/timeline/compile_context.hpp>
 #include <pulp/timeline/model.hpp>
 #include <pulp/timeline/note_modifier.hpp>
+#include <pulp/timeline/track_audibility.hpp>
 
 int main() {
     {
@@ -1091,18 +1094,38 @@ int main() {
         (void)(pulp::timeline::GrooveTemplate::create(pulp::timeline::GrooveTemplateInput{}).value()).velocity_scale_at(pulp::timebase::TickPosition{0});
     }
     {
+        // timeline.loop-recording
+        static_assert(sizeof(pulp::playback::RecordingCoordinator) > 0);
+        pulp::playback::RecordingCoordinator probe_value_0{}; (void)probe_value_0.prepare(pulp::playback::RecordingCoordinatorConfig{});
+    }
+    {
         // timeline.note-modifier
         static_assert(sizeof(pulp::timeline::NoteModifier) > 0);
-        auto volatile binding_245 = static_cast<std::uint64_t (*)(std::uint64_t, pulp::timeline::ItemId) noexcept>(&pulp::timeline::note_modifier_draw_key);
-        (void)binding_245;
-        auto volatile binding_246 = static_cast<bool (*)(const pulp::timeline::NoteModifier&, std::uint64_t, std::uint64_t) noexcept>(&pulp::timeline::note_modifier_sounds);
+        auto volatile binding_246 = static_cast<std::uint64_t (*)(std::uint64_t, pulp::timeline::ItemId) noexcept>(&pulp::timeline::note_modifier_draw_key);
         (void)binding_246;
-        auto volatile binding_247 = static_cast<bool (*)(const pulp::timeline::NoteModifier&) noexcept>(&pulp::timeline::note_modifier_well_formed);
+        auto volatile binding_247 = static_cast<bool (*)(const pulp::timeline::NoteModifier&, std::uint64_t, std::uint64_t) noexcept>(&pulp::timeline::note_modifier_sounds);
         (void)binding_247;
+        auto volatile binding_248 = static_cast<bool (*)(const pulp::timeline::NoteModifier&) noexcept>(&pulp::timeline::note_modifier_well_formed);
+        (void)binding_248;
         pulp::timeline::NoteModifier probe_value_0{}; (void)probe_value_0;
         (void)pulp::timeline::note_modifier_draw_key(0, pulp::timeline::ItemId{1});
         (void)pulp::timeline::note_modifier_sounds(pulp::timeline::NoteModifier{}, 0, 0);
         (void)pulp::timeline::note_modifier_well_formed(pulp::timeline::NoteModifier{});
+    }
+    {
+        // timeline.track-audibility
+        auto volatile binding_249 = &pulp::timeline::resolve_audibility;
+        (void)binding_249;
+        auto volatile binding_250 = &pulp::timeline::track_mixer_polarity;
+        (void)binding_250;
+        (void)pulp::timeline::resolve_audibility(std::span<const pulp::timeline::Track>{});
+        (void)pulp::timeline::track_mixer_polarity(pulp::timeline::TrackMixer{}, false);
+    }
+    {
+        // timeline.track-mixer-parameters
+        auto volatile binding_251 = &pulp::host::TrackMixerParameters::bind;
+        (void)binding_251;
+        { pulp::state::StateStore store; (void)pulp::host::TrackMixerParameters::bind(store, pulp::host::TrackMixerParameterIds{1, 2, 3, 4, 5, 6}); }
     }
     return 0;
 }

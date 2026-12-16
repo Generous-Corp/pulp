@@ -122,13 +122,15 @@ TimelineGraphPlaybackBinding::adopt_program(const playback::PlaybackProgram& pro
     if (!aggregate_stretch)
         return reject(TimelineGraphAdmissionCode::RealtimeStretchRejected, aggregate_stretch.actual,
                       aggregate_stretch.limit, aggregate_stretch.clip_id);
+    const auto& project = program.project_owner();
+    const auto* sequence = project ? project->find_sequence(program.sequence_id()) : nullptr;
     for (const auto id : previous->prepared_track_ids) {
         const auto* track = program.find_track(id);
         if (track == nullptr)
             return reject(TimelineGraphAdmissionCode::MissingTrack, 0, 1, id);
         if (!track->ordered_device_placement_ids().empty() && !track->mixer().transparent() &&
-            !std::binary_search(previous->post_device_routed_track_ids.begin(),
-                                previous->post_device_routed_track_ids.end(), id))
+            !prepared_mixer_covers_devices(*previous, id,
+                                           sequence ? sequence->find_track(id) : nullptr))
             return reject(TimelineGraphAdmissionCode::MissingPostDeviceRoute, 0, 1, id);
     }
 
@@ -180,6 +182,7 @@ TimelineGraphPlaybackBinding::adopt_program(const playback::PlaybackProgram& pro
     next->config = previous->config;
     next->prepared_track_ids = previous->prepared_track_ids;
     next->post_device_routed_track_ids = previous->post_device_routed_track_ids;
+    next->event_only_routed_track_ids = previous->event_only_routed_track_ids;
     next->detached_post_device_bypasses = previous->detached_post_device_bypasses;
     next->graph_snapshot = previous->graph_snapshot;
     next->prepared_sample_rate = previous->prepared_sample_rate;

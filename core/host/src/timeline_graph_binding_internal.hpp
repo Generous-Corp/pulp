@@ -77,7 +77,8 @@ inline bool is_plain_audio_edge(const Connection& connection,
     return connection.source_node == edge.source_node &&
            connection.source_port == edge.source_port && connection.dest_node == edge.dest_node &&
            connection.dest_port == edge.dest_port && !connection.feedback && !connection.midi &&
-           !connection.automation && !connection.audio_rate_modulation && !connection.sidechain;
+           !connection.automation && !connection.audio_rate_modulation && !connection.sidechain &&
+           !connection.spectral && !connection.control_signal;
 }
 
 } // namespace detail::timeline_graph_binding
@@ -224,6 +225,7 @@ struct detail::TimelineGraphBindingState {
     TimelineGraphBindingConfig config;
     std::vector<timeline::ItemId> prepared_track_ids;
     std::vector<timeline::ItemId> post_device_routed_track_ids;
+    std::vector<timeline::ItemId> event_only_routed_track_ids;
     std::vector<timeline_graph_binding::DetachedAudioEdge> detached_post_device_bypasses;
     std::shared_ptr<const playback::PlaybackProgram> program;
     std::shared_ptr<playback::RealtimeStretchProgramRuntime> realtime_stretch;
@@ -247,10 +249,20 @@ struct detail::TimelineGraphPreparedCandidate {
 namespace detail::timeline_graph_binding {
 
 TimelineGraphAdmission validate_timeline_graph_routes(
-    const SignalGraph& graph, const playback::PlaybackProgram& program,
-    std::span<const TimelineTrackGraphRoute> ordered, const TimelineGraphBindingConfig& config,
-    std::vector<NodeId>& claimed_device_nodes,
+    const SignalGraph& graph, const SignalGraph::PreparedTopologyEdit& edit,
+    const playback::PlaybackProgram& program, std::span<const TimelineTrackGraphRoute> ordered,
+    const TimelineGraphBindingConfig& config, std::vector<NodeId>& claimed_device_nodes,
     std::vector<std::vector<TimelineAutomationRouteMetadata>>& route_metadata);
+
+bool prepared_mixer_covers_devices(const TimelineGraphBindingState& state, timeline::ItemId id,
+                                   const timeline::Track* authored) noexcept;
+
+TimelineGraphAdmission
+validate_post_device_audio_paths(const SignalGraph::PreparedTopologyEdit& edit,
+                                 const playback::PlaybackProgram& program,
+                                 std::span<const TimelineTrackGraphRoute> routes,
+                                 std::span<const std::shared_ptr<TimelineGraphBoundTrack>> tracks,
+                                 std::vector<timeline::ItemId>& event_only_routed_track_ids);
 
 TimelineGraphAdmission
 reconcile_track_connections(const std::unique_ptr<SignalGraph::PreparedTopologyEdit>& edit,

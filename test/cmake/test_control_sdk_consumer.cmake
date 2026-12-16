@@ -57,7 +57,7 @@ if(APPLE)
 endif()
 
 set(_installed_examples "${_prefix}/share/pulp/capability-control")
-foreach(_example IN ITEMS control-examples.json README.md cli-walkthrough.sh mcp-tools.jsonl)
+foreach(_example IN ITEMS control-examples.json README.md cli-walkthrough.sh mcp-tools.jsonl state-client.mjs)
     if(NOT EXISTS "${_installed_examples}/${_example}")
         message(FATAL_ERROR "Installed capability-control example is missing: ${_example}")
     endif()

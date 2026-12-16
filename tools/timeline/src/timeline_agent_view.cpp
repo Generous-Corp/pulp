@@ -162,9 +162,13 @@ std::string track_json(const av::TrackSummary& track) {
     std::string json = "{\"clips\":" + clip_array_json(track.clips) +
                        ",\"content_sha256\":" + quote_json_string(track.content_sha256) +
                        ",\"id\":" + id_json(track.id) +
+                       ",\"muted\":" + (track.muted ? "true" : "false") +
                        ",\"name\":" + quote_json_string(track.name) +
                        ",\"omitted\":" + omission_json(track.omitted) +
-                       ",\"sequence_id\":" + id_json(track.sequence_id) + "}";
+                       ",\"phase_inverted\":" + (track.phase_inverted ? "true" : "false") +
+                       ",\"sequence_id\":" + id_json(track.sequence_id) +
+                       ",\"solo_safe\":" + (track.solo_safe ? "true" : "false") +
+                       ",\"soloed\":" + (track.soloed ? "true" : "false") + "}";
     return json;
 }
 

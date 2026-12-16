@@ -7,6 +7,7 @@
 #include <pulp/timeline/document_session.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@ namespace pulp::playback {
 
 enum class RecordingMonitorMode : std::uint8_t { Off, Direct, Software, Auto };
 enum class RecordingMonitorPath : std::uint8_t { Off, Direct, Software };
+enum class RecordingPlacementReference : std::uint8_t { RoundTrip, InputOnly };
 
 struct RecordingSource {
     std::string id;
@@ -31,6 +33,9 @@ struct RecordingTrackConfig {
     bool capture_midi = false;
     RecordingMonitorMode monitoring = RecordingMonitorMode::Auto;
     bool direct_monitoring_available = false;
+    /// Explicit DAW monitor policy selects the software route and controls its
+    /// audibility in the callback. When omitted, use the configured legacy route.
+    std::optional<TrackMonitorMode> monitor_mode;
 };
 
 struct RecordingCoordinatorConfig {
@@ -43,6 +48,8 @@ struct RecordingCoordinatorConfig {
     audio::LatencySnapshot latency;
     audio::AudioIoTiming current_audio_timing;
     std::vector<RecordingTrackConfig> tracks;
+    /// Opt in to RoundTrip for a source calibrated against device output.
+    RecordingPlacementReference placement_reference = RecordingPlacementReference::InputOnly;
 };
 
 /// Package-neutral durability boundary used before a Timeline transaction is
@@ -63,6 +70,7 @@ enum class RecordingCoordinatorError : std::uint8_t {
     SealFailed,
     MediaStageFailed,
     DocumentCommitFailed,
+    StaleRevision,
 };
 
 struct CommittedRecordingTake {
@@ -87,13 +95,29 @@ class RecordingCoordinator {
                                  const midi::MidiBuffer& midi_input,
                                  const TransportSnapshot& transport) noexcept;
 
+    /// Prepared route. The track monitor policy may gate its audible input.
     RecordingMonitorPath monitoring_path(std::size_t track_index) const noexcept;
 
+    /// Loop completions require create_take_lane and a fresh destination lane
+    /// ID per pass. The event's lane ID still identifies the prepared track.
+    /// Each successful publication is an independent undo step.
     runtime::Result<CommittedRecordingTake, RecordingCoordinatorError>
     commit_take(const CaptureEvent& completed, RecordingTakeCommitRequest request,
                 const audio::AudioIoTiming& current_audio_timing,
                 RecordingMediaStager& stager, timeline::DocumentSession& session,
                 timeline::WriterToken& writer);
+
+    /// Publishes only against the caller's observed document revision. A stale
+    /// revision refuses before copying or staging media. If the document changes
+    /// during staging, returns StaleRevision and preserves the take for a
+    /// refreshed retry. Staged bytes may remain unreferenced.
+    /// The host still owns instance/request identity and coherent runtime
+    /// publication. This operation commits the document only.
+    runtime::Result<CommittedRecordingTake, RecordingCoordinatorError>
+    commit_take(const CaptureEvent& completed, RecordingTakeCommitRequest request,
+                const audio::AudioIoTiming& current_audio_timing, RecordingMediaStager& stager,
+                timeline::DocumentSession& session, timeline::WriterToken& writer,
+                timeline::DocumentRevision expected_revision);
 
   private:
     CaptureEngine capture_;

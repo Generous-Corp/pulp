@@ -1,0 +1,279 @@
+{
+  "id": "track-mixer-audibility",
+  "title": "Track mute, solo in place, solo-safe and phase inversion",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "d8c89c0b-e645-4f2e-99ea-290532d5f10f",
+  "owned_paths": [
+    ".agents/skills/agent-capabilities/SKILL.md",
+    ".agents/skills/hosting/SKILL.md",
+    ".agents/skills/playback/SKILL.md",
+    ".agents/skills/timeline/SKILL.md",
+    "core/host/include/pulp/host/timeline_graph_binding.hpp",
+    "core/host/include/pulp/host/track_mixer_parameters.hpp",
+    "core/host/src/timeline_graph_binding.cpp",
+    "core/host/src/timeline_graph_binding_internal.hpp",
+    "core/host/src/timeline_graph_binding_routes.cpp",
+    "core/interchange/src/census.cpp",
+    "core/playback/include/pulp/playback/audio_renderer.hpp",
+    "core/playback/include/pulp/playback/program_compiler.hpp",
+    "core/playback/include/pulp/playback/program_wire.hpp",
+    "core/playback/include/pulp/playback/track_mixer_program.hpp",
+    "core/playback/include/pulp/playback/track_mixer_ramp.hpp",
+    "core/playback/src/audio_renderer_render.cpp",
+    "core/playback/src/program_compiler.cpp",
+    "core/playback/src/program_compiler_helpers.cpp",
+    "core/playback/src/program_compiler_helpers.hpp",
+    "core/playback/src/program_wire.cpp",
+    "core/playback/src/sequence_content_lowerer.cpp",
+    "core/playback/src/track_mixer_render.hpp",
+    "core/timeline/include/pulp/timeline/command.hpp",
+    "core/timeline/include/pulp/timeline/parameter_target.hpp",
+    "core/timeline/include/pulp/timeline/recording.hpp",
+    "core/timeline/include/pulp/timeline/track_audibility.hpp",
+    "core/timeline/schema/timeline_cli_verbs.json",
+    "core/timeline/schema/timeline_facade.js",
+    "core/timeline/schema/timeline_mcp_tools.json",
+    "core/timeline/schema/timeline_schema.json",
+    "core/timeline/schema/timeline_types.d.ts",
+    "core/timeline/src/schema_json_preflight.cpp",
+    "core/timeline/src/schema_registry.cpp",
+    "core/timeline/src/serialize_command_decode.cpp",
+    "core/timeline/src/serialize_decode_support.cpp",
+    "core/timeline/src/serialize_decode_support.hpp",
+    "core/timeline/src/serialize_encode.cpp",
+    "core/timeline/src/serialize_project_decode.cpp",
+    "core/timeline/src/structural_registry_validation.cpp",
+    "core/timeline/src/track_mixer_fields.hpp",
+    "core/timeline/src/track_schema_migrations.cpp",
+    "core/timeline/src/track_schema_migrations.hpp",
+    "core/timeline/src/track_schema_policy.hpp",
+    "core/timeline/tools/schema_ts_emit.py",
+    "core/timeline_agent_view/include/pulp/timeline_agent_view/agent_view.hpp",
+    "core/timeline_agent_view/src/agent_view.cpp",
+    "docs/guides/timeline-sdk.md",
+    "docs/status/sequencer-exposure/rows/track-mixer-audibility.json",
+    "test/cmake/view_widget_bridge_tests.cmake",
+    "test/fuzz/timeline_document_oracle.cpp",
+    "test/support/timeline_graph_binding_test_support.hpp",
+    "test/test_cli_timeline.cpp",
+    "test/test_control_state_write_executor.cpp",
+    "test/test_interchange_census.cpp",
+    "test/test_mcp_timeline_tools.cpp",
+    "test/test_playback_program_wire.cpp",
+    "test/test_playback_track_mixer.cpp",
+    "test/test_timeline_agent_view.cpp",
+    "test/test_timeline_command_persistence.cpp",
+    "test/test_timeline_document_fuzz.cpp",
+    "test/test_timeline_graph_binding.cpp",
+    "test/test_timeline_modulation.cpp",
+    "test/test_timeline_nesting_playback.cpp",
+    "test/test_timeline_schema_codegen.cpp",
+    "test/test_timeline_track_mixer.cpp",
+    "tools/scripts/agent_capability_catalog_timing.py",
+    "tools/scripts/agent_capability_registry.py",
+    "tools/scripts/agent_capability_surface.py",
+    "tools/timeline/src/timeline_agent.cpp",
+    "tools/timeline/src/timeline_agent_view.cpp"
+  ],
+  "evidence": [
+    {
+      "path": "core/timeline/include/pulp/timeline/recording.hpp",
+      "needles": [
+        "bool muted = false",
+        "bool soloed = false",
+        "bool solo_safe = false",
+        "bool phase_inverted = false"
+      ]
+    },
+    {
+      "path": "test/test_playback_track_mixer.cpp",
+      "needles": [
+        "Solo in place matches an isolated render and honors explicit mute",
+        "The post-device mixer ramps through mute and phase changes across callbacks"
+      ]
+    },
+    {
+      "path": "test/test_playback_track_mixer.cpp",
+      "needles": [
+        "Mute automation replaces authored mute at the toggle midpoint"
+      ]
+    },
+    {
+      "path": "test/test_timeline_graph_binding.cpp",
+      "needles": [
+        "timeline graph binding refuses an unowned device track suppressed by solo",
+        "timeline graph binding routes soloed devices and preserves solo-safe output"
+      ]
+    },
+    {
+      "path": "test/test_timeline_command_persistence.cpp",
+      "needles": [
+        "Track mixer command v2 preserves flags and refuses older readers",
+        "Track mixer legacy v1 keeps gain pan semantics and rejects flags"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "The timeline headers expose authored controls and sequence audibility resolution. Forge is exempt for this routing guard. Timeline/Playback owns hosted sequence playback through TimelineGraphPlaybackBinding::prepare and adopt_program, which apply mixer changes after the device chain and refuse an unrouted device track suppressed by solo.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/timeline/include/pulp/timeline/track_audibility.hpp",
+          "needles": [
+            "resolve_audibility"
+          ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/timeline_graph_binding.hpp",
+          "needles": [
+            "preflight_mixer_audibility_edit"
+          ]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/track_mixer_parameters.hpp",
+          "needles": [
+            "TrackMixerParameters",
+            "automation_target",
+            "SetTrackMixer"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "exposed",
+      "rationale": "The apply operation accepts v2 mixer flags, flagless v1 gain and pan, and insert_automation_lane envelopes with the canonical mute target. JavaScript timelineSchema publishes mixer command descriptors. Executing those commands from JavaScript requires a host dispatcher.",
+      "evidence": [
+        {
+          "kind": "cli_definition",
+          "path": "core/timeline/schema/timeline_cli_verbs.json",
+          "needles": [
+            "set_track_mixer"
+          ]
+        },
+        {
+          "kind": "cli_handler",
+          "path": "tools/cli/cmd_seq.cpp",
+          "needles": [
+            "int cmd_seq"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/test_cli_timeline.cpp",
+          "needles": [
+            "Timeline CLI applies and clears the track mixer flags",
+            "Timeline CLI accepts the mute automation target"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "core/timeline/tools/test_schema_js_emit.py",
+          "needles": [
+            "emitted module parses, imports, and is deeply frozen"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "registered_writer",
+        "writer_profile": "editor",
+        "bounds": {
+          "max_transaction_retained_bytes": 16777216,
+          "max_session_retained_bytes": 268435456
+        },
+        "refusal_codes": [
+          "stale_revision",
+          "capability_denied",
+          "writer_quota_exhausted"
+        ]
+      }
+    },
+    "offline_timeline_mcp": {
+      "disposition": "exposed",
+      "rationale": "The command apply tool dispatches v2 mixer flags, flagless v1 gain and pan, and mute automation lanes through the shared typed decoder.",
+      "evidence": [
+        {
+          "kind": "mcp_definition",
+          "path": "core/timeline/schema/timeline_mcp_tools.json",
+          "needles": [
+            "pulp_timeline_command_apply",
+            "set_track_mixer"
+          ]
+        },
+        {
+          "kind": "mcp_handler",
+          "path": "tools/mcp/mcp_timeline_tools.cpp",
+          "needles": [
+            "handle_timeline_command_apply"
+          ]
+        },
+        {
+          "kind": "test",
+          "path": "test/test_mcp_timeline_tools.cpp",
+          "needles": [
+            "Timeline MCP persists and clears the track mixer flags",
+            "Timeline MCP accepts the mute automation target"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "registered_writer",
+        "writer_profile": "proposal",
+        "bounds": {
+          "max_transaction_retained_bytes": 1048576,
+          "max_session_retained_bytes": 33554432
+        },
+        "refusal_codes": [
+          "stale_revision",
+          "capability_denied",
+          "writer_quota_exhausted"
+        ]
+      }
+    },
+    "live_product_control": {
+      "disposition": "gap",
+      "rationale": "The SDK registers all six mixer controls in StateStore, maps gain/pan/mute to document automation targets and constructs guarded commands. The canonical parameter-gesture executor is tested through a real StateStore and DocumentSession. Timeline/Playback owns product-host registration, relay, route preflight and a running audio-adoption receipt; CLI/MCP announce the registered gesture operation and JavaScript needs the same host dispatcher.",
+      "owner": "timeline-playback",
+      "dependencies": [
+        "product-a-sparse-live-edit-closure"
+      ],
+      "evidence": [
+        {
+          "kind": "test",
+          "path": "test/test_control_state_write_executor.cpp",
+          "needles": [
+            "Live mixer gestures reach guarded document commands through registered parameters"
+          ]
+        }
+      ]
+    },
+    "design_time_agent_manifest": {
+      "disposition": "gap",
+      "rationale": "Curated timeline.track-audibility and timeline.track-mixer-parameters descriptors bind the pure resolver/polarity functions and StateStore composition. Generated manifest, fingerprint acceptance and installed binding probes require integrator regeneration.",
+      "owner": "timeline-playback",
+      "dependencies": [
+        "timeline-design-time-capability-rows"
+      ],
+      "evidence": [
+        {
+          "kind": "capability_definition",
+          "path": "tools/scripts/agent_capability_catalog_timing.py",
+          "needles": [
+            "key=\"timeline.track-audibility\"",
+            "key=\"timeline.track-mixer-parameters\""
+          ]
+        }
+      ]
+    }
+  }
+}

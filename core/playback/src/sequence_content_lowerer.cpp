@@ -108,6 +108,7 @@ enum class NestingTransformation : std::uint8_t {
     PlacementAnchor,
     TrackFader,
     TrackPan,
+    TrackAudibility,
     TrackDeviceChain,
     TrackAutomationLane,
     TrackModulator,
@@ -125,8 +126,7 @@ enum class NestingTransformation : std::uint8_t {
 ///
 /// A freeze and a selected take lane are one construct with two payloads: a
 /// track-scoped rendered artifact anchored in absolute samples, chosen as the
-/// alternative to flattening. The eighteen nesting observations above are
-/// therefore the same eighteen questions for both, and are asked once.
+/// alternative to flattening. Both use the same nesting observations.
 ///
 /// Only `ArtifactRate` has to know which payload it holds, because a freeze
 /// declares one rate and a comp declares one per take its segments draw from.
@@ -526,6 +526,10 @@ class SequenceContentLowerer::Impl {
         case NestingTransformation::TrackPan:
             return any_track(
                 [](const timeline::Track& walked) { return walked.mixer().pan != 0.0f; });
+        case NestingTransformation::TrackAudibility:
+            return any_track([](const timeline::Track& walked) {
+                return walked.mixer().has_audibility_controls();
+            });
         case NestingTransformation::TrackDeviceChain:
             return any_track(
                 [](const timeline::Track& walked) { return !walked.device_chain().empty(); });
@@ -727,6 +731,11 @@ class SequenceContentLowerer::Impl {
         }
         const auto& track = frame.sequence->tracks()[frame.track_index];
         if (frame.clip_index == 0) {
+            // Flattened children share the parent mixer. A child has no
+            // independent bus on which to carry a click-free transition.
+            if (track.mixer().has_audibility_controls())
+                return {.error = SequenceLoweringError{
+                            CompileErrorCode::NestedMixerAudibilityUnsupported, track.id()}};
             // Two unrelated constructs that once shared one code. A device
             // chain needs a sub-bus to survive flattening; an automation lane
             // needs a per-clip curve sink. Each names its own code so the
@@ -749,6 +758,9 @@ class SequenceContentLowerer::Impl {
                     return {.error = SequenceLoweringError{CompileErrorCode::InvalidStructure,
                                                            lane.id()}};
                 switch (mixer_target->parameter) {
+                case timeline::TrackMixerParameter::Mute:
+                    return {.error = SequenceLoweringError{
+                                CompileErrorCode::NestedMixerAudibilityUnsupported, track.id()}};
                 case timeline::TrackMixerParameter::Pan:
                     return {.error = SequenceLoweringError{
                                 CompileErrorCode::NestedAutomationPanUnsupported, track.id()}};

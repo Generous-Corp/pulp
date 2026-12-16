@@ -8,6 +8,7 @@
 #include <pulp/playback/realtime_stretch_state_bank.hpp>
 #include <pulp/playback/stable_renderer_shell.hpp>
 #include <pulp/playback/transport.hpp>
+#include <pulp/playback/track_mixer_ramp.hpp>
 #include <pulp/runtime/result.hpp>
 #include <pulp/timebase/compiled_tempo_map.hpp>
 #include <pulp/timeline/model.hpp>
@@ -242,7 +243,9 @@ enum class AudioRenderStatus : std::uint8_t {
     RealtimeStretchUnsupportedScrubbing,
 };
 
-/// Renders every arrangement-selected audio track in PlaybackProgram order.
+/// Offline, stateless render of every arrangement-selected audio track in
+/// PlaybackProgram order. Each call applies the authored mixer immediately.
+/// Live mixer edits require a persistent track renderer or graph binding.
 /// The output is always cleared first. Mixing is deterministic float addition;
 /// samples are deliberately not clipped or normalized in the engine core.
 class ArrangementAudioRenderer {
@@ -283,11 +286,13 @@ class ArrangementAudioTrackRenderer {
     }
     void reset() noexcept {
         shell_.reset();
+        mixer_ramp_ = {};
     }
 
   private:
     StableRendererShell shell_;
     bool apply_track_mixer_ = true;
+    TrackMixerRamp mixer_ramp_;
 };
 
 /// Stable SignalGraph-facing post-device track mixer. The graph binding places
@@ -307,10 +312,12 @@ class TrackMixerTrackRenderer {
 
     void reset() noexcept {
         shell_.reset();
+        mixer_ramp_ = {};
     }
 
   private:
     StableRendererShell shell_;
+    TrackMixerRamp mixer_ramp_;
 };
 
 } // namespace pulp::playback

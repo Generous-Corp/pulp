@@ -202,8 +202,11 @@ TimelineGraphAdmission TimelineGraphPlaybackBinding::build_candidate(
     std::vector<NodeId> claimed_device_nodes;
     std::vector<std::vector<detail::TimelineAutomationRouteMetadata>> route_metadata(
         ordered.size());
+    auto edit = graph_.begin_prepared_topology_edit();
+    if (!edit)
+        return reject(TimelineGraphAdmissionCode::GraphMutationFailed);
     if (const auto route_admission = validate_timeline_graph_routes(
-            graph_, program, ordered, config, claimed_device_nodes, route_metadata);
+            graph_, *edit, program, ordered, config, claimed_device_nodes, route_metadata);
         !route_admission)
         return route_admission;
 
@@ -227,7 +230,6 @@ TimelineGraphAdmission TimelineGraphPlaybackBinding::build_candidate(
     next->post_device_routed_track_ids.reserve(ordered.size());
     next->owned_devices.reserve(ordered.size());
 
-    auto edit = graph_.begin_prepared_topology_edit();
     std::vector<std::vector<TimelineDeviceGraphRoute>> generated_device_routes(ordered.size());
     if (previous) {
         for (const auto& track : previous->tracks) {
@@ -402,6 +404,10 @@ TimelineGraphAdmission TimelineGraphPlaybackBinding::build_candidate(
     const auto candidate_admission = admit_candidate(graph_, edit->nodes(), edit->connections());
     if (!candidate_admission)
         return candidate_admission;
+    if (const auto audio_paths = validate_post_device_audio_paths(
+            *edit, program, ordered, next->tracks, next->event_only_routed_track_ids);
+        !audio_paths)
+        return audio_paths;
     candidate.next = std::move(next);
     candidate.edit = std::move(edit);
     return {};

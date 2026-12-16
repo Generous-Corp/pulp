@@ -90,6 +90,11 @@
     { "id": "modulation.modulator", "detect": "model", "summary": "A track-owned generator of modulation signal, by identity and declared kind." },
     { "id": "modulation.macro", "detect": "model", "summary": "A track-owned named performer control that drives parameters through modulation routes." },
     { "id": "modulation.route-device-param", "detect": "model", "summary": "A modulation route contributing a depth-scaled offset to a device parameter, on top of whatever base value is in force." },
-    { "id": "modulation.route-track-mixer", "detect": "model", "summary": "A modulation route contributing a depth-scaled offset to a track's own gain or pan." }
+    { "id": "modulation.route-track-mixer", "detect": "model", "summary": "A modulation route contributing a depth-scaled offset to a track's own gain or pan." },
+
+    { "id": "mixer.track-mute", "detect": "model", "summary": "Explicit per-track mute." },
+    { "id": "mixer.track-solo", "detect": "model", "summary": "Authored per-track solo selection." },
+    { "id": "mixer.track-solo-safe", "detect": "model", "summary": "Per-track exemption from solo-in-place suppression." },
+    { "id": "mixer.track-phase-invert", "detect": "model", "summary": "Authored per-track polarity inversion." }
   ]
 }

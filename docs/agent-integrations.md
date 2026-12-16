@@ -44,6 +44,39 @@ claude plugin install pulp
 
 The plugin adds:
 
+- **Slash commands**: `/build`, `/test`, `/create`, `/design`, `/ship`,
+  `/import-design`, `/version`, `/upgrade` — convenience wrappers over
+  the CLI.
+- **MCP server**: Claude can call build/test and other installed tools as MCP
+  calls instead of shell-and-parse. Live plugin work uses the generated,
+  exact-instance `pulp_control_*` tools over the shared control client; see
+  [Capability control over MCP](guides/capability-control-mcp.md).
+  `pulp_control_profiles` is the canonical static profile metadata tool.
+  `pulp_inspect_profiles` remains a compatibility alias until Pulp 0.800.0 on
+  2026-10-01. Legacy raw Inspector discovery and RPC are not exposed.
+  For project screenshot artifacts, call `pulp_validate` with
+  `screenshot=true` or run `pulp run --headless --screenshot <png>`;
+  both use the same capture contract documented for the CLI. The
+  `pulp_screenshot` MCP tool is a demo/script fixture renderer, not a
+  live plugin capture API.
+  Timeline projects have five native tools:
+  `pulp_timeline_project_open`, `pulp_timeline_command_apply`,
+  `pulp_timeline_validate`, `pulp_timeline_explain`, and
+  `pulp_timeline_render`. For a region bounce, pass optional `start_tick`,
+  `end_tick`, and `tail_frames`. With `stems: true`, `output` is a new
+  directory for the aligned master and track WAVs. These tools share the
+  implementation used by `pulp seq` and
+  `pulp render`; the [Timeline SDK guide](guides/timeline-sdk.md) shows the
+  end-to-end typed-command workflow and which realtime features remain C++ SDK
+  responsibilities.
+- **Timeline skill**: requests about arrangements, clips, tempo/meter,
+  automation, takes and comps, freeze, capture, journals, playback, or
+  DAWproject import load the subsystem playbook. The skill selects CLI, MCP, or
+  C++ rather than implying that realtime capture or device I/O is an MCP
+  operation.
+- **Setup hook**: when a Claude Code session starts in a project that
+  has the plugin installed but `pulp` is not on PATH, prints a
+  one-time install banner. Informational, never blocks the session.
 - **Slash commands** that wrap the CLI, such as `/create`, `/test`, `/run`,
   `/validate`, `/ship`, `/import-design` and `/upgrade`. The
   [plugin guide](guides/claude-code-plugin.md) lists all of them.

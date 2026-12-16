@@ -1,9 +1,11 @@
 {
   "domain": "playback",
   "source": "core/playback/include/pulp/playback/recording_coordinator.hpp",
-  "fingerprint": "sha256:96dfd4b5b13477a83bfe35aa40b8ec5fd7806496fe0c045c14a38b337a022572",
+  "fingerprint": "sha256:31c7d84c8a653946c2c7ef7a25f6a0e6580626ac8228937ed262fcc640c79118",
   "include": "pulp/playback/recording_coordinator.hpp",
-  "disposition": "infrastructure",
-  "capability_keys": [],
-  "rationale": "Recording monitor modes and resolved paths (Off/Direct/Software/Auto), recording sources, and the track and coordinator configuration around them. It is the playback module's internal recording orchestration and binds no installed agent capability of its own."
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "timeline.loop-recording"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
 }

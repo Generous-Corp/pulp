@@ -9,6 +9,7 @@
 #include "sequence_schema_policy.hpp"
 #include "serialize_internal.hpp"
 #include "track_schema_policy.hpp"
+#include "track_mixer_fields.hpp"
 
 #include <algorithm>
 #include <array>
@@ -917,10 +918,30 @@ class StructuralScanner {
              !require_member(freeze, "sample_rate", ObjectShape, data_path + "/freeze") ||
              !require_member(freeze, "source_start", StringShape, data_path + "/freeze")))
             return false;
-        if (has_mixer &&
-            (!require_member(mixer, "gain_linear_bits", StringShape, data_path + "/mixer") ||
-             !require_member(mixer, "pan_bits", StringShape, data_path + "/mixer")))
-            return false;
+        if (has_mixer) {
+            const auto mixer_path = data_path + "/mixer";
+            if (!require_member(mixer, "gain_linear_bits", StringShape, mixer_path) ||
+                !require_member(mixer, "pan_bits", StringShape, mixer_path))
+                return false;
+            std::array flags{
+                detail::JsonSpanMember{detail::track_mixer_flags[0].first},
+                detail::JsonSpanMember{detail::track_mixer_flags[1].first},
+                detail::JsonSpanMember{detail::track_mixer_flags[2].first},
+                detail::JsonSpanMember{detail::track_mixer_flags[3].first},
+            };
+            if (!members(mixer, flags))
+                return false;
+            for (const auto& flag : flags) {
+                if (flag.found &&
+                    !require_shape(
+                        flag,
+                        version >= detail::track_schema_policy.mixer_flags_introduced_version
+                            ? BooleanShape
+                            : 0,
+                        mixer.begin, mixer_path))
+                    return false;
+            }
+        }
         if (!governed_array(clips, counts_.clips, limits_.max_clips, path + "/data/clips",
                             [&](Span element, std::size_t index) {
                                 return walk_clip(element,

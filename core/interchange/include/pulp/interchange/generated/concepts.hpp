@@ -72,9 +72,13 @@ enum class Concept : std::uint16_t {
     ModulationMacro = 58,
     ModulationRouteDeviceParam = 59,
     ModulationRouteTrackMixer = 60,
+    MixerTrackMute = 61,
+    MixerTrackSolo = 62,
+    MixerTrackSoloSafe = 63,
+    MixerTrackPhaseInvert = 64,
 };
 
-inline constexpr std::size_t kConceptCount = 61;
+inline constexpr std::size_t kConceptCount = 65;
 
 namespace detail {
 struct ConceptRecord {
@@ -145,6 +149,10 @@ inline constexpr ConceptRecord kConceptRecords[kConceptCount] = {
     {"modulation.macro", "A track-owned named performer control that drives parameters through modulation routes.", true},
     {"modulation.route-device-param", "A modulation route contributing a depth-scaled offset to a device parameter, on top of whatever base value is in force.", true},
     {"modulation.route-track-mixer", "A modulation route contributing a depth-scaled offset to a track's own gain or pan.", true},
+    {"mixer.track-mute", "Explicit per-track mute.", true},
+    {"mixer.track-solo", "Authored per-track solo selection.", true},
+    {"mixer.track-solo-safe", "Per-track exemption from solo-in-place suppression.", true},
+    {"mixer.track-phase-invert", "Authored per-track polarity inversion.", true},
 };
 } // namespace detail
 

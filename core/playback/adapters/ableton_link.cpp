@@ -91,15 +91,16 @@ TempoSyncError AbletonLinkTempoSync::capture_audio_block(const TempoSyncBlockReq
                 session.requestBeatAtTime(command.beat, start, request.quantum_beats);
         }
 
-        if (command.request_tempo || command.request_playing || command.request_beat)
-            impl_->link.commitAudioSessionState(session);
-
         state.tempo_bpm = session.tempo();
         state.beat_start = session.beatAtTime(start, request.quantum_beats);
         state.beat_end = session.beatAtTime(end, request.quantum_beats);
         state.is_playing_at_host_time_micros = session.timeForIsPlaying().count();
         state.is_playing = session.isPlaying();
-        return valid_tempo_sync_state(state) ? TempoSyncError::None : TempoSyncError::InvalidState;
+        if (!valid_tempo_sync_state(state))
+            return TempoSyncError::InvalidState;
+        if (command.request_tempo || command.request_playing || command.request_beat)
+            impl_->link.commitAudioSessionState(session);
+        return TempoSyncError::None;
     } catch (...) {
         state = {};
         return TempoSyncError::BackendFailure;

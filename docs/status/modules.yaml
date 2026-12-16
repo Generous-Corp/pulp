@@ -74,7 +74,7 @@ modules:
     docs: reference/modules.md#pulp_vellum_graph
 
   - name: playback
-    summary: Master transport optional session-tempo sync immutable incrementally compiled track and automation programs bounded deterministic cursors WAV-backed arrangement audio rendering block-coherent publication and stable renderer shells
+    summary: Master transport optional session-tempo sync immutable incrementally compiled track and automation programs bounded deterministic cursors WAV-backed arrangement audio rendering block-coherent publication stable renderer shells and recording monitor metronome
     status: experimental
     dependencies: [runtime, timebase, timeline, audio, midi]
     docs: reference/modules.md#playback

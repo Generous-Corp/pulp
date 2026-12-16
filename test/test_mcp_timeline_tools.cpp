@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "../tools/mcp/mcp_server.hpp"
 #include "../tools/mcp/mcp_tools.hpp"
 #include "../tools/mcp/timeline_session_store.hpp"
 #include "../tools/timeline/src/timeline_agent_internal.hpp"
@@ -356,6 +357,40 @@ TEST_CASE("timeline MCP operations edit and render inline projects", "[mcp][tool
     REQUIRE(changed_audio);
     REQUIRE_THAT(original_audio->channels[0][0], WithinAbs(0.8f, 1e-7f));
     REQUIRE_THAT(changed_audio->channels[0][0], WithinAbs(0.4f, 1e-7f));
+
+    const auto region_path = temp.path / "region.wav";
+    auto region_request = render_arguments(project, region_path);
+    region_request.pop_back();
+    const auto region = handle_timeline_render(
+        region_request + R"(,"start_tick":294,"end_tick":588,"tail_frames":7})");
+    require_contains(region, R"JSON("frames":"17")JSON");
+    const auto region_audio = pulp::audio::read_audio_file(region_path.string());
+    REQUIRE(region_audio);
+    REQUIRE(region_audio->num_frames() == 17);
+    REQUIRE_THAT(region_audio->channels[0][0], WithinAbs(0.8f, 1e-7f));
+
+    const auto invalid_range =
+        handle_timeline_render(region_request + R"(,"start_tick":588,"end_tick":294})");
+    require_contains(invalid_range, R"JSON("isError":true)JSON");
+    require_contains(invalid_range, "end_tick must be greater than start_tick");
+
+    const auto stems_path = temp.path / "stems";
+    auto stems_request = render_arguments(project, stems_path);
+    stems_request.pop_back();
+    const auto malformed_stems = handle_timeline_render(stems_request + R"(,"stems":"true"})");
+    require_contains(malformed_stems, R"JSON("isError":true)JSON");
+    require_contains(malformed_stems, "stems must be a boolean");
+    REQUIRE_FALSE(std::filesystem::exists(stems_path));
+    const auto stems = handle_timeline_render(
+        stems_request + R"(,"stems":true,"start_tick":294,"end_tick":588,"tail_frames":7})");
+    require_contains(stems, R"JSON("frames":"17")JSON");
+    for (const auto* name : {"master.wav", "track-3.wav"}) {
+        const auto wav = pulp::audio::read_audio_file((stems_path / name).string());
+        REQUIRE(wav);
+        REQUIRE(wav->channels == region_audio->channels);
+    }
+    const auto existing_stems = handle_timeline_render(stems_request + R"(,"stems":true})");
+    require_contains(existing_stems, R"JSON("isError":true)JSON");
 
     const auto invalid_rate = handle_timeline_render(
         "{\"output\":\"ignored.wav\",\"project\":" + project_argument + ",\"sample_rate\":0}");
@@ -1253,6 +1288,93 @@ TEST_CASE("DAWproject ZIP export and import enforce one exact aggregate working 
     REQUIRE_FALSE(detail::inspect_dawproject_archive(archive, 1024u * 1024u,
                                                       artifacts.artifacts.size(),
                                                       artifacts.artifacts.size(), 4'096));
+}
+
+TEST_CASE("Timeline MCP persists and clears the track mixer flags", "[mcp][tools][timeline]") {
+    const auto catalog =
+        require_timeline_result(pulp::timeline::parse_json(server::tools_list_json()));
+    const auto* tools = catalog->root().find("tools");
+    REQUIRE(tools != nullptr);
+    const auto command_apply = std::ranges::find_if(tools->array, [](const auto& tool) {
+        const auto* name = tool.find("name");
+        return name != nullptr && name->scalar == "pulp_timeline_command_apply";
+    });
+    REQUIRE(command_apply != tools->array.end());
+    const auto* command_types = command_apply->find("x-pulp-command-types");
+    REQUIRE(command_types != nullptr);
+    REQUIRE(std::ranges::any_of(command_types->array, [](const auto& type) {
+        return type.scalar == "pulp.timeline.command.set_track_mixer";
+    }));
+
+    TempDir temp;
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48'000;
+    source.channels = {std::vector<float>(32, 0.8f)};
+    const auto source_path = temp.path / "source.wav";
+    REQUIRE(pulp::audio::write_wav_file(source_path.string(), source,
+                                        pulp::audio::WavBitDepth::Float32));
+    const auto original = make_timeline_project_json(source_path);
+    const std::string defaults = R"({"gain_linear_bits":"1065353216","pan_bits":"0"})";
+    const std::string levels = R"({"gain_linear_bits":"1056964608","pan_bits":"1048576000"})";
+    const std::string flags =
+        R"({"gain_linear_bits":"1065353216","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true})";
+    const auto apply = [&](const std::string& project, const std::string& expected,
+                           const std::string& replacement, int version) {
+        const auto commands =
+            R"([{"data":{"expected":)" + expected + R"(,"replacement":)" + replacement +
+            R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":)" +
+            std::to_string(version) + "}]";
+        const auto response =
+            handle_timeline_tool("pulp_timeline_command_apply",
+                                 "{\"project\":" + pulp::timeline::quote_json_string(project) +
+                                     ",\"commands\":" + commands + "}");
+        REQUIRE(response.has_value());
+        return *response;
+    };
+    const auto applied_project = [&](const std::string& project, const std::string& expected,
+                                     const std::string& replacement, int version) {
+        const auto response = apply(project, expected, replacement, version);
+        require_contains(response, R"("revision":"1")");
+        return timeline_project_from_response(response);
+    };
+    const auto legacy = applied_project(original, defaults, levels, 1);
+    REQUIRE(legacy.find("\"mixer\":" + levels) != std::string::npos);
+    const auto refused = apply(original, defaults, flags, 1);
+    require_contains(refused, R"("isError":true)");
+    require_contains(refused, R"("/0/data")");
+    const auto changed = applied_project(original, defaults, flags, 2);
+    REQUIRE(changed.find("\"mixer\":" + flags) != std::string::npos);
+    const auto conflict = apply(changed, defaults, levels, 1);
+    require_contains(conflict, R"("isError":true)");
+    require_contains(conflict, R"("conflict_code":"expected_value_mismatch")");
+    const auto reopened = handle_timeline_project_open(
+        "{\"project\":" + pulp::timeline::quote_json_string(changed) + "}");
+    REQUIRE(timeline_project_from_response(reopened) == changed);
+    REQUIRE(applied_project(changed, flags, defaults, 2) == original);
+}
+
+TEST_CASE("Timeline MCP accepts the mute automation target", "[mcp][tools][timeline][mixer]") {
+    TempDir temp;
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48'000;
+    source.channels = {std::vector<float>(32, 0.8f)};
+    const auto source_path = temp.path / "source.wav";
+    REQUIRE(pulp::audio::write_wav_file(source_path.string(), source,
+                                        pulp::audio::WavBitDepth::Float32));
+    const auto original = make_timeline_project_json(source_path);
+    const std::string commands =
+        R"([{"data":{"lane":{"data":{"id":"6","points":[{"curvature_bits":"0","id":"7","interpolation":"hold","position_ticks":"0","value_bits":"1065353216"}],"target":{"data":{"parameter":"mute"},"type_name":"pulp.timeline.automation_target.track_mixer","version":1}},"type_name":"pulp.timeline.automation_lane","version":1},"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.insert_automation_lane","version":1}])";
+    const auto response = handle_timeline_command_apply(
+        "{\"project\":" + pulp::timeline::quote_json_string(original) +
+        ",\"commands\":" + commands + "}");
+    require_contains(response, R"("revision":"1")");
+    const auto restored = require_timeline_result(pulp::timeline::deserialize_project(
+        timeline_project_from_response(response),
+        require_timeline_result(pulp::timeline::make_builtin_timeline_registry())));
+    const auto lanes = restored.find_sequence({2})->find_track({3})->automation_lanes();
+    REQUIRE(lanes.size() == 1);
+    REQUIRE(std::get<pulp::timeline::TrackMixerTarget>(lanes[0].target()).parameter ==
+            pulp::timeline::TrackMixerParameter::Mute);
 }
 
 } // namespace

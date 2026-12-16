@@ -143,6 +143,19 @@ class HeaderSelfContainedTests(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(checker.main(), 1)
 
+    def test_playback_projection_header_is_checked_with_host_flags(self) -> None:
+        # The format-layer projection includes <pulp/playback/transport.hpp>,
+        # which pulp-format-core's include closure does not reach.
+        root = Path(checker.__file__).resolve().parents[2]
+        header = root / "core/format/include/pulp/format/playback_context_projection.hpp"
+        self.assertIn("#include <pulp/playback/transport.hpp>", header.read_text(encoding="utf-8"))
+        self.assertEqual(checker.owner_target_of(header, root), "pulp-host")
+
+    def test_every_registered_owner_header_exists(self) -> None:
+        root = Path(checker.__file__).resolve().parents[2]
+        for rel in checker.HEADER_OWNER_TARGETS:
+            self.assertTrue((root / rel).is_file(), rel)
+
     def test_load_module_flags_prefers_cpp_over_c_for_a_cpp_header(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             cc = Path(td) / "compile_commands.json"

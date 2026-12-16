@@ -4236,7 +4236,7 @@
               "kind": "cli_definition",
               "path": "docs/status/cli-commands.yaml",
               "needles": [
-                "Render a canonical timeline project's arrangement audio to Float32 WAV without an audio device."
+                "Bounce a canonical timeline's root sequence to a Float32 master WAV or a directory of aligned stems without an audio device."
               ]
             },
             {
@@ -8504,7 +8504,7 @@
               "path": "tools/cli/cmd_seq.cpp",
               "needles": [
                 "parse_tail_frames",
-                "--tail-frames requires a value"
+                "<< option << \" requires a value"
               ]
             },
             {

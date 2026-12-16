@@ -382,6 +382,13 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                                {"follow", SchemaValueKind::Object},
                                {"id", SchemaValueKind::U64String},
                                {"launch_quantize", SchemaValueKind::Object}}));
+    schemas.push_back(builtin("pulp.timeline.track_mixer", SchemaDomain::Document,
+                              {{"gain_linear_bits", SchemaValueKind::U64String},
+                               {"muted", SchemaValueKind::Boolean, false},
+                               {"pan_bits", SchemaValueKind::U64String},
+                               {"phase_inverted", SchemaValueKind::Boolean, false},
+                               {"solo_safe", SchemaValueKind::Boolean, false},
+                               {"soloed", SchemaValueKind::Boolean, false}}));
     auto track = builtin(std::string(detail::track_schema_policy.type_name), SchemaDomain::Document,
                          {{"active_take_lane_id", SchemaValueKind::U64String},
                           {"automation_lanes", SchemaValueKind::Array},
@@ -390,7 +397,7 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                           {"freeze", SchemaValueKind::Object, false},
                           {"id", SchemaValueKind::U64String},
                           {"macros", SchemaValueKind::Array, false},
-                          {"mixer", SchemaValueKind::Object, false},
+                          {"mixer", SchemaValueKind::Object, false, "pulp.timeline.track_mixer"},
                           {"modulation_routes", SchemaValueKind::Array, false},
                           {"modulators", SchemaValueKind::Array, false},
                           {"name", SchemaValueKind::String},
@@ -406,6 +413,8 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
     track.upgrades.push_back({6, 7, {}, detail::migrate_track_v6_to_v7});
     track.upgrades.push_back({7, 8, {}, detail::migrate_track_v7_to_v8});
     track.upgrades.push_back({8, 9, {}, detail::migrate_track_v8_to_v9});
+    track.upgrades.push_back({9, 10, {}, detail::migrate_track_v9_to_v10});
+    track.downgrades.push_back({10, 9, {}, detail::migrate_track_v10_to_v9});
     track.downgrades.push_back({9, 8, {}, detail::migrate_track_v9_to_v8});
     track.downgrades.push_back({8, 7, {}, detail::migrate_track_v8_to_v7});
     track.downgrades.push_back({7, 6, {}, detail::migrate_track_v7_to_v6});
@@ -825,11 +834,13 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                                {"replacement", SchemaValueKind::String, false},
                                {"sequence_id", SchemaValueKind::U64String},
                                {"track_id", SchemaValueKind::U64String}}));
-    schemas.push_back(builtin("pulp.timeline.command.set_track_mixer", SchemaDomain::Command,
-                              {{"expected", SchemaValueKind::Object},
-                               {"replacement", SchemaValueKind::Object},
-                               {"sequence_id", SchemaValueKind::U64String},
-                               {"track_id", SchemaValueKind::U64String}}));
+    schemas.push_back(
+        builtin("pulp.timeline.command.set_track_mixer", SchemaDomain::Command,
+                {{"expected", SchemaValueKind::Object, true, "pulp.timeline.track_mixer"},
+                 {"replacement", SchemaValueKind::Object, true, "pulp.timeline.track_mixer"},
+                 {"sequence_id", SchemaValueKind::U64String},
+                 {"track_id", SchemaValueKind::U64String}},
+                2));
     schemas.push_back(builtin("pulp.timeline.command.set_track_freeze", SchemaDomain::Command,
                               {{"expected", SchemaValueKind::Object, false},
                                {"replacement", SchemaValueKind::Object, false},

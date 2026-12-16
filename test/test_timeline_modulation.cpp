@@ -361,24 +361,24 @@ TEST_CASE("routes_from_source reports one source's complete fan-out", "[timeline
     REQUIRE(track.routes_from_source({}).empty());
 }
 
-TEST_CASE("A v7 track upgrades to v8 and a modulating v8 track refuses to downgrade",
+TEST_CASE("A track upgrades through modulation support and refuses lossy downgrade",
           "[timeline][modulation][migration]") {
     const auto schemas = registry();
     const auto plain =
         track_envelope(serialized(project_of(take_result(make_track(base_track({}, {}, {}))))));
     REQUIRE(plain.find(track_version_stamp()) != std::string::npos);
     const auto current = current_track_version();
-    const auto previous = current - 1;
+    constexpr std::uint32_t previous = 8;
 
-    // A track with no modulation says the same thing at v7 as at v8, because
-    // absence is how v8 spells the empty collections. The pair is lossless.
+    // A track with no modulation or mixer flags can downgrade to the last
+    // pre-modulation schema and upgrade without changing the payload.
     const auto downgraded = take_result(
         schemas.migrate(SchemaDomain::Document, "pulp.timeline.track", current, previous, plain, {}));
     REQUIRE(downgraded.find("\"version\":" + std::to_string(previous)) != std::string::npos);
     REQUIRE(take_result(schemas.migrate(SchemaDomain::Document, "pulp.timeline.track", previous,
                                         current, downgraded, {})) == plain);
 
-    // A track that authored modulation has no v7 spelling. Dropping it would
+    // A track that authored modulation has no v8 spelling. Dropping it would
     // silently unwire the document, so the downgrade refuses rather than losing
     // what drives the parameters.
     const auto modulating = track_envelope(serialized(project_of(take_result(make_track(
@@ -398,23 +398,22 @@ TEST_CASE("A v7 track upgrades to v8 and a modulating v8 track refuses to downgr
 
 TEST_CASE("A pre-modulation document opens and reads as empty collections",
           "[timeline][modulation][migration]") {
-    // The v8 encoder is the only writer, so a genuine v7 track envelope is
-    // manufactured by downgrading one the encoder wrote and splicing it back.
+    // Produce a genuine v8 envelope by downgrading the current writer
+    // output and splicing it back.
     // Hand-typing the shape would produce a fixture that agrees with the parser
     // for whatever reason the parser happens to hold.
     const auto document =
         serialized(project_of(take_result(make_track(base_track({}, {}, {})))));
-    const auto v8_track = track_envelope(document);
-    const auto v7_track = take_result(
-        registry().migrate(SchemaDomain::Document, "pulp.timeline.track", current_track_version(),
-                           current_track_version() - 1, v8_track, {}));
+    const auto current_track = track_envelope(document);
+    const auto v8_track =
+        take_result(registry().migrate(SchemaDomain::Document, "pulp.timeline.track",
+                                       current_track_version(), 8, current_track, {}));
 
-    const auto at = document.find(v8_track);
+    const auto at = document.find(current_track);
     REQUIRE(at != std::string::npos);
     auto older = document;
-    older.replace(at, v8_track.size(), v7_track);
-    REQUIRE(older.find("\"type_name\":\"pulp.timeline.track\",\"version\":" +
-                       std::to_string(current_track_version() - 1)) != std::string::npos);
+    older.replace(at, current_track.size(), v8_track);
+    REQUIRE(older.find(R"("type_name":"pulp.timeline.track","version":8)") != std::string::npos);
 
     const auto restored = take_result(deserialize_project(older, registry()));
     REQUIRE(track_of(restored).modulators().empty());
@@ -424,11 +423,7 @@ TEST_CASE("A pre-modulation document opens and reads as empty collections",
 
 TEST_CASE("A pre-modulation document may not carry modulation members",
           "[timeline][modulation][migration]") {
-    // A v7 envelope that carries a v8 member is a document claiming a version
-    // whose writer could not have produced it. Accepting it would make the
-    // version stamp advisory. The envelope is built by restamping one the v8
-    // encoder wrote, so the smuggled member lands exactly where a real one
-    // would rather than wherever a hand-typed string search happened to point.
+    // Restamp the current writer output as v8, before modulation was supported.
     const auto document = serialized(project_of(take_result(
         make_track(base_track({}, {MacroControl{{31}, "brightness", 0.5f}}, {})))));
     REQUIRE(document.find("\"macros\":[") != std::string::npos);
@@ -437,9 +432,7 @@ TEST_CASE("A pre-modulation document may not carry modulation members",
     const auto at = document.find(stamp);
     REQUIRE(at != std::string::npos);
     auto smuggled = document;
-    smuggled.replace(at, stamp.size(),
-                     "\"type_name\":\"pulp.timeline.track\",\"version\":" +
-                         std::to_string(current_track_version() - 1));
+    smuggled.replace(at, stamp.size(), R"("type_name":"pulp.timeline.track","version":8)");
 
     REQUIRE_FALSE(deserialize_project(smuggled, registry()));
 

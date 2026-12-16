@@ -147,6 +147,14 @@ validate_structural_registry(const SchemaRegistry& registry) noexcept {
         {"id", SchemaValueKind::U64String},
         {"launch_quantize", SchemaValueKind::Object},
     };
+    static constexpr ExpectedField track_mixer_fields[] = {
+        {"gain_linear_bits", SchemaValueKind::U64String},
+        {"muted", SchemaValueKind::Boolean, false},
+        {"pan_bits", SchemaValueKind::U64String},
+        {"phase_inverted", SchemaValueKind::Boolean, false},
+        {"solo_safe", SchemaValueKind::Boolean, false},
+        {"soloed", SchemaValueKind::Boolean, false},
+    };
     static constexpr ExpectedField track_fields[] = {
         {"active_take_lane_id", SchemaValueKind::U64String},
         {"automation_lanes", SchemaValueKind::Array},
@@ -155,7 +163,7 @@ validate_structural_registry(const SchemaRegistry& registry) noexcept {
         {"freeze", SchemaValueKind::Object, false},
         {"id", SchemaValueKind::U64String},
         {"macros", SchemaValueKind::Array, false},
-        {"mixer", SchemaValueKind::Object, false},
+        {"mixer", SchemaValueKind::Object, false, "pulp.timeline.track_mixer"},
         {"modulation_routes", SchemaValueKind::Array, false},
         {"modulators", SchemaValueKind::Array, false},
         {"name", SchemaValueKind::String},
@@ -256,6 +264,7 @@ validate_structural_registry(const SchemaRegistry& registry) noexcept {
         {SchemaDomain::Document, "pulp.timeline.tuning", tuning_fields},
         {SchemaDomain::Document, "pulp.timeline.scene", scene_fields},
         {SchemaDomain::Document, "pulp.timeline.slot", slot_fields},
+        {SchemaDomain::Document, "pulp.timeline.track_mixer", track_mixer_fields},
         {SchemaDomain::Document, track_schema_policy.type_name, track_fields,
          track_schema_policy.current_version, track_schema_policy.oldest_readable_version},
         {SchemaDomain::Document, "pulp.timeline.automation_lane", automation_lane_fields},

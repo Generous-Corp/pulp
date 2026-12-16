@@ -1,9 +1,13 @@
 {
  "name": "timeline-schema-js-drift",
  "record": {
-  "entry": "tools/scripts/schema_drift_check.py",
+  "entry": "core/timeline/tools/test_schema_js_emit.py",
   "inputs": [
    "core/timeline/schema/timeline_facade.js",
+   "core/timeline/schema/timeline_schema.json",
+   "core/timeline/tools/schema_js_emit.py",
+   "core/timeline/tools/schema_mcp_emit.py",
+   "core/timeline/tools/test_schema_js_emit.py",
    "tools/scripts/schema_drift_check.py"
   ],
   "kind": "python"

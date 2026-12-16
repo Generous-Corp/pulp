@@ -95,6 +95,8 @@ std::string_view compile_error_code_name(playback::CompileErrorCode code) noexce
         return "RegisteredContentFragmentQuotaExceeded";
     case playback::CompileErrorCode::NestedMixerPanUnsupported:
         return "NestedMixerPanUnsupported";
+    case playback::CompileErrorCode::NestedMixerAudibilityUnsupported:
+        return "NestedMixerAudibilityUnsupported";
     case playback::CompileErrorCode::NestedGainSinkUnsupported:
         return "NestedGainSinkUnsupported";
     case playback::CompileErrorCode::NestedPlacementFadeUnsupported:
