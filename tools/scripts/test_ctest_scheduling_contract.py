@@ -48,6 +48,17 @@ from ctest_scheduling_policy import (
 )
 
 MINIMUM_EXPECTED_TESTS = 100
+SELF_NAME = "ctest-scheduling-contract"
+
+# The three load-sensitive Python selftests share one lock so they never run
+# beside each other: running together stretched the longest past its budget.
+HEAVY_PYTHON_LOCK = "pulp_python_heavy_selftests"
+HEAVY_PYTHON_TESTS = (
+    row("deps-audit-vellum-drift-selftest", companion=SELF_NAME),
+    row("reuse-record-selftest", companion=SELF_NAME),
+    # Registered only when the header-closure flags resolve.
+    row("format-core-public-headers-ui-free-closure", optional=True),
+)
 
 # A row set that checks almost nothing reads as clean; demand real coverage.
 MINIMUM_CHECKED_ROWS = 3
@@ -78,7 +89,7 @@ def resolve(registered, entry, failures, skipped):
     return None
 
 
-def audit(tests, browser_rows, long_rows, serial_first_rows=()):
+def audit(tests, browser_rows, long_rows, serial_first_rows=(), heavy_rows=()):
     """Return (failures, skipped, checked) for the rows against registrations."""
     registered = {test["name"]: test for test in tests}
     serial_first = {entry["name"] for entry in serial_first_rows}
@@ -142,6 +153,16 @@ def audit(tests, browser_rows, long_rows, serial_first_rows=()):
                 f"{processors}, RUN_SERIAL={bool(props.get('RUN_SERIAL'))}), so "
                 f"it runs alone after the suite drains whatever its COST"
             )
+    for entry in heavy_rows:
+        test = resolve(registered, entry, failures, skipped)
+        if test is None:
+            continue
+        checked += 1
+        if HEAVY_PYTHON_LOCK not in (properties(test).get("RESOURCE_LOCK") or []):
+            failures.append(
+                f"{entry['name']}: heavy Python selftest without RESOURCE_LOCK "
+                f"{HEAVY_PYTHON_LOCK!r}, so it can run beside the other two"
+            )
     return failures, skipped, checked
 
 
@@ -198,6 +219,34 @@ def self_check():
         raise SystemExit(f"detector self-check failed: unexpected skips {skipped}")
     if checked != 9:
         raise SystemExit(f"detector self-check failed: checked {checked} rows, expected 9")
+    # Each of the real heavy rows must fail when its lock is missing, misspelled
+    # or its registration is gone, and pass when correct.
+    for victim in HEAVY_PYTHON_TESTS:
+        def build(lock):
+            made = [{"name": SELF_NAME, "properties": []}]
+            for entry in HEAVY_PYTHON_TESTS:
+                value = [lock if entry is victim else HEAVY_PYTHON_LOCK]
+                made.append({"name": entry["name"], "properties": [
+                    {"name": "RESOURCE_LOCK", "value": value}]})
+            return made
+        good, _, _ = audit(build(HEAVY_PYTHON_LOCK), (), (), (), HEAVY_PYTHON_TESTS)
+        if good:
+            raise SystemExit(f"detector self-check failed: correct locks flagged {good}")
+        for bad_lock in ("", HEAVY_PYTHON_LOCK + "_x", "pulp_python_heavy_selftest"):
+            tests = build(bad_lock)
+            if not bad_lock:
+                for test in tests:
+                    if test["name"] == victim["name"]:
+                        test["properties"] = []
+            bad, _, _ = audit(tests, (), (), (), HEAVY_PYTHON_TESTS)
+            if [line.split(":")[0] for line in bad] != [victim["name"]]:
+                raise SystemExit(
+                    f"detector self-check failed: lock {bad_lock!r} on {victim['name']} "
+                    f"gave {bad}")
+    gone = [{"name": SELF_NAME, "properties": []}]
+    missing, _, _ = audit(gone, (), (), (), HEAVY_PYTHON_TESTS[:2])
+    if len(missing) != 2:
+        raise SystemExit("detector self-check failed: dropped registrations not flagged")
 
 
 def main():
@@ -222,7 +271,7 @@ def main():
         return 1
 
     failures, skipped, checked = audit(
-        tests, BROWSER_TESTS, LONG_TESTS, SERIAL_FIRST_TESTS)
+        tests, BROWSER_TESTS, LONG_TESTS, SERIAL_FIRST_TESTS, HEAVY_PYTHON_TESTS)
     for line in skipped:
         print(f"skipped {line}")
     if failures:

@@ -484,6 +484,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         with mock.patch.object(audit, "gpu_runtime_cmake_problems") as cmake:
             found = audit.gpu_runtime_pin_agreement(self.entry(), self.root)
         self.assertTrue(found)
+        self.assertTrue(all(line.startswith("static tree scan: ") for line in found))
         cmake.assert_not_called()
 
     def test_an_include_the_driver_cannot_evaluate_fails(self) -> None:

@@ -2562,7 +2562,9 @@ def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT, *,
                 f"not {sources[0]!r}: the audit evaluates only that file"]
     tree_problems = gpu_runtime_tree_problems(root)
     if tree_problems:
-        return tree_problems
+        # Static tree findings, returned before the CMake driver runs: they are
+        # not probe evidence, so say so.
+        return [f"static tree scan: {problem}" for problem in tree_problems]
     return gpu_runtime_cmake_problems(root, sources[0], required_platforms=required_platforms)
 
 
