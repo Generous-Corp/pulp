@@ -243,6 +243,28 @@ TEST_CASE("the overlay never lives where the preset scanner would list it",
     REQUIRE(rig.manager->all_presets().size() == listed);
 }
 
+TEST_CASE("the overlay path cannot leave the application-data root through dot components",
+          "[state][preset][library]") {
+    const auto root = PresetLibrary::default_overlay_path("TestCo", "LibPlugin")
+                          .parent_path()
+                          .parent_path()
+                          .parent_path()
+                          .parent_path();
+    REQUIRE_FALSE(root.empty());
+    const std::pair<const char*, const char*> hostile[] = {
+        {"..", "LibPlugin"}, {"TestCo", ".."}, {"..", ".."}, {".", "."}, {"", ""}};
+    for (const auto& [maker, plugin] : hostile) {
+        const auto path = PresetLibrary::default_overlay_path(maker, plugin).lexically_normal();
+        const auto rel = path.lexically_relative(root.lexically_normal());
+        INFO(maker << " / " << plugin << " -> " << path);
+        REQUIRE_FALSE(rel.empty());
+        REQUIRE(*rel.begin() != "..");
+        REQUIRE(path.filename() == "library.json");
+        // maker / plugin / library / library.json: each name stays one component below the root.
+        REQUIRE(std::distance(rel.begin(), rel.end()) == 4);
+    }
+}
+
 TEST_CASE("search matches, ranks and filters deterministically", "[state][preset][library]") {
     Rig rig("pulp-lib-search");
     write_file(rig.factory / "Warm Pad.json", preset_json("\"Gain\":-1", "\"tags\":[\"pad\"],"));

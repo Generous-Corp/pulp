@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261216-preset-library-overlay-path-dot-components",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-16T00:50:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/src/preset_library.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Maps . and .. to a safe name in the preset library overlay path so a hostile manufacturer or plug-in name cannot leave the application-data root. Vellum is past its framework transfer, so it re-ports the file itself into framework/ at the merged commit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1223",
+  "covers_commits": [
+    "9f879cf6a0b0593b6ea75640120fee15a0a98f1c"
+  ]
+}
