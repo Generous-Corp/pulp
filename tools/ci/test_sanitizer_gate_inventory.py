@@ -25,7 +25,9 @@ import subprocess
 import shlex
 import sys
 import unittest
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "sanitizers.yml"
@@ -61,29 +63,188 @@ def labelled(texts: dict[str, str]) -> set[str]:
             for name, labels in LABELLED.findall(text) if LABEL in labels.split()}
 
 
-def ctest_commands(workflow: str) -> list[str]:
-    """Each `ctest --test-dir ...` invocation, continuation lines joined."""
-    commands, current = [], None
+LISTING_FLAGS = frozenset({"-N", "--show-only", "--print-labels", "-print-labels", "--help", "--version"})
+SHELL_OPERATORS = frozenset({"|", "||", "&&", ";", "&", ")"})
+SELECTOR_FLAGS = {
+    "-R": "tests", "--tests-regex": "tests",
+    "-E": "excludes", "--exclude-regex": "excludes",
+    "-L": "labels", "--label-regex": "labels",
+    "-LE": "label_excludes", "--label-exclude": "label_excludes",
+}
+# A shell expansion in a value; a bare `$` (an end anchor) is not one.
+EXPANSION = re.compile(r"\$(?:\{\{|\{(\w+)\}|\((?!\))|(\w+))|`")
+
+
+@dataclass
+class CtestRun:
+    """One ctest invocation found in workflow text."""
+    text: str
+    args: list[str]
+    listing: bool = False
+    tests: list[str] = field(default_factory=list)            # -R / --tests-regex
+    excludes: list[str] = field(default_factory=list)         # -E / --exclude-regex
+    labels: list[str] = field(default_factory=list)           # -L / --label-regex
+    label_excludes: list[str] = field(default_factory=list)   # -LE / --label-exclude
+    unresolved_labels: list[tuple[str, str]] = field(default_factory=list)  # (kind, raw value)
+    unresolved_regexes: list[str] = field(default_factory=list)
+
+
+def logical_lines(workflow: str) -> list[str]:
+    """Workflow lines with comment-only lines dropped and backslash continuations joined."""
+    lines, current = [], ""
     for raw in workflow.splitlines():
-        line = raw.split("  #", 1)[0].strip()
-        if current is None and line.startswith("ctest --test-dir"):
-            current = ""
-        if current is None:
+        if not current and raw.strip().startswith("#"):
             continue
-        current += " " + line.rstrip("\\").strip()
-        if not line.endswith("\\"):
-            commands.append(current.strip())
-            current = None
-    return commands
+        if raw.rstrip().endswith("\\"):
+            current += " " + raw.rstrip()[:-1].strip()
+            continue
+        lines.append((current + " " + raw.strip()).strip())
+        current = ""
+    if current:
+        lines.append(current.strip())
+    return lines
+
+
+def resolve_value(value: str, variables: dict[str, str]) -> str | None:
+    """`value` with known shell variables substituted, or None when it cannot be known."""
+    def sub(match: re.Match) -> str:
+        name = match.group(1) or match.group(2)
+        if name is None or name not in variables:
+            raise KeyError(match.group(0))
+        return variables[name]
+    try:
+        return EXPANSION.sub(sub, value)
+    except KeyError:
+        return None
+
+
+def ctest_runs(workflow: str, variables: dict[str, str] | None = None) -> list[CtestRun]:
+    """Every ctest invocation in workflow text, with its test and label selectors.
+
+    Continuation lines are joined first. A selector value that is a shell expansion is
+    substituted from `variables` when known; otherwise a label selector is recorded as
+    unresolved (callers fail closed) and a regex selector is left out of the analysis.
+    """
+    variables = variables or {}
+    runs = []
+    for line in logical_lines(workflow):
+        if "ctest" not in line:
+            continue
+        lexer = shlex.shlex(line, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = "#"
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            if tokens[i] != "ctest" and not tokens[i].endswith("/ctest"):
+                i += 1
+                continue
+            j = i + 1
+            while j < len(tokens) and tokens[j] not in SHELL_OPERATORS:
+                j += 1
+            args = tokens[i + 1:j]
+            run = CtestRun(text=" ".join(tokens[i:j]), args=args,
+                           listing=any(a in LISTING_FLAGS for a in args))
+            k = 0
+            while k < len(args):
+                flag, value = args[k], None
+                if flag.startswith("--") and "=" in flag:
+                    flag, value = flag.split("=", 1)
+                elif flag in SELECTOR_FLAGS and k + 1 < len(args):
+                    value, k = args[k + 1], k + 1
+                k += 1
+                if flag not in SELECTOR_FLAGS or value is None:
+                    continue
+                kind = SELECTOR_FLAGS[flag]
+                resolved = resolve_value(value, variables)
+                if resolved is None:
+                    if kind in ("labels", "label_excludes"):
+                        run.unresolved_labels.append((kind, value))
+                    else:
+                        run.unresolved_regexes.append(value)
+                else:
+                    getattr(run, kind).append(resolved)
+            runs.append(run)
+            i = j
+    return runs
+
+
+def ctest_commands(workflow: str) -> list[str]:
+    return [run.text for run in ctest_runs(workflow)]
+
+
+def test_labels(name: str, cmake: str) -> set[str] | None:
+    """The labels cmake gives test `name`, or None when they cannot be known statically."""
+    registered = re.search(rf"add_test\(\s*NAME\s+{re.escape(name)}\b", cmake) is not None
+    values = []
+    for block in re.findall(r"set_tests_properties\(([^)]*)\)", cmake, re.S):
+        if name in block.split():
+            registered = True
+            values += re.findall(r'LABELS\s+("[^"]*"|[^\s)]+)', block)
+    for tests, value in re.findall(
+            r"set_property\(\s*TEST\s+([^)]*?)\s+(?:APPEND\s+)?PROPERTY\s+LABELS\s+([^)]*)\)", cmake, re.S):
+        if name in tests.split():
+            registered = True
+            values.append(value)
+    if not registered or any("$" in value for value in values):
+        return None
+    return {label for value in values for label in value.strip('"').replace('"', " ").replace(";", " ").split()}
+
+
+def unselected(run: CtestRun, name: str, labels_of: Callable[[str], set[str] | None],
+               include: bool = True) -> list[str]:
+    """Why ctest would not run `name` under `run` (empty when it would), as ctest decides.
+
+    Regexes are searched, not matched. Repeated selectors are read pessimistically: any
+    exclude that matches drops the name, any include that does not match drops it. With
+    include=False only the exclusions (-E, -LE) are read: a run that names a subset on
+    purpose (a lifecycle lane, a diagnostic) is not an exclusion. A label selector that
+    cannot be resolved statically counts as dropping the name.
+    """
+    reasons = []
+
+    def search(regex: str, text: str) -> bool | None:
+        try:
+            return re.search(regex, text) is not None
+        except re.error:
+            return None
+
+    for regex in run.excludes:
+        if search(regex, name) is not False:
+            reasons.append(f"-E {regex!r} excludes it")
+    if include:
+        for regex in run.tests:
+            if search(regex, name) is not True:
+                reasons.append(f"-R {regex!r} does not select it")
+    kinds = {kind for kind, _ in run.unresolved_labels} | {
+        kind for kind, regexes in (("labels", run.labels), ("label_excludes", run.label_excludes)) if regexes}
+    if not include:
+        kinds.discard("labels")
+    if kinds:
+        known = labels_of(name)
+        if known is None or any(k in kinds for k, _ in run.unresolved_labels):
+            reasons.append("its label selection cannot be resolved statically")
+        else:
+            for regex in run.label_excludes:
+                if any(search(regex, label) is not False for label in known):
+                    reasons.append(f"-LE {regex!r} excludes its labels {sorted(known)}")
+            if include:
+                for regex in run.labels:
+                    if not any(search(regex, label) is True for label in known):
+                        reasons.append(f"-L {regex!r} does not select its labels {sorted(known)}")
+    return reasons
 
 
 def sanitizer_problems(workflow: str, members: set[str]) -> list[str]:
     problems = []
-    commands = ctest_commands(workflow)
-    if not commands:
+    runs = [run for run in ctest_runs(workflow) if not run.listing]
+    if not runs:
         return ["no ctest invocation found in the sanitizer workflow"]
-    for command in commands:
-        args = shlex.split(command)
+    for run in runs:
+        command, args = run.text, run.args
         value = {flag: args[i + 1] for i, flag in enumerate(args[:-1])
                  if flag in ("--label-exclude", "-LE", "--tests-regex", "-R", "-L")}
         exclude = value.get("--label-exclude") or value.get("-LE")
@@ -134,6 +295,7 @@ class SanitizerWorkflowTests(unittest.TestCase):
     def test_control_the_workflow_has_broad_runs_to_check(self) -> None:
         commands = ctest_commands(WORKFLOW.read_text(encoding="utf-8"))
         self.assertGreaterEqual(sum("--label-exclude" in c for c in commands), 3)
+        self.assertGreaterEqual(len(commands), 5)
 
     def test_control_a_run_without_the_label_is_reported(self) -> None:
         workflow = ("        run: |\n"
@@ -169,11 +331,7 @@ BUILD_WORKFLOW = REPO / ".github" / "workflows" / "build.yml"
 
 def exclude_regex(workflow: str, build_dir: str) -> str:
     """The --exclude-regex of the ctest run over `build_dir`."""
-    found = []
-    for command in ctest_commands(workflow):
-        args = shlex.split(command)
-        if build_dir in args and "--exclude-regex" in args:
-            found.append(args[args.index("--exclude-regex") + 1])
+    found = [regex for run in ctest_runs(workflow) if build_dir in run.args for regex in run.excludes]
     if len(found) != 1:
         raise AssertionError(f"expected one --exclude-regex run over {build_dir}, found {len(found)}")
     return found[0]
@@ -222,8 +380,14 @@ class AsanExcludeSelectionTests(unittest.TestCase):
 
 
 def script_only_problems(workflow: str, names, other_workflows: dict[str, str], gate_args: str,
-                         source: set[str], source_lane: set[str], cmake: str) -> list[str]:
-    """Policy for script-only selftests: out of ASan/UBSan, never out of a required lane."""
+                         source: set[str], source_lane: set[str], cmake: str,
+                         full_suite: frozenset[str] = frozenset()) -> list[str]:
+    """Policy for script-only selftests: out of ASan/UBSan, never out of a required lane.
+
+    Exclusions (-E, -LE) are read in every other workflow. Include selectors (-R, -L) are
+    read too in the workflows named by `full_suite`, which must run every listed name;
+    the repository has none yet, because its other lanes each select a subset by design.
+    """
     problems = []
     for build_dir in ("build-asan", "build-ubsan"):
         regex = exclude_regex(workflow, build_dir)
@@ -233,11 +397,28 @@ def script_only_problems(workflow: str, names, other_workflows: dict[str, str], 
             for lookalike in (f"{name}-negative", f"pre-{name}"):
                 if not selected(regex, lookalike):
                     problems.append(f"{build_dir} exclusion of {name} also drops {lookalike}")
-    if any(name in exclude_regex(workflow, "build-tsan") for name in names):
-        problems.append("the tsan lane selection changed")
+    gate_label = re.search(r"label_exclude='([^']*)'", gate_args)
+    variables = {"label_exclude": gate_label.group(1)} if gate_label else {}
+
+    def labels_of(name: str) -> set[str] | None:
+        return test_labels(name, cmake)
+
+    # TSan runs a named subset by design; the policy is only that no exclusion reaches the listed names.
+    for run in ctest_runs(workflow, variables):
+        if "build-tsan" in run.args and not run.listing and any(
+                unselected(run, name, labels_of, include=False) for name in names):
+            problems.append("the tsan lane selection changed")
+            break
     for wf, text in other_workflows.items():
+        for run in ctest_runs(text, variables):
+            if run.listing:
+                continue
+            for name in names:
+                for reason in unselected(run, name, labels_of, include=wf in full_suite):
+                    problems.append(f"{wf} excludes {name}: {reason}")
         for name in names:
-            if f"^{name}$" in text or re.search(rf"(?:exclude-regex|-E)\b[^\n]*{re.escape(name)}", text):
+            if not any(p.startswith(f"{wf} excludes {name}") for p in problems) and (
+                    f"^{name}$" in text or re.search(rf"(?:exclude-regex|-E)\b[^\n]*{re.escape(name)}", text)):
                 problems.append(f"{wf} excludes {name}")
     match = re.search(r"label_exclude='([^']*)'", gate_args)
     if not match or "source-selftest" not in match.group(1).split("|"):
@@ -309,8 +490,9 @@ class ScriptOnlyGuardFixtureTests(unittest.TestCase):
 
     def test_control_another_workflow_excluding_a_name_is_reported(self) -> None:
         text = "ctest --exclude-regex '^fx-script-a$'\n"
-        self.assertEqual(fixture_problems(other_workflows={"build.yml": text}),
-                         ["build.yml excludes fx-script-a"])
+        found = fixture_problems(other_workflows={"build.yml": text})
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].startswith("build.yml excludes fx-script-a"), found)
 
     def test_control_a_name_the_required_gate_would_skip_is_reported(self) -> None:
         cmake = FIXTURE_CMAKE + 'set_tests_properties(fx-script-a PROPERTIES LABELS "slow;unit")\n'
@@ -329,6 +511,94 @@ class ScriptOnlyGuardFixtureTests(unittest.TestCase):
     def test_control_a_wrong_source_lane_set_is_reported(self) -> None:
         found = fixture_problems(source_lane=set())
         self.assertEqual(found, ["the source-lane set does not match the source selftests listed"])
+
+
+class CtestSelectorControlTests(unittest.TestCase):
+    """Each form of ctest selection the guard must read, with a control that fails without it."""
+
+    def other(self, text: str, **kwargs) -> list[str]:
+        return fixture_problems(other_workflows={"x.yml": text}, full_suite=frozenset({"x.yml"}), **kwargs)
+
+    def test_the_parser_joins_continuations_and_reads_every_selector(self) -> None:
+        text = ("        run: |\n"
+                "          # ctest -R ignored\n"
+                "          ctest --test-dir b -j4 \\\n"
+                "            --tests-regex 'a|b' -E '^c$' \\\n"
+                "            -L slow --label-exclude 'x|y' && echo done\n")
+        [run] = ctest_runs(text)
+        self.assertEqual((run.tests, run.excludes, run.labels, run.label_excludes),
+                         (["a|b"], ["^c$"], ["slow"], ["x|y"]))
+
+    def test_control_tsan_regex_exclusion_of_a_listed_name_is_reported(self) -> None:
+        for regex in ("^fx-script-.*$", "fx-script-[ab]", "script"):
+            with self.subTest(regex=regex):
+                self.assertIn("the tsan lane selection changed",
+                              fixture_problems(workflow=fixture_workflow(tsan=regex)))
+
+    def test_control_tsan_exclusion_through_a_continued_short_flag_is_reported(self) -> None:
+        tsan = ("          ctest --test-dir build-tsan -j1 \\\n"
+                "            -R 'Timer' \\\n"
+                "            -E '^fx-source-.*$'\n")
+        workflow = fixture_workflow().replace(
+            "          ctest --test-dir build-tsan --output-on-failure \\\n"
+            "            --exclude-regex 'other'\n", tsan)
+        self.assertIn(tsan, workflow)
+        self.assertIn("the tsan lane selection changed", fixture_problems(workflow=workflow))
+
+    def test_a_tsan_regex_that_matches_no_listed_name_is_fine(self) -> None:
+        self.assertEqual(fixture_problems(workflow=fixture_workflow(tsan="Timer|^other-.*$")), [])
+
+    def test_control_an_exclude_regex_in_another_workflow_is_reported(self) -> None:
+        found = self.other("ctest --test-dir b -E '^fx-script-.*$'\n")
+        self.assertEqual(sorted(p.split(":")[0] for p in found),
+                         ["x.yml excludes fx-script-a", "x.yml excludes fx-script-b"])
+
+    def test_control_an_include_only_regex_dropping_a_name_is_reported(self) -> None:
+        found = self.other("          ctest --test-dir b -R 'Timer|fx-script-a'\n")
+        self.assertEqual(sorted(p.split(":")[0] for p in found),
+                         ["x.yml excludes fx-script-b", "x.yml excludes fx-source-c"])
+        self.assertEqual(self.other("          ctest --test-dir b --tests-regex 'fx-'\n"), [])
+
+    def test_control_a_label_include_dropping_a_name_is_reported(self) -> None:
+        # fx-script-b is labelled `unit`, the others carry no label.
+        found = self.other("ctest --test-dir b -L unit\n")
+        self.assertEqual(sorted(p.split(":")[0] for p in found),
+                         ["x.yml excludes fx-script-a", "x.yml excludes fx-source-c"])
+
+    def test_control_a_label_exclude_dropping_a_name_is_reported(self) -> None:
+        found = self.other("ctest --test-dir b --label-exclude 'perf|unit'\n")
+        self.assertEqual([p.split(":")[0] for p in found], ["x.yml excludes fx-script-b"])
+        self.assertEqual(self.other("ctest --test-dir b -LE 'perf'\n"), [])
+
+    def test_control_a_label_that_cannot_be_resolved_fails_closed(self) -> None:
+        found = self.other("ctest --test-dir b -L \"$WANTED\"\n")
+        self.assertEqual(len(found), 3)
+        self.assertTrue(all("cannot be resolved statically" in p for p in found), found)
+        cmake = FIXTURE_CMAKE + 'set_tests_properties(fx-script-a PROPERTIES LABELS "${LABEL_VAR}")\n'
+        found = self.other("ctest --test-dir b -LE perf\n", cmake=cmake)
+        self.assertEqual([p.split(":")[0] for p in found], ["x.yml excludes fx-script-a"])
+
+    def test_a_subset_lane_outside_the_full_suite_is_not_an_exclusion(self) -> None:
+        text = "ctest --test-dir b -R 'Timer' -L lifecycle\n"
+        self.assertEqual(fixture_problems(other_workflows={"x.yml": text}), [])
+        self.assertEqual({p.split(":")[0] for p in self.other(text)},
+                         {f"x.yml excludes {n}" for n in FIXTURE_NAMES})
+
+    def test_control_an_unresolvable_label_exclude_fails_closed_in_any_workflow(self) -> None:
+        found = fixture_problems(other_workflows={"x.yml": 'ctest --test-dir b -LE "$SKIP"\n'})
+        self.assertEqual(len(found), 3)
+
+    def test_control_a_continued_command_is_read_whole(self) -> None:
+        text = ("          ctest --test-dir b --output-on-failure \\\n"
+                "            --timeout 120 \\\n"
+                "            --exclude-regex \\\n"
+                "            'fx-script-[b]'\n")
+        self.assertEqual([p.split(":")[0] for p in self.other(text)], ["x.yml excludes fx-script-b"])
+
+    def test_the_gate_label_variable_is_resolved_and_listings_are_skipped(self) -> None:
+        text = ('ctest --test-dir b -N -R nothing\n'
+                'ctest --test-dir b -LE "$label_exclude" --exclude-regex "$exclude"\n')
+        self.assertEqual(self.other(text), [])
 
 
 class SanitizerLaneScriptSelftestTests(unittest.TestCase):
