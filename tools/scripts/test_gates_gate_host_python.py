@@ -351,10 +351,12 @@ class RunCappedTests(unittest.TestCase):
             # Each call logs whether it leads its own session, as the real launch does.
             fake.write_text(
                 "#!/bin/sh\n"
-                f"{sys.executable} -c \"import os,sys; open(sys.argv[1],'a').write('session_leader=%s\\\\n' % (os.getsid(0)==os.getppid()))\" \"$RECORD\"\n"
+                "\"$PY\" -c 'import os,sys; open(sys.argv[1],\"a\").write(\"session_leader=%s\\n\" % (os.getsid(0)==os.getppid()))' \"$RECORD\"\n"
                 "shift 2\nexec \"$@\"\n", encoding="utf-8")
             fake.chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "RECORD": str(record)}
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "RECORD": str(record),
+                   "PY": sys.executable,
+                   "PROBE_PID": str(Path(tmp) / "probe.pid")}
             ran = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--background", "--",
                                   sys.executable, "-c", "pass"], capture_output=True, text=True,
                                  encoding="utf-8", check=False, env=env)
@@ -366,7 +368,7 @@ class RunCappedTests(unittest.TestCase):
             hang = Path(tmp) / "hang"
             hang.mkdir()
             slow = hang / "taskpolicy"
-            slow.write_text(f"#!/bin/sh\necho $$ > {tmp}/probe.pid\nexec sleep 60\n", encoding="utf-8")
+            slow.write_text('#!/bin/sh\necho $$ > "$PROBE_PID"\nexec sleep 60\n', encoding="utf-8")
             slow.chmod(0o755)
             env["PATH"] = f"{hang}{os.pathsep}{env['PATH']}"
             started = time.monotonic()
@@ -406,9 +408,10 @@ class RunCappedTests(unittest.TestCase):
     def test_term_during_the_taskpolicy_probe_does_not_leave_the_probe_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             slow = Path(tmp) / "taskpolicy"
-            slow.write_text(f"#!/bin/sh\necho $$ > {tmp}/probe.pid\nexec sleep 60\n", encoding="utf-8")
+            slow.write_text('#!/bin/sh\necho $$ > "$PROBE_PID"\nexec sleep 60\n', encoding="utf-8")
             slow.chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}"}
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}",
+                   "PROBE_PID": str(Path(tmp) / "probe.pid")}
             proc = subprocess.Popen([sys.executable, str(HERE / "run_capped.py"), "--seconds", "60", "--background",
                                      "--", sys.executable, "-c", "pass"], env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -421,6 +424,91 @@ class RunCappedTests(unittest.TestCase):
             proc.send_signal(signal.SIGTERM)
             self.assertEqual(proc.wait(timeout=30), 128 + signal.SIGTERM)
             self.assertIs(process_liveness.pid_alive(probe_pid), False)
+
+    def test_a_budget_spent_by_the_launch_is_a_timeout_even_when_the_child_succeeded(self) -> None:
+        # The launch itself uses up the cap. The child exits 0 before the first
+        # wait, so wait(timeout=0) returns success; the deadline decides, not
+        # the child's status, and the group is cleaned up.
+        import run_capped
+        real_popen = subprocess.Popen
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = Path(tmp) / "bg.pid"
+            code = ("import subprocess, sys\n"
+                    "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                    "open(sys.argv[1], 'w').write(str(c.pid))\n")
+
+            def slow_launch(*args, **kwargs):
+                proc = real_popen(*args, **kwargs)
+                time.sleep(1.5)  # the launch outlasts the 1s cap; the child is long gone
+                return proc
+
+            with unittest.mock.patch.object(run_capped.subprocess, "Popen", slow_launch), \
+                    unittest.mock.patch.object(run_capped, "SETTLE_S", 0.1):
+                status = run_capped.main(["run_capped.py", "--seconds", "1", "--",
+                                          sys.executable, "-c", code, str(pidfile)])
+            self.assertEqual(status, 124)
+            bg = int(pidfile.read_text(encoding="utf-8"))
+            for _ in range(50):
+                if not process_liveness.pid_alive(bg):
+                    break
+                time.sleep(0.1)
+            self.assertIs(process_liveness.pid_alive(bg), False)
+
+    def test_invalid_durations_never_run_the_command_or_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "ran"
+            code = f"open({str(marker)!r}, 'w').write('x')"
+            for bad in ("inf", "-inf", "nan", "0", "-5", "-0.0"):
+                for flags in ([], ["--background"]):
+                    with self.subTest(seconds=bad, flags=flags):
+                        proc = subprocess.run(
+                            [sys.executable, str(HERE / "run_capped.py"), "--seconds=" + bad, *flags, "--",
+                             sys.executable, "-c", code],
+                            capture_output=True, text=True, encoding="utf-8", check=False, timeout=40)
+                        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+                        self.assertFalse(marker.exists())
+            # Control: a finite positive budget runs the same command.
+            ok = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds=30", "--",
+                                 sys.executable, "-c", code], capture_output=True, text=True,
+                                encoding="utf-8", check=False, timeout=40)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertTrue(marker.exists())
+
+    def test_term_during_the_spawn_is_deferred_until_the_group_is_owned(self) -> None:
+        # A TERM that arrives while the child is being launched must stop the
+        # child's group, not unwind the wrapper and orphan it.
+        import run_capped
+        real_popen = subprocess.Popen
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = Path(tmp) / "child.pid"
+            code = f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+
+            def term_mid_spawn(*args, **kwargs):
+                proc = real_popen(*args, **kwargs)
+                for _ in range(100):
+                    if pidfile.exists() and pidfile.read_text(encoding="utf-8").strip():
+                        break
+                    time.sleep(0.05)
+                os.kill(os.getpid(), signal.SIGTERM)  # blocked by the spawn, delivered after
+                return proc
+
+            old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+            try:
+                with unittest.mock.patch.object(run_capped.subprocess, "Popen", term_mid_spawn), \
+                        unittest.mock.patch.object(run_capped, "GRACE_S", 2.0):
+                    with self.assertRaises(SystemExit) as raised:
+                        run_capped.main(["run_capped.py", "--seconds", "60", "--",
+                                         sys.executable, "-c", code])
+            finally:
+                for s, handler in old.items():
+                    signal.signal(s, handler)
+            self.assertEqual(raised.exception.code, 128 + signal.SIGTERM)
+            pid = int(pidfile.read_text(encoding="utf-8"))
+            for _ in range(50):
+                if not process_liveness.pid_alive(pid):
+                    break
+                time.sleep(0.1)
+            self.assertIs(process_liveness.pid_alive(pid), False)
 
     def test_passes_the_command_status_through(self) -> None:
         self.assertEqual(self.run_capped(30, sys.executable, "-c", "raise SystemExit(7)").returncode, 7)
