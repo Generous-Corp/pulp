@@ -14600,6 +14600,10 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 
 `tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.
 
+## A daily Linux-only dispatch of build.yml
+
+`linux-nightly.yml` dispatches `build.yml` on `main` daily with `run_windows=false run_macos=false` and reports the run's outcome through `offgate-report.yml` (lane `linux-nightly`), binding the run by a `correlation_id` input that names a `dispatch-correlation` step. `run_macos` (default true) removes the macOS leg from a plain `workflow_dispatch` matrix only; a `pr_number` dispatch always keeps it, and pull_request, merge_group and push ignore it. On a Linux-only dispatch the `macos` aliases skip under their `-unused` names and the run uses the `build-linux-only-<ref>` concurrency group. Read the Linux result there. `linux-nightly.yml` is `schedule` only, because it holds `actions: write` and a dispatch would run the selected branch's copy; for a manual Linux run use `gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false` (no off-gate report). Each of its jobs declares its own permissions; `test_build_pr_dispatch.py` pins the trigger set and the grants.
+
 ## A merge group runs the macOS leg only
 
 `resolve-provider` leaves the Linux leg out of the `merge_group` matrix, as it does Windows. That leg was advisory (`continue-on-error`) and failed 86 of 86 runs in two days; the `pull_request` Linux leg and `linux` alias are unchanged. A merge-group run that shows no `Linux (x64)` job is expected. Restore the leg when the `PARKED/linux` issues are closed.
