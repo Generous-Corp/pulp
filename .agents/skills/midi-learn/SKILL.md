@@ -106,6 +106,11 @@ worked example is `examples/midi-learn-demo/`.
   selector CCs 98..101 are never learned as 7-bit controllers.
 - Replaying the same selector bytes keeps the data transaction; a different
   selection forgets the data MSB and LSB.
+- Order is by where a controller *started*, not which completed first. An
+  NRPN/RPN counts from the first selector of its current selection (a changed
+  selector or the other family starts over; the same bytes repeated keep the
+  start), and a 14-bit pair from its first half. A CC the protocol consumes is
+  never half of a pair. `detail::scan_multi` does both in one pass.
 
 ## Forge reachability
 

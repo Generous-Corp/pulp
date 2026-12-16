@@ -131,45 +131,99 @@ struct LearnCandidate {
     MidiSource source{};
 };
 
-/// The first NRPN/RPN data entry or increment, started at its first selector.
-inline LearnCandidate first_nrpn(std::span<const RawMidi> burst) {
-    NrpnDecoder nrpn;
-    DecodedMidi d;
-    std::array<std::ptrdiff_t, 16> selector_start;
-    selector_start.fill(-1);
-    for (std::size_t i = 0; i < burst.size(); ++i) {
-        const RawMidi& m = burst[i];
-        const uint8_t n = m.data1 & 0x7F;
-        if (m.type() == 0xB0 && n >= kCcNrpnLsb && n <= kCcRpnMsb &&
-            selector_start[m.channel()] < 0)
-            selector_start[m.channel()] = static_cast<std::ptrdiff_t>(i);
-        if (nrpn.feed(m, d)) {
-            const auto from = selector_start[m.channel()];
-            return {true, from < 0 ? i : static_cast<std::size_t>(from), d.source};
-        }
-    }
-    return {};
-}
+/// Every multi-message controller in a burst that completed, each with where
+/// it began. The scan makes one pass so that both kinds share the protocol's
+/// notion of which messages belong to an NRPN/RPN transaction:
+///  - an NRPN/RPN data entry or increment starts at the first selector of its
+///    *current* selection. A selection that is replaced (a different selector
+///    value, or the other family) starts over; an abandoned partial one does
+///    not lend its position to the next, and repeating the same selector
+///    bytes keeps the position;
+///  - a 14-bit pair starts at its first half and is judged by where it began,
+///    not by which pair completed first. A CC the protocol consumes (CC 6, 38,
+///    96, 97 under a held selection) is never half of a pair.
+struct MultiCandidates {
+    static constexpr std::size_t kMax = 16;
+    std::array<LearnCandidate, kMax> nrpn{};
+    std::size_t nrpn_count = 0;
+    std::array<LearnCandidate, kMax> cc14{};
+    std::size_t cc14_count = 0;
+};
 
-/// The first 14-bit CC pair with both halves seen, started at its first half.
-inline LearnCandidate first_cc14(std::span<const RawMidi> burst) {
+inline MultiCandidates scan_multi(std::span<const RawMidi> burst) {
+    struct Selection {
+        bool any = false;
+        bool is_nrpn = true;
+        bool has_msb = false;
+        bool has_lsb = false;
+        uint8_t msb = 0;
+        uint8_t lsb = 0;
+        std::size_t start = 0;
+    };
+    MultiCandidates out;
+    NrpnDecoder nrpn;
     Cc14Decoder cc14;
     DecodedMidi d;
+    std::array<Selection, 16> selection{};
     std::array<std::array<std::ptrdiff_t, 32>, 16> first;
     for (auto& row : first)
         row.fill(-1);
+
     for (std::size_t i = 0; i < burst.size(); ++i) {
         const RawMidi& m = burst[i];
+        const uint8_t ch = m.channel();
         const uint8_t n = m.data1 & 0x7F;
-        if (m.type() == 0xB0 && n < 64) {
-            auto& at = first[m.channel()][n % 32];
+        const bool cc = m.type() == 0xB0;
+        const bool selector = cc && n >= kCcNrpnLsb && n <= kCcRpnMsb;
+        const bool consumed = cc && (selector || (nrpn.selected(ch) && is_data_entry_cc(n)));
+
+        if (selector) {
+            Selection& sel = selection[ch];
+            const bool is_nrpn = n == kCcNrpnMsb || n == kCcNrpnLsb;
+            const bool is_msb = n == kCcNrpnMsb || n == kCcRpnMsb;
+            const uint8_t v = m.data2 & 0x7F;
+            const bool replaces =
+                sel.any && sel.is_nrpn == is_nrpn &&
+                (is_msb ? sel.has_msb && sel.msb != v : sel.has_lsb && sel.lsb != v);
+            if (!sel.any || sel.is_nrpn != is_nrpn || replaces) {
+                sel = {};
+                sel.any = true;
+                sel.is_nrpn = is_nrpn;
+                sel.start = i;
+            }
+            (is_msb ? sel.has_msb : sel.has_lsb) = true;
+            (is_msb ? sel.msb : sel.lsb) = v;
+        }
+
+        if (nrpn.feed(m, d)) {
+            const LearnCandidate found{true, selection[ch].start, d.source};
+            // A sweep repeats one controller many times; keep each distinct one once.
+            const bool known = std::any_of(
+                out.nrpn.begin(), out.nrpn.begin() + out.nrpn_count, [&](const LearnCandidate& c) {
+                    return c.start == found.start && c.source == found.source;
+                });
+            if (!known && out.nrpn_count < out.nrpn.size())
+                out.nrpn[out.nrpn_count++] = found;
+        }
+
+        if (cc && !consumed && n < 64) {
+            auto& at = first[ch][n % 32];
             if (at < 0)
                 at = static_cast<std::ptrdiff_t>(i);
+            if (cc14.feed(m, d) && d.max_raw == 16383) {
+                const LearnCandidate found{
+                    true, static_cast<std::size_t>(first[ch][d.source.number]), d.source};
+                const bool known =
+                    std::any_of(out.cc14.begin(), out.cc14.begin() + out.cc14_count,
+                                [&](const LearnCandidate& c) {
+                                    return c.start == found.start && c.source == found.source;
+                                });
+                if (!known && out.cc14_count < out.cc14.size())
+                    out.cc14[out.cc14_count++] = found;
+            }
         }
-        if (cc14.feed(m, d) && d.max_raw == 16383)
-            return {true, static_cast<std::size_t>(first[m.channel()][d.source.number]), d.source};
     }
-    return {};
+    return out;
 }
 
 } // namespace detail
@@ -201,10 +255,14 @@ inline LearnResult classify_learn_sequence(std::span<const RawMidi> burst) {
 
     // Earliest start wins; at the same start the multi-message controller
     // (which contains the simple one) beats the 7-bit reading.
-    detail::LearnCandidate best = detail::first_nrpn(burst);
-    const detail::LearnCandidate pair = detail::first_cc14(burst);
-    if (pair.found && (!best.found || pair.start < best.start))
-        best = pair;
+    detail::LearnCandidate best;
+    const detail::MultiCandidates multi = detail::scan_multi(burst);
+    for (std::size_t k = 0; k < multi.nrpn_count; ++k)
+        if (!best.found || multi.nrpn[k].start < best.start)
+            best = multi.nrpn[k];
+    for (std::size_t k = 0; k < multi.cc14_count; ++k)
+        if (!best.found || multi.cc14[k].start < best.start)
+            best = multi.cc14[k];
     if (simple.found && (!best.found || simple.start < best.start))
         best = simple;
     if (!best.found)

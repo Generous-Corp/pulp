@@ -429,6 +429,43 @@ RawMidi bend(uint8_t ch, uint8_t lsb, uint8_t msb) {
 }
 } // namespace
 
+TEST_CASE("learn: start order beats completion order and ownership follows the protocol",
+          "[state][midi-learn][classify][order]") {
+    // Channel 0 starts selecting an NRPN first, channel 1 starts later but sends
+    // its data first: the one that started first.
+    auto r = classify_learn_sequence(std::vector<RawMidi>{
+        cc(0, 99, 1), cc(1, 99, 2), cc(1, 98, 3), cc(1, 6, 50), cc(0, 98, 4), cc(0, 6, 60)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 4});
+
+    // Two 14-bit pairs interleaved: pair 2 completes first, pair 1 began first.
+    r = classify_learn_sequence(
+        std::vector<RawMidi>{cc(0, 1, 5), cc(0, 2, 6), cc(0, 34, 7), cc(0, 33, 8)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc14, 0, 1});
+
+    // An abandoned NRPN selection does not lend its position to a later RPN
+    // selection: the bend between them came first.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), bend(0, 0, 64), cc(0, 101, 0),
+                                                     cc(0, 100, 0), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // Repeating the same selector bytes keeps the transaction's start, so the
+    // NRPN still began before the bend.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), bend(0, 0, 64),
+                                                     cc(0, 99, 1), cc(0, 98, 2), cc(0, 6, 5)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+
+    // A standalone CC 6 followed by a selection and the selected CC 38: the
+    // CC 38 belongs to the NRPN transaction, so CC 6 stays a 7-bit controller.
+    r = classify_learn_sequence(
+        std::vector<RawMidi>{cc(0, 6, 10), cc(0, 99, 1), cc(0, 98, 2), cc(0, 38, 5)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc7, 0, 6});
+}
+
 TEST_CASE("learn: the earliest controller wins whatever its protocol",
           "[state][midi-learn][classify][order]") {
     // A pitch bend, then a complete NRPN selection and data entry: the bend.
@@ -527,4 +564,9 @@ TEST_CASE("apply_relative accepts any tick count", "[state][midi-learn][relative
     const int extreme = std::numeric_limits<int>::min();
     CHECK(apply_relative(0.5f, extreme) == 0.0f);
     CHECK(apply_relative(0.5f, std::numeric_limits<int>::max()) == 1.0f);
+    // With acceleration the tick magnitude feeds the gain, so a wrapped abs()
+    // would flip the sign of the move instead of only saturating it.
+    const RelativeConfig accel{0.01f, 0.5f};
+    CHECK(apply_relative(0.5f, extreme, accel) == 0.0f);
+    CHECK(apply_relative(0.5f, std::numeric_limits<int>::max(), accel) == 1.0f);
 }
