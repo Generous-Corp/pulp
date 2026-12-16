@@ -548,7 +548,10 @@ class DriftCheckTest(FamilyFixture):
     def check(self, touched: list[str] | None, merge_group: bool = False,
               build: str = "/b", mode: str = "--check", extra_script: str | None = None,
               extra_labels: list[str] | None = None, extra_args: list[str] | None = None,
-              script_body: str = "", sharded: bool = False) -> int:
+              script_body: str = "", sharded: bool = False,
+              real_env: dict[str, str] | None = None) -> int:
+        """`real_env` runs the real merge-group/strict decision under that
+        environment instead of the `merge_group` stand-in."""
         self.tests.clear()
         self.add_whole_tree()
         self.write("tools/scripts/test_a.py", script_body)
@@ -575,11 +578,20 @@ class DriftCheckTest(FamilyFixture):
         inventory.load_codemodel_targets = lambda _build: model()
         families.script_test_inputs.resolve_base = lambda _root, _base: None if touched is None else "base"
         families.script_test_inputs.changed_files = lambda _root, _base: set(touched or [])
-        families.script_test_inputs.advisory_here = lambda: merge_group
+        if real_env is None:
+            families.script_test_inputs.advisory_here = lambda: merge_group
+        saved_env = {k: os.environ.get(k) for k in ("GITHUB_EVENT_NAME", "PULP_SCRIPT_INPUTS_STRICT")}
+        for key in saved_env:
+            os.environ.pop(key, None)
+        os.environ.update(real_env or {})
         try:
             return families.main(["--repo-root", str(self.root), "--build-dir", build, mode,
                                   *(extra_args or [])])
         finally:
+            for key, value in saved_env.items():
+                os.environ.pop(key, None)
+                if value is not None:
+                    os.environ[key] = value
             inventory.codemodel_reply_available = saved_reply
             (inventory.load_ctest_json, inventory.load_codemodel_targets,
              families.script_test_inputs.resolve_base, families.script_test_inputs.changed_files,
@@ -873,6 +885,37 @@ class DriftCheckTest(FamilyFixture):
     def test_drift_is_advisory_for_unrelated_changes_and_in_merge_groups(self) -> None:
         self.assertEqual(self.check(["core/view/src/widgets.cpp", "docs/guides/local-ci.md"]), 0)
         self.assertEqual(self.check(["tools/scripts/test_a.py"], merge_group=True), 0)
+
+
+    # 13762 was fresh alone and stale combined with a change already on main (it
+    # read the new toolchain_guard.py through the `tools/scripts` directory), and
+    # the merge group's advisory warning let it land. The families ctest runs
+    # strict, so the same drift blocks there.
+    # 13762 was fresh alone and stale combined with a change already on main (it
+    # read the new toolchain_guard.py through the `tools/scripts` directory), and
+    # the merge group's advisory warning let it land. The families ctest runs
+    # strict, so the same drift blocks there.
+    GROUP = {"GITHUB_EVENT_NAME": "merge_group"}
+
+    def test_default_merge_group_run_only_warns(self) -> None:
+        self.assertEqual(self.check(["tools/scripts/test_a.py"], real_env=self.GROUP), 0)
+
+    def test_strict_merge_group_run_blocks_on_stale_families(self) -> None:
+        self.assertEqual(self.check(["tools/scripts/test_a.py"],
+                                    real_env={**self.GROUP, "PULP_SCRIPT_INPUTS_STRICT": "1"}), 1)
+
+    def test_strict_merge_group_run_still_ignores_unrelated_changes(self) -> None:
+        self.assertEqual(self.check(["docs/guides/local-ci.md"],
+                                    real_env={**self.GROUP, "PULP_SCRIPT_INPUTS_STRICT": "1"}), 0)
+
+    def test_the_families_ctest_is_registered_strict(self) -> None:
+        cmake = (Path(__file__).resolve().parents[2] / "test" / "cmake" / "quality_tests.cmake").read_text(
+            encoding="utf-8")
+        block = cmake.split("add_test(NAME changed-surface-script-families-drift", 1)[1].split(
+            "# A bounded run's base configure", 1)[0]
+        self.assertIn("ENVIRONMENT PULP_SCRIPT_INPUTS_STRICT=1", block)
+        # Only this check: the script-inputs fragment check keeps its advisory group run.
+        self.assertEqual(cmake.count("PULP_SCRIPT_INPUTS_STRICT"), 1)
 
 
 class StaticCheckTest(FamilyFixture):

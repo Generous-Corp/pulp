@@ -3873,6 +3873,13 @@ same tree write byte-identical lists, so never hand-drop `auval-*` entries
 or rename a build-dir path; if the two differ, the generator is wrong.
 `PULP_SCRIPT_INPUTS_STRICT=1` makes it block anywhere.
 
+Exception: `changed-surface-script-families-drift` is registered strict, so it blocks in
+a merge group too. #13762 was fresh on its branch, and stale combined with main's
+`a2t-repin-selftest` and `prepush-affected-tests` (they name the `tools/scripts`
+directory, so they read the new `toolchain_guard.py`); the advisory group run let it
+land and every later branch failed `gates.sh` "generated test manifests". If a
+group is ejected on it, regenerate with `--configure-only --write` and push once.
+
 ## The affected-tests shadow annotation selects nothing
 
 Merge-group `macos` jobs carry a `pulp-affected-tests-shadow/v1` notice
