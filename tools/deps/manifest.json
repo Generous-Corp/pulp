@@ -1374,7 +1374,7 @@
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["skia::skia"],
-      "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. Linux, Windows, Android closure exports and all three macOS selectors use chrome/m158-attested.2, matching the assets in gpu-runtime's renderer lock. The universal macOS archive includes a Dawn patch that selects the Metal shader language version from the running macOS so Graphite shaders compile in plug-in hosts built against old SDKs. iOS and Wasm use the chrome/m158 release at the same Skia and Dawn source revisions. Visual harness determinism also pins the bundled HarfBuzz and ICU DEPS revisions.",
+      "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. Linux, Windows, Android closure exports and all three macOS selectors use chrome/m158-attested.2, matching the assets in gpu-runtime's renderer lock. The universal macOS archive includes a Dawn patch that selects the Metal shader language version from the running macOS so Graphite shaders compile in plug-in hosts built against old SDKs. iOS and Wasm use the chrome/m158 source revisions, with iOS archives from chrome/m158-attested.2. Visual harness determinism also pins the bundled HarfBuzz and ICU DEPS revisions.",
       "vellum_mirror_renderer": {
         "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip",
         "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
@@ -1407,12 +1407,14 @@
             "sha256": "17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1"
           },
           "ios-device-arm64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-ios-device-arm64-gpu-release.zip",
-            "sha256": "56a76f22b30a2a045e7dc72bf645221b403408a2d8aaf01081ffe05937e052ca"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-ios-device-arm64-gpu-release.zip",
+            "release_tag": "chrome/m158-attested.2",
+            "sha256": "a7fa6acf1a9ca0f7d208e7ec913bbfe65d8acef1b0cf909e84c00b5dbb8c5070"
           },
           "ios-simulator-arm64-x86_64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
-            "sha256": "e446cbfa3302026ce055dd9eae980f466cac89f8f9ad50b07e5b2aa4989d1488"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
+            "release_tag": "chrome/m158-attested.2",
+            "sha256": "c112e1f0866891cd356c096c05b435f26e11381e4e81de81fb0cbf36dd2a4cb8"
           },
           "linux-arm64": {
             "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-linux-arm64-gpu-release.zip",
