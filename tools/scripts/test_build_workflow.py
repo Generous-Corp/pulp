@@ -1284,6 +1284,21 @@ class CleanMergeLaneTest(unittest.TestCase):
         # One tier notice per lane: deferred, clean-merge, or fast.
         self.assertEqual(body.count("title=shipyard-test-tier::"), 3)
 
+    def test_merge_queue_wording_names_every_way_a_merge_group_passes(self) -> None:
+        body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
+        summary = body[body.index("contract lane, the merge queue builds and tests"):]
+        summary = summary[:summary.index("GITHUB_STEP_SUMMARY")]
+        for path in ("a full build and test", "a skip-safe result", "exact-tree receipt"):
+            self.assertIn(path, summary)
+        root = Path(__file__).resolve().parents[2]
+        for doc in ("docs/guides/local-ci.md", ".agents/skills/ci/SKILL.md"):
+            text = " ".join((root / doc).read_text(encoding="utf-8").split())
+            with self.subTest(doc=doc):
+                # Stale since `merge-queue` exists: unset is not "every pull request full".
+                self.assertNotIn("Unless it is exactly `true`, every pull request takes the full lane", text)
+                self.assertNotIn("exactly `true`, every pull request runs the full macOS lane", text)
+                self.assertNotIn("Every pull request then takes the full lane", text)
+
     def test_the_contract_lanes_notice_is_valid_json_in_both_modes(self) -> None:
         body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
         script = body[body.index('if [ "$PULP_MACOS_LANE" = contract ]; then'):]

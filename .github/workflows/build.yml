@@ -3457,9 +3457,10 @@ jobs:
                 echo "This pull request into main took the macOS contract lane"
                 echo "(PULP_MACOS_PR_GATING=merge-queue): this leg configured without building"
                 echo "and ran only the \`pr-fast\` and \`pr-guard\` tiers. Its green is not a"
-                echo "macOS build or test result. Its merge group's \`macos\` check builds and"
-                echo "tests the commit that lands unless that commit is skip-safe, and a failure"
-                echo "there ejects the pull request. To build this head now, dispatch"
+                echo "macOS build or test result. Its merge group's \`macos\` check is satisfied"
+                echo "by a full build and test of the commit that lands, a skip-safe result, or a"
+                echo "verified exact-tree receipt, and a failure there ejects the pull request."
+                echo "To build this head now, dispatch"
                 echo "\`build.yml\` on this branch with \`pr_number\`."
               } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             else
