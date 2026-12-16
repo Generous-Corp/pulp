@@ -5017,6 +5017,19 @@ TEST_CASE("AU compact state is much smaller than the legacy envelope",
     }
 }
 
+// True when this test binary is built with AddressSanitizer.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr bool kAsanBuild = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+constexpr bool kAsanBuild = true;
+#else
+constexpr bool kAsanBuild = false;
+#endif
+#else
+constexpr bool kAsanBuild = false;
+#endif
+
 TEST_CASE("AU compact state save time is bounded by copy and table-driven CRC",
           "[au][auv2][state][compact]") {
     g_many_param_count = 500;
@@ -5060,8 +5073,33 @@ TEST_CASE("AU compact state save time is bounded by copy and table-driven CRC",
     CAPTURE(compact_us, envelope_us, bitwise_us);
     // Not slower than the envelope save (copy and CRC dominate both) ...
     REQUIRE(compact_us < envelope_us * 2.0);
-    // ... and far cheaper than the old bitwise-checksum save.
-    REQUIRE(compact_us * 4.0 < bitwise_us);
+    // ... and far cheaper than the old bitwise-checksum save. AddressSanitizer
+    // checks every byte the table-driven CRC reads, which costs more than the
+    // bitwise loop's register work, so the ratio measures the instrumentation
+    // there (the 2026-12-15 main run saw compact 5179 us, bitwise 2887 us).
+    if (kAsanBuild) {
+        SUCCEED("the compact-versus-bitwise ratio is not measurable under AddressSanitizer");
+    } else {
+        REQUIRE(compact_us * 4.0 < bitwise_us);
+    }
+}
+
+TEST_CASE("The AU compact save-time ratio is asserted only without AddressSanitizer",
+          "[au][auv2][state][compact]") {
+    // Control: this build's detection must agree with the compiler's own macros,
+    // so the ratio check is dropped exactly where the instrumentation distorts it.
+#if defined(__SANITIZE_ADDRESS__)
+    constexpr bool compiler_says_asan = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    constexpr bool compiler_says_asan = true;
+#else
+    constexpr bool compiler_says_asan = false;
+#endif
+#else
+    constexpr bool compiler_says_asan = false;
+#endif
+    REQUIRE(kAsanBuild == compiler_says_asan);
 }
 
 TEST_CASE("AU compact state rejects malformed blobs without changing state",

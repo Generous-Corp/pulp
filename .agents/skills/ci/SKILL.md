@@ -867,7 +867,7 @@ prefix) to match a glob, so only the scheduled standing pass approves; a HOLD
 from any session still counts. A reviewer tab outside that pass needs its
 session listed. The key only takes effect through the Shipyard commit pinned in
 `.github/workflows/review-verdict.yml`, so keep that pin at a version that reads it.
-The pin is Shipyard v0.407.0 (`44721a9f`): since v0.386.0 the commit status
+The pin is Shipyard v0.514.0 (`acb0339c`): since v0.386.0 the commit status
 is `pending` (`awaiting reviewer verdict for head <sha>`), not `failure`, while
 a head only awaits its reviewer; `failure` means a counted HOLD or an
 unreadable review. The check run itself stays red in both cases, so a pending
@@ -1611,7 +1611,10 @@ an advisory hosted job that `needs: build` (`flake-exoneration-shadow`,
 `test-receipts-shadow`); what reads the build tree stays. Never add a file to
 the `test-receipts-macos` artifact: its readers refuse any archive that holds
 more than `test-receipts.json`, so the measurement travels as
-`test-receipts-eval-macos`. Editing `tools/ci/test_receipts_shadow.py`
+`test-receipts-eval-macos`. A pull-request head measurement travels as
+`test-receipts-eval-macos-pr` and is read only for the same PR, run id and
+repository (never a fork), after the run record is checked and with the decoded size capped;
+only runs of the full macOS CTest step produce one; it never becomes a trusted receipt. Editing `tools/ci/test_receipts_shadow.py`
 changes its policy digest, so every receipt key rotates once and
 `would_skip` reads near zero until new receipts accrue.
 
@@ -2268,7 +2271,7 @@ consequences worth knowing before you debug:
   platform-gated (`darwin`, `platform.system()`, `shutil.which("codesign")` and
   similar) or imports yaml/numpy/PIL: on Linux such a test skips its macOS half
   and still exits 0, which is a pass it never earned. Reproduce with
-  `python3.12 tools/ci/source_selftests.py run` after temporarily renaming
+  `python3 tools/ci/source_selftests.py run` after temporarily renaming
   `build/`, which is the lane's condition.
 - The lane is three jobs. `Version & skill sync checks` runs the shared part.
   `Exclusive source selftests 1/2` and `2/2` run the `PROCESSORS` > 1 entries,
@@ -2615,6 +2618,16 @@ never read it as coverage evidence. `PULP_DIFF_COVER_IGNORE_STARVATION=1` forces
 build, and a direct `tools/scripts/local_diff_cover.sh` or `pulp coverage diff`
 never skips.
 
+### Run the Pulp ledger against an unreleased Vellum build
+
+`vellum-product-smoke.yml` (workflow_dispatch) takes a platform
+(darwin-arm64, windows-x64, windows-arm64, linux-x64, linux-arm64) and, optionally,
+`vellum_run_id` plus `vellum_artifact` (`vellum-ci-sdk-<platform>`, an
+install tree carrying `vellum-artifact.json`). With both set, that run's SDK
+artifact replaces the `pulp.lock` pin and the ledger runs in Vellum mode
+against it. Leave them empty to smoke the pinned SDK. The artifact name must
+match the platform; `tools/ci/vellum_product_smoke.py` refuses any other.
+
 ### A PR does not re-pin `gpu-vellum-handoff.yaml` — the version bot does
 
 `docs/status/gpu-vellum-handoff.yaml` pins every referenced Pulp path to an
@@ -2905,7 +2918,7 @@ still require full history; changed-path classification does not.
 
 The preamble also cannot inherit its Python contract from an interactive shell.
 macOS LaunchAgents default to `/usr/bin:/bin:/usr/sbin:/sbin`; on hosts where
-`/usr/bin/python3` is 3.9, importing the classifier fails before it can request
+`/usr/bin/python3` is 3.9, importing the classifier fails before it can request <!-- toolchain-guard: skip describes the macOS system interpreter, not a command to run -->
 the conservative full build because `.shipyard/config.toml` requires
 `tomllib`. Keep the classifier step's explicit Homebrew/user-bin PATH, resolve
 one interpreter through `tools/ci/find_python311.py`, and use that exact
@@ -4051,9 +4064,10 @@ regeneration too.
 
 The merge-group and full-suite `macos` jobs carry one
 `a2t-scope-history-headroom` annotation (`tools/ci/a2t_headroom_annotation.py`,
-fed by the guard test via `PULP_A2T_HEADROOM_OUT`). A `::warning` from 60% of
-`A2T_SCOPE_HISTORY_LIMIT` is advance notice; past 75% the required gate is
-already red on every PR for a reason unrelated to any change. Re-pin only
+fed by the guard test via `PULP_A2T_HEADROOM_OUT`). The warning starts at 60%
+of `A2T_SCOPE_HISTORY_LIMIT`. Past 75%, the headroom check is advisory for
+PRs and merge groups whose diff touches no A2T scope path. The history walk
+still fails if the count exceeds the hard limit. Re-pin only
 `A2T_SCOPE_HISTORY_BASE` on protected main (contract row 22), choosing the base
 from a full-history checkout: m3's primary checkout is shallow and a blob:none
 partial clone, so a local walk there can miscount. Do not re-pin the GPU
@@ -10566,7 +10580,7 @@ on any V8 or choc change before landing.
 The `macOS local smoke` job resolves `runs-on` from
 `PULP_LOCAL_MACOS_RUNS_ON_JSON` first and falls back to hosted `macos-15` only
 when the local selector variable is absent. On the persistent local runner,
-this job deliberately uses the installed `python3.12` and a worktree-local venv
+this job deliberately uses the installed `python3.12` and a worktree-local venv <!-- toolchain-guard: skip names the installed interpreter on the persistent local runner -->
 instead of `actions/setup-python`, because that action defaults to GitHub's
 hosted `/Users/runner` toolcache path and can fail before tests start.
 
@@ -13362,9 +13376,10 @@ produces, a one-line `int main` included, sits at 70% CPU forever with a
 The Linux nightly keeps the default `fuzzer,address`.
 
 ```sh
+LLVM_PREFIX="$(brew --prefix llvm@21)"
 cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DCMAKE_C_COMPILER=/opt/homebrew/opt/llvm@21/bin/clang \
-  -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm@21/bin/clang++ \
+  -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \
+  -DCMAKE_CXX_COMPILER="$LLVM_PREFIX/bin/clang++" \
   -DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)" \
   -DPULP_BUILD_TESTS=ON -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=OFF \
   -DPULP_ENABLE_FUZZING=ON -DPULP_FUZZ_SANITIZERS=fuzzer
@@ -14538,3 +14553,7 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 ## Python test entrypoint last
 
 `tools/scripts/python_test_entrypoint_lint.py` runs in `gates.sh` and fails a `test_*.py` or `*_test.py` file whose `if __name__ == "__main__":` block is not the last top-level statement. A test class defined below the entrypoint never runs when the file is executed directly.
+
+## A merge group runs the macOS leg only
+
+`resolve-provider` leaves the Linux leg out of the `merge_group` matrix, as it does Windows. That leg was advisory (`continue-on-error`) and failed 86 of 86 runs in two days; the `pull_request` Linux leg and `linux` alias are unchanged. A merge-group run that shows no `Linux (x64)` job is expected. Restore the leg when the `PARKED/linux` issues are closed.
