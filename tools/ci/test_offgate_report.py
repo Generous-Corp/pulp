@@ -518,7 +518,7 @@ class LiveTrackerStateTests(unittest.TestCase):
     def test_a_replacement_in_progress_keeps_the_issue_open_until_it_finishes_green(self):
         lane = {"lane": "hb", "workflow": "hb.yml", "job": None, "severity": "advisory",
                 "platform": "any", "area": "ci", "max_hours": 48}
-        fresh = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fresh = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # clock-ok: cmd_heartbeat reads the real clock; the run is made fresh relative to it
         running = {"id": 20, "status": "in_progress", "conclusion": None, "created_at": fresh,
                    "head_sha": "a" * 40, "html_url": "https://example.test/runs/20"}
         calls = run_live_heartbeat(lane, LiveTrackerApi([running], issues=[self.TRACKER]))
