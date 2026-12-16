@@ -333,7 +333,11 @@ class LinuxRoutingTest(unittest.TestCase):
             "EXPLICIT_WINDOWS_RUNNER_SELECTOR_JSON": "",
             "CONFIGURED_LINUX_RUNNER_SELECTOR_JSON": json.dumps(LOCAL_LINUX),
             "WORKFLOW_DISPATCH_LINUX_SELECTOR": "", "DISPATCH_PR_NUMBER": pr_number,
-            "WORKFLOW_DISPATCH_RUN_WINDOWS": "false", "WORKFLOW_DISPATCH_RUN_MACOS": run_macos,
+            "WORKFLOW_DISPATCH_RUN_WINDOWS": "false",
+            # The value comes from build.yml's own env mapping, evaluated with the
+            # dispatch input the launcher sends, so a removed or miswired mapping
+            # changes the matrix this helper builds.
+            "WORKFLOW_DISPATCH_RUN_MACOS": self._mapped_run_macos(run_macos),
             "WORKFLOW_DISPATCH_MACOS_SELECTOR": "",
             "LOCAL_MACOS_RUNS_ON_JSON": json.dumps(["self-hosted", "macOS", "ARM64", "pulp-build"]),
             "OVERFLOW_MACOS_RUNS_ON_JSON": "local-only",
@@ -351,6 +355,25 @@ class LinuxRoutingTest(unittest.TestCase):
                 if line.startswith("matrix_json="):
                     return [leg["key"] for leg in json.loads(line.split("=", 1)[1])["include"]]
         raise AssertionError("resolver emitted no matrix_json")
+
+    def _mapped_run_macos(self, run_macos: str) -> str:
+        mapping = self.env.get("WORKFLOW_DISPATCH_RUN_MACOS", "")
+        if run_macos == "":
+            return ""
+        value = _eval(mapping, {"inputs.run_macos": run_macos == "true"}) if mapping else ""
+        return "" if value is None else str(value).lower()
+
+    def test_the_resolver_reads_run_macos_and_run_windows_from_the_dispatch_inputs(self) -> None:
+        self.assertEqual(self.env["WORKFLOW_DISPATCH_RUN_MACOS"], "${{ inputs.run_macos }}")
+        self.assertEqual(self.env["WORKFLOW_DISPATCH_RUN_WINDOWS"], "${{ inputs.run_windows }}")
+        inputs = workflow()[True]["workflow_dispatch"]["inputs"]
+        self.assertIs(inputs["run_macos"]["default"], True)
+        self.assertEqual(inputs["run_macos"]["type"], "boolean")
+        # The launcher's two opt-outs are inputs build.yml declares.
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        watch = next(st for st in launcher["jobs"]["dispatch"]["steps"] if st.get("id") == "watch")
+        for name in re.findall(r"-f \"?(\w+)=", watch["run"]):
+            self.assertIn(name, inputs)
 
     def test_run_macos_false_drops_the_macos_leg_of_a_dispatch_only(self) -> None:
         self.assertEqual(self._legs("workflow_dispatch", "false"), ["linux"])
@@ -1179,10 +1202,11 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
                     facts = {**_EVENTS[event], **extra}
                     name = _eval(jobs[job]["name"], facts)
                     runs = _truthy(_eval(jobs[job]["if"], facts)) is not False
-                    if job == "macos-cheap-first-blocked" and event in ("plain_dispatch",):
-                        continue
                     if owns:
-                        self.assertEqual(name == "macos" or runs, True)
+                        # The alias owns the name AND runs, or the required
+                        # context goes missing or runs under the wrong name.
+                        self.assertEqual(name, "macos")
+                        self.assertTrue(runs)
                     else:
                         self.assertNotEqual(name, "macos")
                         self.assertFalse(runs)
@@ -1245,6 +1269,10 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         # A run that never appears or never concludes is red ("missing"), and
         # only a success conclusion makes the launcher green.
         self.assertIn('echo "conclusion=missing" >> "$GITHUB_OUTPUT"', script)
+        # The reporter reads that literal as red, and success as green.
+        import offgate_report
+        self.assertEqual(offgate_report.classify("missing"), "red")
+        self.assertEqual(offgate_report.classify("success"), "green")
         self.assertIn('[ "$conclusion" = "success" ]', script)
         lanes = json.loads((ROOT / "tools/ci/offgate-lanes.json").read_text(encoding="utf-8"))["lanes"]
         lane = next(item for item in lanes if item["lane"] == "linux-nightly")
