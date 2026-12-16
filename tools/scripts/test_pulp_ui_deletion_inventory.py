@@ -229,11 +229,107 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
                 "core/render/include/pulp/render/skia_surface.hpp": "#pragma once\n",
                 "core/render/src/gpu_pass.cpp": "#include <pulp/render/skia_surface.hpp>\n",
                 "core/render/src/render_loop.cpp": "#include <pulp/render/skia_surface.hpp>\n",
+                # pulp-render still builds the GPU pass, so it is retained.
+                "core/render/CMakeLists.txt": "add_library(pulp-render src/gpu_pass.cpp src/render_loop.cpp)\n",
             })
             rows = inventory(root)["subsystems"]["core/render"]
         includes = {row["path"]: row for row in rows if row["kind"] == "include"}
         self.assertEqual(set(includes), {"core/render/src/gpu_pass.cpp"})
         self.assertEqual(includes["core/render/src/gpu_pass.cpp"]["disposition"], "blocks_deletion")
+
+    def test_render_disposition_follows_port_and_relocation_evidence(self):
+        pass_stems = ("draco_decoder", "ktx2_decoder", "gpu_pass", "gpu_pass_internal",
+                      "gpu_readback", "gpu_readback_layout")
+        wgsl_stems = ("wgsl_compile", "wgsl_diagnostics")
+        renderer_stems = ("renderer3d", "renderer3d_internal", "renderer3d_probe", "renderer3d_scene")
+        header_dir = "core/render/include/pulp/render"
+        files = {f"{header_dir}/{stem}.hpp": "#pragma once\n"
+                 for stem in (*pass_stems, *wgsl_stems, *renderer_stems, "skia_surface")}
+        fixture_groups = ((pass_stems, 29), (wgsl_stems, 6), (renderer_stems, 30))
+        for stems, count in fixture_groups:
+            for index in range(count):
+                stem = stems[index % len(stems)]
+                reference = (f"{header_dir}/{stem}.hpp" if index % 2
+                             else f"pulp/render/{stem}.hpp")
+                files[f"test/fixtures/{stems[0]}_{index}.json"] = json.dumps({"path": reference})
+        def render_cmake(gpu=True, wgsl=True, renderer3d=True, probes="pulp::render"):
+            built = [*(pass_stems if gpu else ()), *(wgsl_stems if wgsl else ()),
+                     *(("renderer3d", "renderer3d_scene") if renderer3d else ())]
+            return ("add_library(pulp-render " + " ".join(f"src/{stem}.cpp" for stem in built) + ")\n"
+                    "add_library(pulp::render ALIAS pulp-render)\n"
+                    "add_executable(pulp-renderer3d-probe src/renderer3d_probe.cpp)\n"
+                    f"target_link_libraries(pulp-renderer3d-probe PRIVATE {probes})\n"
+                    f"target_link_libraries(pulp-scene3d-inspect-native PRIVATE {probes})\n")
+
+        files["core/render/CMakeLists.txt"] = render_cmake()
+        for index, platform in enumerate(("ios", "ios", "linux", "win")):
+            files[f"integrations/legacy-platform-hosts/{platform}/src/host_{index}.mm"] = (
+                "#include <pulp/render/skia_surface.hpp>\n"
+            )
+        files["core/view/platform/mac/plugin_view_host_mac.mm"] = (
+            "#include <pulp/render/skia_surface.hpp>\n"
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, files)
+
+            def stage(path, contents):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(contents, encoding="utf-8")
+                subprocess.run(["git", "add", "--", path], cwd=root, check=True)
+
+            def check_counts(blocking, retained):
+                document = inventory(root)
+                rows = document["subsystems"]["core/render"]
+                blocks = [row for row in rows if row["disposition"] == "blocks_deletion"]
+                self.assertEqual((len(blocks), sum(row["consumer"] != "platform_host"
+                                 and row["path"] != "core/view/platform/mac/plugin_view_host_mac.mm"
+                                 for row in blocks)), (blocking, retained))
+                for row in rows:
+                    if row.get("target") or row["path"].startswith("test/fixtures/"):
+                        self.assertNotEqual(row["disposition"], "becomes_forwarder", row)
+                return document
+
+            check_counts(72, 67)
+            # A tracked claim of the migration releases nothing; only the build does (13786-r1-f1).
+            for marker in ("gpu-pass-ported", "wgsl-relocated", "renderer3d-consumers-relocated"):
+                stage(f".github/pulp-ui-deletion/{marker}", "verified\n")
+            check_counts(72, 67)
+            stage("core/render/CMakeLists.txt", render_cmake(gpu=False))
+            check_counts(43, 38)
+            # WGSL dropped from core/render but built nowhere else has not relocated.
+            stage("core/render/CMakeLists.txt", render_cmake(gpu=False, wgsl=False))
+            check_counts(43, 38)
+            stage("tools/wgsl/CMakeLists.txt",
+                  "add_library(pulp-wgsl src/wgsl_compile.cpp src/wgsl_diagnostics.cpp)\n")
+            document = check_counts(37, 32)
+            # A CMake file the lexer cannot read is not evidence that WGSL left core/render.
+            broken = "tools/legacy-render/CMakeLists.txt"
+            stage(broken, "add_library(pulp-render-extra src/wgsl_compile.cpp\n")
+            self.assertIn(broken, inventory(root)["unparsed_cmake"])
+            check_counts(43, 38)
+            subprocess.run(["git", "rm", "-q", "--cached", "--", broken], cwd=root, check=True)
+            document = check_counts(37, 32)
+            self.assertIn(f"{header_dir}/gpu_pass.hpp", document["deletion_paths"]["core/render"])
+            self.assertNotIn(f"{header_dir}/wgsl_diagnostics.hpp",
+                             document["deletion_paths"]["core/render"])
+            # Consumers on the Vellum renderer, while core/render still builds the legacy one:
+            # the probes stop consuming pulp-render, and the renderer3d sources stay held.
+            stage("core/render/CMakeLists.txt",
+                  render_cmake(gpu=False, wgsl=False, probes="pulp-vellum-renderer3d"))
+            check_counts(35, 30)
+            # A probe that still links the legacy renderer keeps the hold.
+            stage("core/render/CMakeLists.txt", render_cmake(
+                gpu=False, wgsl=False, renderer3d=False, probes="pulp-vellum-renderer3d pulp::render"))
+            check_counts(37, 32)
+            stage("core/render/CMakeLists.txt", render_cmake(
+                gpu=False, wgsl=False, renderer3d=False, probes="pulp-vellum-renderer3d"))
+            document = check_counts(5, 0)
+            self.assertIn(f"{header_dir}/renderer3d.hpp", document["deletion_paths"]["core/render"])
+            # Building the GPU pass again brings every dependent hold back.
+            stage("core/render/CMakeLists.txt", render_cmake(
+                gpu=True, wgsl=False, renderer3d=False, probes="pulp-vellum-renderer3d"))
+            check_counts(64, 59)
 
     def test_shared_source_is_not_deleted_with_a_retired_target(self):
         ledger = (
