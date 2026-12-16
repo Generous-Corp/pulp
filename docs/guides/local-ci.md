@@ -1160,6 +1160,17 @@ therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
 
+## A merge group runs the macOS leg only
+
+The advisory Linux leg of a merge group (`continue-on-error`, never a required
+context) failed 86 of 86 completed runs on 2026-12-14 and 2026-12-15, about 670
+runner-minutes a day, mostly on `generic browser HTML supplies the reference for
+--fail-below` (Chromium capture), the X11 popup focus test and, earlier,
+`pulp.vellum-closure-policy-selftest`. `resolve-provider` therefore leaves the
+Linux leg out of the matrix on `merge_group`, as it already does for Windows.
+Pull requests keep their Linux leg and `linux` alias. Linux full-suite coverage
+is tracked in the `PARKED/linux` issues; restore the leg once those pass.
+
 ## The nightly full build has a time budget and a freshness alarm
 
 `nightly-full-build.yml` is the only run of every test label the per-PR gate
@@ -1182,16 +1193,39 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   read or publish this file. Invalid data is ignored, so ctest keeps its
   default ordering. Successful trusted runs publish the updated file for the
   next ephemeral VM.
-- **The budget sits under the reaper's cutoff.** The job has
-  `timeout-minutes: 232`, with step budgets of 115 for the build and 95 for
-  ctest. A run that overruns now ends in a named step timeout. The reaper's
+- **The suite is split across runners.** The hosted runner has 3 cores, and
+  at -j3 the tests that configure and build whole trees slow each other 2-4x,
+  so one runner ran out of ctest time with about 1,700 tests unrun. The
+  `full-build` job is a matrix of ctest shards: each builds the full tree and
+  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
+  whole suite once. A final `report` job reads each shard's recorded status,
+  decides the run and maintains the tracking issue.
+- **The budget sits under the reaper's cutoff.** Each shard has
+  `timeout-minutes: 216`, with step budgets of 108 for the build and 90 for
+  ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
+  is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
+  for queueing stays under the cutoff), so a shard that runs out its budget still
+  leaves the report job time to file the tracking issue before the cutoff. A run that overruns now ends in a named step timeout. The reaper's
   240-minute cutoff is unchanged, and
   `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
-  budget reaches it.
-- **An unfinished ctest is a failure, a failing test is not.** A ctest killed
-  by its timeout or a cancel writes no status, and `Compute result` reads that
-  as an incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking
-  issue then names the tests still running when it stopped.
+  budget reaches it. When the suite outgrows two shards, add a shard.
+- **Other tiers call it.** The workflow is also `workflow_call`-able. Its
+  `result` output is the report job's verdict (a called workflow whose jobs
+  all skipped still reports success, so read `result`). The `report_issue`
+  input, default true, gates the tracking issue; schedule and dispatch runs
+  have no input and always report (the gate compares `format('{0}', ...)`,
+  because expressions treat null and false as equal). The concurrency group carries
+  `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
+  shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
+- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
+  killed by its timeout or a cancel writes no status, and the report job reads
+  that, or a shard with no record, as an incomplete suite
+  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
+  tests still running when it stopped. A shard also counts as incomplete when its
+  log does not show exactly one distinct result per selected test (ordinals 1..N
+  once each), when a test ended `Not Run` (a missing or unstartable executable; only
+  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
+  disagrees with the failing results, or when `tee` failed while writing the log.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that
@@ -1714,7 +1748,7 @@ says "waiting on receipts" until 20 such groups have been compared.
 
 The same merge-group step also computes **per-test content-hash receipts in
 shadow mode** (`tools/ci/test_receipts_shadow.py`, notice
-`pulp-test-receipts-shadow/v1`). Each ctest entry gets a key: its normalised
+`pulp-test-receipts-shadow/v2`). Each ctest entry gets a key: its normalised
 command and properties, the bytes of its executable and of every file its
 command names, the toolchain, the CI policy files, and then for a script test
 the blob ids of its declared inputs (`test/ctest_script_inputs/`), or for a
@@ -1725,9 +1759,16 @@ that passed, and the names that failed, as the `test-receipts-macos`
 artifact, only from merge-group runs. Reading the receipt history is not
 done in the gate job: it uploads its measurement (keys, results, always-run
 reasons) as `test-receipts-eval-macos`, and the advisory
-`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups only)
-runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
-trusted receipts uploaded before the measurement and reports how many
+`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups and
+pull requests) runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
+trusted receipts uploaded before the measurement. On a pull request head the
+macOS job instead uploads `test-receipts-eval-macos-pr` (3-day retention, never
+`test-receipts-macos`), and the lookup reports same-PR reuse as a separate,
+informational number. Only runs that execute the full macOS CTest step produce a
+pull-request measurement; the fast tier produces none. The measurement is keyed from
+the tested merge commit and its first parent, and the lookup reads a run's artifact only
+after the run record shows this repository, this pull request and a non-fork head. It
+reports how many
 selected tests a receipt-keyed skip WOULD have skipped and their
 test-seconds (its job summary: "Per-test receipts (shadow): would skip N of
 M tests"). The lookup was about 35 s of API reads on every merge-group gate
@@ -4343,11 +4384,11 @@ enqueued.
 
 ## The A2T scope-history window announces itself before it fails
 
-`gpu-trace-overhead-acceptance-selftest` runs on the required `macos` gate and
-fails every run once the A2T scope-touching revision count passes 75% of
-`A2T_SCOPE_HISTORY_LIMIT`. The count grows with ordinary traffic (shared docs
-are in scope), so the failure has a date. The guard test writes its measurement
-to `PULP_A2T_HEADROOM_OUT`, which the Test step sets, and the
+In `build.yml`, `gpu-trace-overhead-acceptance-selftest` enforces a headroom
+budget of 75% of `A2T_SCOPE_HISTORY_LIMIT`. On PRs and merge groups whose diff
+touches no A2T scope path, the headroom check is advisory. The history walk
+still fails if the count exceeds the hard limit. The guard test writes the
+measurement to `PULP_A2T_HEADROOM_OUT`, which the Test step sets, and the
 `Announce A2T scope-history headroom` step turns it into one annotation:
 `::warning title=a2t-scope-history-headroom` from 60% of the limit, naming the
 re-pin, a `::notice` with the numbers below that, and a warning when the
@@ -4355,10 +4396,9 @@ measurement is missing after the suite ran. The fix is always the re-pin in
 decisions contract row 22: move only `A2T_SCOPE_HISTORY_BASE` on protected
 main, never the limit.
 
-An annotation is easy to miss, and main once reached the 75% failure with the
-warning printed and unread. So every push to main also keeps one tracking
-issue. The Linux leg uploads the measurement as the `a2t-scope-headroom`
-artifact, and the advisory `a2t-headroom-issue` job runs
+On pushes to main, `build.yml` reconciles one tracking issue as the history
+window approaches its limit. The Linux leg uploads the measurement as the
+`a2t-scope-headroom` artifact, and the advisory `a2t-headroom-issue` job runs
 `tools/ci/a2t_headroom_annotation.py --reconcile-issue`. From the same 60% mark
 (headroom below 20% of the guard's budget), it opens the issue, or updates it in
 place. The title carries the check name, the count and limit, and the re-pin,
@@ -4366,6 +4406,19 @@ and the body the full instruction. The job closes the issue on the first push
 after a re-pin brings the count back under. The issue is found by a hidden
 marker, so a hand-written issue with the same title is never touched, and a
 missing measurement never opens or closes it.
+
+`tools/ci/a2t_repin.py` turns the issue into the fix. From the same 60% mark it
+opens one re-pin PR through `shipyard pr --base main --no-arm`, moving only
+`A2T_SCOPE_HISTORY_BASE` to the protected-main first-parent commit that leaves
+25% of the window. It opens none while a PR on the `chore/a2t-history-repin`
+branch prefix is open (head in this repository, base `main`; a fork does not
+count), and from 70% it comments once on that PR so a stalled re-pin is seen
+before the guard fails at 75%. The comment is deduplicated only by a marker
+written by the automation login. Nothing schedules the tool: opening a PR and
+posting the alert both need an operator or a job to run it with `--open-pr`;
+without it the tool only reports the plan and writes nothing. The counting code
+is imported from the tool's own checkout, and `--repo-path` supplies Git data only. The guard, its limit and
+`A2T_SCOPE_BASE` are unchanged.
 
 ## A2T evidence receipts get a nonterminal required-job attestation
 
@@ -4456,15 +4509,66 @@ nothing was compiled and the warm build directory is still sound. `pr-fast-tier-
 outside `pr-fast`, carries `needs-build`, or one of the four pinned drift checks
 loses the label, and if the step stops being the one immediately before `Build`.
 
+## macOS builds in the merge queue (`merge-queue` mode)
+
+Setting the repository variable `PULP_MACOS_PR_GATING` to exactly
+`merge-queue` changes one thing: which lane a pull request's macOS leg takes
+when it builds at all. A pull request into `main` takes the contract lane
+described below (configure, then the `pr-fast` tier minus `needs-build` and the
+`pr-guard` tier, with no build), so its required `macos` check is green in a
+few minutes and the steward can enqueue it once approved. The value is matched
+literally; a padded value is not this mode.
+
+Two kinds of pull request into `main` keep the full lane:
+
+- one whose changed files need the installed GPU-audio SDK
+  (`AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS` in
+  `tools/scripts/classify_changes.py`), because only a building pull-request
+  lane publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact
+  that downstream consumers validate against;
+- one whose changed-file list cannot be read in full.
+
+A pull request into any other base, such as `develop/**`, has no merge queue
+and keeps the full lane. `tools/ci/macos_pr_lane.py` holds the rule.
+
+Everything else about the `macos` check is unchanged. A skip-safe change still
+bypasses the macOS build on the pull request through the existing skip-safe
+path, the independent clean-merge lane (`PULP_CLEAN_MERGE_LANE_MODE`) still
+applies to a full-lane head, and a merge group's `macos` check is still
+satisfied by a full run, a skip-safe result or a verified exact-tree receipt.
+A contract-lane head leaves no exact-tree receipt, so unless a full run of the
+same tree left one (a `pr_number` dispatch, for example), a non-skip-safe merge
+group from such a head builds and runs the full suite, and a failure there
+ejects the pull request. Vellum's `gpu-macos-arm64` works the same way: a cheap lane on
+the pull request and the full GPU proof in the merge group, under one required
+context.
+
+This mode needs no `macos-ci` label and no full-lane dispatch. The approval
+machinery (`macos-ci-label-reset.yml`, `macos-ci-arm-refusal.yml`,
+`macos-ci-deferred-disarm.yml` and the contract lane's `Refuse a head armed
+before approval` step) acts only when the variable is exactly `true`, so it
+stays off. Pulp's `.shipyard/config.toml` names no `tiered_required_checks`,
+so Shipyard does not refuse a `deferred` tier at admission either.
+
+What it costs: a build break in a contract-lane head is caught in the merge
+group, where it ejects its batch, instead of on the pull request. To build a
+head before it is queued, dispatch `build.yml` on its branch with `pr_number`.
+
+Rollback: unset the variable. Native pull requests then choose their lane as
+before this mode existed: the full lane, subject to the same skip-safe and
+clean-merge paths.
+
 ## macOS on a pull request waits for approval
 
 **Off by default.** Everything in this section is behind the repository
 variable `PULP_MACOS_PR_GATING`. Do not set this variable until Shipyard #929
 (queue-arm-guard refuses a head whose required `macos` check is tier
 `deferred`) is merged AND verified live, by arming a deferred head and seeing
-the refusal. Unless it is exactly `true`, every pull request
-takes the full lane and `macos-ci-label-reset.yml` does nothing: today's
-behaviour. Switch it on only
+the refusal. With the variable unset, or any value but `true` or
+`merge-queue`, native pull requests choose their lane as before this switch
+existed (the full lane, subject to the skip-safe and clean-merge paths) and
+`macos-ci-label-reset.yml` does nothing. `merge-queue` is the separate mode
+described in the section above. Switch `true` on only
 after the arm side refuses a `deferred` green durably (a Shipyard
 queue-arm-guard change, tracked separately). The tartci interim sweep already
 refuses it. Turning it off again is the rollback.
@@ -4708,7 +4812,8 @@ could rewrite those. It refuses a head with no counted record bound to its
 
 - **Trigger:** `workflow_run` when a Build and Test run completes. It runs from
   main, with no checkout, for same-repository `pull_request` and
-  `workflow_dispatch` runs only.
+  `workflow_dispatch` runs only. A separate job opens or updates the tracking
+  issue on publisher failure and closes it when the publisher succeeds.
 - **The tiered job's own token:** the guard also reads the `macos` job's
   `GITHUB_TOKEN Permissions` log group and refuses if `Checks` is `write`.
   `build.yml` grants `checks: read` explicitly, which satisfies that.
@@ -4840,9 +4945,10 @@ is merge-group exposure to failures only a build reveals.
 
 ### Rollback
 
-Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true`. Every pull
-request then takes the full lane and the reset
-workflow does nothing. `pr-guard` keeps running on the full lane.
+Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true` or
+`merge-queue`. Native pull requests then choose their lane as before this
+switch existed: the full lane, subject to the skip-safe and clean-merge paths.
+The reset workflow does nothing, and `pr-guard` keeps running on the full lane.
 
 ## A clean merge of main takes the contract lane
 
@@ -5789,6 +5895,12 @@ tartci's profiles or from observed runner names.
 
 ### Routing overrides
 
+For an override with seven days or less remaining, the topology report emits
+an `override-expiring` warning with its ID, owner, and revert condition. The
+warning leaves the check green. When the check fails, the hourly workflow
+opens or updates “Runner topology check failed on main,” which names the
+owner. The next green run closes the issue.
+
 A lane whose contracted value is a deliberate temporary state cites an entry in
 `runner_topology.json`'s `overrides` array by `override_id`. Each override
 records `subject` (the variable), `value`, `owner`, `reason`,
@@ -5819,7 +5931,10 @@ consuming workflow before calling one of these a black hole:
   disabled for cost control, so the live value is the `local-only` sentinel: a
   documented off-switch, not a label set. `runner_topology.json` contracts that
   sentinel as this lane's `expect`, so the intended off state reads as
-  compliant rather than as drift. It previously contracted `["macos-15"]` while
+  compliant rather than as drift. The `macos-overflow-local-only` override
+  records this decision with an expiry. Because the owner rule is no paid hosted
+  runners, an expired override is renewed, not reverted, until hosted overflow
+  is re-approved. It previously contracted `["macos-15"]` while
   the variable held the sentinel, which parked a `severity: required` lane at a
   permanent `ERROR [drift]` for its own intended state — a standing red trains
   readers to skim the report, and a genuine drift then hides in the noise.

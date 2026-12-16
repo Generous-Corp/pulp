@@ -46,7 +46,10 @@ a skill doc, the script-inputs list, this generator, the config or the
 families file, because
 that is when a stale family could bound the change wrongly; other drift (a
 native file that started naming a script, say) is reported and blocks the
-next change touching that script. A merge group reports drift without failing.
+next change touching that script. The families ctest runs strict in a merge
+group (`PULP_SCRIPT_INPUTS_STRICT=1`, set in `test/cmake/quality_tests.cmake`):
+a change fresh on its own branch can be stale combined with one already on
+main, and the group is the only place that combination is built.
 
 `--static` needs no build: it predicts the mapping of each script the change
 adds, removes or re-reads, at the merge base and at HEAD, and blocks a mapping

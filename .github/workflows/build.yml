@@ -296,6 +296,7 @@ jobs:
           PR_SENDER: ${{ github.event.sender.login }}
           PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         # Uses the shared resolver at tools/scripts/resolve_runs_on.py so the
         # same precedence (explicit input → repo var → provider fallback) is
         # reused by sanitizers.yml and any future workflow. See that script's
@@ -971,7 +972,8 @@ jobs:
                    "--sender", os.environ.get("PR_SENDER", ""),
                    "--labels-json", os.environ.get("PR_LABELS_JSON", "") or "[]",
                    "--repo", REPOSITORY,
-                   "--number", os.environ.get("PR_NUMBER", "")],
+                   "--number", os.environ.get("PR_NUMBER", ""),
+                   "--base-ref", os.environ.get("PR_BASE_REF", "")],
                   check=False, capture_output=True, text=True,
               )
               if lane_result.returncode != 0:
@@ -1086,8 +1088,13 @@ jobs:
                   "the required ubuntu check)",
                   file=sys.stderr,
               )
-          if macos_only:
-              print("resolve-provider: label event — Linux leg omitted (macOS-only run)",
+          # A merge group runs only the required macOS leg. Its Linux leg was
+          # advisory (continue-on-error) and failed 86 of 86 completed runs on
+          # 2026-12-14..15, while the same suite's pull_request leg passed.
+          # The pull_request run still carries the Linux leg and `linux`
+          # alias; see the PARKED/linux issue for the merge-group failures.
+          if macos_only or EVENT_NAME == "merge_group":
+              print("resolve-provider: Linux leg omitted (label event or merge group)",
                     file=sys.stderr)
           else:
               include.append({
@@ -3400,11 +3407,12 @@ jobs:
         # (never ctest.junit.xml) and the merge queue still runs the full suite.
         # `--no-tests=error` makes a label that selects nothing a failure.
         #
-        # It also runs on the contract lane (PULP_MACOS_PR_GATING on and no
-        # `macos-ci` from the fleet App: configured, not built), minus the
-        # members labelled `needs-build`.
-        # That lane's green says so in a `deferred` tier annotation, which the
-        # arm sweep refuses to arm on.
+        # It also runs on the contract lane (configured, not built), minus the
+        # members labelled `needs-build`. PULP_MACOS_PR_GATING picks when a
+        # head takes that lane: `merge-queue` puts every pull request on it and
+        # leaves the build and the full suite to the merge group; `true` keeps
+        # it until the fleet App labels the head `macos-ci`.
+        # That lane's green says so in a `deferred` tier annotation.
         #
         # On a building lane the `pr-fast-configure` members already ran before
         # the build; they are left out only when that step passed.
@@ -3415,6 +3423,7 @@ jobs:
           PULP_CLEAN_MERGE_LANE: ${{ steps.clean_merge.outputs.lane }}
           PULP_CLEAN_MERGE_FROM: ${{ steps.clean_merge.outputs.carried_from }}
           PULP_MACOS_LANE: ${{ matrix.lane }}
+          PULP_MACOS_PR_GATING: ${{ vars.PULP_MACOS_PR_GATING || '' }}
           PR_FAST_CONFIGURE_OUTCOME: ${{ steps.pr_fast_configure_tests.outcome }}
         run: |
           set -euo pipefail
@@ -3437,17 +3446,35 @@ jobs:
           # A green check here means the fast tier passed, not the suite. Say
           # so where `shipyard landing` reads it (a check-run annotation).
           if [ "$PULP_MACOS_LANE" = contract ]; then
-            echo '::notice title=shipyard-test-tier::{"schema":"shipyard-test-tier/v1","tier":"deferred","selector":"pr-fast+pr-guard","label":"macos-ci","full_suite_runs_in":"merge_group"}'
-            {
-              echo "### ⏸️ macos: contract lane only — build and tests wait for approval"
-              echo
-              echo "This head has no \`macos-ci\` from the fleet App, so the macOS leg configured"
-              echo "without building and ran only the \`pr-fast\` and \`pr-guard\` tiers."
-              echo "Its green is not a macOS build or test result. The fleet's arm"
-              echo "sweep applies \`macos-ci\` to an approved head, which runs the full"
-              echo "lane, and arming waits for that run. To run it now, dispatch"
-              echo "\`build.yml\` on this branch."
-            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            # Only the approval mode (`true`) names the label that ends it.
+            label_field=',"label":"macos-ci"'
+            if [ "$PULP_MACOS_PR_GATING" = merge-queue ]; then label_field=""; fi
+            echo "::notice title=shipyard-test-tier::{\"schema\":\"shipyard-test-tier/v1\",\"tier\":\"deferred\",\"selector\":\"pr-fast+pr-guard\"${label_field},\"full_suite_runs_in\":\"merge_group\"}"
+            if [ "$PULP_MACOS_PR_GATING" = merge-queue ]; then
+              {
+                echo "### macos: contract lane, the merge queue builds and tests"
+                echo
+                echo "This pull request into main took the macOS contract lane"
+                echo "(PULP_MACOS_PR_GATING=merge-queue): this leg configured without building"
+                echo "and ran only the \`pr-fast\` and \`pr-guard\` tiers. Its green is not a"
+                echo "macOS build or test result. Its merge group's \`macos\` check is satisfied"
+                echo "by a full build and test of the commit that lands, a skip-safe result, or a"
+                echo "verified exact-tree receipt, and a failure there ejects the pull request."
+                echo "To build this head now, dispatch"
+                echo "\`build.yml\` on this branch with \`pr_number\`."
+              } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            else
+              {
+                echo "### ⏸️ macos: contract lane only — build and tests wait for approval"
+                echo
+                echo "This head has no \`macos-ci\` from the fleet App, so the macOS leg configured"
+                echo "without building and ran only the \`pr-fast\` and \`pr-guard\` tiers."
+                echo "Its green is not a macOS build or test result. The fleet's arm"
+                echo "sweep applies \`macos-ci\` to an approved head, which runs the full"
+                echo "lane, and arming waits for that run. To run it now, dispatch"
+                echo "\`build.yml\` on this branch."
+              } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            fi
           elif [ "$PULP_CLEAN_MERGE_LANE" = clean-merge ]; then
             # A clean merge of main into a head whose full lane passed: the
             # merged tree's drift checks ran here; Build and the tests it feeds
@@ -3476,6 +3503,12 @@ jobs:
         shell: bash
         env:
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
+          # The soft A2T history budget is waived only for a run whose diff is proven
+          # not to touch the scope. The base comes from the event (pull request,
+          # merge group) or from the verified merge commit of a `pr_number`
+          # dispatch; the guard also requires it to be the checked-out merge's
+          # first parent and keeps enforcing when it is not.
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && steps.tested.outputs.merged_base) || '' }}
         run: |
           set -euo pipefail
           ctest --test-dir "$PULP_BUILD_DIR" --output-on-failure -C Release \
@@ -3689,6 +3722,12 @@ jobs:
           # The A2T history-window guard test writes its measurement here; the
           # step after this one announces it before the guard fails.
           PULP_A2T_HEADROOM_OUT: ${{ runner.temp }}/a2t-scope-headroom.json
+          # The soft A2T history budget is waived only for a run whose diff is proven
+          # not to touch the scope. The base comes from the event (pull request,
+          # merge group) or from the verified merge commit of a `pr_number`
+          # dispatch; the guard also requires it to be the checked-out merge's
+          # first parent and keeps enforcing when it is not.
+          PULP_A2T_SCOPE_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '' && steps.tested.outputs.merged_base) || '' }}
           # Flake exoneration of a failed merge-group run reads other runs'
           # artifacts and main's gate report. It acts only when the repository
           # variable is `enforce`; unset or `shadow` annotates only
@@ -3891,6 +3930,47 @@ jobs:
           fi
           exit "$ctest_exit"
 
+      - name: Measure per-test receipts on pull-request head (shadow)
+        if: >-
+          always() && github.event_name == 'pull_request' && runner.os == 'macOS'
+          && matrix.key == 'macos' && steps.ctest.outcome != 'skipped'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # The pull_request checkout is the synthetic merge commit (GITHUB_SHA):
+          # that is the tree CTest ran, so the keys and the CMake control diff
+          # (merge commit against its first parent, the base) come from it, not
+          # from the PR head, which omits changes that entered through the base.
+          tested_sha=$(git rev-parse HEAD)
+          if [ "$tested_sha" != "$GITHUB_SHA" ]; then
+            echo "::warning title=test-receipts-shadow::checked out $tested_sha, not the merge commit $GITHUB_SHA; no measurement"
+            exit 0
+          fi
+          python3 tools/ci/test_receipts_shadow.py run \
+            --build-dir "$PULP_BUILD_DIR" --source-root "$GITHUB_WORKSPACE" \
+            --repository "$GITHUB_REPOSITORY" --merge-sha "$GITHUB_SHA" \
+            --junit "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/ctest.junit.xml" \
+            --selected-json "$RUNNER_TEMP/ctest-evidence/selected.json" \
+            --run-id "$GITHUB_RUN_ID" --event pull_request --pr-number "$PR_NUMBER" \
+            --receipts-out "$RUNNER_TEMP/test-receipts-pr/test-receipts.json" \
+            --lookup deferred --eval-inputs-out "$RUNNER_TEMP/test-receipts-pr/test-receipts-eval.json" \
+            --identity-json "$RUNNER_TEMP/merge-group-shadows/our-identity.json" || true
+
+      - name: Upload pull-request receipt measurement (shadow)
+        if: >-
+          always() && github.event_name == 'pull_request' && runner.os == 'macOS'
+          && matrix.key == 'macos' && steps.ctest.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-receipts-eval-macos-pr
+          path: ${{ runner.temp }}/test-receipts-pr/test-receipts-eval.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
+
       # Every excusal is logged: this record is what flake-quarantine.yml counts
       # toward quarantine. Not continue-on-error: an excusal that cannot be
       # logged fails the job instead of passing unrecorded.
@@ -3932,13 +4012,17 @@ jobs:
             echo "::notice title=flake-quarantine::quarantined tests passed (advisory)"
           fi
 
-      # Advance notice for a required-gate failure that is a date, not a defect:
-      # the A2T scope-history window fills with ordinary traffic, and
-      # gpu-trace-overhead-acceptance-selftest fails every run once it passes
-      # 75% of its limit. From 60% this warns with the count and the re-pin
-      # (decisions contract row 22); below it, a notice with the numbers.
+      # Advance notice for a gate failure that is a date, not a defect: the A2T
+      # scope-history window fills with ordinary traffic. Past 75% of its limit
+      # gpu-trace-overhead-acceptance-selftest fails a pull request or merge group
+      # that may change an A2T scope path, and every run past the hard limit. From
+      # 60% this warns with the count and the re-pin (decisions contract row 22);
+      # below it, a notice with the numbers. It runs when either the full suite or
+      # the pull-request guard step produced the measurement.
       - name: Announce A2T scope-history headroom
-        if: always() && runner.os == 'macOS' && steps.ctest.outcome != 'skipped'
+        if: >-
+          always() && runner.os == 'macOS'
+          && (steps.ctest.outcome != 'skipped' || steps.pr_guard_tests.outcome != 'skipped')
         continue-on-error: true
         shell: bash
         run: python3 tools/ci/a2t_headroom_annotation.py "$RUNNER_TEMP/a2t-scope-headroom.json"
@@ -5361,7 +5445,7 @@ jobs:
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
-      && github.event_name == 'merge_group'
+      && (github.event_name == 'merge_group' || github.event_name == 'pull_request')
     # GitHub-hosted: API reads only, and it must never take a gate slot.
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -5377,10 +5461,18 @@ jobs:
             tools/scripts
           sparse-checkout-cone-mode: true
       - name: Download the macOS receipt measurement
+        if: github.event_name == 'merge_group'
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: test-receipts-eval-macos
+          path: ${{ runner.temp }}/test-receipts-eval
+      - name: Download the pull-request receipt measurement
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: test-receipts-eval-macos-pr
           path: ${{ runner.temp }}/test-receipts-eval
       - name: Per-test receipts lookup (shadow)
         continue-on-error: true

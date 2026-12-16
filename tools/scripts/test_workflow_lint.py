@@ -703,23 +703,38 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
         self.assertEqual(smoke["needs"], "select-platform")
         self.assertEqual(smoke["runs-on"], "${{ matrix.runner }}")
         self.assertEqual(smoke["env"]["SMOKE_PLATFORM"], "${{ matrix.platform }}")
-        self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke"})
+        self.assertEqual(set(workflow["jobs"]), {"select-platform", "smoke", "ledger"})
         self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
         inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(set(inputs), {"platform"})
+        self.assertEqual(set(inputs), {"platform", "vellum_run_id", "vellum_artifact"})
         choice = inputs["platform"]
         self.assertEqual(choice["type"], "choice")
         self.assertEqual(choice["required"], "true")
         self.assertNotIn("default", choice)
-        self.assertEqual(choice["options"], ["darwin-arm64"])
+        self.assertEqual(choice["options"], ["darwin-arm64", "windows-x64", "windows-arm64",
+                                             "linux-x64", "linux-arm64"])
+        for name in ("vellum_run_id", "vellum_artifact"):
+            self.assertEqual(inputs[name]["type"], "string")
+            self.assertEqual(inputs[name]["default"], "")
 
         selector = workflow["jobs"]["select-platform"]
         self.assertEqual(selector["runs-on"], "ubuntu-24.04")
         self.assertNotIn("continue-on-error", selector)
         self.assertNotIn("if", selector)
-        self.assertNotIn("if", smoke)
+        # The pinned smoke and the artifact ledger are exclusive on the selector's mode.
+        self.assertEqual(smoke["if"], "needs.select-platform.outputs.mode == 'pinned'")
+        ledger = workflow["jobs"]["ledger"]
+        self.assertEqual(ledger["if"], "needs.select-platform.outputs.mode == 'artifact'")
+        self.assertEqual(ledger["needs"], "select-platform")
+        self.assertEqual(ledger["runs-on"], "${{ matrix.runner }}")
         self.assertNotIn("continue-on-error", smoke)
-        self.assertEqual(selector["outputs"], {"matrix": "${{ steps.matrix.outputs.matrix }}"})
+        self.assertNotIn("continue-on-error", ledger)
+        self.assertEqual(selector["outputs"], {
+            "matrix": "${{ steps.matrix.outputs.matrix }}",
+            "mode": "${{ steps.matrix.outputs.mode }}",
+            "vellum_run_id": "${{ steps.matrix.outputs.vellum_run_id }}",
+            "vellum_artifact": "${{ steps.matrix.outputs.vellum_artifact }}",
+        })
         checkout = {
             "uses": "actions/checkout@v7.0.1",
             "with": {"persist-credentials": "false"},
@@ -728,7 +743,11 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
             "name": "Resolve the selected smoke platform",
             "id": "matrix",
             "shell": "bash",
-            "env": {"PLATFORM": "${{ inputs.platform }}"},
+            "env": {
+                "PLATFORM": "${{ inputs.platform }}",
+                "VELLUM_RUN_ID": "${{ inputs.vellum_run_id }}",
+                "VELLUM_ARTIFACT": "${{ inputs.vellum_artifact }}",
+            },
             "run": "python3 tools/ci/vellum_product_smoke.py select-platform",
         }])
         self.assertEqual(smoke["steps"][0], checkout)
@@ -754,6 +773,41 @@ class VellumProductSmokeWiringTests(unittest.TestCase):
 
     def test_workflow_selector_and_preflight_wiring(self) -> None:
         self.assert_smoke_workflow_wiring(self.read_smoke_workflow())
+
+    def test_ledger_job_checks_the_artifact_before_it_configures(self) -> None:
+        steps = self.read_smoke_workflow()["jobs"]["ledger"]["steps"]
+        names = [step.get("name") for step in steps]
+        order = ["Verify the Vellum producer run and its artifact", "Download the Vellum SDK artifact",
+                 "Check the artifact is the requested platform and commit",
+                 "Configure Pulp in Vellum mode", "Build", "Run the ledger's tests"]
+        self.assertEqual([names.index(name) for name in order],
+                         sorted(names.index(name) for name in order))
+        by_name = {step["name"]: step for step in steps if "name" in step}
+        download = by_name["Download the Vellum SDK artifact"]["with"]
+        self.assertEqual(download["repository"], "Generous-Corp/vellum")
+        self.assertEqual(download["run-id"], "${{ needs.select-platform.outputs.vellum_run_id }}")
+        # The download names the one artifact the producer check verified, by ID.
+        self.assertEqual(download["artifact-ids"], "${{ steps.run.outputs.artifact_id }}")
+        self.assertNotIn("name", download)
+        producer = by_name["Verify the Vellum producer run and its artifact"]
+        self.assertEqual(producer["id"], "run")
+        self.assertIn("vellum_product_smoke.py producer-run", producer["run"])
+        self.assertNotIn("${{", producer["run"])
+        # The jobs use the selector's checked values, never the raw dispatch inputs.
+        ledger_env = self.read_smoke_workflow()["jobs"]["ledger"]["env"]
+        self.assertEqual(ledger_env["VELLUM_RUN_ID"], "${{ needs.select-platform.outputs.vellum_run_id }}")
+        self.assertEqual(ledger_env["VELLUM_ARTIFACT"],
+                         "${{ needs.select-platform.outputs.vellum_artifact }}")
+        report = by_name["Report the ledger's tests and skips"]
+        self.assertIn("vellum_product_smoke.py ledger-report", report["run"])
+        check = by_name["Check the artifact is the requested platform and commit"]
+        self.assertIn("vellum_product_smoke.py artifact-sdk vellum-sdk", check["run"])
+        self.assertNotIn("${{", check["run"])
+        configure = by_name["Configure Pulp in Vellum mode"]
+        self.assertEqual(configure["env"]["VELLUM_DIR"], "${{ steps.vellum.outputs.vellum_dir }}")
+        for flag in ('-DVellum_DIR="$VELLUM_DIR"', "-DPULP_UI_FROM_VELLUM_IN_TREE=ON",
+                     "-DPULP_BUILD_TESTS=ON"):
+            self.assertIn(flag, configure["run"])
 
     def test_inert_yaml_command_changes_are_rejected_as_data(self) -> None:
         with mock.patch.object(subprocess, "Popen") as spawn:
@@ -1031,19 +1085,64 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
             [{k: item.get(k) for k in ("package-ecosystem", "directory")} for item in updates],
         )
 
+    ACTIONLINT_USES = "raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816"
+
+    @staticmethod
+    def _actionlint_steps(text: str) -> list[dict]:
+        """The parsed steps named actionlint; comments and strings elsewhere never count."""
+        workflow = yaml.safe_load(text)
+        return [
+            step
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("name") == "actionlint"
+        ]
+
+    def _assert_pinned_actionlint(self, text: str) -> None:
+        steps = self._actionlint_steps(text)
+        self.assertEqual(len(steps), 1, "expected exactly one actionlint step")
+        self.assertEqual(steps[0].get("uses"), self.ACTIONLINT_USES)
+        self.assertEqual(
+            steps[0].get("with"),
+            {"matcher": True, "shellcheck": False, "pyflakes": False, "flags": ""},
+        )
+
     def test_actionlint_step_keeps_core_actionlint_enabled(self) -> None:
-        step = _find_step(self.text, "actionlint")
-        self.assertIn("uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0", step)
-        self.assertRegex(step, r"(?m)^\s{10}matcher:\s*true\s*$")
-        self.assertRegex(step, r"(?m)^\s{10}shellcheck:\s*false\s*$")
-        self.assertRegex(step, r"(?m)^\s{10}pyflakes:\s*false\s*$")
-        self.assertRegex(step, r"(?m)^\s{10}flags:\s*''\s*$")
+        self._assert_pinned_actionlint(self.text)
+
+    def test_actionlint_pin_in_a_comment_does_not_satisfy_the_assertion(self) -> None:
+        # The expected pin appears only in a comment; the active `uses:` differs.
+        text = (
+            "jobs:\n  lint:\n    steps:\n      - name: actionlint\n"
+            f"        # uses: {self.ACTIONLINT_USES} # v2.3.0\n"
+            "        uses: raven-actions/actionlint@0000000000000000000000000000000000000000\n"
+            "        with:\n          matcher: true\n          shellcheck: false\n"
+            "          pyflakes: false\n          flags: ''\n"
+        )
+        with self.assertRaises(AssertionError):
+            self._assert_pinned_actionlint(text)
+        self._assert_pinned_actionlint(text.replace("0" * 40, "b2c081142d48083ced1b35912160cab58b91b816"))
 
 
 class VellumPlatformClosureWorkflowTests(unittest.TestCase):
     def setUp(self) -> None:
         path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
         self.steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
+
+    def test_closure_checkout_keeps_committed_line_endings(self) -> None:
+        # A Windows runner checks out with core.autocrlf=true, which makes the
+        # record's patch_set pulp_blob a CRLF blob Pulp never committed. The
+        # setting has to change before the checkout, on every platform.
+        checkout = next(index for index, step in enumerate(self.steps)
+                        if str(step.get("uses", "")).startswith("actions/checkout@"))
+        line_endings = [index for index, step in enumerate(self.steps)
+                        if "git config --global core.autocrlf false" in step.get("run", "")]
+        self.assertTrue(line_endings, "no step sets core.autocrlf=false")
+        step = self.steps[line_endings[0]]
+        self.assertLess(line_endings[0], checkout)
+        self.assertNotIn("if", step)
+        self.assertEqual(step.get("shell"), "bash")
+        self.assertIn("git config --global core.eol lf", step["run"])
 
     def test_reusable_skia_platform_input_is_optional_like_dispatch(self) -> None:
         workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml").read_text(encoding="utf-8"))
@@ -1199,7 +1298,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         self.assertNotIn("if", upload)
         self.assertFalse(export.get("continue-on-error", False))
 
-        required = "pulp-gpu-device"
+        # The gpu-device unit carries the device layer and the WGSL tooling.
+        required = ["pulp-gpu-device", "pulp-wgsl"]
         optional = "pulp-skia-chromium-raw-ptr-compat"
         canvas = ["pulp-canvas", "pulp-bundled-fonts"]
         simulator_selector = "ios-simulator-arm64-x86_64"
@@ -1207,10 +1307,10 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         _, other_asset = manifest_asset("ios-device-arm64", REPO_ROOT)
         asset_sha = asset["sha256"]
         cases = [
-            ("gpu-device", ["Release"], [required, optional], False, None, ""),
-            ("gpu-device", ["Release"], [required], False, None, ""),
-            ("gpu-device", ["Release"], [], False, None, f"missing required targets: {required}"),
-            ("gpu-device", ["Debug", "Release"], [required], False, None, "expected Release codemodel, got 'Debug'"),
+            ("gpu-device", ["Release"], [*required, optional], False, None, ""),
+            ("gpu-device", ["Release"], required, False, None, ""),
+            ("gpu-device", ["Release"], [], False, None, f"missing required targets: {', '.join(required)}"),
+            ("gpu-device", ["Debug", "Release"], required, False, None, "expected Release codemodel, got 'Debug'"),
             ("canvas", ["Release"], canvas, True, asset_sha, ""),
             ("canvas", ["Release"], canvas, True, None, "pulp-canvas compiles against Skia but records no Skia link input"),
             ("canvas", ["Release"], canvas, False, None, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
@@ -1233,10 +1333,10 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         export_cases = [
             (*case, "ios-simulator-arm64", "STRING=iphonesimulator", "iphonesimulator", "arm64", "") for case in cases
         ] + [
-            ("gpu-device", ["Release"], [required], False, None, error, platform, sdk, expected, "arm64", "")
+            ("gpu-device", ["Release"], required, False, None, error, platform, sdk, expected, "arm64", "")
             for platform, sdk, expected, error in sdk_cases
         ] + [
-            ("gpu-device", ["Release"], [required], False, None, error, "ios-simulator-arm64",
+            ("gpu-device", ["Release"], required, False, None, error, "ios-simulator-arm64",
              "STRING=iphonesimulator", "iphonesimulator", arch, processor)
             for arch, processor, error in [
                 ("arm64", "arm64", ""),

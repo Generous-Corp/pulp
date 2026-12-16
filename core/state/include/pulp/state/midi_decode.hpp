@@ -225,6 +225,32 @@ class NrpnDecoder {
         chans_ = {};
     }
 
+    /// True while a complete parameter selection is held on `channel`, i.e.
+    /// while CC 6, 38, 96 and 97 on it belong to this protocol rather than
+    /// being standalone controllers.
+    bool selected(uint8_t channel) const {
+        return chans_[channel & 0x0F].ready();
+    }
+
+    /// The parameter selection the decoder holds on `channel`, whole or partial.
+    /// A caller that needs to know when a selection began reads this around a
+    /// selector message instead of mirroring the decoder's rules.
+    struct SelectionState {
+        bool is_nrpn = true;
+        bool has_msb = false;
+        bool has_lsb = false;
+        uint8_t msb = 0;
+        uint8_t lsb = 0;
+        bool empty() const {
+            return !has_msb && !has_lsb;
+        }
+        friend constexpr bool operator==(const SelectionState&, const SelectionState&) = default;
+    };
+    SelectionState selection(uint8_t channel) const {
+        const Chan& c = chans_[channel & 0x0F];
+        return {c.is_nrpn, c.has_sel_msb, c.has_sel_lsb, c.sel_msb, c.sel_lsb};
+    }
+
   private:
     struct Chan {
         bool is_nrpn = true;
@@ -250,6 +276,11 @@ class NrpnDecoder {
             c.is_nrpn = nrpn;
             c.has_sel_msb = c.has_sel_lsb = false;
         }
+        // Replaying the selector bytes already held keeps the transaction: a
+        // sender that repeats the selection before each data entry still
+        // sends a fine-only update against the data MSB it sent earlier.
+        if (msb_half ? (c.has_sel_msb && c.sel_msb == v) : (c.has_sel_lsb && c.sel_lsb == v))
+            return;
         if (msb_half) {
             c.sel_msb = v;
             c.has_sel_msb = true;
@@ -328,7 +359,7 @@ struct RelativeConfig {
 inline float apply_relative(float current, int ticks, const RelativeConfig& cfg = {}) {
     if (ticks == 0)
         return std::clamp(current, 0.0f, 1.0f);
-    const float n = static_cast<float>(std::abs(ticks));
+    const float n = std::fabs(static_cast<float>(ticks)); // not std::abs(int): INT_MIN is UB
     const float gain = 1.0f + std::max(0.0f, cfg.acceleration) * (n - 1.0f);
     const float delta = static_cast<float>(ticks) * cfg.step * gain;
     return std::clamp(current + delta, 0.0f, 1.0f);

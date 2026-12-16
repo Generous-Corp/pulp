@@ -10,6 +10,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <limits>
 #include <vector>
 
 using namespace pulp::state;
@@ -420,4 +421,229 @@ TEST_CASE("takeover scale handles downward travel and a parameter at the end sto
     auto r = takeover_step(TakeoverMode::scale, t, 0.3f, 1.0f);
     CHECK(r.apply);
     CHECK_THAT(r.value, WithinAbs(1.0f, 1e-6f));
+}
+
+namespace {
+RawMidi bend(uint8_t ch, uint8_t lsb, uint8_t msb) {
+    return {static_cast<uint8_t>(0xE0 | ch), lsb, msb};
+}
+} // namespace
+
+TEST_CASE("learn: start order beats completion order and ownership follows the protocol",
+          "[state][midi-learn][classify][order]") {
+    // Channel 0 starts selecting an NRPN first, channel 1 starts later but sends
+    // its data first: the one that started first.
+    auto r = classify_learn_sequence(std::vector<RawMidi>{
+        cc(0, 99, 1), cc(1, 99, 2), cc(1, 98, 3), cc(1, 6, 50), cc(0, 98, 4), cc(0, 6, 60)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 4});
+
+    // Two 14-bit pairs interleaved: pair 2 completes first, pair 1 began first.
+    r = classify_learn_sequence(
+        std::vector<RawMidi>{cc(0, 1, 5), cc(0, 2, 6), cc(0, 34, 7), cc(0, 33, 8)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc14, 0, 1});
+
+    // An abandoned NRPN selection does not lend its position to a later RPN
+    // selection: the bend between them came first.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), bend(0, 0, 64), cc(0, 101, 0),
+                                                     cc(0, 100, 0), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // Repeating the same selector bytes keeps the transaction's start, so the
+    // NRPN still began before the bend.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), bend(0, 0, 64),
+                                                     cc(0, 99, 1), cc(0, 98, 2), cc(0, 6, 5)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+
+    // A standalone CC 6 followed by a selection and the selected CC 38: the
+    // CC 38 belongs to the NRPN transaction, so CC 6 stays a 7-bit controller.
+    r = classify_learn_sequence(
+        std::vector<RawMidi>{cc(0, 6, 10), cc(0, 99, 1), cc(0, 98, 2), cc(0, 38, 5)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc7, 0, 6});
+}
+
+TEST_CASE("learn: no controller is dropped however many complete in one burst",
+          "[state][midi-learn][classify][order]") {
+    // An early 14-bit MSB, then 20 other pairs, then the early pair's LSB: the early pair started first.
+    std::vector<RawMidi> burst{cc(0, 0, 5)};
+    for (uint8_t k = 1; k <= 20; ++k) {
+        burst.push_back(cc(0, k, 1));
+        burst.push_back(cc(0, static_cast<uint8_t>(k + 32), 2));
+    }
+    burst.push_back(cc(0, 32, 9));
+    auto r = classify_learn_sequence(burst);
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc14, 0, 0});
+
+    // The same with NRPN selections on 15 other channels, and a run of data entries, completing first.
+    std::vector<RawMidi> nrpn{cc(0, 99, 1)};
+    for (uint8_t ch = 1; ch < 16; ++ch) {
+        nrpn.push_back(cc(ch, 99, 2));
+        nrpn.push_back(cc(ch, 98, 3));
+        nrpn.push_back(cc(ch, 6, 4));
+    }
+    for (uint8_t k = 0; k < 6; ++k) {
+        nrpn.push_back(cc(1, 98, static_cast<uint8_t>(10 + k)));
+        nrpn.push_back(cc(1, 6, 4));
+    }
+    nrpn.push_back(cc(0, 98, 2));
+    nrpn.push_back(cc(0, 6, 7));
+    r = classify_learn_sequence(nrpn);
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+}
+
+TEST_CASE("learn: a selection's start follows the decoder's own selection state",
+          "[state][midi-learn][classify][order]") {
+    // Replacing the MSB while the LSB stays held starts a new selection at the
+    // replacing message, after the bend.
+    auto r = classify_learn_sequence(std::vector<RawMidi>{
+        cc(0, 99, 1), cc(0, 98, 2), cc(0, 98, 3), bend(0, 0, 64), cc(0, 99, 4), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // The same replacing the LSB while the MSB stays held, after the MSB was
+    // itself replaced while the LSB was held.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 98, 2), cc(0, 99, 1), cc(0, 99, 3),
+                                                     bend(0, 0, 64), cc(0, 98, 4), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // Filling in the missing half keeps the start of the first selector.
+    r = classify_learn_sequence(
+        std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), cc(0, 6, 10), bend(0, 0, 64)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+
+    // The null RPN empties the selection: an RPN chosen after it starts at its
+    // own first selector, not at the earlier one, so the bend between wins.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 101, 0), cc(0, 100, 1), cc(0, 101, 127),
+                                                     cc(0, 100, 127), bend(0, 0, 64), cc(0, 101, 0),
+                                                     cc(0, 100, 2), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // After the null RPN the decoder holds nothing, so an MSB sent again with the
+    // value the null left behind begins a new selection there, ahead of the CC
+    // that follows it and not at the null's own bytes or at the LSB after it.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 101, 127), cc(0, 100, 127),
+                                                     cc(0, 101, 127), cc(0, 74, 10), cc(0, 100, 3),
+                                                     cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::rpn, 0, (127 << 7) | 3});
+
+    // Switching from NRPN to RPN starts over as well.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), bend(0, 0, 64),
+                                                     cc(0, 101, 0), cc(0, 100, 3), cc(0, 6, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+}
+
+TEST_CASE("learn: the earliest controller wins whatever its protocol",
+          "[state][midi-learn][classify][order]") {
+    // A pitch bend, then a complete NRPN selection and data entry: the bend.
+    auto r = classify_learn_sequence(
+        std::vector<RawMidi>{bend(0, 0, 64), cc(0, 99, 1), cc(0, 98, 2), cc(0, 6, 50)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+
+    // A 7-bit CC, then a complete 14-bit pair on other controllers: the 7-bit CC.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 74, 10), cc(0, 2, 5), cc(0, 34, 9)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc7, 0, 74});
+
+    // The same pair first, then the 7-bit CC: the pair.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 2, 5), cc(0, 34, 9), cc(0, 74, 10)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc14, 0, 2});
+
+    // An NRPN first, then a bend: the NRPN, counted from its selector.
+    r = classify_learn_sequence(
+        std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), cc(0, 6, 50), bend(0, 0, 64)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::nrpn, 0, (1 << 7) | 2});
+
+    // A CC that is the first half of a later pair still reads as the pair.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 1, 5), cc(0, 33, 9)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc14, 0, 1});
+}
+
+TEST_CASE("learn: data-entry CCs the protocol is not consuming are ordinary controllers",
+          "[state][midi-learn][classify][data-entry]") {
+    // Standalone CC 6 with nothing selected.
+    auto r = classify_learn_sequence(std::vector<RawMidi>{cc(3, 6, 20), cc(3, 6, 90)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc7, 3, 6});
+
+    // Standalone increment, 96.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 96, 1)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc7, 0, 96});
+
+    // A relative encoder on CC 6 is still detected from its repeated ticks.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 6, 1), cc(0, 6, 1), cc(0, 6, 1)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc7, 0, 6});
+    CHECK(r.mode == RelativeMode::twos_complement);
+
+    // CC 6 on a channel with no selection stays standalone beside an NRPN
+    // selected on another channel.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(1, 99, 1), cc(1, 98, 2), cc(0, 6, 40)});
+    REQUIRE(r.valid);
+    CHECK(r.source == MidiSource{MidiSourceKind::cc7, 0, 6});
+
+    // CC 6 after a complete selection belongs to the NRPN.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), cc(0, 6, 40)});
+    REQUIRE(r.valid);
+    CHECK(r.source.kind == MidiSourceKind::nrpn);
+
+    // An incomplete selection alone learns nothing, and the selector CCs are
+    // never learned as 7-bit controllers.
+    CHECK_FALSE(classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1)}).valid);
+    CHECK_FALSE(classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 101, 7)}).valid);
+}
+
+TEST_CASE("NrpnDecoder keeps the data MSB when the same selector bytes are replayed",
+          "[state][midi-learn][decode][nrpn]") {
+    NrpnDecoder dec;
+    DecodedMidi d;
+    REQUIRE_FALSE(dec.feed(cc(0, 99, 1), d));
+    REQUIRE_FALSE(dec.feed(cc(0, 98, 2), d));
+    REQUIRE(dec.feed(cc(0, 6, 10), d));
+    // The sender repeats the selection, then sends only a fine update.
+    REQUIRE_FALSE(dec.feed(cc(0, 99, 1), d));
+    REQUIRE_FALSE(dec.feed(cc(0, 98, 2), d));
+    REQUIRE(dec.feed(cc(0, 38, 5), d));
+    CHECK(d.max_raw == 16383);
+    CHECK(d.raw == ((10 << 7) | 5));
+    // A different selection still forgets the data.
+    REQUIRE_FALSE(dec.feed(cc(0, 98, 3), d));
+    CHECK_FALSE(dec.feed(cc(0, 38, 5), d));
+}
+
+TEST_CASE("pitch bend and pressure sources match on kind and channel alone",
+          "[state][midi-learn][source]") {
+    const MidiSource bend_any{MidiSourceKind::pitch_bend, MidiSource::kOmni, 5};
+    CHECK(bend_any.matches({MidiSourceKind::pitch_bend, 2, 0}));
+    const MidiSource pressure{MidiSourceKind::channel_pressure, 1, 9};
+    CHECK(pressure.matches({MidiSourceKind::channel_pressure, 1, 0}));
+    CHECK_FALSE(pressure.matches({MidiSourceKind::channel_pressure, 2, 0}));
+    // A numbered kind still needs its number.
+    CHECK_FALSE(MidiSource{MidiSourceKind::cc7, 0, 1}.matches({MidiSourceKind::cc7, 0, 2}));
+}
+
+TEST_CASE("apply_relative accepts any tick count", "[state][midi-learn][relative]") {
+    const int extreme = std::numeric_limits<int>::min();
+    CHECK(apply_relative(0.5f, extreme) == 0.0f);
+    CHECK(apply_relative(0.5f, std::numeric_limits<int>::max()) == 1.0f);
+    // With acceleration the tick magnitude feeds the gain, so a wrapped abs()
+    // would flip the sign of the move instead of only saturating it.
+    const RelativeConfig accel{0.01f, 0.5f};
+    CHECK(apply_relative(0.5f, extreme, accel) == 0.0f);
+    CHECK(apply_relative(0.5f, std::numeric_limits<int>::max(), accel) == 1.0f);
 }
