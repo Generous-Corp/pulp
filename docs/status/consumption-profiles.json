@@ -1791,9 +1791,6 @@
     ],
     "tools/testing/rt_allocation_probe/include": [
       "pulp/test/rt_allocation_probe.hpp"
-    ],
-    "tools/wgsl/src": [
-      "wgsl_compile.hpp"
     ]
   },
   "profiles": {
@@ -9831,9 +9828,7 @@
             "system_libraries": []
           },
           "public_headers": {
-            "roots": [
-              "tools/wgsl/src"
-            ],
+            "roots": [],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -31424,9 +31419,7 @@
             "system_libraries": []
           },
           "public_headers": {
-            "roots": [
-              "tools/wgsl/src"
-            ],
+            "roots": [],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
