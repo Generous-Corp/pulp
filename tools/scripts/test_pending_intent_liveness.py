@@ -12,6 +12,8 @@ re-sync merge commit (``--no-merges`` scoping).
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 import shutil
 import subprocess
@@ -57,24 +59,15 @@ class GraceAboveCoalescingWindowTests(unittest.TestCase):
                  + self.QUEUE_VALIDATION_MINUTES)
         self.assertGreater(pil.DEFAULT_GRACE_MINUTES, floor)
 
-    def test_the_default_grace_clears_the_release_spacing(self) -> None:
-        """A new bump PR also waits out the release spacing, the longer
-        hold, so the grace must clear it plus the drain and validation."""
-        import version_at_land as val
-        floor = (max(val.RELEASE_MIN_SPACING_MINUTES, val.COALESCE_WINDOW_MINUTES)
-                 + self.DRAIN_CADENCE_MINUTES + self.QUEUE_VALIDATION_MINUTES)
-        self.assertGreater(pil.DEFAULT_GRACE_MINUTES, floor)
-
-    def test_the_workflow_grace_clears_the_workflow_spacing(self) -> None:
-        root = Path(__file__).resolve().parents[2]
-        val_wf = (root / ".github/workflows/version-at-land.yml").read_text(
-            encoding="utf-8")
-        m = re.search(r"PULP_RELEASE_MIN_SPACING_MINUTES \|\| '(\d+)'", val_wf)
-        self.assertIsNotNone(m, "version-at-land.yml lost its spacing default")
-        spacing = int(m.group(1))
-        self.assertGreater(pil.DEFAULT_GRACE_MINUTES,
-                           spacing + self.DRAIN_CADENCE_MINUTES
-                           + self.QUEUE_VALIDATION_MINUTES)
+    def test_both_workflows_read_the_same_spacing(self) -> None:
+        """13843-r1-f4: the alarm and the drain read one spacing value, so a
+        repository variable that changes it moves both deadlines together."""
+        root = Path(__file__).resolve().parents[2] / ".github/workflows"
+        pattern = re.compile(r"PULP_RELEASE_MIN_SPACING_MINUTES: (\$\{\{.*\}\})")
+        found = [pattern.findall((root / name).read_text(encoding="utf-8"))
+                 for name in ("version-at-land.yml", "pending-intent-liveness.yml")]
+        self.assertEqual(len(found[0]), 1, found)
+        self.assertEqual(found[0], found[1])
 
     def test_the_workflow_grace_matches_the_script_default(self) -> None:
         wf = (Path(__file__).resolve().parents[2]
@@ -351,6 +344,82 @@ class LivenessAlarmTests(unittest.TestCase):
         r = self._assess(now_off_min=600)
         self.assertIsNone(r["base"])
         self.assertFalse(r["overdue"])
+
+
+class SpacingAlignedLivenessTests(unittest.TestCase):
+    """13843-r1-f4: on the PR route the alarm counts its grace from when
+    release spacing makes an intent eligible, measured from the intent's
+    landing on main and the last verified bump landing, the same clocks the
+    drain uses."""
+
+    setUp = LivenessAlarmTests.setUp
+    tearDown = LivenessAlarmTests.tearDown
+    _marker = LivenessAlarmTests._marker
+    _merge_feature = LivenessAlarmTests._merge_feature
+
+    BUMP_AT_MIN = 420  # the last verified bump lands 7 h after the commit
+
+    def _fixture(self) -> int:
+        """A feat committed at 0, merged one minute after a bump that landed
+        at BUMP_AT_MIN. Returns the epoch of minute 0."""
+        self._marker("0.1.0")
+        self._intent_epoch = _ct(self.repo) + 3600
+        self._merge_feature("feat(core): new API\n\nVersion-Bump: sdk=minor\n",
+                            "core/runtime/src/late.cpp", commit_off_min=0,
+                            land_off_min=self.BUMP_AT_MIN + 1)
+        return self._intent_epoch
+
+    def _assess(self, zero: int, at_min: int, *, spacing: int,
+                bump_known: bool = True) -> dict:
+        bump = zero + self.BUMP_AT_MIN * 60 if bump_known else None
+        return pil.assess(self.repo, self.cfg, "HEAD", grace_minutes=210,
+                          now_epoch=zero + at_min * 60, route="pr",
+                          spacing_minutes=spacing,
+                          landing_reader=lambda repo, cfg, head: bump)
+
+    def test_a_late_merged_intent_waits_for_spacing_eligibility(self) -> None:
+        zero = self._fixture()
+        landed = self.BUMP_AT_MIN + 1
+        # An hour after it merged, the healthy drain still has five hours to
+        # wait: not overdue.
+        self.assertFalse(self._assess(zero, landed + 60, spacing=360)["overdue"])
+        # Overdue only after spacing + grace from the bump landing.
+        due = self.BUMP_AT_MIN + 360 + 210
+        self.assertFalse(self._assess(zero, due - 1, spacing=360)["overdue"])
+        self.assertTrue(self._assess(zero, due + 1, spacing=360)["overdue"])
+
+    def test_a_daily_spacing_moves_the_alarm_with_it(self) -> None:
+        zero = self._fixture()
+        self.assertFalse(self._assess(zero, self.BUMP_AT_MIN + 9 * 60,
+                                      spacing=1440)["overdue"])
+        self.assertTrue(self._assess(zero, self.BUMP_AT_MIN + 1440 + 211,
+                                     spacing=1440)["overdue"])
+
+    def test_an_unverified_bump_still_alarms(self) -> None:
+        # The drain holds without a verified landing, so the alarm counts one
+        # spacing from the intent's landing and still fires.
+        zero = self._fixture()
+        landed = self.BUMP_AT_MIN + 1
+        self.assertFalse(self._assess(zero, landed + 360 + 209, spacing=360,
+                                      bump_known=False)["overdue"])
+        self.assertTrue(self._assess(zero, landed + 360 + 211, spacing=360,
+                                     bump_known=False)["overdue"])
+
+    def test_negative_control_without_spacing_the_commit_time_rules(self) -> None:
+        # Spacing 0 keeps the committer-time clock: the 7-hour-old commit is
+        # overdue an hour after it merged, which is what the spacing clock fixes.
+        zero = self._fixture()
+        self.assertTrue(self._assess(zero, self.BUMP_AT_MIN + 61,
+                                     spacing=0)["overdue"])
+
+    def test_the_cli_rejects_a_bad_spacing(self) -> None:
+        for argv in (["--release-spacing-minutes", "-1"],
+                     ["--release-spacing-minutes", "abc"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as ctx, \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    pil.main(["--repo", str(self.repo), *argv])
+                self.assertEqual(ctx.exception.code, 2)
 
 
 if __name__ == "__main__":
