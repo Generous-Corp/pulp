@@ -153,6 +153,13 @@ def main(argv: list[str]) -> int:
     if taskpolicy:
         command = [taskpolicy, "-c", "utility", *command]
 
+    # The probe spends the same budget as the suite. A cap that is already
+    # spent must not start the command: it could exit before the first poll
+    # and report success past its wall-time budget.
+    if time.monotonic() >= deadline:
+        note(f"wall-time cap of {args.seconds:g}s expired before {shown} started", label="")
+        return TIMED_OUT
+
     try:
         proc = subprocess.Popen(command, preexec_fn=lower_priority,  # noqa: PLW1509 (POSIX only, by design)
                                 start_new_session=True)

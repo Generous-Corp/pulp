@@ -194,8 +194,11 @@ class GateHostPythonLanes(unittest.TestCase):
 
 def priority_change_allowed() -> bool:
     """True when this host lets a process lower its own priority to 19."""
-    probe = subprocess.run([sys.executable, "-c", "import os; os.setpriority(os.PRIO_PROCESS, 0, 19)"],
-                           capture_output=True, check=False, timeout=30)
+    try:
+        probe = subprocess.run([sys.executable, "-c", "import os; os.setpriority(os.PRIO_PROCESS, 0, 19)"],
+                               capture_output=True, check=False, timeout=30)
+    except subprocess.TimeoutExpired:
+        return False
     return probe.returncode == 0
 
 
@@ -204,7 +207,10 @@ def taskpolicy_background_allowed() -> bool:
     exe = shutil.which("taskpolicy")
     if not exe:
         return False
-    probe = subprocess.run([exe, "-b", sys.executable, "-c", "pass"], capture_output=True, check=False, timeout=30)
+    try:
+        probe = subprocess.run([exe, "-b", sys.executable, "-c", "pass"], capture_output=True, check=False, timeout=30)
+    except subprocess.TimeoutExpired:
+        return False
     return probe.returncode == 0
 
 
@@ -370,6 +376,32 @@ class RunCappedTests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 30)
             self.assertEqual(capped.returncode, 124, capped.stderr)
             self.assertIs(process_liveness.pid_alive(int((Path(tmp) / "probe.pid").read_text(encoding="utf-8"))), False)
+
+    def test_a_cap_spent_by_the_probe_does_not_start_the_command(self) -> None:
+        # The probe outlives the cap and fails; the real command is fast and
+        # would exit 0 before any poll. It must not run, and the cap wins.
+        with tempfile.TemporaryDirectory() as tmp:
+            slow = Path(tmp) / "taskpolicy"
+            slow.write_text("#!/bin/sh\nsleep 3\nexit 1\n", encoding="utf-8")
+            slow.chmod(0o755)
+            marker = Path(tmp) / "ran"
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}"}
+            code = f"open({str(marker)!r}, 'w').write('x')"
+            capped = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "1", "--background",
+                                     "--", sys.executable, "-c", code], capture_output=True, text=True,
+                                    encoding="utf-8", check=False, env=env, timeout=40)
+            self.assertEqual(capped.returncode, 124, capped.stderr)
+            self.assertFalse(marker.exists())
+            # The refusal is named: the command never started, which a launch
+            # followed by an instant kill would not say.
+            self.assertIn("expired before", capped.stderr)
+            self.assertNotIn("stopping", capped.stderr)
+            # Control: with budget to spare the same command runs and exits 0.
+            ok = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--",
+                                 sys.executable, "-c", code], capture_output=True, text=True,
+                                encoding="utf-8", check=False, env=env, timeout=40)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertTrue(marker.exists())
 
     def test_term_during_the_taskpolicy_probe_does_not_leave_the_probe_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
