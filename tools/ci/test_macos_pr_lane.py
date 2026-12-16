@@ -68,6 +68,28 @@ class MacosPrLaneTest(unittest.TestCase):
                                 lookups=lookups), "contract")
         self.assertEqual(lookups, [])
 
+    def test_merge_queue_mode_puts_every_pull_request_on_the_contract_lane(self) -> None:
+        lookups = []
+        for action in ("opened", "reopened", "synchronize", "labeled"):
+            for labels, actor in (([], None), ([lane.LABEL], APP)):
+                with self.subTest(action=action, labels=labels):
+                    self.assertEqual(decide(gating=lane.MERGE_QUEUE_MODE, action=action,
+                                            label_name=lane.LABEL, sender=APP,
+                                            labels=labels, actor=actor,
+                                            lookups=lookups), "contract")
+        self.assertEqual(lookups, [], "merge-queue mode never reads the label's actor")
+
+    def test_merge_queue_mode_keeps_the_queue_and_dispatch_on_the_full_lane(self) -> None:
+        for event in ("merge_group", "push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(decide(gating=lane.MERGE_QUEUE_MODE, event_name=event,
+                                        action="synchronize"), "full")
+
+    def test_merge_queue_mode_is_matched_exactly(self) -> None:
+        for gating in ("merge_queue", "Merge-Queue", "mq"):
+            with self.subTest(gating=gating):
+                self.assertEqual(decide(gating=gating, action="synchronize"), "full")
+
     def test_cli_prints_one_decision(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(Path(lane.__file__)), "--gating", "true",

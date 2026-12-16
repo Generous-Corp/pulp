@@ -3405,11 +3405,12 @@ jobs:
         # (never ctest.junit.xml) and the merge queue still runs the full suite.
         # `--no-tests=error` makes a label that selects nothing a failure.
         #
-        # It also runs on the contract lane (PULP_MACOS_PR_GATING on and no
-        # `macos-ci` from the fleet App: configured, not built), minus the
-        # members labelled `needs-build`.
-        # That lane's green says so in a `deferred` tier annotation, which the
-        # arm sweep refuses to arm on.
+        # It also runs on the contract lane (configured, not built), minus the
+        # members labelled `needs-build`. PULP_MACOS_PR_GATING picks when a
+        # head takes that lane: `merge-queue` puts every pull request on it and
+        # leaves the build and the full suite to the merge group; `true` keeps
+        # it until the fleet App labels the head `macos-ci`.
+        # That lane's green says so in a `deferred` tier annotation.
         #
         # On a building lane the `pr-fast-configure` members already ran before
         # the build; they are left out only when that step passed.
@@ -3420,6 +3421,7 @@ jobs:
           PULP_CLEAN_MERGE_LANE: ${{ steps.clean_merge.outputs.lane }}
           PULP_CLEAN_MERGE_FROM: ${{ steps.clean_merge.outputs.carried_from }}
           PULP_MACOS_LANE: ${{ matrix.lane }}
+          PULP_MACOS_PR_GATING: ${{ vars.PULP_MACOS_PR_GATING || '' }}
           PR_FAST_CONFIGURE_OUTCOME: ${{ steps.pr_fast_configure_tests.outcome }}
         run: |
           set -euo pipefail
@@ -3442,17 +3444,33 @@ jobs:
           # A green check here means the fast tier passed, not the suite. Say
           # so where `shipyard landing` reads it (a check-run annotation).
           if [ "$PULP_MACOS_LANE" = contract ]; then
-            echo '::notice title=shipyard-test-tier::{"schema":"shipyard-test-tier/v1","tier":"deferred","selector":"pr-fast+pr-guard","label":"macos-ci","full_suite_runs_in":"merge_group"}'
-            {
-              echo "### ⏸️ macos: contract lane only — build and tests wait for approval"
-              echo
-              echo "This head has no \`macos-ci\` from the fleet App, so the macOS leg configured"
-              echo "without building and ran only the \`pr-fast\` and \`pr-guard\` tiers."
-              echo "Its green is not a macOS build or test result. The fleet's arm"
-              echo "sweep applies \`macos-ci\` to an approved head, which runs the full"
-              echo "lane, and arming waits for that run. To run it now, dispatch"
-              echo "\`build.yml\` on this branch."
-            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            # Only the approval mode (`true`) names the label that ends it.
+            label_field=',"label":"macos-ci"'
+            if [ "$PULP_MACOS_PR_GATING" = merge-queue ]; then label_field=""; fi
+            echo "::notice title=shipyard-test-tier::{\"schema\":\"shipyard-test-tier/v1\",\"tier\":\"deferred\",\"selector\":\"pr-fast+pr-guard\"${label_field},\"full_suite_runs_in\":\"merge_group\"}"
+            if [ "$PULP_MACOS_PR_GATING" = merge-queue ]; then
+              {
+                echo "### macos: contract lane, the merge queue builds and tests"
+                echo
+                echo "Pull requests take the macOS contract lane (PULP_MACOS_PR_GATING=merge-queue):"
+                echo "this leg configured without building and ran only the \`pr-fast\` and"
+                echo "\`pr-guard\` tiers. Its green is not a macOS build or test result. The"
+                echo "merge group builds and runs the full suite on the commit that lands, and"
+                echo "a failure there ejects the pull request. To build this head now,"
+                echo "dispatch \`build.yml\` on this branch with \`pr_number\`."
+              } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            else
+              {
+                echo "### ⏸️ macos: contract lane only — build and tests wait for approval"
+                echo
+                echo "This head has no \`macos-ci\` from the fleet App, so the macOS leg configured"
+                echo "without building and ran only the \`pr-fast\` and \`pr-guard\` tiers."
+                echo "Its green is not a macOS build or test result. The fleet's arm"
+                echo "sweep applies \`macos-ci\` to an approved head, which runs the full"
+                echo "lane, and arming waits for that run. To run it now, dispatch"
+                echo "\`build.yml\` on this branch."
+              } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            fi
           elif [ "$PULP_CLEAN_MERGE_LANE" = clean-merge ]; then
             # A clean merge of main into a head whose full lane passed: the
             # merged tree's drift checks ran here; Build and the tests it feeds

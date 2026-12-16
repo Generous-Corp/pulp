@@ -457,6 +457,17 @@ class WindowsMergeQueueGatingTests(unittest.TestCase):
         self.assertEqual(self._macos_lanes("pull_request", **push), ["contract"])
         self.assertIn("linux", self._matrix_keys("pull_request", **push))
 
+    def test_merge_queue_mode_runs_every_pull_request_on_the_contract_lane(self) -> None:
+        """`merge-queue`: no label needed, and the queue still builds."""
+        mode = {"PULP_MACOS_PR_GATING": "merge-queue"}
+        for action in ("opened", "synchronize", "reopened"):
+            with self.subTest(action=action):
+                self.assertEqual(self._macos_lanes(
+                    "pull_request", **mode, PR_EVENT_ACTION=action), ["contract"])
+        self.assertIn("linux", self._matrix_keys(
+            "pull_request", **mode, PR_EVENT_ACTION="synchronize"))
+        self.assertEqual(self._macos_lanes("merge_group", **mode), ["full"])
+
     def test_gating_defaults_off(self) -> None:
         """Unset or not exactly `true`: every pull request takes the full lane."""
         for gating in ("", "false", "1"):

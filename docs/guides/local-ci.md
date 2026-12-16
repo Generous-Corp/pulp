@@ -4486,6 +4486,33 @@ nothing was compiled and the warm build directory is still sound. `pr-fast-tier-
 outside `pr-fast`, carries `needs-build`, or one of the four pinned drift checks
 loses the label, and if the step stops being the one immediately before `Build`.
 
+## macOS builds only in the merge queue (`merge-queue` mode)
+
+Setting the repository variable `PULP_MACOS_PR_GATING` to `merge-queue` puts
+every pull request's macOS leg on the contract lane described below: configure,
+then the `pr-fast` tier (minus `needs-build`) and the `pr-guard` tier, with no
+build. The required `macos` check goes green in a few minutes, so the standing
+reviewer can review the head and the steward can enqueue it once approved. The
+merge group's `macos` job builds and runs the full suite on the commit that
+lands, and a failure there ejects the pull request, so nothing unbuilt reaches
+`main`. Vellum's `gpu-macos-arm64` works the same way: a cheap lane on the
+pull request and the full GPU proof in the merge group, under one required
+context.
+
+This mode needs no `macos-ci` label and no full-lane dispatch. The approval
+machinery (`macos-ci-label-reset.yml`, `macos-ci-arm-refusal.yml`,
+`macos-ci-deferred-disarm.yml` and the contract lane's `Refuse a head armed
+before approval` step) acts only when the variable is exactly `true`, so it
+stays off. Pulp's `.shipyard/config.toml` names no `tiered_required_checks`,
+so Shipyard does not refuse a `deferred` tier at admission either.
+
+What it costs: a build break is caught in the merge group, where it ejects its
+batch, instead of on the pull request. No pull request head leaves an
+exact-tree receipt, so every merge group builds. To build a head before it is
+queued, dispatch `build.yml` on its branch with `pr_number`.
+
+Rollback: unset the variable. Every pull request takes the full lane again.
+
 ## macOS on a pull request waits for approval
 
 **Off by default.** Everything in this section is behind the repository
@@ -4871,8 +4898,8 @@ is merge-group exposure to failures only a build reveals.
 
 ### Rollback
 
-Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true`. Every pull
-request then takes the full lane and the reset
+Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true` or
+`merge-queue`. Every pull request then takes the full lane and the reset
 workflow does nothing. `pr-guard` keeps running on the full lane.
 
 ## A clean merge of main takes the contract lane

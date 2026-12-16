@@ -5,9 +5,15 @@ The `contract` lane configures and runs only the pr-fast and pr-guard tiers;
 `full` builds and tests as every pull-request head did before ("macOS on a pull
 request waits for approval" in docs/guides/local-ci.md). The rule:
 
-- The repository variable PULP_MACOS_PR_GATING must be exactly `true`, or every
-  event takes `full`. It stays off until the arm side refuses a `deferred` green
-  durably, so an unset variable is today's behaviour.
+- The repository variable PULP_MACOS_PR_GATING selects the mode. Unset, or any
+  value other than the two below, keeps every event on `full`: today's
+  behaviour.
+- `merge-queue`: every `pull_request` event takes `contract`, and the merge
+  queue's own `macos` run is the build and the full suite, as Vellum's GPU
+  proof does. Nothing waits for a label or a full-lane dispatch, and the
+  refusal workflows, which act only on `true`, stay off.
+- `true`: the approval mode below. A head takes `full` only once the fleet
+  App labels it.
 - Only `pull_request` events can take `contract`.
 - `synchronize` takes `contract`: a new head is unapproved, and the payload
   still lists the label the previous head earned.
@@ -30,6 +36,7 @@ from typing import Callable, Optional
 
 LABEL = "macos-ci"
 TRUSTED_ACTOR = "shipyard-local[bot]"
+MERGE_QUEUE_MODE = "merge-queue"
 
 # Returns the login that most recently applied LABEL, or None when it cannot
 # be read.
@@ -46,10 +53,13 @@ def decide(
     labels: list[str],
     label_actor: ActorLookup,
 ) -> tuple[str, str]:
-    if gating.strip() != "true":
-        return "full", "PULP_MACOS_PR_GATING is not `true`"
+    mode = gating.strip()
+    if mode not in ("true", MERGE_QUEUE_MODE):
+        return "full", "PULP_MACOS_PR_GATING is neither `true` nor `merge-queue`"
     if event_name != "pull_request":
         return "full", f"{event_name or 'this'} event is never gated"
+    if mode == MERGE_QUEUE_MODE:
+        return "contract", "the merge queue builds and runs the full macOS suite"
     if action == "synchronize":
         return "contract", "a new head needs approval before the full lane"
     if action == "labeled" and label_name == LABEL:
