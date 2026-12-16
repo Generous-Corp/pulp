@@ -141,6 +141,9 @@ def create_body(inp: dict) -> str:
         "Post a repair-claim comment on this issue before you start, so nobody else does the same work.",
         "Fix the first failing step above and push. The next green run of this lane closes this issue;",
         "do not close it by hand.",
+        "",
+        # The metadata position: the last line of the body, which quoted log text cannot reach.
+        MARKER.format(url=inp.get("run_url", ""), conclusion=inp.get("conclusion", "")),
     ]
     return "\n".join(lines)
 
@@ -154,6 +157,34 @@ TRUSTED_AUTHORS = ("github-actions[bot]",)
 def is_trusted_tracker(issue: dict, title: str) -> bool:
     return (issue.get("title") == title and "pull_request" not in issue
             and (issue.get("user") or {}).get("login") in TRUSTED_AUTHORS)
+
+
+MARKER_LINE = re.compile(r"^<!-- offgate:.* -->$")
+
+
+def _final_marker(text: str) -> str:
+    """The marker on the last line of ``text``, or ``""``.
+
+    The reporter always writes its marker as the last line. A marker quoted
+    elsewhere (a log excerpt, a reply) is not in that position and is ignored.
+    """
+    lines = (text or "").rstrip().splitlines()
+    return lines[-1].strip() if lines and MARKER_LINE.match(lines[-1].strip()) else ""
+
+
+def recorded_markers(issue: dict, comments: list[dict]) -> str:
+    """Markers the reporter itself recorded on a tracker, one per line.
+
+    Only the trusted reporter's own body and comments count, and only their
+    final line: an ordinary commenter cannot suppress an update by pasting a marker.
+    """
+    found = []
+    if (issue.get("user") or {}).get("login") in TRUSTED_AUTHORS:
+        found.append(_final_marker(issue.get("body") or ""))
+    for comment in comments:
+        if (comment.get("user") or {}).get("login") in TRUSTED_AUTHORS:
+            found.append(_final_marker(comment.get("body") or ""))
+    return "\n".join(m for m in found if m)
 
 
 def plan(inp: dict, open_issues: list[dict]) -> dict:
@@ -171,13 +202,19 @@ def plan(inp: dict, open_issues: list[dict]) -> dict:
         return out
     title = issue_title(inp["lane"])
     marker = MARKER.format(url=inp.get("run_url", ""), conclusion=inp.get("conclusion", ""))
-    if marker in (inp.get("known_text") or ""):
-        out["reason"] = "this run is already recorded on the issue"
-        return out
     matches = sorted(
         (i for i in open_issues if is_trusted_tracker(i, title)),
         key=lambda i: i["number"],
     )
+    if marker in (inp.get("known_text") or "").splitlines():
+        if kind == "green" and matches:
+            # The green comment landed but the close did not: keep retrying the close.
+            out["writes"] = True
+            out["reason"] = "this run is already recorded on the issue; closing it"
+            out["actions"].append({"op": "close", "number": matches[0]["number"]})
+            return out
+        out["reason"] = "this run is already recorded on the issue"
+        return out
     out["writes"] = True
     if kind == "red":
         if matches:
@@ -371,13 +408,28 @@ class Api:
             with urllib.request.urlopen(err.headers["Location"], timeout=60) as resp:  # noqa: S310
                 return resp.read().decode("utf-8", "replace")
 
-    def last_green(self, workflow: str) -> dict:
+    def last_green(self, workflow: str, event: str = "", watch_job: str = "", before_id: int = 0) -> dict:
+        """Newest qualifying green run on main before run ``before_id``.
+
+        Qualifying means the lane's own criteria: runs of its ``event`` only, and
+        with ``watch_job`` the watched job's result, not the workflow's aggregate.
+        """
+        query = {"branch": "main", "status": "completed" if watch_job else "success", "per_page": 30}
+        if event:
+            query["event"] = event
         try:
-            runs = self.call("GET", f"/actions/workflows/{workflow}/runs",
-                             query={"branch": "main", "status": "success", "per_page": 1})["workflow_runs"]
+            runs = self.call("GET", f"/actions/workflows/{workflow}/runs", query=query)["workflow_runs"]
+            for run in runs:
+                if before_id and run["id"] >= before_id:
+                    continue
+                if watch_job:
+                    jobs = self.call("GET", f"/actions/runs/{run['id']}/jobs", query={"per_page": 100})["jobs"]
+                    if conclusion_for(run.get("conclusion") or "", jobs, watch_job) != "success":
+                        continue
+                return {"last_green_sha": run["head_sha"], "last_green_url": run["html_url"]}
         except Exception:  # noqa: BLE001
             return {}
-        return {"last_green_sha": runs[0]["head_sha"], "last_green_url": runs[0]["html_url"]} if runs else {}
+        return {}
 
 
 def pick_jobs(jobs: list[dict], watch_job: str = "") -> list[dict]:
@@ -499,7 +551,8 @@ def cmd_run(env: dict) -> int:
         inp["detail"] = inp["detail"] or ctx.get("detail", "")
         inp["excerpt"] = ctx.get("excerpt", "")
         if meta.get("workflow") and not open_issues_has(open_issues, inp["lane"]):
-            inp.update(api.last_green(meta["workflow"]))
+            inp.update(api.last_green(meta["workflow"], meta.get("event", ""), meta.get("watch_job", ""),
+                                      int(env.get("GITHUB_RUN_ID") or 0)))
     result = plan(inp, open_issues)
     write_output(env, result)
     print(json.dumps({"kind": result["kind"], "reason": result["reason"], "ops": [a["op"] for a in result["actions"]]}))
@@ -552,7 +605,9 @@ def read_latest_runs(api: "Api", lanes: list[dict]) -> tuple[dict, dict, dict]:
             latest[key] = runs[0]["created_at"] if runs else None
             conclusions[key] = runs[0].get("conclusion") if runs else None
             if runs:
-                runs_by_key[key] = {"head_sha": runs[0].get("head_sha", ""), "html_url": runs[0].get("html_url", "")}
+                runs_by_key[key] = {"head_sha": runs[0].get("head_sha", ""), "html_url": runs[0].get("html_url", ""),
+                                    "id": runs[0].get("id"), "status": runs[0].get("status", "completed"),
+                                    "conclusion": runs[0].get("conclusion")}
         except Exception as err:  # noqa: BLE001
             print(f"::warning::heartbeat could not read runs of {lane['workflow']}: {err}")
             latest[key] = "unreadable"
@@ -593,7 +648,7 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
         if existing and not fixture:
             try:
                 comments = api.call("GET", f"/issues/{existing['number']}/comments", query={"per_page": 100})
-                known[inp["lane"]] = (existing.get("body") or "") + "\n".join(c.get("body", "") for c in comments)
+                known[inp["lane"]] = recorded_markers(existing, comments)
             except Exception:  # noqa: BLE001
                 pass
         inp["known_text"] = known.get(inp["lane"], "")
@@ -622,21 +677,24 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
         if lane["lane"] in stale_names:
             continue
         watch = lane.get("watch_job", "")
+        # One run identity for freshness and outcome: the newest run of the lane.
+        # While it is queued or running there is no verdict, and an older green
+        # run must not stand in for it.
+        ident = runs_by_key.get(run_key(lane))
         if fixture:
             run = completed.get(lane["workflow"])
             if not run:
                 continue
             jobs = run.get("jobs", [])
+            if ident and (ident.get("status", "completed") != "completed"
+                          or ("id" in ident and "id" in run and ident["id"] != run["id"])):
+                continue
         else:
+            if not ident or ident.get("status") != "completed":
+                continue
+            run = {"conclusion": ident.get("conclusion") or "", "run_url": ident.get("html_url", ""),
+                   "sha": ident.get("head_sha", ""), "id": ident.get("id")}
             try:
-                query = {"branch": "main", "status": "completed", "per_page": 1}
-                if lane.get("event"):
-                    query["event"] = lane["event"]
-                runs = api.call("GET", f"/actions/workflows/{lane['workflow']}/runs", query=query)["workflow_runs"]
-                if not runs:
-                    continue
-                run = {"conclusion": runs[0]["conclusion"], "run_url": runs[0]["html_url"],
-                       "sha": runs[0]["head_sha"], "id": runs[0]["id"]}
                 jobs = api.call("GET", f"/actions/runs/{run['id']}/jobs", query={"per_page": 100})["jobs"] if watch or run["conclusion"] != "success" else []
             except Exception as err:  # noqa: BLE001
                 print(f"::warning::heartbeat could not read the newest run of {lane['workflow']}: {err}")
@@ -648,7 +706,7 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
             fields["detail"] = ctx.get("detail", "")
             fields["excerpt"] = ctx.get("excerpt", "")
             if not fixture and lane["workflow"]:
-                fields.update(api.last_green(lane["workflow"]))
+                fields.update(api.last_green(lane["workflow"], lane.get("event", ""), watch, run.get("id") or 0))
             if fixture:
                 fields.update({k: run[k] for k in ("last_green_sha", "last_green_url") if k in run})
         run_plan(heartbeat_input(lane, env, bool(fixture), **fields), f"newest run {conclusion}", bucket="observed")

@@ -426,6 +426,163 @@ class LiveHeartbeatWiringTests(unittest.TestCase):
         self.assertNotIn("c" * 40, body)
 
 
+class TrackerStateTrustTests(unittest.TestCase):
+    """Only the reporter's own final-line markers count as recorded state."""
+
+    def marker(self):
+        return og.MARKER.format(url="https://example.test/actions/workflows/w.yml", conclusion="missing")
+
+    def test_an_ordinary_comment_or_a_quoted_marker_is_not_recorded_state(self):
+        issue = {"user": {"login": "github-actions[bot]"}, "body": "tracker body"}
+        marker = self.marker()
+        comments = [
+            {"user": {"login": "mallory"}, "body": "hi\n" + marker},
+            {"user": {"login": "github-actions[bot]"}, "body": "```\n" + marker + "\n```\n\ntrailing text"},
+        ]
+        self.assertEqual(og.recorded_markers(issue, comments), "")
+        comments.append({"user": {"login": "github-actions[bot]"}, "body": "Red: x\n" + marker})
+        self.assertEqual(og.recorded_markers(issue, comments), marker)
+
+    def test_the_created_issue_records_its_marker_on_the_last_line(self):
+        inp = load("first_red_opens_issue.json")["input"]
+        body = og.create_body(inp)
+        issue = {"user": {"login": "github-actions[bot]"}, "body": body}
+        self.assertEqual(og.recorded_markers(issue, []),
+                         og.MARKER.format(url=inp["run_url"], conclusion=inp["conclusion"]))
+
+    def test_a_green_comment_without_its_close_is_retried_but_not_recommented(self):
+        fixture = load("green_closes.json")
+        marker = og.MARKER.format(url=fixture["input"]["run_url"], conclusion=fixture["input"]["conclusion"])
+        fixture["input"]["known_text"] = marker
+        result = og.plan(fixture["input"], fixture["open_issues"])
+        self.assertEqual(ops(result), ["close"])
+        fixture["open_issues"] = []
+        self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"], [])
+
+
+class LiveTrackerApi:
+    """A fake API for the live heartbeat: configurable runs, comments and jobs."""
+
+    def __init__(self, runs, comments=(), jobs=(), issues=()):
+        self.runs, self.comments, self.jobs, self.issues = runs, list(comments), list(jobs), list(issues)
+        self.calls = []
+
+    def call(self, method, path, body=None, query=None):
+        self.calls.append((method, path, body, query))
+        if method == "GET" and path.endswith("/runs"):
+            return {"workflow_runs": self.runs}
+        if method == "GET" and path.endswith("/comments"):
+            return self.comments
+        if method == "GET" and path.endswith("/jobs"):
+            return {"jobs": self.jobs}
+        return None
+
+    def open_offgate_issues(self):
+        return self.issues
+
+    def last_green(self, *_args, **_kwargs):
+        return {}
+
+
+def run_live_heartbeat(lane, api):
+    import tempfile
+    real = og.Api
+    og.Api = lambda *_a, **_k: api
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = pathlib.Path(tmp) / "lanes.json"
+            manifest.write_text(json.dumps({"schema": 1, "lanes": [lane]}), encoding="utf-8")
+            env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "GITHUB_REF": og.MAIN_REF,
+                   "GITHUB_SERVER_URL": "https://example.test"}
+            with contextlib.redirect_stdout(io.StringIO()):
+                og.cmd_heartbeat(env, manifest, None)
+    finally:
+        og.Api = real
+    return api.calls
+
+
+class LiveTrackerStateTests(unittest.TestCase):
+    TRACKER = {"number": 5, "title": og.issue_title("hb"), "user": {"login": "github-actions[bot]"}, "body": "open"}
+
+    def test_an_ordinary_comment_cannot_suppress_a_missing_run_update(self):
+        lane = {"lane": "hb", "workflow": "hb.yml", "job": "offgate-report", "severity": "advisory",
+                "platform": "any", "area": "ci", "max_hours": 48}
+        marker = og.MARKER.format(url="https://example.test/o/r/actions/workflows/hb.yml", conclusion="missing")
+        for author, expect_comment in (("mallory", True), ("github-actions[bot]", False)):
+            api = LiveTrackerApi([], comments=[{"user": {"login": author}, "body": "recorded\n" + marker}],
+                                 issues=[self.TRACKER])
+            calls = run_live_heartbeat(lane, api)
+            posted = [c for c in calls if c[0] == "POST" and c[1] == "/issues/5/comments"]
+            self.assertEqual(bool(posted), expect_comment, author)
+
+    def test_a_replacement_in_progress_keeps_the_issue_open_until_it_finishes_green(self):
+        lane = {"lane": "hb", "workflow": "hb.yml", "job": None, "severity": "advisory",
+                "platform": "any", "area": "ci", "max_hours": 48}
+        fresh = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        running = {"id": 20, "status": "in_progress", "conclusion": None, "created_at": fresh,
+                   "head_sha": "a" * 40, "html_url": "https://example.test/runs/20"}
+        calls = run_live_heartbeat(lane, LiveTrackerApi([running], issues=[self.TRACKER]))
+        self.assertEqual([c for c in calls if c[0] in ("POST", "PATCH")], [])
+        # Control: the same run, finished green, closes the tracker.
+        done = dict(running, status="completed", conclusion="success")
+        calls = run_live_heartbeat(lane, LiveTrackerApi([done], issues=[self.TRACKER]))
+        self.assertTrue([c for c in calls if c[0] == "PATCH" and c[1] == "/issues/5"])
+        # Only the newest run is read: no separate completed-run query can return an older green.
+        runs_reads = [c for c in calls if c[0] == "GET" and c[1].endswith("/runs")]
+        self.assertEqual(len(runs_reads), 1)
+        self.assertNotIn("status", runs_reads[0][3])
+
+    def test_the_in_progress_fixture_run_does_not_observe_an_older_completed_run(self):
+        import tempfile
+        recorded = load("heartbeat_stale.json")
+        recorded["latest_run_identity"] = {"observed-green.yml": {"id": 20, "status": "in_progress"}}
+        recorded["completed"]["observed-green.yml"]["id"] = 10
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = pathlib.Path(tmp) / "lanes.json"
+            manifest.write_text(json.dumps(recorded["manifest"]), encoding="utf-8")
+            fixture = pathlib.Path(tmp) / "recorded.json"
+            fixture.write_text(json.dumps(recorded), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                og.main(["heartbeat", "--manifest", str(manifest), "--fixture", str(fixture)])
+        self.assertNotIn("observed-green", {o["lane"] for o in json.loads(out.getvalue())["observed"]})
+
+
+class LastGreenCriteriaTests(unittest.TestCase):
+    class Fake(og.Api):
+        def __init__(self, runs, jobs):
+            super().__init__("o/r", "t")
+            self.runs, self.jobs, self.queries = runs, jobs, []
+
+        def call(self, method, path, body=None, query=None):
+            if path.endswith("/runs"):
+                self.queries.append(query)
+                return {"workflow_runs": self.runs}
+            return {"jobs": self.jobs[int(path.split("/")[-2])]}
+
+    def test_the_lane_event_is_part_of_the_history_query(self):
+        api = self.Fake([{"id": 3, "head_sha": "s" * 40, "html_url": "u"}], {})
+        self.assertEqual(api.last_green("w.yml", event="schedule")["last_green_sha"], "s" * 40)
+        self.assertEqual(api.queries[0]["event"], "schedule")
+        api.last_green("w.yml")
+        self.assertNotIn("event", api.queries[1])
+
+    def test_a_watched_job_is_judged_by_its_own_result_and_only_runs_before_the_failure(self):
+        runs = [
+            {"id": 40, "conclusion": "success", "head_sha": "4" * 40, "html_url": "u40"},   # at/after the failing run
+            {"id": 30, "conclusion": "failure", "head_sha": "3" * 40, "html_url": "u30"},   # aggregate red, watched job red
+            {"id": 20, "conclusion": "failure", "head_sha": "2" * 40, "html_url": "u20"},   # aggregate red, watched job green
+            {"id": 10, "conclusion": "success", "head_sha": "1" * 40, "html_url": "u10"},
+        ]
+        jobs = {30: [{"name": "Windows build", "conclusion": "failure"}],
+                20: [{"name": "Windows build", "conclusion": "success"}, {"name": "Linux", "conclusion": "failure"}],
+                10: [{"name": "Windows build", "conclusion": "success"}]}
+        api = self.Fake(runs, jobs)
+        got = api.last_green("w.yml", event="schedule", watch_job="Windows", before_id=40)
+        self.assertEqual(got["last_green_sha"], "2" * 40)
+        self.assertEqual(api.queries[0]["status"], "completed")
+
+
 class WorkflowWiringTests(unittest.TestCase):
     def test_reusable_workflow_is_least_privilege_and_non_blocking(self):
         text = (WORKFLOWS / "offgate-report.yml").read_text(encoding="utf-8")
