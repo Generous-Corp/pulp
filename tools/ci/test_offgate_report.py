@@ -554,6 +554,72 @@ class LiveTrackerStateTests(unittest.TestCase):
         self.assertNotIn("observed-green", {o["lane"] for o in json.loads(out.getvalue())["observed"]})
 
 
+class ReproRenderingTests(unittest.TestCase):
+    def base(self, repro):
+        return dict(load("first_red_opens_issue.json")["input"], repro=repro, excerpt="")
+
+    def section(self, body):
+        lines = body.splitlines()
+        i = lines.index("## Reproduce locally")
+        return lines, i + 2
+
+    def test_a_repro_with_backticks_cannot_close_the_fence(self):
+        repro = "make x\n```\n[click](https://evil.test)\n````\n"
+        lines, i = self.section(og.create_body(self.base(repro)))
+        fence = lines[i]
+        self.assertEqual(set(fence), {"`"})
+        self.assertGreater(len(fence), 4)
+        closes = [n for n in range(i, len(lines)) if lines[n] == fence]
+        self.assertEqual(len(closes), 2)
+        self.assertIn("[click](https://evil.test)", "\n".join(lines[closes[0]:closes[1]]))
+
+    def test_mentions_in_a_repro_are_neutralised_on_create(self):
+        self.assertNotIn("@octocat", og.create_body(self.base("run @octocat")))
+
+    def test_the_update_comment_never_carries_the_repro(self):
+        # repro renders only in the create body, so the red-update path cannot regress it.
+        body = og.comment_body(self.base("```\n@octocat REPRO-MARK"), "red")
+        self.assertNotIn("REPRO-MARK", body)
+        self.assertNotIn("@octocat", body)
+
+    def test_plan_create_defuses_repro_and_plan_update_omits_it(self):
+        inp = self.base("```\n@octocat REPRO-MARK")
+        created = json.dumps(og.plan(inp, []))
+        self.assertIn("REPRO-MARK", created)
+        self.assertNotIn("@octocat", created)
+        tracker = {"number": 9, "title": og.issue_title(inp["lane"]),
+                   "user": {"login": "github-actions[bot]"}, "body": "open"}
+        updated = json.dumps(og.plan(inp, [tracker]))
+        self.assertNotIn("REPRO-MARK", updated)
+
+
+class InlineSpanTests(unittest.TestCase):
+    HOSTILE = "a` **bold** @octocat\n\n# head ``"
+
+    def test_job_and_step_names_cannot_break_out_of_their_span(self):
+        api = og.Api("o/r", "t")
+        jobs = [{"name": self.HOSTILE, "conclusion": "failure", "id": 1,
+                 "steps": [{"name": self.HOSTILE, "conclusion": "failure"}]}]
+        detail = api._context_from_jobs(jobs)["detail"]
+        self.assertNotIn("\n", detail)
+        self.assertNotIn("@octocat", detail)
+        inp = dict(load("first_red_opens_issue.json")["input"], detail=detail)
+        for body in (og.comment_body(inp, "red"), og.create_body(inp)):
+            self.assertNotIn("@octocat", body)
+            self.assertIn("- First failure: job ```", body)  # delimiter longer than the value's run of two
+
+    def test_manifest_fields_in_the_issue_text_are_spans_and_defused(self):
+        inp = dict(load("first_red_opens_issue.json")["input"], lane="x`y @octocat", job="j``\n@octocat",
+                   workflow="w`.yml", area="@octocat")
+        for body in (og.create_body(inp), og.comment_body(inp, "red")):
+            self.assertNotIn("@octocat", body)
+        self.assertNotIn("\n@", og.create_body(inp))
+
+    def test_a_plain_value_keeps_single_backticks(self):
+        self.assertEqual(og._span("lane-1"), "`lane-1`")
+        self.assertEqual(og._span("`x"), "`` `x ``")
+
+
 class ExcerptRenderingTests(unittest.TestCase):
     HOSTILE = "ok\n```\n[click](https://evil.test) thanks @octocat\n~~~\n````\n##[error]boom"
 

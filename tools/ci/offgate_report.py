@@ -77,25 +77,44 @@ MARKER = "<!-- offgate:{url}:{conclusion} -->"
 MENTION = re.compile(r"@(?=[A-Za-z0-9_])")
 
 
+def _fenced(value: str) -> list[str]:
+    """Render an untrusted value in a code fence it cannot close, with mentions defused."""
+    value = MENTION.sub("@\u200b", value)  # untrusted text must not ping anyone
+    runs = [len(m) for m in re.findall(r"`+", value)]
+    fence = "`" * max(3, max(runs, default=0) + 1)  # CommonMark: longer than any backtick run inside
+    return [fence, value, fence]
+
+
+def _span(value: object) -> str:
+    """Render an untrusted value as an inline code span it cannot close or break out of."""
+    text = MENTION.sub("@\u200b", " ".join(str(value).split()))  # a blank line would end the paragraph
+    runs = [len(m) for m in re.findall(r"`+", text)]
+    tick = "`" * (max(runs, default=0) + 1)  # longer than any backtick run inside
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{tick}{pad}{text}{pad}{tick}"
+
+
+def _plain(value: object) -> str:
+    """Untrusted text in running prose: defuse mentions, keep it on one line."""
+    return MENTION.sub("@\u200b", " ".join(str(value).split()))
+
+
 def _excerpt_block(inp: dict) -> list[str]:
     excerpt = (inp.get("excerpt") or "").strip()
     if not excerpt:
         return []
-    excerpt = MENTION.sub("@\u200b", excerpt)  # a log line must not ping anyone
-    runs = [len(m) for m in re.findall(r"`+", excerpt)]
-    fence = "`" * max(3, max(runs, default=0) + 1)  # CommonMark: longer than any backtick run inside
-    return ["", "<details><summary>Log excerpt</summary>", "", fence, excerpt, fence, "", "</details>"]
+    return ["", "<details><summary>Log excerpt</summary>", "", *_fenced(excerpt), "", "</details>"]
 
 
 def comment_body(inp: dict, kind: str) -> str:
     lines = [
-        f"**{'Red' if kind == 'red' else 'Green'}:** `{inp['lane']}` finished `{inp['conclusion']}`.",
+        f"**{'Red' if kind == 'red' else 'Green'}:** {_span(inp['lane'])} finished {_span(inp['conclusion'])}.",
         "",
         f"- Run: {inp.get('run_url') or '(no run link)'}",
-        f"- Head: `{inp.get('sha') or 'unknown'}`",
+        f"- Head: {_span(inp.get('sha') or 'unknown')}",
     ]
     if kind == "red":
-        lines.append(f"- First failure: {inp.get('detail') or 'not recorded; open the run'}")
+        lines.append(f"- First failure: {_plain(inp.get('detail') or 'not recorded; open the run')}")
         lines.extend(_excerpt_block(inp))
     else:
         lines.append("- This issue closes; the lane is passing again.")
@@ -119,15 +138,15 @@ def create_body(inp: dict) -> str:
     workflow = inp.get("workflow") or "(see tools/ci/offgate-lanes.json)"
     job = inp.get("job") or inp.get("watch_job") or "(workflow run)"
     lines = [
-        f"Off-gate lane `{inp['lane']}` ({inp['severity']}, {inp['platform']}) is red.",
+        f"Off-gate lane {_span(inp['lane'])} ({_plain(inp['severity'])}, {_plain(inp['platform'])}) is red.",
         "",
         "This lane runs off the required gate, so nothing blocks on it. This one issue",
         "tracks it: each further red run adds a comment, and the next green run closes it.",
         "",
         "## Lane",
         "",
-        f"- Workflow: `{workflow}`, job `{job}`",
-        f"- Area: {inp.get('area') or 'unassigned'}",
+        f"- Workflow: {_span(workflow)}, job {_span(job)}",
+        f"- Area: {_plain(inp.get('area') or 'unassigned')}",
         f"- Expected cadence: `tools/ci/offgate-lanes.json`",
         "",
         "## First red",
@@ -139,7 +158,7 @@ def create_body(inp: dict) -> str:
         *last_green_lines(inp),
     ]
     if inp.get("repro"):
-        lines += ["", "## Reproduce locally", "", "```", inp["repro"], "```"]
+        lines += ["", "## Reproduce locally", "", *_fenced(inp["repro"])]
     lines += [
         "",
         "## Pick up",
@@ -382,7 +401,7 @@ class Api:
         for job in pick_jobs(jobs, watch_job):
             if job.get("conclusion") in ("failure", "cancelled", "timed_out"):
                 step = next((st for st in job.get("steps", []) if st.get("conclusion") == "failure"), None)
-                detail = f"job `{job['name']}`" + (f", step `{step['name']}`" if step else "")
+                detail = f"job {_span(job['name'])}" + (f", step {_span(step['name'])}" if step else "")
                 return {"detail": detail, "excerpt": self.job_excerpt(job.get("id"))}
         return {}
 
