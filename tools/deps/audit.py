@@ -1859,7 +1859,6 @@ def gpu_runtime_cmake_problems(root: Path, source: str, *,
                                     "PulpGpuRuntimeRecord.cmake and FetchContent")
         if problems:
             return problems
-
         problems += _source_mode_problems(root, source, runs["source"], sha, root / "pulp.lock",
                                           "source")
         problems += _source_mode_problems(root, source, runs["probe lock"], probe_sha, probe_lock,
@@ -2296,6 +2295,9 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
         for name in _named_writes(command, protected):
             problems.append(f"{rel}:{command.line} sets {name} with {command.name}(), which "
                             "can make the gpu-runtime fetch use another source or lock")
+            if name in GPU_RUNTIME_SOURCE_OVERRIDE_VARS:
+                problems.append(f"{rel}:{command.line} static scan: {name} is a gpu-runtime "
+                                "source-override variable, and the pin file must not set it")
         if command.name == "cmake_language" and command.arguments:
             mode = command.arguments[0].value.upper()
             values = command.values()
@@ -2517,6 +2519,14 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
         if len(definitions.get(name, [])) != 1:
             problems.append(f"{home} must define {name}() exactly once, as the gpu-runtime pin "
                             f"relies on it (definitions seen: {definitions.get(name, [])})")
+            if name == GPU_RUNTIME_SHARED_CHECK:
+                problems.append(f"{home} static scan: {name}() is not defined exactly once, so "
+                                "the check that must stop configure with a FATAL_ERROR naming the "
+                                "lock's commit when the shared-cache source is ambiguous cannot "
+                                "be located")
+    if not (root / GPU_RUNTIME_HELPER_ENTRY).is_file():
+        problems.append(f"{GPU_RUNTIME_HELPER_ENTRY} static scan: file not found in the tree "
+                        "(no CMake probe ran)")
     return problems
 
 
@@ -2552,8 +2562,12 @@ def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT, *,
     if sources[0] != GPU_RUNTIME_PIN_FILE:
         return [f"{GPU_RUNTIME_ENTRY} source_files must be exactly {GPU_RUNTIME_PIN_FILE}, "
                 f"not {sources[0]!r}: the audit evaluates only that file"]
-    return [*gpu_runtime_cmake_problems(root, sources[0], required_platforms=required_platforms),
-            *gpu_runtime_tree_problems(root)]
+    tree_problems = gpu_runtime_tree_problems(root)
+    if tree_problems:
+        # Static tree findings, returned before the CMake driver runs: they are
+        # not probe evidence, so say so.
+        return [f"static tree scan: {problem}" for problem in tree_problems]
+    return gpu_runtime_cmake_problems(root, sources[0], required_platforms=required_platforms)
 
 
 

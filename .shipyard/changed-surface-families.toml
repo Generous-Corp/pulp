@@ -13849,6 +13849,8 @@ tests = [
   "agent-panel-native-invariants",
   "clean-worktree-builds-selftest",
   "clean-worktree-planning-selftest",
+  "deps-audit-vellum-drift-selftest",
+  "format-core-public-headers-ui-free-closure",
   "gpu-audio-p4-evidence-selftest",
   "gpu-health-run-attestation",
   "importer-lab-capture-scale",
@@ -13864,6 +13866,7 @@ tests = [
   "pulp.vellum-closure-external-input-negative",
   "pulp.vellum-closure-gate-negative",
   "pulp_bundle_threejs_for_jsc_smoke",
+  "reuse-record-selftest",
 ]
 build_targets = [
   "pulp-cli",
