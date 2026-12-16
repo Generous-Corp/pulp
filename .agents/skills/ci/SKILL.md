@@ -656,6 +656,18 @@ Each bootstrap job also writes a banner into its own job summary saying no
 build and no test step ran. A step count near three on a `macos` job is the
 tell.
 
+## `PULP_MACOS_PR_GATING=merge-queue`: macOS builds only in the merge queue
+
+With the variable set to `merge-queue`, every pull request's `macos` leg takes
+the contract lane (configure, `pr-fast` minus `needs-build`, `pr-guard`, no
+build) and is green in minutes; the merge group's `macos` job builds and runs
+the full suite, and its failure ejects the pull request. No `macos-ci` label or
+full-lane dispatch is needed, and the approval workflows below stay off because
+they act only on exactly `true`. A green PR-head `macos` in this mode is not a
+build result: a compile break shows up as a merge-group ejection. To build a
+head before it is queued, dispatch `build.yml` on its branch with `pr_number`.
+Details: "macOS builds only in the merge queue" in `docs/guides/local-ci.md`.
+
 ## macOS PR CI runs after approval; the arming path labels approved heads
 
 **Behind `PULP_MACOS_PR_GATING`, default off.** Until the repository variable is
