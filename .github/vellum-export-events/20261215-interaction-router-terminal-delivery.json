@@ -10,7 +10,7 @@
   "vellum_inherits": false,
   "rationale": "Fixes terminal-release loss and cancel ordering in InteractionRouter. Vellum is past its framework transfer, so it re-ports interaction_router.hpp itself into framework/ at the merged commit.",
   "vellum_needs_basis": "vellum_ref",
-  "vellum_ref": "Generous-Corp/vellum#1145",
+  "vellum_ref": "Generous-Corp/vellum#1263",
   "covers_commits": [
     "0d18ab6ba160359a291e449448a1d2a5a13e4a80"
   ]
