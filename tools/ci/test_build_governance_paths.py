@@ -259,7 +259,7 @@ class BuildGovernancePathTests(unittest.TestCase):
         report = text.split("\n  offgate-report:\n", 1)[1]
         self.assertIn("uses: ./.github/workflows/offgate-report.yml", report)
         self.assertIn("lane: sanitizers-nightly", report)
-        self.assertIn("conclusion: ${{ needs.verdict.outputs.conclusion }}", report)
+        self.assertIn("conclusion: ${{ needs.verdict.outputs.conclusion || needs.verdict.result }}", report)
         self.assertIn("report_issue: ${{ github.event_name == 'schedule'", report)
         manifest = json.loads(read_source("tools/ci/offgate-lanes.json"))["lanes"]
         self.assertIn(("sanitizers-nightly", "sanitizers.yml", "offgate-report"),
