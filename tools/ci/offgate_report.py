@@ -74,11 +74,17 @@ def classify(conclusion: str) -> str:
 MARKER = "<!-- offgate:{url}:{conclusion} -->"
 
 
+MENTION = re.compile(r"@(?=[A-Za-z0-9_])")
+
+
 def _excerpt_block(inp: dict) -> list[str]:
     excerpt = (inp.get("excerpt") or "").strip()
     if not excerpt:
         return []
-    return ["", "<details><summary>Log excerpt</summary>", "", "```", excerpt, "```", "", "</details>"]
+    excerpt = MENTION.sub("@\u200b", excerpt)  # a log line must not ping anyone
+    runs = [len(m) for m in re.findall(r"`+", excerpt)]
+    fence = "`" * max(3, max(runs, default=0) + 1)  # CommonMark: longer than any backtick run inside
+    return ["", "<details><summary>Log excerpt</summary>", "", fence, excerpt, fence, "", "</details>"]
 
 
 def comment_body(inp: dict, kind: str) -> str:
@@ -644,7 +650,9 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
 
     def run_plan(inp: dict, why: str, only_create: bool = False, bucket: str = "stale") -> None:
         nonlocal open_issues
-        existing = next((i for i in open_issues if is_trusted_tracker(i, issue_title(inp["lane"]))), None)
+        # The tracker plan() writes to: the oldest trusted match, chosen once.
+        existing = min((i for i in open_issues if is_trusted_tracker(i, issue_title(inp["lane"]))),
+                       key=lambda i: i["number"], default=None)
         if existing and not fixture:
             try:
                 comments = api.call("GET", f"/issues/{existing['number']}/comments", query={"per_page": 100})
@@ -666,7 +674,12 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
     for item in stale_lanes(lanes, latest, now):
         lane = item["lane"]
         stale_names.add(lane["lane"])
-        run_plan(heartbeat_input(lane, env, bool(fixture), conclusion="missing", detail=item["detail"]), item["detail"])
+        # The last run seen is part of the marker, so a second cadence gap on an
+        # open tracker is not mistaken for the first.
+        last = runs_by_key.get(run_key(lane), {}).get("id") or latest.get(run_key(lane)) or "none"
+        gap = heartbeat_input(lane, env, bool(fixture), conclusion="missing", detail=item["detail"])
+        gap["run_url"] += f"#last-run-{last}"
+        run_plan(gap, item["detail"])
 
     # A lane whose workflow has no report job is read from its newest completed run.
     for lane in lanes:
@@ -697,8 +710,10 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
             try:
                 jobs = api.call("GET", f"/actions/runs/{run['id']}/jobs", query={"per_page": 100})["jobs"] if watch or run["conclusion"] != "success" else []
             except Exception as err:  # noqa: BLE001
-                print(f"::warning::heartbeat could not read the newest run of {lane['workflow']}: {err}")
-                continue
+                print(f"::warning::heartbeat could not read the jobs of the newest run of {lane['workflow']}: {err}")
+                if watch:  # a watched job decides the result: no job evidence, no verdict
+                    continue
+                jobs = []  # the workflow result stands; the diagnostics are omitted
         conclusion = conclusion_for(run.get("conclusion", ""), jobs, watch)
         fields = {"conclusion": conclusion, "run_url": run.get("run_url", ""), "sha": run.get("sha", "")}
         if classify(conclusion) == "red":

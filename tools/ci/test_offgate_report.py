@@ -460,6 +460,9 @@ class TrackerStateTrustTests(unittest.TestCase):
         self.assertEqual(og.plan(fixture["input"], fixture["open_issues"])["actions"], [])
 
 
+REAL_API = og.Api
+
+
 class LiveTrackerApi:
     """A fake API for the live heartbeat: configurable runs, comments and jobs."""
 
@@ -482,6 +485,9 @@ class LiveTrackerApi:
 
     def last_green(self, *_args, **_kwargs):
         return {}
+
+    def _context_from_jobs(self, jobs, watch_job=""):
+        return REAL_API("o/r", "t")._context_from_jobs(jobs, watch_job)
 
 
 def run_live_heartbeat(lane, api):
@@ -507,7 +513,7 @@ class LiveTrackerStateTests(unittest.TestCase):
     def test_an_ordinary_comment_cannot_suppress_a_missing_run_update(self):
         lane = {"lane": "hb", "workflow": "hb.yml", "job": "offgate-report", "severity": "advisory",
                 "platform": "any", "area": "ci", "max_hours": 48}
-        marker = og.MARKER.format(url="https://example.test/o/r/actions/workflows/hb.yml", conclusion="missing")
+        marker = og.MARKER.format(url="https://example.test/o/r/actions/workflows/hb.yml#last-run-none", conclusion="missing")
         for author, expect_comment in (("mallory", True), ("github-actions[bot]", False)):
             api = LiveTrackerApi([], comments=[{"user": {"login": author}, "body": "recorded\n" + marker}],
                                  issues=[self.TRACKER])
@@ -546,6 +552,94 @@ class LiveTrackerStateTests(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 og.main(["heartbeat", "--manifest", str(manifest), "--fixture", str(fixture)])
         self.assertNotIn("observed-green", {o["lane"] for o in json.loads(out.getvalue())["observed"]})
+
+
+class ExcerptRenderingTests(unittest.TestCase):
+    HOSTILE = "ok\n```\n[click](https://evil.test) thanks @octocat\n~~~\n````\n##[error]boom"
+
+    def fence_of(self, body):
+        lines = body.splitlines()
+        i = lines.index("<details><summary>Log excerpt</summary>")
+        return lines[i + 2]
+
+    def test_the_fence_is_longer_than_any_backtick_run_in_the_log(self):
+        inp = dict(load("first_red_opens_issue.json")["input"], excerpt=self.HOSTILE)
+        for kind, body in (("create", og.create_body(inp)), ("update", og.comment_body(inp, "red"))):
+            fence = self.fence_of(body)
+            self.assertEqual(set(fence), {"`"}, kind)
+            self.assertGreater(len(fence), 4, kind)  # the log holds a four-backtick run
+            lines = body.splitlines()
+            opens = [i for i, l in enumerate(lines) if l == fence]
+            self.assertEqual(len(opens), 2, kind)  # no line of the log closes it early
+            self.assertIn("[click](https://evil.test)", "\n".join(lines[opens[0]:opens[1]]), kind)
+
+    def test_mentions_in_a_log_are_neutralised(self):
+        inp = dict(load("first_red_opens_issue.json")["input"], excerpt=self.HOSTILE)
+        self.assertNotIn("@octocat", og.comment_body(inp, "red"))
+        self.assertNotIn("@octocat", og.create_body(inp))
+
+    def test_an_ordinary_excerpt_keeps_the_three_backtick_fence(self):
+        inp = dict(load("first_red_opens_issue.json")["input"], excerpt="plain failure")
+        self.assertEqual(self.fence_of(og.comment_body(inp, "red")), "```")
+
+
+class HeartbeatNotesTests(unittest.TestCase):
+    LANE = {"lane": "hb", "workflow": "hb.yml", "job": "offgate-report", "severity": "advisory",
+            "platform": "any", "area": "ci", "max_hours": 48}
+
+    def tracker(self, number, login="github-actions[bot]"):
+        return {"number": number, "title": og.issue_title("hb"), "user": {"login": login}, "body": "open"}
+
+    def test_markers_are_read_from_the_tracker_the_planner_writes_to(self):
+        marker = og.MARKER.format(url="https://example.test/o/r/actions/workflows/hb.yml#last-run-none", conclusion="missing")
+
+        class Api(LiveTrackerApi):
+            def call(self, method, path, body=None, query=None):
+                if method == "GET" and "/issues/" in path and path.endswith("/comments"):
+                    # only the NEWER duplicate (#9) carries the marker
+                    self.calls.append((method, path, body, query))
+                    return [{"user": {"login": "github-actions[bot]"}, "body": "x\n" + marker}] if "/9/" in path else []
+                return super().call(method, path, body, query)
+
+        calls = run_live_heartbeat(self.LANE, Api([], issues=[self.tracker(9), self.tracker(4)]))
+        self.assertTrue([c for c in calls if c[0] == "POST" and c[1] == "/issues/4/comments"])
+        self.assertFalse([c for c in calls if c[1] == "/issues/9/comments" and c[0] == "POST"])
+
+    def test_a_second_cadence_gap_on_an_open_tracker_is_reported_again(self):
+        def gap_marker(created):
+            return og.MARKER.format(url=f"https://example.test/o/r/actions/workflows/hb.yml#last-run-{created}", conclusion="missing")
+
+        old = "2026-01-01T00:00:00Z"
+        runs = [{"id": 31, "status": "completed", "conclusion": "success", "created_at": old,
+                 "head_sha": "a" * 40, "html_url": "u"}]
+        # The tracker recorded a gap after run 30; the lane then ran (31) and went stale again.
+        comments = [{"user": {"login": "github-actions[bot]"}, "body": "gap\n" + gap_marker(30)}]
+        calls = run_live_heartbeat(self.LANE, LiveTrackerApi(runs, comments=comments, issues=[self.tracker(5)]))
+        self.assertTrue([c for c in calls if c[0] == "POST" and c[1] == "/issues/5/comments"])
+        # Control: the same gap, already recorded after run 31, is not repeated.
+        comments = [{"user": {"login": "github-actions[bot]"}, "body": "gap\n" + gap_marker(31)}]
+        calls = run_live_heartbeat(self.LANE, LiveTrackerApi(runs, comments=comments, issues=[self.tracker(5)]))
+        self.assertFalse([c for c in calls if c[0] == "POST"])
+
+    def test_a_failed_jobs_read_keeps_the_workflow_result_unless_a_watched_job_decides_it(self):
+        fresh = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # clock-ok: cmd_heartbeat reads the real clock
+        red = {"id": 8, "status": "completed", "conclusion": "failure", "created_at": fresh,
+               "head_sha": "a" * 40, "html_url": "https://example.test/runs/8"}
+
+        class Api(LiveTrackerApi):
+            def call(self, method, path, body=None, query=None):
+                if path.endswith("/jobs"):
+                    self.calls.append((method, path, body, query))
+                    raise OSError("jobs unavailable")
+                return super().call(method, path, body, query)
+
+        lane = dict(self.LANE, job=None)
+        calls = run_live_heartbeat(lane, Api([red]))
+        created = [c for c in calls if c[0] == "POST" and c[1] == "/issues"]
+        self.assertEqual(len(created), 1)
+        self.assertIn("https://example.test/runs/8", created[0][2]["body"])
+        calls = run_live_heartbeat(dict(lane, watch_job="Windows"), Api([red]))
+        self.assertEqual([c for c in calls if c[0] == "POST"], [])
 
 
 class LastGreenCriteriaTests(unittest.TestCase):
