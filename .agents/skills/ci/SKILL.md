@@ -1452,22 +1452,19 @@ The matrix test carries a NUL-before-marker and a CRLF-before-marker leak, and
 whitespace or contain `;` (`-DPULP_CONTROL_MARKER_SELFTEST=<marker>` exercises
 the refusal).
 
-## A gate that needs PyYAML is NOT CHECKED without it, never red
+## Local gates require Python 3.11 or newer with the declared modules
 
-`gates.sh` and `.githooks/pre-push` run some checkers that import PyYAML
-(the fork-guard, fork-runner and schedule-backstop checks, the codecov config
-drift tests, and the Vellum freeze inventories) under whichever `python3` is
-first on PATH. When that interpreter lacks PyYAML, `yaml_unavailable` in
-`gates.sh` names the interpreter and lists the gate under "NOT CHECKED here";
-it is neither a failure nor a silent pass, and CI still enforces it. A source
-selftest must not `import yaml` either, since the source-selftest lane
-installs nothing. With `PYTHON` unset, both scripts source
-`tools/scripts/pick_yaml_python.sh`, which takes the first of PATH's python3 and a
-short fixed list (`/usr/local/bin`, `/opt/homebrew/bin`) that is 3.11+ and imports yaml, and
-falls back to the first usable python3 (so the NOT CHECKED path applies). A
-workflow-lint contract failing on `No module named 'yaml'` is that missing
-interpreter, not a red base. To force one, set `PYTHON` or put a python3 with
-PyYAML first on PATH (a venv with `pip install pyyaml`).
+`gates.sh` and `.githooks/pre-push` honor `PYTHON` when it meets the Python
+version floor and imports every module in
+`tools/scripts/gate_python_requirements.txt`. An unsuitable override prints a
+warning. The selector then tries the gates venv before falling back to PATH
+and other system candidates. If every candidate lacks a dependency, the
+probe names the interpreter and missing modules before the checkers run.
+
+Run `tools/scripts/gates.sh --bootstrap origin/main` to install the declared
+dependencies in `~/.local/share/pulp/gates-python`. Set
+`PULP_GATES_PYTHON_VENV` to use another venv location. Keep source-only
+selftests on the standard library so they can run in CI without this venv.
 
 ## Every test file must run somewhere
 
