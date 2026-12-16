@@ -30,6 +30,11 @@ std::optional<std::vector<std::uint8_t>> read_padded_buffer(const wgpu::Instance
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (!state->done || !state->ok) {
+        // Unmapping a buffer whose map is still pending aborts that map, so a
+        // map that resolves after the deadline cannot leave the buffer mapped
+        // and unusable for the caller's next copy or map.
+        if (!state->done)
+            buffer.Unmap();
         error = state->done ? "readback map failed" : "readback map timed out";
         return std::nullopt;
     }

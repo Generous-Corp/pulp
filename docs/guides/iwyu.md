@@ -35,11 +35,16 @@ IWYU rejects them at analysis time.
 - **Runner**: `ubuntu-24.04` (Linux Clang 18 via the distro `iwyu` apt package)
   (`PULP_LOCAL_IWYU_RUNS_ON_JSON` may reroute it, but never for a fork or
   deleted-fork pull request, which always uses `ubuntu-24.04`)
-- **Advisory until**: **2026-05-05** — `continue-on-error: true`. PRs get
-  inline annotations on the diff but merge is not blocked.
-- **Scope**: PR events analyze files changed vs `origin/<base>`;
-  push-to-main events run a full repo scan and upload the report as
-  an artifact so we can track FP trends.
+- **Advisory until**: **2026-05-05** — `continue-on-error: true`; merge
+  is not blocked.
+- **Cadence**: a nightly full scan of `main` and `workflow_dispatch`. A
+  pull request starts it only when it changes the workflow,
+  `.iwyu-mappings.imp`, or the annotator and its selftest. Because the lane
+  never fails a run, one nightly scan gives the same findings a scan after
+  every merge did.
+- **Scope**: PR events analyze files changed vs `origin/<base>`; every
+  other event runs a full repo scan and uploads the report as an artifact
+  so we can track FP trends.
 - **Not run on macOS** — libc++ hides the bug class; false negatives
   would dilute the gate.
 - **Not run on Windows** — IWYU is Clang-only; MSVC already catches
@@ -49,9 +54,9 @@ IWYU rejects them at analysis time.
 
 Findings surface two ways:
 
-1. **Inline PR annotations** — each missing-include suggestion appears
-   as a `warning` on line 1 of the offending file, visible on the PR
-   "Files changed" tab.
+1. **Inline annotations** — each missing-include suggestion appears
+   as a `warning` on line 1 of the offending file (on a PR run, in the
+   "Files changed" tab).
 2. **Job summary** — a markdown block listing every finding, rendered
    at the bottom of the job log.
 
@@ -99,7 +104,7 @@ correct.
 ## False-positive tracking
 
 During the advisory window (through 2026-05-05) we collect the
-push-to-main scan artifacts so we can see the repo-wide FP rate. Flip
+nightly scan artifacts so we can see the repo-wide FP rate. Flip
 to blocking requires:
 
 - FP rate < 5% of total findings across a one-week window

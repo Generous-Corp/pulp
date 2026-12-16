@@ -26,19 +26,9 @@ name: Tracing build (Perfetto opt-in)
 # until an operator deliberately sets it. It builds through
 # tools/ci/governed-build.sh so it takes a governed share of a shared Mac.
 
+# Nightly on main plus manual dispatch: an advisory lane that has not failed on
+# a push to main gives the same verdict once a night as after every merge.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'core/**'
-      - 'test/**'
-      - 'tools/cli/**'
-      - 'tools/cmake/**'
-      - 'CMakeLists.txt'
-      - 'setup.sh'
-      - 'tools/ci/governed-build.sh'
-      - '.agents/skills/trace-sql/**'
-      - '.github/workflows/tracing-build.yml'
   workflow_dispatch:
 
   schedule:

@@ -10,8 +10,10 @@ network, no build, and no dependency on this checkout's branch state.
 
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -1032,6 +1034,46 @@ class ExportEventRealCheckerTests(unittest.TestCase):
 
     EXPORTED_PATH = "core/platform/src/file_dialog_stub.cpp"
 
+    _seed_dir: "tempfile.TemporaryDirectory | None" = None
+    _seed_path: "Path | None" = None
+
+    @classmethod
+    def _seed_repo(cls) -> Path:
+        """One compact object store shared by every case in this class.
+
+        A shared clone of this checkout makes every git call scan the host
+        repository's whole pack directory, which is thousands of packs on a
+        busy build host and costs a fraction of a second per call (about
+        120 calls per case). Full history needs only commits and trees plus the
+        blobs of the tip, so those go into one local pack.
+        """
+        if cls._seed_path is None:
+            cls._seed_dir = tempfile.TemporaryDirectory()
+            seed = Path(cls._seed_dir.name) / "seed"
+            subprocess.run(["git", "init", "-q", "--bare", str(seed)], check=True,
+                           capture_output=True)
+            listing = "".join(
+                _git(ROOT, "rev-list", *args) + "\n" for args in (
+                    ("--objects", "--filter=blob:none", "HEAD"),
+                    ("--objects", "--no-walk", "HEAD")))
+            ids = "".join(line.split(" ", 1)[0] + "\n" for line in listing.splitlines())
+            # Stream the pack so the temp dir and the host repository may sit on
+            # different volumes (a rename across them fails).
+            packed = subprocess.run(["git", "-C", str(ROOT), "pack-objects", "-q", "--stdout"],
+                                    input=ids.encode(), check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(seed), "index-pack", "--stdin"],
+                           input=packed.stdout, check=True, capture_output=True)
+            _git(seed, "update-ref", "refs/heads/main", _git(ROOT, "rev-parse", "HEAD"))
+            _git(seed, "symbolic-ref", "HEAD", "refs/heads/main")
+            cls._seed_path = seed
+        return cls._seed_path
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._seed_dir is not None:
+            cls._seed_dir.cleanup()
+            cls._seed_dir = cls._seed_path = None
+
     def setUp(self) -> None:
         self.pf = _load_preflight()
         import json
@@ -1047,15 +1089,22 @@ class ExportEventRealCheckerTests(unittest.TestCase):
             self.skipTest("receipt mode needs the receipt's Pulp commit in history (shallow checkout)")
         self._tmp = tempfile.TemporaryDirectory()
         self.clone = Path(self._tmp.name) / "clone"
-        subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(ROOT),
+        subprocess.run(["git", "clone", "-q", "--no-checkout", str(self._seed_repo()),
                         str(self.clone)], check=True, capture_output=True)
         self.base = _git(ROOT, "rev-parse", "HEAD")
         _git(self.clone, "config", "user.email", "fixture@example.invalid")
         _git(self.clone, "config", "user.name", "Fixture")
+        # Each fixture commit would otherwise run auto maintenance (commit-graph
+        # rewrite, gc) over the full shared history, which costs seconds per
+        # commit on a loaded host and is irrelevant to what these cases assert.
+        _git(self.clone, "config", "maintenance.auto", "false")
+        _git(self.clone, "config", "gc.auto", "0")
+        # Receipt checks need the full history and only a few working-tree paths.
+        fixture_dirs = ("tools/scripts", ".github", ".agents/skills/pulp-vellum-change-routing",
+                        "docs/contracts")
+        _git(self.clone, "sparse-checkout", "set", "--no-cone",
+             *(f"/{path}/" for path in fixture_dirs), f"/{self.EXPORTED_PATH}")
         _git(self.clone, "checkout", "-q", "-b", "topic", self.base)
-        _git(self.clone, "checkout", "-q", self.base, "--", "tools/scripts", ".github",
-             ".agents/skills/pulp-vellum-change-routing", "docs/contracts")
-        _git(self.clone, "reset", "-q", "--soft", self.base)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -1073,7 +1122,25 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         code = self.pf.run_unit_and_export(self.clone, self.base, "HEAD", out, **kwargs)
         return code, out.getvalue()
 
+    def test_the_fixture_clone_has_its_own_compact_object_store(self) -> None:
+        # Borrowing the host repository's objects makes every git call scan its
+        # whole pack directory; the clone must be self-contained instead.
+        self.assertFalse((self.clone / ".git" / "objects" / "info" / "alternates").exists())
+        self.assertEqual(_git(self.clone, "cat-file", "-t", self.base), "commit")
+
+    def test_the_fixture_clone_never_runs_auto_maintenance(self) -> None:
+        for key, want in (("maintenance.auto", "false"), ("gc.auto", "0")):
+            self.assertEqual(_git(self.clone, "config", "--get", key), want)
+        trace = Path(self._tmp.name) / "trace.json"
+        env = dict(os.environ, GIT_TRACE2_EVENT=str(trace))
+        subprocess.run(["git", "-C", str(self.clone), "commit", "-q", "--allow-empty",
+                        "-m", "probe"], check=True, capture_output=True, env=env)
+        self.assertNotIn("maintenance", trace.read_text(encoding="utf-8"))
+
     def test_an_exported_edit_is_refused_then_accepted_once_the_event_is_committed(self) -> None:
+        unrelated = "CLAUDE.md"
+        _git(self.clone, "cat-file", "-e", f"HEAD:{unrelated}")
+        self.assertFalse((self.clone / unrelated).exists())
         original = (self.clone / self.EXPORTED_PATH).read_text(encoding="utf-8")
         self._commit({self.EXPORTED_PATH: original + "// probe\n"}, "edit an exported path")
         code, output = self._run()
@@ -1185,6 +1252,30 @@ class ExportEventRealCheckerTests(unittest.TestCase):
 
 
 
+class SuggestedTestSelectorTest(unittest.TestCase):
+    def test_browser_import_source_maps_to_a_discovered_case_selector(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("vellum_watch_preflight", PREFLIGHT)
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        suggestions = preflight._suggested_tests(
+            {"test/test_browser_import_cli.cpp"}, "checker.py")
+        command = next(s for s in suggestions if s.startswith("ctest "))
+        self.assertEqual(command, 'ctest --test-dir build -R "browser CLI"')
+
+        # Catch2 discovery registers each TEST_CASE name as a CTest test, and
+        # `ctest -R` is a regex search over those names. The selector covers
+        # the cases whose names carry it, not every case in the file.
+        source = (ROOT / "test" / "test_browser_import_cli.cpp").read_text(encoding="utf-8")
+        cases = re.findall(r'^TEST_CASE\(\s*"([^"]+)"', source, re.M)
+        self.assertTrue(cases)
+        matched = [name for name in cases if re.search("browser CLI", name)]
+        self.assertTrue(matched, "the selector matches no discovered case")
+        # Control: the file-derived default names no case.
+        self.assertFalse([n for n in cases if re.search("pulp-test-browser-import-cli", n)])
+
+
 class YamlMissingGateTest(unittest.TestCase):
     """A gate whose checker needs PyYAML is NOT CHECKED, never red, never silent."""
 
@@ -1253,6 +1344,73 @@ class EntrypointPlacementTest(unittest.TestCase):
         self.assertIn("test_an_interpreter_without_yaml_is_listed_not_checked", done.stderr)
         self.assertEqual(done.returncode, 0, msg=done.stderr)
 
+    def test_parallel_runner_propagates_a_child_failure(self) -> None:
+        from unittest import mock
+        failed = subprocess.CompletedProcess([], 7, "", "")
+        with mock.patch(__name__ + ".subprocess.run", return_value=failed):
+            self.assertEqual(_run_parallel(), 1)
+
+    def test_parallel_runner_refuses_a_child_killed_by_a_signal(self) -> None:
+        from unittest import mock
+        results = iter([subprocess.CompletedProcess([], 0, "", ""),
+                        subprocess.CompletedProcess([], -9, "", "")])
+        with mock.patch(__name__ + ".subprocess.run",
+                        side_effect=lambda *a, **k: next(results, subprocess.CompletedProcess([], 0, "", ""))):
+            self.assertEqual(_run_parallel(), 1)
+
+    def test_parallel_shards_cover_every_discovered_test(self) -> None:
+        def flatten(suite):
+            for item in suite:
+                if isinstance(item, unittest.TestSuite):
+                    yield from flatten(item)
+                else:
+                    yield item.id()
+
+        suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
+        uncovered = []
+        for test_id in flatten(suite):
+            short = test_id.split(".", 1)[1]
+            if not any(short == shard or short.startswith(shard + ".") for shard in PARALLEL_TESTS):
+                uncovered.append(short)
+        self.assertEqual(uncovered, [], "tests missing from PARALLEL_TESTS never run with --parallel")
+
+
+PARALLEL_TESTS = (
+    "VellumWatchPreflightTest",
+    "VellumFreezePreflightTest",
+    "UnitHeaderListTests",
+    "ExportEventTests",
+    "ExportEventRealCheckerTests.test_an_exported_edit_is_refused_then_accepted_once_the_event_is_committed",
+    "ExportEventRealCheckerTests.test_the_cli_writes_the_claim_as_a_basis_and_refuses_none_after_the_transfer",
+    "ExportEventRealCheckerTests.test_enforce_reports_a_committed_malformed_claim",
+    "ExportEventRealCheckerTests.test_inheritance_after_transfer_is_refused_and_pulp_only_restores_success",
+    "ExportEventRealCheckerTests.test_the_fixture_clone_has_its_own_compact_object_store",
+    "ExportEventRealCheckerTests.test_the_fixture_clone_never_runs_auto_maintenance",
+    "SuggestedTestSelectorTest",
+    "YamlMissingGateTest",
+    "EntrypointPlacementTest",
+)
+
+
+def _run_parallel() -> int:
+    """Run independent fixture suites concurrently so the ctest budget covers wall time."""
+    command = [sys.executable, str(Path(__file__))]
+
+    def run(test_name: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(command + [test_name], capture_output=True, text=True,
+                              encoding="utf-8", check=False)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(PARALLEL_TESTS)) as pool:
+        results = list(pool.map(run, PARALLEL_TESTS))
+    for result in results:
+        sys.stdout.write(result.stdout)
+        sys.stderr.write(result.stderr)
+    # A child killed by a signal reports a negative code that max() would hide.
+    return next((1 for result in results if result.returncode != 0), 0)
+
 
 if __name__ == "__main__":
+    if "--parallel" in sys.argv:
+        sys.argv.remove("--parallel")
+        raise SystemExit(_run_parallel())
     unittest.main()

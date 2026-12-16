@@ -523,6 +523,10 @@ Traps:
   `--enforce`. A label or message in the hook that mentions the script name
   (for example a failed-gate label) counts as an invocation and fails it; name
   the check in words instead.
+- `test_vellum_watch_preflight.py --parallel` is what ctest and the
+  source-selftest manifest run, one process per `PARALLEL_TESTS` shard. A new
+  test class or `ExportEventRealCheckerTests` method must be added to that
+  list; `test_parallel_shards_cover_every_discovered_test` fails until it is.
 - A frozen path (the pin's `frozen_paths`: the transferred slices' paths
   minus the paths recorded with an owner ruling in
   `.github/vellum-export-receipt/owner-unfreezes.json`) owes no
@@ -1009,3 +1013,7 @@ ledgers for the shared commits belong to the PR that owns them.
 ## Commit IDs are 40 or 64 hex
 
 `routing_evidence.py`, `generate_vellum_ownership_projection.py`, `vellum_freeze_check.py` and `vellum_watch_preflight.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## Suggested test selectors
+
+`vellum_watch_preflight.py` derives the ctest pattern it suggests from the test source filename. Catch2 registers each case as its own CTest test, so a suite whose cases do not carry the file-derived name needs an entry in `TEST_SOURCE_SELECTORS`; the suggestion must list at least one test under `ctest -N`.

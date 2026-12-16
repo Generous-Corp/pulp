@@ -3,7 +3,7 @@ name: Sanitizer Tests
 permissions:
   contents: read
 
-# ASan + UBSan on every relevant PR and nightly, TSan advisory, RTSan on-demand.
+# Sanitizers run on schedule and manual dispatch until the mainline lanes are green.
 # Non-Apple RTSan needs LLVM 20 or newer from apt.llvm.org.
 # Local equivalents: scripts/run_asan.sh, scripts/run_tsan.sh.
 #
@@ -20,17 +20,6 @@ permissions:
 # change" for the full variable list and gh examples.
 
 on:
-  pull_request:
-    branches: [main, develop]
-    types: [opened, synchronize, ready_for_review]
-    # Path filter: only run sanitizers when the touched code can
-    # plausibly affect memory safety / threading. Docs-only and
-    # workflow-YAML-only PRs skip the 30-min matrix. #412 step 5.
-    paths:
-      - 'core/**'
-  # A nightly run is an independent backstop for advisory sanitizer coverage.
-  # Running the same four-job matrix after every merge competes with the next
-  # merge group's required checks while duplicating the relevant-PR run.
   schedule:
     - cron: '23 7 * * *'
   workflow_dispatch:
@@ -56,9 +45,11 @@ on:
         default: ""
         type: string
 
+# The nightly run has its own group and is never cancelled: a manual dispatch
+# on main would otherwise cancel it and leave no verdict.
 concurrency:
-  group: sanitizers-${{ github.ref }}
-  cancel-in-progress: true
+  group: sanitizers-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   # ── Resolve per-sanitizer runs-on via shared helper ──────────────────────
@@ -165,7 +156,6 @@ jobs:
 
   asan:
     needs: resolve-runners
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ${{ fromJSON(needs.resolve-runners.outputs.asan_runs_on) }}
     name: AddressSanitizer (macOS ARM64)
     steps:
@@ -328,16 +318,21 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
+          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
+          # format-core-public-headers-ui-free-closure run Python and a
+          # preprocessor only, so ASan instruments none of what they exercise.
+          # They overran their 120 s budget (retry included) at -j<ncpu> on the
+          # hosted runner, as in the UBSan lane, which excludes them for the
+          # same reason; the required `macos` gate still runs them at 120 s.
           ctest --test-dir build-asan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory|^sdk$|^installed-sdk$' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|^deps-audit-vellum-drift-selftest$|^clean-lane-builds-selftest$|^format-core-public-headers-ui-free-closure$'
 
   tsan:
     needs: resolve-runners
-    if: github.event_name != 'pull_request'
     runs-on: ${{ fromJSON(needs.resolve-runners.outputs.tsan_runs_on) }}
     name: ThreadSanitizer (macOS ARM64)
     steps:
@@ -422,7 +417,6 @@ jobs:
 
   ubsan:
     needs: resolve-runners
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ${{ fromJSON(needs.resolve-runners.outputs.ubsan_runs_on) }}
     name: UndefinedBehaviorSanitizer (macOS ARM64)
     steps:
@@ -517,12 +511,19 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
+          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
+          # format-core-public-headers-ui-free-closure run Python and a
+          # preprocessor only, so UBSan instruments none of what they exercise.
+          # They need 50 to 90 s on an idle fast host and overran their 120 s
+          # budget on every run (retry included) when scheduled at -j<ncpu> on
+          # the 3-core hosted runner. Raising their TIMEOUT would also raise it
+          # on the required gate, so they stay there at 120 s and leave this lane.
           ctest --test-dir build-ubsan --output-on-failure \
             --repeat until-pass:2 \
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-selftest|format-core-public-headers-ui-free-closure'
 
   rtsan:
     needs: resolve-runners
@@ -626,3 +627,73 @@ jobs:
             --timeout 600 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory|skia|browser-capture|gpu-health|slow-affected|agent-capability-installed-sdk' \
             --exclude-regex 'sdk-consumer|install-layout|clean-consumer|project-package-compile-out|cmake-pulp-install|GpuSurface|compileShader|realtime factor reported|GPU health|native tree draws|IR text|serialized DesignIR resolves portable capture|filter list without blur|zero or negative blur radius'
+
+  # Sanitizers no longer run on pull requests, so a nightly failure on main is
+  # the only signal. The verdict folds the job results into one conclusion and
+  # the shared off-gate report keeps ONE tracker issue, filed and found only
+  # as github-actions[bot] (tools/ci/offgate_report.py), and
+  # tools/ci/offgate-lanes.json registers the lane with the 6-hourly heartbeat,
+  # which judges the lane by its scheduled runs only (a manual dispatch cannot
+  # reset its clock) and files a tracker for a red scheduled run the report
+  # job never filed.
+  verdict:
+    name: Sanitizer nightly verdict
+    needs: [resolve-runners, asan, tsan, ubsan, rtsan]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      conclusion: ${{ steps.fold.outputs.conclusion }}
+      detail: ${{ steps.fold.outputs.detail }}
+    steps:
+      - name: Fold the job results
+        id: fold
+        shell: bash
+        env:
+          RESOLVE_RESULT: ${{ needs.resolve-runners.result }}
+          ASAN_RESULT: ${{ needs.asan.result }}
+          TSAN_RESULT: ${{ needs.tsan.result }}
+          UBSAN_RESULT: ${{ needs.ubsan.result }}
+          RTSAN_RESULT: ${{ needs.rtsan.result }}
+        run: |
+          set -euo pipefail
+          # failure beats cancelled beats success. Green means the three
+          # scheduled sanitizers actually ran and passed (RTSan is dispatch
+          # only); a skipped run proves nothing and reports nothing.
+          conclusion=skipped
+          detail=""
+          for pair in "resolve-runners:$RESOLVE_RESULT" "asan:$ASAN_RESULT" "tsan:$TSAN_RESULT" "ubsan:$UBSAN_RESULT" "rtsan:$RTSAN_RESULT"; do
+            job="${pair%%:*}"; result="${pair#*:}"
+            case "$result" in
+              failure) conclusion=failure; detail="${detail:+$detail, }job $job failure" ;;
+              cancelled) [ "$conclusion" = failure ] || conclusion=cancelled
+                         detail="${detail:+$detail, }job $job cancelled" ;;
+            esac
+          done
+          if [ "$conclusion" = skipped ] && [ "$ASAN_RESULT" = success ] && [ "$TSAN_RESULT" = success ] && [ "$UBSAN_RESULT" = success ]; then
+            conclusion=success
+          fi
+          echo "conclusion=$conclusion detail=$detail"
+          { echo "conclusion=$conclusion"; echo "detail=$detail"; } >> "$GITHUB_OUTPUT"
+
+  # Off the required gate: one tracking issue for the lane (offgate-report.yml).
+  # Only the scheduled run reports, so a manual dispatch never closes the
+  # nightly tracker.
+  offgate-report:
+    name: Off-gate report
+    needs: [verdict]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: sanitizers-nightly
+      severity: main-broken
+      platform: any
+      # A verdict job that failed or was cancelled before setting its output
+      # still reports: its own result stands in for the missing conclusion.
+      conclusion: ${{ needs.verdict.outputs.conclusion || needs.verdict.result }}
+      detail: ${{ needs.verdict.outputs.detail }}
+      report_issue: ${{ github.event_name == 'schedule' && github.repository == 'Generous-Corp/pulp' }}

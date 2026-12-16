@@ -183,6 +183,96 @@ class GuardEndToEndTests(unittest.TestCase):
         self.assertIn(f"new include {UMBRELLA} -> {HEAVY}", err)
         self.assertNotIn("new include test/test_u0.cpp", err)
 
+    def test_growth_reaching_only_test_tus_is_reported_not_blocking(self) -> None:
+        for i in range(12):
+            write(self.repo.root, f"test/test_more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("many new test TUs")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("every new include edge starts in a test", err)
+
+    def test_shipped_production_file_named_test_star_is_production(self) -> None:
+        # core/format/src/test_signal.cpp and inspect/src/test_input.cpp ship in the product
+        for i in range(12):
+            write(self.repo.root, f"core/x/src/test_prod{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("production files named test_*")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_new_edge_from_public_header_only_tests_include_still_fails(self) -> None:
+        # in-repo only tests include this header, but downstream plugins pay for the edge
+        write(self.repo.root, "core/a/include/pulp/a/mod.hpp", "#pragma once\n#include <pulp/a/heavy.hpp>\n")
+        for i in range(12):
+            write(self.repo.root, f"test/test_mod{i}.cpp", "#include <pulp/a/mod.hpp>\n")
+        self.repo.commit("public header pulled in only by tests")
+        base_rc, _ = self.repo.run_guard()
+        self.assertEqual(base_rc, 1)
+
+    def _promote_to_base(self) -> None:
+        self.repo.commit("shared base")
+        git(self.repo.root, "checkout", "-q", "-B", "main")
+        git(self.repo.root, "checkout", "-q", "-b", "feature2")
+
+    def test_production_tu_pulled_in_through_a_test_header_still_fails(self) -> None:
+        # the new edge starts in test/, but a production TU already includes that header
+        write(self.repo.root, "core/a/src/uses_test_header.cpp", '#include "test/support/h.hpp"\n')
+        self._promote_to_base()
+        write(self.repo.root, "test/support/h.hpp", "#pragma once\n#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("test header gains the heavy include")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_redundant_edge_in_a_header_does_not_hide_behind_new_test_tu(self) -> None:
+        # every includer already includes heavy directly, so the new header edge pulls 0 TUs
+        write(self.repo.root, "core/a/include/pulp/a/mod.hpp", "#pragma once\n")
+        for i in range(12):
+            write(self.repo.root, f"test/test_red{i}.cpp",
+                  "#include <pulp/a/mod.hpp>\n#include <pulp/a/heavy.hpp>\n")
+        self._promote_to_base()
+        write(self.repo.root, "core/a/include/pulp/a/mod.hpp", "#pragma once\n#include <pulp/a/heavy.hpp>\n")
+        write(self.repo.root, "test/test_one_more.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("redundant header edge plus one test TU")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_production_tu_set_not_count_decides(self) -> None:
+        # one production TU leaves (renamed away) while another arrives: counts equal, sets differ
+        write(self.repo.root, "core/a/src/old.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("base production consumer")
+        git(self.repo.root, "checkout", "-q", "-B", "main")
+        git(self.repo.root, "checkout", "-q", "-b", "feature2")
+        git(self.repo.root, "rm", "-q", "core/a/src/old.cpp")
+        write(self.repo.root, "core/a/src/new.cpp", "#include <pulp/a/heavy.hpp>\n")
+        for i in range(12):
+            write(self.repo.root, f"test/test_set{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("swap production consumer, add tests")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_control_the_same_growth_from_production_TUs_still_fails(self) -> None:
+        for i in range(15):
+            write(self.repo.root, f"core/a/src/more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("many new production TUs")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+        self.assertIn("fan-out grew", err)
+
+    def test_one_production_tu_among_test_growth_still_fails(self) -> None:
+        for i in range(12):
+            write(self.repo.root, f"test/test_more{i}.cpp", "#include <pulp/a/heavy.hpp>\n")
+        write(self.repo.root, "core/a/src/sneak.cpp", "#include <pulp/a/heavy.hpp>\n")
+        self.repo.commit("tests plus one production TU")
+        rc, err = self.repo.run_guard()
+        self.assertEqual(rc, 1, err)
+
+    def test_is_test_tu_classification(self) -> None:
+        for path in ("test/test_a.cpp", "test/support/h.hpp"):
+            self.assertTrue(hfg.is_test_tu(path), path)
+        for path in ("core/a/src/heavy.cpp", "core/format/src/test_signal.cpp",
+                     "inspect/src/test_input.cpp", "core/x/tests/a.cpp", "core/x/src/foo_test.cpp",
+                     "tools/framework-tests/b.cpp", "core/contest/src/a.cpp"):
+            self.assertFalse(hfg.is_test_tu(path), path)
+
     def test_hint_mode_reports_but_passes(self) -> None:
         write(self.repo.root, UMBRELLA, "#pragma once\n#include <pulp/a/heavy.hpp>\n")
         self.repo.commit("umbrella include")

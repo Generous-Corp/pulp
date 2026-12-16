@@ -23,6 +23,8 @@
    "core/view/src/reload_exports.cpp",
    "tools/cmake",
    "tools/cmake/PulpEmbedData.cmake",
+   "tools/cmake/PulpWgslShaders.cmake",
+   "tools/cmake/scripts/embed_wgsl.py",
    "tools/cmake/scripts/encode_binary_data.py",
    "tools/scripts/include_boundary.py",
    "tools/scripts/vellum_closure.py",

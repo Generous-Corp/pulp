@@ -426,19 +426,19 @@ class SanitizerCadenceTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.workflow = load_workflow(SANITIZERS)
 
-    def test_automatic_matrix_is_pr_plus_nightly_not_post_merge(self) -> None:
+    def test_automatic_matrix_is_nightly_only(self) -> None:
         triggers = trigger_map(self.workflow)
-        self.assertIn("pull_request", triggers)
         self.assertIn("schedule", triggers)
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertNotIn("pull_request", triggers)
         self.assertNotIn("push", triggers)
 
-    def test_pr_trigger_is_core_only_and_tsan_is_nightly_dispatch(self) -> None:
-        pr = trigger_map(self.workflow)["pull_request"]
-        self.assertEqual(pr["types"], ["opened", "synchronize", "ready_for_review"])
-        self.assertEqual(pr["paths"], ["core/**"])
-        self.assertIn("github.event_name != 'pull_request'", self.workflow["jobs"]["tsan"]["if"])
-        for name in ("asan", "ubsan"):
-            self.assertIn("github.event.pull_request.draft == false", self.workflow["jobs"][name]["if"])
+    def test_sanitizer_jobs_carry_no_pull_request_conditions(self) -> None:
+        for name in ("asan", "tsan", "ubsan"):
+            with self.subTest(job=name):
+                self.assertNotIn(
+                    "pull_request", str(self.workflow["jobs"][name].get("if", ""))
+                )
 
     def test_nightly_entry_job_is_fork_guarded(self) -> None:
         condition = self.workflow["jobs"]["resolve-runners"]["if"]
@@ -465,6 +465,50 @@ class SanitizerCadenceTests(unittest.TestCase):
         self.assertIn(
             "fdn reverb stays bounded and decaying for every parameter vector",
             script,
+        )
+
+
+IWYU = ROOT / ".github" / "workflows" / "iwyu.yml"
+NIGHTLY_ONLY_WORKFLOWS = {
+    "tracing": ROOT / ".github" / "workflows" / "tracing-build.yml",
+    "install-consumer": ROOT / ".github" / "workflows" / "install-consumer-smoke.yml",
+    "sandbox-e2e": ROOT / ".github" / "workflows" / "sandbox-e2e.yml",
+}
+
+
+class AdvisoryNightlyCadenceTests(unittest.TestCase):
+    """Advisory lanes that judge main once a night instead of every merge."""
+
+    def test_push_lanes_run_nightly_and_on_dispatch_only(self) -> None:
+        for name, path in NIGHTLY_ONLY_WORKFLOWS.items():
+            with self.subTest(workflow=name):
+                workflow = load_workflow(path)
+                triggers = trigger_map(workflow)
+                self.assertNotIn("push", triggers)
+                self.assertNotIn("pull_request", triggers)
+                self.assertIn("schedule", triggers)
+                self.assertIn("workflow_dispatch", triggers)
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", text)
+
+    def test_iwyu_scans_main_nightly_and_prs_only_for_its_own_files(self) -> None:
+        workflow = load_workflow(IWYU)
+        triggers = trigger_map(workflow)
+        self.assertNotIn("push", triggers)
+        self.assertIn("schedule", triggers)
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(
+            sorted(triggers["pull_request"]["paths"]),
+            sorted([
+                ".github/workflows/iwyu.yml",
+                ".iwyu-mappings.imp",
+                "tools/scripts/iwyu_annotate.py",
+                "tools/scripts/test_iwyu_annotate.py",
+            ]),
+        )
+        self.assertIn(
+            "github.repository == vars.PULP_PRIMARY_REPO",
+            workflow["jobs"]["iwyu"]["if"],
         )
 
 

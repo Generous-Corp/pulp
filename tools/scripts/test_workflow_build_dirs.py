@@ -143,13 +143,16 @@ class WorkflowBuildDirTests(unittest.TestCase):
             'cmake -S . -B "$PULP_BUILD_DIR" "${gen[@]}" ${cmake_extra[@]+"${cmake_extra[@]}"} "${cmake_args[@]}"',
             text,
         )
-        # The one addition is keyed on the runner, not the event: the arm64
-        # macOS gate builds in the Vellum UI mode on every event alike.
-        # Control: the assembly line above is present, so this count is the
-        # absence of per-event divergence and not a missed search.
-        runner_gated = (
-            'if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then\n'
+        # The one addition is keyed on the runner, not the event: a runner
+        # whose platform is in ui_from_vellum_platforms builds in the Vellum UI
+        # mode on every event alike. Control: the assembly line above is
+        # present, so this count is the absence of per-event divergence and
+        # not a missed search.
+        self.assertIn(
+            'tools/scripts/release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"',
+            text,
         )
+        runner_gated = '          if [ "$ui_mode" = ON ]; then\n'
         self.assertIn('            export PULP_VELLUM=pinned\n', text)
         self.assertIn('            unset Vellum_DIR\n', text)
         # The shared staged SDK is reused (the resolver re-hashes it against
@@ -495,6 +498,8 @@ class WorkflowBuildDirTests(unittest.TestCase):
         # A red gate job does not wait on the exoneration shadow's API reads:
         # the required job defers it to the advisory job below.
         self.assertIn("--exoneration deferred", run)
+        # Nor on the receipts instrument's history reads (~35 s a job).
+        self.assertIn("--receipts-lookup deferred", run)
         for name in ("Build", "Test (non-Windows)"):
             body = str(workflow_named_step(BUILD_WORKFLOW, "build", name)["run"])
             for token in ("merge_group_shadows", "merge-group-shadows", "binary_identity",
@@ -543,6 +548,48 @@ class WorkflowBuildDirTests(unittest.TestCase):
                 continue
             for step in other.get("steps", []):
                 self.assertNotIn("flake_exoneration_shadow.py", str(step.get("run", "")), name)
+
+    def test_receipts_lookup_runs_in_an_advisory_job_after_build(self) -> None:
+        """The per-test receipts lookup runs off the required `macos` job: the
+        macOS leg uploads its measurement as its own artifact, and an advisory
+        hosted job that needs `build` judges it. No job that can produce a
+        required context waits on either advisory shadow job, and no step of
+        the gate job reads the receipt history."""
+        try:
+            import yaml
+        except ImportError:  # pragma: no cover - workflow-lint installs PyYAML
+            raise unittest.SkipTest("PyYAML not installed")
+        jobs = yaml.safe_load(BUILD_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        job = jobs["test-receipts-shadow"]
+        self.assertEqual(job["name"], "test-receipts-shadow (advisory)")
+        self.assertEqual(job["needs"], ["build"])
+        self.assertTrue(job.get("continue-on-error"))
+        self.assertLessEqual(int(job["timeout-minutes"]), 15)
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        cond = " ".join(str(job["if"]).split())
+        for needle in ("!cancelled()", "github.event_name == 'merge_group'"):
+            self.assertIn(needle, cond)
+        steps = job["steps"]
+        sparse = str(steps[0]["with"]["sparse-checkout"]).split()
+        for path in ("tools/ci", "tools/scripts"):
+            self.assertIn(path, sparse)
+        download = next(s for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact"))
+        self.assertEqual(download["with"]["name"], "test-receipts-eval-macos")
+        lookup = next(s for s in steps if s.get("name") == "Per-test receipts lookup (shadow)")
+        self.assertTrue(lookup.get("continue-on-error"))
+        self.assertIn("test_receipts_shadow.py evaluate", str(lookup["run"]))
+        upload = workflow_named_step(BUILD_WORKFLOW, "build", "Upload per-test receipt measurement (shadow)")
+        self.assertTrue(upload.get("continue-on-error"))
+        self.assertEqual(upload["with"]["name"], download["with"]["name"])
+        self.assertEqual(upload["with"]["path"],
+                         "${{ runner.temp }}/merge-group-shadows/test-receipts-eval.json")
+        for step in jobs["build"]["steps"]:
+            self.assertNotIn("test_receipts_shadow.py evaluate", str(step.get("run", "")), step.get("name"))
+        advisory = {"flake-exoneration-shadow", "test-receipts-shadow"}
+        for name, other in jobs.items():
+            needs = other.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else needs
+            self.assertFalse(advisory & set(needs), f"{name} waits on an advisory shadow job")
 
     def test_flake_exoneration_gate_is_scoped_to_merge_group_macos(self) -> None:
         """Only a failed merge-group run of the required macos leg may consult
@@ -665,11 +712,8 @@ class WorkflowBuildDirTests(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertIn(suite, regex_line)
 
-        pull_request_paths = text.split("  pull_request:", 1)[1].split(
-            "  schedule:", 1
-        )[0]
-        self.assertIn("- 'core/**'", pull_request_paths)
-        self.assertNotIn("- 'inspect/**'", pull_request_paths)
+        self.assertNotIn("  pull_request:", text)
+        self.assertIn("  schedule:", text)
 
     def test_fuzz_workflow_builds_and_runs_control_protocol_targets(self) -> None:
         text = TIMELINE_FUZZ_WORKFLOW.read_text(encoding="utf-8")

@@ -25,6 +25,7 @@ Usage:
     nightly_ctest_report.py decide --build pass --test ''      # prints key=value
     nightly_ctest_report.py decide --build pass --test pass --build pass --test ''
     nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
+    nightly_ctest_report.py classify ctest-nightly.log --exit-code N   # pass|fail|incomplete
 """
 from __future__ import annotations
 
@@ -42,7 +43,7 @@ INCOMPLETE = "incomplete"
 START_RE = re.compile(r"^\s*Start\s+(\d+):\s*(.*?)\s*$")
 RESULT_RE = re.compile(
     r"^\s*(?P<done>\d+)/(?P<total>\d+)\s+Test\s+#(?P<num>\d+):\s*(?P<name>.*?)\s+\.{3,}"
-    r"\s*(?P<status>\*{0,3}[A-Za-z ]+?)\s+(?P<secs>[\d.]+)\s+sec\s*$"
+    r"\s*(?P<status>\*{0,3}[A-Za-z][A-Za-z ():_,.-]*?)\s+(?P<secs>[\d.]+)\s+sec(?:s)?\s*$"
 )
 
 
@@ -96,6 +97,104 @@ def decide_shards(builds: list[str], tests: list[str]) -> tuple[str, str]:
     return "success", "build and ctest passed"
 
 
+TOTALS_RE = re.compile(r"^\s*\d+% tests passed, (\d+) tests? failed out of (\d+)\s*$", re.MULTILINE)
+
+OUTCOME_PASS = "pass"
+OUTCOME_FAIL = "fail"
+OUTCOME_SKIP = "skip"
+OUTCOME_UNRUN = "unrun"
+
+
+def classify_status(status: str) -> str:
+    """Map one ctest result status to a terminal outcome.
+
+    ``pass`` and ``fail`` (failed, timed out, crashed) are terminal results of a
+    test that ran. ``skip`` is an intentional skip: ctest's ``Skipped`` and a
+    test disabled on purpose (``Not Run (Disabled)``). Every other status,
+    including a bare ``Not Run`` (the executable was missing or could not be
+    started) and any status this parser does not know, is ``unrun``: the test did
+    not execute, which is an execution failure, never an informational skip.
+    """
+    text = status.strip().lstrip("*").strip().lower()
+    if text == "passed":
+        return OUTCOME_PASS
+    if text.startswith("skipped") or text.startswith("not run (disabled"):
+        return OUTCOME_SKIP
+    if text.startswith("failed") or text.startswith("timeout") or text.startswith("exception") or "abort" in text:
+        return OUTCOME_FAIL
+    return OUTCOME_UNRUN
+
+
+def classify_ctest(text: str, exit_code: int) -> str:
+    """Judge one shard's ctest run from its log and exit code.
+
+    ctest exits 0 when the selection is empty and non-zero for a startup or
+    pipeline error, so the exit code alone cannot say whether the shard ran. A
+    run is complete only when ALL of these hold:
+
+    * ctest printed its closing totals line for a non-empty selection of N tests;
+    * there is exactly one result line per selected test: N distinct test
+      numbers, N lines, progress ordinals exactly 1..N with none repeated, and
+      every line reports N as its total (a duplicate or missing ordinal means a
+      truncated, interleaved or concatenated log);
+    * no test is still running, and none ended ``unrun`` (a bare ``Not Run`` or an
+      unknown status is an execution failure; only ``Skipped`` and a disabled
+      test are intentional skips);
+    * the totals line's failure count matches the failing results, and the exit
+      code agrees: 0 with no failing test is ``pass``, non-zero with failing
+      tests is ``fail``. Any other combination is incomplete.
+    """
+    totals = TOTALS_RE.search(text)
+    if totals is None:
+        return INCOMPLETE
+    failed_total, selected = int(totals.group(1)), int(totals.group(2))
+    if selected == 0:
+        return INCOMPLETE
+    results = parse_results(text)
+    if len(results) != selected or \
+            len({r.number for r in results}) != selected:
+        return INCOMPLETE
+    if sorted(r.done for r in results) != list(range(1, selected + 1)):
+        return INCOMPLETE
+    if any(r.total != selected for r in results):
+        return INCOMPLETE
+    summary = parse_ctest_log(text)
+    if summary.in_flight:
+        return INCOMPLETE
+    outcomes = [classify_status(r.status) for r in results]
+    if OUTCOME_UNRUN in outcomes:
+        return INCOMPLETE
+    failing = outcomes.count(OUTCOME_FAIL)
+    skipped = outcomes.count(OUTCOME_SKIP)
+    if not failing <= failed_total <= failing + skipped:
+        return INCOMPLETE
+    if exit_code == 0 and failing == 0:
+        return PASS
+    if exit_code != 0 and failing > 0:
+        return FAIL
+    return INCOMPLETE
+
+
+@dataclass
+class Result:
+    done: int
+    total: int
+    number: str
+    name: str
+    status: str
+
+
+def parse_results(text: str) -> list[Result]:
+    """Every result line in the log, in order, with duplicates kept."""
+    found = []
+    for line in text.splitlines():
+        ended = RESULT_RE.match(line)
+        if ended:
+            found.append(Result(int(ended.group("done")), int(ended.group("total")), ended.group("num"),
+                                ended.group("name"), ended.group("status")))
+    return found
+
+
 @dataclass
 class CtestSummary:
     finished: int = 0
@@ -108,6 +207,7 @@ class CtestSummary:
 def parse_ctest_log(text: str) -> CtestSummary:
     summary = CtestSummary()
     running: dict[str, str] = {}
+    seen: set[str] = set()
     for line in text.splitlines():
         started = START_RE.match(line)
         if started:
@@ -116,13 +216,17 @@ def parse_ctest_log(text: str) -> CtestSummary:
         ended = RESULT_RE.match(line)
         if not ended:
             continue
-        summary.finished = max(summary.finished, int(ended.group("done")))
         summary.total = max(summary.total, int(ended.group("total")))
         running.pop(ended.group("num"), None)
+        if ended.group("num") in seen:
+            continue
+        seen.add(ended.group("num"))
+        summary.finished = len(seen)
         status = ended.group("status").strip()
+        outcome = classify_status(status)
         if "Timeout" in status:
             summary.timed_out.append(ended.group("name"))
-        elif "Failed" in status or "Exception" in status or "Not Run" in status:
+        elif outcome in (OUTCOME_FAIL, OUTCOME_UNRUN):
             summary.failed.append(ended.group("name"))
     summary.in_flight = [name for _, name in sorted(running.items(), key=lambda kv: int(kv[0]))]
     return summary
@@ -154,6 +258,9 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("decide")
     d.add_argument("--build", action="append", default=[], help="one per shard, in shard order")
     d.add_argument("--test", action="append", default=[], help="one per shard, in shard order")
+    c = sub.add_parser("classify")
+    c.add_argument("log")
+    c.add_argument("--exit-code", type=int, required=True)
     s = sub.add_parser("summarize")
     s.add_argument("log")
     s.add_argument("--incomplete", action="store_true")
@@ -170,6 +277,9 @@ def main(argv: list[str] | None = None) -> int:
             text = handle.read()
     except OSError:
         text = ""
+    if args.cmd == "classify":
+        print(classify_ctest(text, args.exit_code))
+        return 0
     sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete))
     return 0
 

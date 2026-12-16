@@ -41,16 +41,35 @@ class NightlyBudgetTests(unittest.TestCase):
         cutoff = int(re.search(r"github\.event\.inputs\.in_progress_max_minutes \|\| '(\d+)'", reaper).group(1))
         self.assertLess(self.job["timeout-minutes"], cutoff)
         # Setup (checkout, deps, configure) took about 7 minutes; allow 13.
-        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 13
+        # Five more cover recording the result and uploading the diagnostics.
+        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 13 + 5
         self.assertLessEqual(budget, self.job["timeout-minutes"])
         # The reaper counts from the run's start, and the report job starts
         # after the slowest shard: a shard that runs out its budget must still
         # leave the report job, plus 10 minutes of queueing, under the cutoff,
         # or the run is reaped before the tracking issue is written.
-        report = self.nightly["jobs"]["report"]["timeout-minutes"]
-        self.assertLessEqual(self.job["timeout-minutes"] + report + 10, cutoff)
+        # Every job that can run after the shards counts, not just the report:
+        # the tracker job runs after it, so the whole `needs` chain is summed.
+        chain = self.longest_needs_chain()
+        self.assertEqual(chain, ["full-build", "report", "tracker"])
+        total = sum(self.nightly["jobs"][name]["timeout-minutes"] for name in chain)
+        self.assertLessEqual(total + 10, cutoff, f"chain {chain} totals {total} min")
         # A calling tier budgets 229 minutes for the longest needs chain.
-        self.assertLessEqual(self.job["timeout-minutes"] + report, 229)
+        self.assertLessEqual(total, 229, f"chain {chain} totals {total} min")
+
+    def longest_needs_chain(self):
+        jobs = self.nightly["jobs"]
+
+        def need_list(name):
+            needs = jobs[name].get("needs") or []
+            return [needs] if isinstance(needs, str) else list(needs)
+
+        def best(name):
+            tails = [best(parent) for parent in need_list(name)]
+            return max(tails, key=lambda chain: sum(jobs[j]["timeout-minutes"] for j in chain), default=[]) + [name]
+
+        return max((best(name) for name in jobs),
+                   key=lambda chain: sum(jobs[j]["timeout-minutes"] for j in chain))
 
     def test_each_shard_uploads_its_ctest_junit(self):
         run = self.steps["test"]["run"]
@@ -79,6 +98,63 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertIs(self.job["strategy"]["fail-fast"], False)
         self.assertRegex(self.steps["test"]["run"], r'-I "\$\{CTEST_SHARD\},,\$\{CTEST_SHARDS\}"')
         self.assertEqual(int(self.nightly["jobs"]["report"]["env"]["CTEST_SHARDS"]), shards)
+
+    def test_ctest_status_comes_from_the_log_not_the_exit_code_alone(self):
+        run = self.steps["test"]["run"]
+        self.assertIn('pipe_rc=("${PIPESTATUS[@]}")', run)
+        self.assertIn("ctest_rc=${pipe_rc[0]}", run)
+        # Both pipeline members are read: a failed tee means a log that may be cut short.
+        self.assertIn("tee_rc=${pipe_rc[1]}", run)
+        self.assertRegex(run, r'if \[ "\$\{tee_rc\}" -ne 0 \]; then[\s\S]*?ctest_status=incomplete')
+        self.assertIn('nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}"', run)
+        self.assertIn('echo "status=${ctest_status}"', run)
+        self.assertNotRegex(run, r"if ctest ")
+
+    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True):
+        """Run the real status block of the test step with a stub ctest and tee."""
+        import subprocess, tempfile
+        run = self.steps["test"]["run"]
+        block = run[run.index("set +e"):run.index('echo "status=${ctest_status}"') + len('echo "status=${ctest_status}"')]
+        # Keep only the ctest pipeline and the status logic: drop the long comment-only parts.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "out"  # GITHUB_OUTPUT target; the block's echo is read from stdout
+            tee = "tee() { cat > /dev/null; return 3; }" if not tee_ok else 'tee() { command tee "$@"; }'
+            script = "\n".join([
+                "set -eo pipefail", f"ln -s {ROOT}/tools tools",
+                "ctest() { printf '%s' \"$FAKE_LOG\"; return \"$FAKE_RC\"; }", tee,
+                f'GITHUB_OUTPUT="{out}"', f'GITHUB_WORKSPACE="{tmp}"',
+                "CTEST_SHARD=1 CTEST_SHARDS=2 BUILD_DIR=b", "jobs=2", block])
+            env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "ROOT": str(ROOT), "FAKE_LOG": ctest_log,
+                   "FAKE_RC": str(ctest_rc), "HOME": tmp}
+            proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, encoding="utf-8", cwd=tmp)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stdout.strip().splitlines()[-1]
+
+    GOOD = (
+        "1/2 Test   #1: a ...   Passed    0.1 sec\n2/2 Test   #2: b ...***Failed    0.2 sec\n\n"
+        "50% tests passed, 1 tests failed out of 2\n")
+
+    def test_status_block_reports_a_complete_failing_run_as_fail(self):
+        self.assertEqual(self.run_status_block(self.GOOD, 8), "status=fail")
+
+    def test_status_block_reports_incomplete_when_tee_fails_even_with_a_perfect_log(self):
+        self.assertEqual(self.run_status_block(self.GOOD, 8, tee_ok=False), "status=incomplete")
+
+    def test_status_block_reports_incomplete_for_an_empty_selection_and_startup_error(self):
+        self.assertEqual(self.run_status_block("No tests were found!!!\n", 0), "status=incomplete")
+        self.assertEqual(self.run_status_block("Errors while running CTest\n", 8), "status=incomplete")
+
+    def test_a_failed_build_or_incomplete_ctest_fails_the_shard_after_the_uploads(self):
+        names = list(self.steps)
+        final = self.steps["Fail the shard on a broken build or an incomplete ctest"]
+        self.assertEqual(names[-1], "Fail the shard on a broken build or an incomplete ctest")
+        self.assertLess(names.index("Upload ctest JUnit"), len(names) - 1)
+        self.assertEqual(final["if"], "always()")
+        run = final["run"]
+        self.assertIn('"${BUILD_STATUS}" = "pass"', run)
+        # Failing tests of a completed run stay informational.
+        self.assertRegex(run, r"pass\|fail\) ;;")
+        self.assertIn("exit 1", run)
 
     def test_each_shard_records_its_statuses_for_the_report(self):
         record = self.steps["Record shard result"]
@@ -115,17 +191,37 @@ class NightlyCallableTests(unittest.TestCase):
         self.assertEqual(self.nightly["jobs"]["report"]["outputs"]["result"], "${{ steps.report.outputs.result }}")
 
     def test_tracking_issue_is_gated_on_report_issue(self):
-        step = steps(self.nightly, "report")["Maintain tracking issue"]
+        step = self.nightly["jobs"]["tracker"]
         # Schedule and dispatch runs have a null input. Actions expressions
         # coerce null and false both to 0, so `inputs.report_issue != false`
         # (or `== null`) is false there and would silence the nightly's own
         # tracker. Only a string comparison tells null from false.
-        self.assertEqual(step["if"], "always() && format('{0}', inputs.report_issue) != 'false'")
+        self.assertIn("format('{0}', inputs.report_issue) != 'false'", " ".join(step["if"].split()))
 
     def test_concurrency_group_is_not_inherited_by_a_caller(self):
         group = self.nightly["concurrency"]["group"]
         self.assertIn("${{ github.workflow }}", group)
         self.assertIs(self.nightly["concurrency"]["cancel-in-progress"], False)
+
+
+class NightlyTrackerTests(unittest.TestCase):
+    def setUp(self):
+        self.nightly = load("nightly-full-build.yml")
+        self.job = self.nightly["jobs"]["tracker"]
+
+    def test_only_primary_main_runs_write_the_tracker_and_writes_are_serialized(self):
+        condition = " ".join(self.job["if"].split())
+        self.assertIn("github.ref == 'refs/heads/main'", condition)
+        self.assertIn("github.repository == vars.PULP_PRIMARY_REPO", condition)
+        self.assertIn("format('{0}', inputs.report_issue) != 'false'", condition)
+        self.assertEqual(self.job["needs"], "report")
+        self.assertIs(self.job["concurrency"]["cancel-in-progress"], False)
+        self.assertIn("github.repository", self.job["concurrency"]["group"])
+
+    def test_the_report_job_does_not_write_the_tracker(self):
+        self.assertNotIn("Maintain tracking issue", steps(self.nightly, "report"))
+        self.assertIn("Maintain tracking issue", steps(self.nightly, "tracker"))
+        self.assertEqual(self.nightly["jobs"]["report"]["outputs"]["reason"], "${{ steps.report.outputs.reason }}")
 
 
 class NightlyReportTests(unittest.TestCase):
@@ -150,8 +246,9 @@ class NightlyReportTests(unittest.TestCase):
         self.assertIn('--build "${build}" --test "${test}"', compute)
 
     def test_only_the_report_job_owns_the_tracking_issue(self):
-        self.assertIn("ctest-summary.md", self.steps["Maintain tracking issue"]["run"])
-        self.assertIn("steps.report.outputs.test", self.steps["Maintain tracking issue"]["env"]["TEST_STATUS"])
+        tracker = steps(self.nightly, "tracker")["Maintain tracking issue"]
+        self.assertIn("ctest-summary.md", tracker["run"])
+        self.assertIn("needs.report.outputs.test", tracker["env"]["TEST_STATUS"])
         shard_steps = steps(self.nightly, "full-build")
         self.assertNotIn("Maintain tracking issue", shard_steps)
         self.assertNotIn("Fail the run on broken build or tests", shard_steps)

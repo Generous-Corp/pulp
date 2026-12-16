@@ -645,6 +645,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME build-parallelism-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_parallelism_guard.py")
 
+    add_test(NAME toolchain-guard COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/toolchain_guard.py")
+    add_test(NAME toolchain-guard-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_toolchain_guard.py")
+
     # The Swift C bridge's parameter/state shims must not include view headers;
     # the motion shims live in the pulp-vellum integration.
     add_test(NAME swift-bridge-split-guard COMMAND ${Python3_EXECUTABLE}
@@ -1077,11 +1082,21 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")
         set_tests_properties(a2t-headroom-annotation-selftest PROPERTIES TIMEOUT 120)
+        # The early re-pin PR: nothing below 60%, one PR from 60%, no duplicate
+        # while it is open, and an alert on it from 70%.
+        add_test(NAME a2t-repin-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_repin.py")
+        set_tests_properties(a2t-repin-selftest PROPERTIES TIMEOUT 120)
         # Reuse-policy replay over merge-queue history: false skips, flake-skips,
         # benefit, coverage, and the named incident scenarios.
         add_test(NAME reuse-policy-replay-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_reuse_policy_replay.py")
         set_tests_properties(reuse-policy-replay-selftest PROPERTIES TIMEOUT 120)
+        # Shadow census of which targets kept the same compile inputs (recorded
+        # object deps and git blob ids) between two existing reuse records.
+        add_test(NAME compile-input-census-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_compile_input_census.py")
+        set_tests_properties(compile-input-census-selftest PROPERTIES TIMEOUT 120)
         # Shadow-plan ranking over every PR head, and the advisory workflow
         # that records those plans without gating or executing anything.
         add_test(NAME changed-surface-shadow-plans-selftest COMMAND ${Python3_EXECUTABLE}
@@ -1415,8 +1430,8 @@ if(Python3_Interpreter_FOUND)
     # gate's surface. Both directions are asserted, in throwaway git repos
     # seeded from this checkout's real acceptance artefact. No network.
     add_test(NAME vellum-watch-preflight-selftest COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_watch_preflight.py")
-    set_tests_properties(vellum-watch-preflight-selftest PROPERTIES TIMEOUT 180)
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_watch_preflight.py" --parallel)
+    set_tests_properties(vellum-watch-preflight-selftest PROPERTIES TIMEOUT 300)
 
     # Combined installer graph: fake the macOS signing/package tools and inspect
     # the generated Distribution XML. This pins unique plugin+format package IDs
@@ -1510,6 +1525,9 @@ if(Python3_Interpreter_FOUND)
     # by the hourly sweep, never by a ctest that would redden unrelated PRs.
     add_test(NAME runner-topology-static-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_runner_topology_static.py")
+    add_test(NAME bookkeeping-issue-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_bookkeeping_issue.py")
+    set_tests_properties(bookkeeping-issue-selftest PROPERTIES TIMEOUT 60)
     # Snapshot regeneration/freshness against a fake tartci checkout: profiles
     # are discovered by glob, so adding or removing a machine needs no edit here.
     add_test(NAME fleet-snapshot-selftest COMMAND ${Python3_EXECUTABLE}
@@ -1820,8 +1838,14 @@ if(Python3_Interpreter_FOUND)
                     "${CMAKE_SOURCE_DIR}/tools/scripts/changed_surface_script_families.py"
                     --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
                 # Diff-scoped like script-test-inputs-drift; see PULP_DIFF_SCOPED there.
+                # Strict in a merge group too (the script-inputs check keeps its
+                # advisory group run): a change can be fresh on its own branch and
+                # stale combined with one already on main, and a stale families
+                # file bounds later pull requests' tests wrongly and fails every
+                # branch's gates. Diff-scoped drift only: unrelated groups still pass.
                 set_tests_properties(changed-surface-script-families-drift PROPERTIES
-                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE)
+                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE
+                    ENVIRONMENT PULP_SCRIPT_INPUTS_STRICT=1)
                 # gate-inventory: see script-test-inputs-drift.
                 set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                     LABELS gate-inventory)

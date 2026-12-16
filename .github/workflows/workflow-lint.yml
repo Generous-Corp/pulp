@@ -215,6 +215,8 @@ jobs:
           python3 tools/ci/test_nightly_ctest_report.py
           python3 tools/scripts/test_postsubmit_workflow.py
           python3 tools/scripts/test_gpu_provenance_ci_wiring.py
+          python3 tools/ci/test_offgate_report.py
+          python3 tools/ci/offgate_report.py validate
 
       - name: Vellum product smoke driver tests
         if: ${{ !cancelled() }}
@@ -340,6 +342,7 @@ jobs:
           python3 tools/ci/test_clean_merge_lane.py
           # The macos tier record Shipyard's arm guard reads, decided from job steps.
           python3 tools/ci/test_macos_tier_record.py
+          python3 tools/ci/test_bookkeeping_issue.py
           # A pr_number dispatch tests the merge ref and routes Linux like a PR run.
           python3 tools/ci/test_build_pr_dispatch.py
           # A runs-on that interpolates a *_RUNS_ON_JSON variable without
@@ -384,7 +387,7 @@ jobs:
         # `uses:` refs, missing required keys, and deprecated action
         # versions — which are the failure modes Layer 1 exists to catch.
         # Re-enable shellcheck after those existing findings are retired.
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
         with:
           matcher: true
           shellcheck: false

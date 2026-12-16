@@ -1,0 +1,71 @@
+{
+ "now": "2026-12-20T00:00:00Z",
+ "manifest": {
+  "schema": 1,
+  "lanes": [
+   {
+    "lane": "sched-stopped",
+    "workflow": "sched-stopped.yml",
+    "job": "offgate-report",
+    "severity": "main-broken",
+    "platform": "any",
+    "max_hours": 48,
+    "event": "schedule"
+   },
+   {
+    "lane": "sched-red",
+    "workflow": "sched-red.yml",
+    "job": "offgate-report",
+    "severity": "main-broken",
+    "platform": "any",
+    "max_hours": 48,
+    "event": "schedule"
+   },
+   {
+    "lane": "sched-red-filed",
+    "workflow": "sched-red-filed.yml",
+    "job": "offgate-report",
+    "severity": "main-broken",
+    "platform": "any",
+    "max_hours": 48,
+    "event": "schedule"
+   },
+   {
+    "lane": "sched-green",
+    "workflow": "sched-green.yml",
+    "job": "offgate-report",
+    "severity": "main-broken",
+    "platform": "any",
+    "max_hours": 48,
+    "event": "schedule"
+   }
+  ]
+ },
+ "latest_run": {
+  "sched-stopped.yml": "2026-12-19T23:00:00Z",
+  "sched-stopped.yml#schedule": "2026-12-10T07:23:00Z",
+  "sched-red.yml#schedule": "2026-12-19T07:23:00Z",
+  "sched-red-filed.yml#schedule": "2026-12-19T07:23:00Z",
+  "sched-green.yml#schedule": "2026-12-19T07:23:00Z"
+ },
+ "latest_conclusion": {
+  "sched-stopped.yml#schedule": "success",
+  "sched-red.yml#schedule": "cancelled",
+  "sched-red-filed.yml#schedule": "failure",
+  "sched-green.yml#schedule": "success"
+ },
+ "open_issues": [
+  {
+   "user": {
+    "login": "github-actions[bot]"
+   },
+   "number": 7,
+   "title": "off-gate red: sched-red-filed",
+   "labels": [
+    {
+     "name": "ci-offgate"
+    }
+   ]
+  }
+ ]
+}
