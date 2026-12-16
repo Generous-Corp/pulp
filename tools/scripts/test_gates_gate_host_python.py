@@ -332,9 +332,8 @@ class RunCappedTests(unittest.TestCase):
             capped = subprocess.run([sys.executable, "-c", blind, "--seconds", "1", "--", sys.executable, "-c", code],
                                     capture_output=True, text=True, encoding="utf-8", check=False)
             self.assertEqual(capped.returncode, 124, capped.stderr)
-            pid = int(pidfile.read_text())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
+            pid = int(pidfile.read_text(encoding="utf-8"))
+            self.assertIs(process_liveness.pid_alive(pid), False)
             missing = subprocess.run([sys.executable, "-c", blind, "--seconds", "5", "--", str(Path(tmp) / "no-such")],
                                      capture_output=True, text=True, encoding="utf-8", check=False)
             self.assertEqual(missing.returncode, 127, missing.stderr)
@@ -355,7 +354,7 @@ class RunCappedTests(unittest.TestCase):
                                  encoding="utf-8", check=False, env=env)
             self.assertEqual(ran.returncode, 0, ran.stderr)
             # The probe and the real command both ran as session leaders (the launch context).
-            self.assertEqual(record.read_text().splitlines(), ["session_leader=True"] * 2)
+            self.assertEqual(record.read_text(encoding="utf-8").splitlines(), ["session_leader=True"] * 2)
 
             # A probe that outlives the cap is stopped and the wrapper returns within it.
             hang = Path(tmp) / "hang"
@@ -370,8 +369,7 @@ class RunCappedTests(unittest.TestCase):
                                     encoding="utf-8", check=False, env=env, timeout=40)
             self.assertLess(time.monotonic() - started, 30)
             self.assertEqual(capped.returncode, 124, capped.stderr)
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int((Path(tmp) / "probe.pid").read_text()), 0)
+            self.assertIs(process_liveness.pid_alive(int((Path(tmp) / "probe.pid").read_text(encoding="utf-8"))), False)
 
     def test_term_during_the_taskpolicy_probe_does_not_leave_the_probe_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -384,14 +382,13 @@ class RunCappedTests(unittest.TestCase):
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             pidfile = Path(tmp) / "probe.pid"
             for _ in range(100):
-                if pidfile.exists() and pidfile.read_text().strip():
+                if pidfile.exists() and pidfile.read_text(encoding="utf-8").strip():
                     break
                 time.sleep(0.1)
-            probe_pid = int(pidfile.read_text())
+            probe_pid = int(pidfile.read_text(encoding="utf-8"))
             proc.send_signal(signal.SIGTERM)
             self.assertEqual(proc.wait(timeout=30), 128 + signal.SIGTERM)
-            with self.assertRaises(ProcessLookupError):
-                os.kill(probe_pid, 0)
+            self.assertIs(process_liveness.pid_alive(probe_pid), False)
 
     def test_passes_the_command_status_through(self) -> None:
         self.assertEqual(self.run_capped(30, sys.executable, "-c", "raise SystemExit(7)").returncode, 7)
