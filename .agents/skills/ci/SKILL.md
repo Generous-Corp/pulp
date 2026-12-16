@@ -1934,8 +1934,8 @@ Two things worth keeping straight when reading that lane:
   49644283261 the ASan job spent 90 minutes in ctest (about 26,000 tests on a
   3-core runner), and twelve Python and shell selftests that run no
   instrumented code took 2,132 of its 15,376 CPU-seconds (`sample-region-compat-baseline`
-  alone 783 s). Both lanes exclude those twelve by anchored name. Seven still
-  run in the required `macos` gate's ctest; five are `source-selftest` entries,
+  alone 783 s). Both lanes exclude those twelve by anchored name. Six still
+  run in the required `macos` gate's ctest; six are `source-selftest` entries,
   which that ctest excludes, so they run in the required `Enforce version &
   skill sync` context. `SanitizerLaneScriptSelftestTests` in
   `tools/ci/test_sanitizer_gate_inventory.py` pins the list and checks the

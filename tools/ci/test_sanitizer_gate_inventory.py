@@ -171,10 +171,10 @@ SCRIPT_ONLY_SELFTESTS = ("sample-region-compat-baseline",
                          "pulp-ui-deletion-inventory-selftest")
 
 BUILD_WORKFLOW = REPO / ".github" / "workflows" / "build.yml"
-# Of the twelve, these five are source selftests: the macOS ctest run excludes the
+# Of the twelve, these six are source selftests: the macOS ctest run excludes the
 # `source-selftest` label and the required context `Enforce version & skill sync`
-# runs them instead. The other seven run in the macOS gate's ctest.
-SOURCE_LANE_SELFTESTS = {"cmake-link-floor-selftest",
+# runs them instead. The other six run in the macOS gate's ctest.
+SOURCE_LANE_SELFTESTS = {"cmake-link-floor-selftest", "pulp-ui-deletion-inventory-selftest",
                          "version-at-land-selftest", "agent-capability-manifest-selftest",
                          "clean-worktree-builds-selftest", "governed-build-selftest"}
 

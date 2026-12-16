@@ -196,8 +196,8 @@ Routing is driven entirely by CTest `LABELS`, set in each test's
   `sample-region-compat-baseline`, `cmake-link-floor-selftest` and
   `setup-cache-lock`) are excluded by anchored name from the ASan and UBSan
   `ctest` runs, because on the 3-core hosted runner they cost about 14% of the
-  CPU time of the lane's ctest pass. Seven run in the required macOS gate's
-  ctest; five are `source-selftest` entries (`tools/ci/source_selftests.json`),
+  CPU time of the lane's ctest pass. Six run in the required macOS gate's
+  ctest; six are `source-selftest` entries (`tools/ci/source_selftests.json`),
   which that ctest excludes and the required `Enforce version & skill sync`
   context runs instead. `tools/ci/test_sanitizer_gate_inventory.py` holds the
   list, checks the gate's effective label selection for each name, and checks

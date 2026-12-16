@@ -336,7 +336,7 @@ jobs:
           # same reason; the required `macos` gate still runs them at 120 s.
           # Python and shell selftests that run no instrumented code (they drive
           # git, cmake or their own nested builds) are left to the required lanes:
-          # seven run in the macOS gate's ctest, and five carry the source-selftest
+          # six run in the macOS gate's ctest, and six carry the source-selftest
           # label, which that ctest skips, and run in the required `Enforce version
           # & skill sync` context instead (tools/ci/source_selftests.json). On this
           # 3-core runner the twelve named at the end of the regex cost 2,132
@@ -542,7 +542,7 @@ jobs:
           # on the required gate, so they stay there at 120 s and leave this lane.
           # Python and shell selftests that run no instrumented code (they drive
           # git, cmake or their own nested builds) are left to the required lanes:
-          # seven run in the macOS gate's ctest, and five carry the source-selftest
+          # six run in the macOS gate's ctest, and six carry the source-selftest
           # label, which that ctest skips, and run in the required `Enforce version
           # & skill sync` context instead (tools/ci/source_selftests.json). On this
           # 3-core runner the twelve named at the end of the regex cost 2,132
