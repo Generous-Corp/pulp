@@ -64,14 +64,14 @@ def target_niceness(current: int, requested: int) -> int:
     return max(current, requested)
 
 
-def note(message: str) -> None:
+def note(message: str, label: str = "note: ") -> None:
     """Report a refusal on stderr, best effort.
 
     A diagnostic is a courtesy: a closed or broken stderr must never stop the
     gate before the suite runs, so a write failure here is dropped.
     """
     try:
-        os.write(2, f"run_capped: note: {message}\n".encode())
+        os.write(2, f"run_capped: {label}{message}\n".encode())
     except (OSError, ValueError):
         pass
 
@@ -96,18 +96,30 @@ def apply_niceness(requested: int) -> bool:
     return True
 
 
-def clamp_available(taskpolicy: str) -> bool:
-    """True when `taskpolicy -c utility` can run a command here.
+def clamp_available(taskpolicy: str, lower_priority, deadline: float) -> bool:
+    """True when `taskpolicy -c utility` can run a command in the real launch context.
 
     A sandbox that denies setpriority makes taskpolicy exit non-zero without
-    running the command, which would turn a courtesy into a failed gate.
+    running the command, which would turn a courtesy into a failed gate. The
+    probe is launched the way the suite is (new session, requested niceness),
+    runs inside the wrapper's wall-time deadline, and a probe still running at
+    the deadline is stopped with its whole group.
     """
     try:
-        probe = subprocess.run([taskpolicy, "-c", "utility", sys.executable, "-c", "pass"],
-                               capture_output=True, timeout=30, check=False)
-    except (OSError, subprocess.SubprocessError):
+        probe = subprocess.Popen([taskpolicy, "-c", "utility", sys.executable, "-c", "pass"],
+                                 preexec_fn=lower_priority,  # noqa: PLW1509 (POSIX only, by design)
+                                 start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
         return False
-    return probe.returncode == 0
+    try:
+        return probe.wait(timeout=max(0.0, min(30.0, deadline - time.monotonic()))) == 0
+    except subprocess.TimeoutExpired:
+        stop_group(probe)
+        return False
+    except BaseException:
+        stop_group(probe)
+        raise
 
 
 def main(argv: list[str]) -> int:
@@ -121,33 +133,40 @@ def main(argv: list[str]) -> int:
     if not command:
         ap.error("a command is required after --")
     shown = command[0]
+    deadline = time.monotonic() + args.seconds
+
+    def on_signal(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    # Handlers go in before anything is launched, so a TERM during the clamp
+    # probe stops the probe's group instead of leaving it behind.
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, on_signal)
+
+    def lower_priority() -> None:
+        apply_niceness(args.nice)
+
     taskpolicy = shutil.which("taskpolicy") if args.background else None
-    if taskpolicy and not clamp_available(taskpolicy):
+    if taskpolicy and not clamp_available(taskpolicy, lower_priority, deadline):
         note("taskpolicy is denied here; running without the utility clamp")
         taskpolicy = None
     if taskpolicy:
         command = [taskpolicy, "-c", "utility", *command]
 
-    def lower_priority() -> None:
-        apply_niceness(args.nice)
-
     try:
         proc = subprocess.Popen(command, preexec_fn=lower_priority,  # noqa: PLW1509 (POSIX only, by design)
                                 start_new_session=True)
     except OSError as exc:
-        print(f"run_capped: {shown} could not run: {exc}", file=sys.stderr)
+        note(f"{shown} could not run: {exc}", label="")
         return 127
 
-    def on_signal(signum: int, _frame: object) -> None:
-        raise SystemExit(128 + signum)
-
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(sig, on_signal)
     try:
-        return proc.wait(timeout=args.seconds)
+        return proc.wait(timeout=max(0.0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
-        print(f"run_capped: wall-time cap of {args.seconds:g}s expired; stopping {shown}", file=sys.stderr)
+        # Stop the group first: a diagnostic that cannot be written must not
+        # leave the suite running or replace the 124 status.
         stop_group(proc)
+        note(f"wall-time cap of {args.seconds:g}s expired; stopping {shown}", label="")
         return TIMED_OUT
     except BaseException:
         stop_group(proc)

@@ -133,13 +133,13 @@ class GateHostPythonLanes(unittest.TestCase):
     def test_the_lanes_really_run_at_nice_19(self) -> None:
         # The fake selftest runs as run_capped.py's child; its niceness is the proof.
         probe = self.root / "tools/ci/source_selftests.py"
-        probe.write_text("import os,sys\nopen(os.environ['RECORD'],'a').write('nice=%d\\n' % os.nice(0))\n", encoding="utf-8")
+        probe.write_text("import os,sys\nopen(os.environ['RECORD'],'a').write('nice=%d\\n' % os.getpriority(os.PRIO_PROCESS, 0))\n", encoding="utf-8")
         _, calls = self.run_blocks("dev-overflow")
         if priority_change_allowed():
             self.assertIn("nice=19", calls)
         else:
             # A sandbox that denies setpriority runs the lane at the caller's niceness.
-            self.assertIn(f"nice={os.nice(0)}", calls)
+            self.assertIn(f"nice={os.getpriority(os.PRIO_PROCESS, 0)}", calls)
 
     def test_a_lane_that_hits_the_wall_time_cap_is_not_checked_not_failed(self) -> None:
         proc, _ = self.run_blocks("dev-overflow", hang="pr-fast", PULP_GATES_GATE_HOST_CAP_S="1")
@@ -195,7 +195,7 @@ class GateHostPythonLanes(unittest.TestCase):
 def priority_change_allowed() -> bool:
     """True when this host lets a process lower its own priority to 19."""
     probe = subprocess.run([sys.executable, "-c", "import os; os.setpriority(os.PRIO_PROCESS, 0, 19)"],
-                           capture_output=True, check=False)
+                           capture_output=True, check=False, timeout=30)
     return probe.returncode == 0
 
 
@@ -204,7 +204,7 @@ def taskpolicy_background_allowed() -> bool:
     exe = shutil.which("taskpolicy")
     if not exe:
         return False
-    probe = subprocess.run([exe, "-b", sys.executable, "-c", "pass"], capture_output=True, check=False)
+    probe = subprocess.run([exe, "-b", sys.executable, "-c", "pass"], capture_output=True, check=False, timeout=30)
     return probe.returncode == 0
 
 
@@ -281,7 +281,7 @@ class RunCappedTests(unittest.TestCase):
     @unittest.skipUnless(priority_change_allowed(), "setpriority is denied on this host")
     def test_background_lowers_cpu_priority_without_throttling_disk_io(self) -> None:
         # PRIO_DARWIN_BG is what throttles a process's disk I/O; the lane must run without it.
-        probe = "import os; print('nice=%d darwin_bg=%d' % (os.nice(0), os.getpriority(4, 0)))"
+        probe = "import os; print('nice=%d darwin_bg=%d' % (os.getpriority(os.PRIO_PROCESS, 0), os.getpriority(4, 0)))"
         proc = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--nice", "19",
                                "--background", "--", sys.executable, "-c", probe],
                               capture_output=True, text=True, encoding="utf-8", check=False)
@@ -318,6 +318,80 @@ class RunCappedTests(unittest.TestCase):
             record.unlink()
             self.assertEqual(run().returncode, 0)
             self.assertFalse(record.exists())
+
+    def test_a_closed_stderr_still_stops_a_timed_out_suite_and_reports_its_status(self) -> None:
+        # The wall-time and launch-error diagnostics are best effort too: with
+        # stderr closed, a suite past its cap is still killed with its group and
+        # the wrapper returns 124, and a command that cannot run still returns 127.
+        blind = ("import os, runpy, sys\nos.close(2)\n"
+                 "sys.argv = ['run_capped.py'] + sys.argv[1:]\n"
+                 f"runpy.run_path({str(HERE / 'run_capped.py')!r}, run_name='__main__')\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = Path(tmp) / "pid"
+            code = f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+            capped = subprocess.run([sys.executable, "-c", blind, "--seconds", "1", "--", sys.executable, "-c", code],
+                                    capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertEqual(capped.returncode, 124, capped.stderr)
+            pid = int(pidfile.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+            missing = subprocess.run([sys.executable, "-c", blind, "--seconds", "5", "--", str(Path(tmp) / "no-such")],
+                                     capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertEqual(missing.returncode, 127, missing.stderr)
+
+    def test_the_taskpolicy_probe_runs_in_the_launch_context_under_the_wall_time_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "calls"
+            fake = Path(tmp) / "taskpolicy"
+            # Each call logs whether it leads its own session, as the real launch does.
+            fake.write_text(
+                "#!/bin/sh\n"
+                f"{sys.executable} -c \"import os,sys; open(sys.argv[1],'a').write('session_leader=%s\\\\n' % (os.getsid(0)==os.getppid()))\" \"$RECORD\"\n"
+                "shift 2\nexec \"$@\"\n", encoding="utf-8")
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "RECORD": str(record)}
+            ran = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--background", "--",
+                                  sys.executable, "-c", "pass"], capture_output=True, text=True,
+                                 encoding="utf-8", check=False, env=env)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            # The probe and the real command both ran as session leaders (the launch context).
+            self.assertEqual(record.read_text().splitlines(), ["session_leader=True"] * 2)
+
+            # A probe that outlives the cap is stopped and the wrapper returns within it.
+            hang = Path(tmp) / "hang"
+            hang.mkdir()
+            slow = hang / "taskpolicy"
+            slow.write_text(f"#!/bin/sh\necho $$ > {tmp}/probe.pid\nexec sleep 60\n", encoding="utf-8")
+            slow.chmod(0o755)
+            env["PATH"] = f"{hang}{os.pathsep}{env['PATH']}"
+            started = time.monotonic()
+            capped = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "2", "--background",
+                                     "--", sys.executable, "-c", "pass"], capture_output=True, text=True,
+                                    encoding="utf-8", check=False, env=env, timeout=40)
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertEqual(capped.returncode, 124, capped.stderr)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((Path(tmp) / "probe.pid").read_text()), 0)
+
+    def test_term_during_the_taskpolicy_probe_does_not_leave_the_probe_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            slow = Path(tmp) / "taskpolicy"
+            slow.write_text(f"#!/bin/sh\necho $$ > {tmp}/probe.pid\nexec sleep 60\n", encoding="utf-8")
+            slow.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}"}
+            proc = subprocess.Popen([sys.executable, str(HERE / "run_capped.py"), "--seconds", "60", "--background",
+                                     "--", sys.executable, "-c", "pass"], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            pidfile = Path(tmp) / "probe.pid"
+            for _ in range(100):
+                if pidfile.exists() and pidfile.read_text().strip():
+                    break
+                time.sleep(0.1)
+            probe_pid = int(pidfile.read_text())
+            proc.send_signal(signal.SIGTERM)
+            self.assertEqual(proc.wait(timeout=30), 128 + signal.SIGTERM)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(probe_pid, 0)
 
     def test_passes_the_command_status_through(self) -> None:
         self.assertEqual(self.run_capped(30, sys.executable, "-c", "raise SystemExit(7)").returncode, 7)
