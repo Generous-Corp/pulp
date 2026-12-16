@@ -227,6 +227,53 @@ class HeartbeatTests(unittest.TestCase):
         self.assertTrue(all(s["ops"] == ["ensure_labels", "create"] for s in stale))
 
 
+class ScheduledLaneHeartbeatTests(unittest.TestCase):
+    """A lane with `event: schedule` is held to its scheduled runs alone."""
+
+    def setUp(self):
+        self.recorded = load("heartbeat_scheduled.json")
+        self.lanes = self.recorded["manifest"]["lanes"]
+        self.now = dt.datetime.fromisoformat(self.recorded["now"].replace("Z", "+00:00"))
+
+    def test_a_fresh_manual_dispatch_does_not_reset_a_stopped_schedule(self):
+        stale = {s["lane"]["lane"]: s["detail"] for s in og.stale_lanes(self.lanes, self.recorded["latest_run"], self.now)}
+        self.assertEqual(set(stale), {"sched-stopped"})
+        self.assertIn("schedule run of sched-stopped.yml", stale["sched-stopped"])
+        # Control: judged by the workflow's newest run of ANY event, the same lane looks fresh.
+        any_event = [{k: v for k, v in lane.items() if k != "event"} for lane in self.lanes]
+        self.assertEqual(og.stale_lanes(any_event[:1], self.recorded["latest_run"], self.now), [])
+
+    def test_a_red_scheduled_run_with_no_tracker_is_filed_by_the_heartbeat(self):
+        failed = {f["lane"]["lane"] for f in og.failed_event_lanes(self.lanes, self.recorded["latest_conclusion"])}
+        self.assertEqual(failed, {"sched-red", "sched-red-filed"})
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = pathlib.Path(tmp) / "lanes.json"
+            manifest.write_text(json.dumps(self.recorded["manifest"]), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                og.main(["heartbeat", "--manifest", str(manifest), "--fixture", str(FIXTURES / "heartbeat_scheduled.json")])
+        reported = {r["lane"]: r["ops"] for r in json.loads(out.getvalue())["stale"]}
+        # stopped schedule and unfiled red run create; an already-filed red run and a green one do not.
+        self.assertEqual(set(reported), {"sched-stopped", "sched-red"})
+        self.assertTrue(all(ops == ["ensure_labels", "create"] for ops in reported.values()))
+
+    def test_event_must_be_a_non_empty_string(self):
+        bad = copy.deepcopy(self.recorded["manifest"])
+        bad["lanes"][0]["event"] = ""
+        self.assertTrue(og.validate_manifest(bad))
+        self.assertEqual(og.validate_manifest(self.recorded["manifest"]), [])
+
+    def test_the_sanitizer_lane_is_scheduled_and_its_report_never_gets_an_empty_conclusion(self):
+        lane = next(l for l in json.loads(og.MANIFEST.read_text(encoding="utf-8"))["lanes"] if l["lane"] == "sanitizers-nightly")
+        self.assertEqual(lane["event"], "schedule")
+        job = job_block("sanitizers.yml", "offgate-report")
+        self.assertIn("conclusion: ${{ needs.verdict.outputs.conclusion || needs.verdict.result }}", job)
+        # A failed or cancelled verdict job reports through its own result.
+        self.assertEqual(og.classify("failure"), "red")
+        self.assertEqual(og.classify("cancelled"), "red")
+
+
 class WorkflowWiringTests(unittest.TestCase):
     def test_reusable_workflow_is_least_privilege_and_non_blocking(self):
         text = (WORKFLOWS / "offgate-report.yml").read_text(encoding="utf-8")

@@ -627,7 +627,9 @@ jobs:
   # the shared off-gate report keeps ONE tracker issue, filed and found only
   # as github-actions[bot] (tools/ci/offgate_report.py), and
   # tools/ci/offgate-lanes.json registers the lane with the 6-hourly heartbeat,
-  # which also notices a schedule that stopped firing.
+  # which judges the lane by its scheduled runs only (a manual dispatch cannot
+  # reset its clock) and files a tracker for a red scheduled run the report
+  # job never filed.
   verdict:
     name: Sanitizer nightly verdict
     needs: [resolve-runners, asan, tsan, ubsan, rtsan]
@@ -684,6 +686,8 @@ jobs:
       lane: sanitizers-nightly
       severity: main-broken
       platform: any
-      conclusion: ${{ needs.verdict.outputs.conclusion }}
+      # A verdict job that failed or was cancelled before setting its output
+      # still reports: its own result stands in for the missing conclusion.
+      conclusion: ${{ needs.verdict.outputs.conclusion || needs.verdict.result }}
       detail: ${{ needs.verdict.outputs.detail }}
       report_issue: ${{ github.event_name == 'schedule' && github.repository == 'Generous-Corp/pulp' }}

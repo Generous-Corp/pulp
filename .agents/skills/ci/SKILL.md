@@ -11244,8 +11244,8 @@ alias layer is part of #462.
 - `UndefinedBehaviorSanitizer (macOS ARM64)`
 - `RealtimeSanitizer (Linux x86_64, Clang 18)`
 
-These run via `.github/workflows/sanitizers.yml` on `workflow_dispatch`
-only and are tracked in the checked-in JSON under `advisory_status_checks`
+These run via `.github/workflows/sanitizers.yml`: ASan, TSan and UBSan on the
+nightly schedule and `workflow_dispatch`, RTSan on `workflow_dispatch` only. They are tracked in the checked-in JSON under `advisory_status_checks`
 for visibility/drift, never inside `rules[].required_status_checks`.
 
 **Drift enforcement:** `.github/workflows/ruleset-drift-check.yml` runs

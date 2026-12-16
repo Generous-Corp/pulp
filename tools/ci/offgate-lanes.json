@@ -4,6 +4,6 @@
     {"lane": "dsp-throughput-bench", "workflow": "dsp-throughput-bench.yml", "job": "offgate-report", "severity": "advisory", "platform": "macos", "max_hours": 192},
     {"lane": "release-dry-run", "workflow": "release-dry-run.yml", "job": "offgate-report", "severity": "release", "platform": "macos", "max_hours": 192},
     {"lane": "dependency-audit", "workflow": "dependency-audit.yml", "job": "offgate-report", "severity": "advisory", "platform": "any", "max_hours": 192},
-    {"lane": "sanitizers-nightly", "workflow": "sanitizers.yml", "job": "offgate-report", "severity": "main-broken", "platform": "any", "max_hours": 48}
+    {"lane": "sanitizers-nightly", "workflow": "sanitizers.yml", "job": "offgate-report", "severity": "main-broken", "platform": "any", "max_hours": 48, "event": "schedule"}
   ]
 }
