@@ -528,7 +528,7 @@ carries a required context's name.
   and a cheap `select` job (`tools/ci/postsubmit.py select`) decides whether it
   tests its commit: yes when the commit is not the last tested one and either 6
   hours have passed since the last tested run started or at least 20 merges
-  (first-parent commits) have landed since its commit. The thresholds live in
+  (merge commits, those with two parents, on the first-parent chain) have landed since its commit. The thresholds live in
   `tools/ci/postsubmit_tier.json`. The last tested run is the newest one that
   uploaded a verdict. The workflow's concurrency group keeps one run executing
   and replaces any older pending run with the newest, so `select` always sees

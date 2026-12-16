@@ -62,7 +62,7 @@ def load_tier(path: pathlib.Path = TIER_CONFIG) -> dict:
 
 
 def first_parent_merges(compare: dict, head: str, base: str) -> int | None:
-    """Commits on head's first-parent chain back to ``base``, from a compare payload.
+    """Merge commits (two or more parents) on head's first-parent chain back to ``base``.
 
     None when the payload cannot answer: the base is not an ancestor, or the
     commit list was truncated (GitHub returns at most 250).
@@ -77,7 +77,8 @@ def first_parent_merges(compare: dict, head: str, base: str) -> int | None:
     while cursor != base:
         if cursor not in parents or not parents[cursor]:
             return None
-        count += 1
+        if len(parents[cursor]) >= 2:
+            count += 1
         cursor = parents[cursor][0]
     return count
 

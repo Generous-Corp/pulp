@@ -251,8 +251,22 @@ class SelectTests(unittest.TestCase):
                                   merged={"m1": "pr2", "m2": "pr3"})
         self.assertEqual(postsubmit.first_parent_merges(compare, "m2", "base"), 2)
         self.assertFalse(self.select("m2", compare=compare))
-        compare = compare_payload(["m1", "m2", "m3"], {"pr1": "base"})
+        compare = compare_payload(["m1", "m2", "m3"], {"pr1": "base", "pr2": "base", "pr3": "base"},
+                                  merged={"m1": "pr1", "m2": "pr2", "m3": "pr3"})
         self.assertTrue(self.select("m3", compare=compare))
+
+    def test_linear_commits_on_the_chain_are_not_merges(self):
+        # Direct pushes (one parent) do not count; only the two merge commits do.
+        compare = {"status": "ahead", "total_commits": 4, "commits": [
+            {"sha": "l1", "parents": [{"sha": "base"}]},
+            {"sha": "m1", "parents": [{"sha": "l1"}, {"sha": "side"}]},
+            {"sha": "l2", "parents": [{"sha": "m1"}]},
+            {"sha": "m2", "parents": [{"sha": "l2"}, {"sha": "side2"}]}]}
+        self.assertEqual(postsubmit.first_parent_merges(compare, "m2", "base"), 2)
+        linear = {"status": "ahead", "total_commits": 20, "commits": [
+            {"sha": f"c{i}", "parents": [{"sha": "base" if i == 0 else f"c{i-1}"}]} for i in range(20)]}
+        self.assertEqual(postsubmit.first_parent_merges(linear, "c19", "base"), 0)
+        self.assertFalse(self.select("c19", compare=linear))
 
     def test_hours_since_the_last_run_started_trigger_a_run(self):
         compare = compare_payload(["m1"])
