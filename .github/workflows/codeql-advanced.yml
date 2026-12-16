@@ -12,7 +12,8 @@ on:
   workflow_dispatch:
 
 # Main, schedule, and manual runs get a group per run so every main commit keeps
-# its own analysis. A dispatch on a PR ref still retires the previous one.
+# its own analysis. Nothing cancels a run now that no pull_request trigger
+# remains; the group keeps that true if one is ever restored.
 concurrency:
   group: codeql-advanced-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
