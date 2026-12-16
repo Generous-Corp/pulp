@@ -274,6 +274,78 @@ class ScheduledLaneHeartbeatTests(unittest.TestCase):
         self.assertEqual(og.classify("cancelled"), "red")
 
 
+class FakeHeartbeatApi:
+    """Stands in for the GitHub API: a fresh manual run and an old red scheduled run."""
+
+    calls: list = []
+    empty = False
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def call(self, method, path, body=None, query=None):
+        FakeHeartbeatApi.calls.append((method, path, body, query))
+        if method == "GET" and path.endswith("/runs"):
+            if self.empty:
+                return {"workflow_runs": []}
+            if (query or {}).get("event") == "schedule":
+                return {"workflow_runs": [{"created_at": "2026-12-19T10:00:00Z", "conclusion": "failure",
+                                           "head_sha": "a" * 40, "html_url": "https://example.test/runs/7"}]}
+            return {"workflow_runs": [{"created_at": "2026-12-19T23:00:00Z", "conclusion": "success",
+                                       "head_sha": "b" * 40, "html_url": "https://example.test/runs/9"}]}
+        return None
+
+    def open_offgate_issues(self):
+        return []
+
+
+class LiveHeartbeatWiringTests(unittest.TestCase):
+    """The non-fixture heartbeat: request parameters and the resulting issue write."""
+
+    def run_heartbeat(self):
+        import tempfile
+        lane = {"lane": "sched-live", "workflow": "sched-live.yml", "job": "offgate-report",
+                "severity": "main-broken", "platform": "any", "max_hours": 48, "event": "schedule"}
+        FakeHeartbeatApi.calls = []
+        real = og.Api
+        og.Api = FakeHeartbeatApi
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest = pathlib.Path(tmp) / "lanes.json"
+                manifest.write_text(json.dumps({"schema": 1, "lanes": [lane]}), encoding="utf-8")
+                env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "GITHUB_REF": og.MAIN_REF,
+                       "GITHUB_SHA": "c" * 40, "GITHUB_SERVER_URL": "https://example.test"}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    og.cmd_heartbeat(env, manifest, None)
+        finally:
+            og.Api = real
+        return FakeHeartbeatApi.calls
+
+    def test_queries_only_scheduled_runs_and_files_the_failed_run_identity(self):
+        calls = self.run_heartbeat()
+        reads = [c for c in calls if c[0] == "GET" and c[1].endswith("/runs")]
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads[0][3]["event"], "schedule")
+        self.assertEqual(reads[0][3]["branch"], "main")
+        creates = [c for c in calls if c[0] == "POST" and c[1] == "/issues"]
+        self.assertEqual(len(creates), 1)
+        body = creates[0][2]["body"]
+        self.assertIn("`" + "a" * 40 + "`", body)  # the failed run's head, not the heartbeat's GITHUB_SHA
+        self.assertIn("https://example.test/runs/7", body)  # the failed run, not the workflow listing
+        self.assertIn("concluded failure", body)
+        self.assertNotIn("c" * 40, body)
+
+    def test_a_missing_run_is_not_attributed_to_the_heartbeat_commit(self):
+        FakeHeartbeatApi.empty = True
+        try:
+            calls = self.run_heartbeat()
+        finally:
+            FakeHeartbeatApi.empty = False
+        body = next(c for c in calls if c[0] == "POST" and c[1] == "/issues")[2]["body"]
+        self.assertIn("Head: `unknown`", body)
+        self.assertNotIn("c" * 40, body)
+
+
 class WorkflowWiringTests(unittest.TestCase):
     def test_reusable_workflow_is_least_privilege_and_non_blocking(self):
         text = (WORKFLOWS / "offgate-report.yml").read_text(encoding="utf-8")

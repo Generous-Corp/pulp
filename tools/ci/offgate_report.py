@@ -219,18 +219,22 @@ def stale_lanes(lanes: list[dict], latest_run: dict, now: dt.datetime) -> list[d
     return stale
 
 
-def failed_event_lanes(lanes: list[dict], conclusions: dict) -> list[dict]:
+def failed_event_lanes(lanes: list[dict], conclusions: dict, runs: dict | None = None) -> list[dict]:
     """Event-scoped lanes whose newest run of that event ended red.
 
     The lane's own report job can fail before it reports (the verdict job
     cancelled, a startup failure); this is the heartbeat's second look at the
-    terminal conclusion. ``conclusions`` maps ``run_key`` to a conclusion.
+    terminal conclusion. ``conclusions`` maps ``run_key`` to a conclusion;
+    ``runs`` maps it to the failed run's ``head_sha`` and ``html_url`` so the
+    tracker names the run that failed, not the heartbeat's own commit.
     """
     out = []
     for lane in lanes:
         conclusion = conclusions.get(run_key(lane)) or ""
         if lane.get("event") and classify(conclusion) == "red":
+            run = (runs or {}).get(run_key(lane)) or {}
             out.append({"lane": lane, "conclusion": conclusion,
+                        "head_sha": run.get("head_sha", ""), "run_url": run.get("html_url", ""),
                         "detail": f"newest {lane['event']} run of {lane['workflow']} on main concluded {conclusion}"})
     return out
 
@@ -362,6 +366,34 @@ def cmd_plan(path: str) -> int:
     return 0
 
 
+def read_latest_runs(api: "Api", lanes: list[dict]) -> tuple[dict, dict, dict]:
+    """Newest run per lane key: creation time, conclusion, and run identity.
+
+    An event-scoped lane queries only that event, so a manual dispatch cannot
+    stand in for the schedule. An unreadable workflow maps to ``"unreadable"``.
+    """
+    latest: dict = {}
+    conclusions: dict = {}
+    runs_by_key: dict = {}
+    for lane in lanes:
+        key = run_key(lane)
+        if key in latest:
+            continue
+        query = {"branch": "main", "per_page": 1}
+        if lane.get("event"):
+            query["event"] = lane["event"]
+        try:
+            runs = api.call("GET", f"/actions/workflows/{lane['workflow']}/runs", query=query)["workflow_runs"]
+            latest[key] = runs[0]["created_at"] if runs else None
+            conclusions[key] = runs[0].get("conclusion") if runs else None
+            if runs:
+                runs_by_key[key] = {"head_sha": runs[0].get("head_sha", ""), "html_url": runs[0].get("html_url", "")}
+        except Exception as err:  # noqa: BLE001
+            print(f"::warning::heartbeat could not read runs of {lane['workflow']}: {err}")
+            latest[key] = "unreadable"
+    return latest, conclusions, runs_by_key
+
+
 def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -> int:
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     errors = validate_manifest(data)
@@ -370,28 +402,15 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
         return 0
     now = dt.datetime.now(dt.timezone.utc)
     api = Api(env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_TOKEN", ""), env.get("GITHUB_API_URL", "https://api.github.com"))
-    latest: dict = {}
-    conclusions: dict = {}
+    runs_by_key: dict = {}
     if fixture:
         recorded = json.loads(pathlib.Path(fixture).read_text(encoding="utf-8"))
         latest, open_issues = recorded["latest_run"], recorded.get("open_issues", [])
         conclusions = recorded.get("latest_conclusion", {})
+        runs_by_key = recorded.get("latest_run_identity", {})
         now = dt.datetime.fromisoformat(recorded["now"].replace("Z", "+00:00"))
     else:
-        for lane in data["lanes"]:
-            key = run_key(lane)
-            if key in latest:
-                continue
-            query = {"branch": "main", "per_page": 1}
-            if lane.get("event"):
-                query["event"] = lane["event"]
-            try:
-                runs = api.call("GET", f"/actions/workflows/{lane['workflow']}/runs", query=query)["workflow_runs"]
-                latest[key] = runs[0]["created_at"] if runs else None
-                conclusions[key] = runs[0].get("conclusion") if runs else None
-            except Exception as err:  # noqa: BLE001
-                print(f"::warning::heartbeat could not read runs of {lane['workflow']}: {err}")
-                latest[key] = "unreadable"
+        latest, conclusions, runs_by_key = read_latest_runs(api, data["lanes"])
         open_issues = api.open_offgate_issues()
     for key, created in list(latest.items()):
         if created == "unreadable":  # an unreadable API is not a missing run
@@ -402,10 +421,12 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
         "lane": lane["lane"], "severity": lane["severity"], "platform": lane.get("platform", "macos"),
         "report_issue": True,
         "run_url": f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env.get('GITHUB_REPOSITORY', '')}/actions/workflows/{lane['workflow']}",
-        "sha": env.get("GITHUB_SHA", ""), "ref": MAIN_REF if fixture else env.get("GITHUB_REF", ""),
+        "sha": "", "ref": MAIN_REF if fixture else env.get("GITHUB_REF", ""),
     }
     for item in stale_lanes(lanes, latest, now):
         lane = item["lane"]
+        # No run exists to name; the report says "Head: unknown" rather than
+        # attributing the gap to the heartbeat's own commit.
         inp = {**base(lane), "conclusion": "missing", "detail": item["detail"]}
         result = plan(inp, open_issues)
         results.append({"lane": lane["lane"], "detail": item["detail"], "ops": [a["op"] for a in result["actions"]]})
@@ -415,11 +436,13 @@ def cmd_heartbeat(env: dict, manifest_path: pathlib.Path, fixture: str | None) -
     # A terminal red run the lane's own report never filed: open the tracker
     # only when none exists (a filed failure is not re-commented every 6 hours).
     stale_names = {r["lane"] for r in results}
-    for item in failed_event_lanes(lanes, conclusions):
+    for item in failed_event_lanes(lanes, conclusions, runs_by_key):
         lane = item["lane"]
         if lane["lane"] in stale_names:
             continue
         inp = {**base(lane), "conclusion": item["conclusion"], "detail": item["detail"]}
+        inp["sha"] = item["head_sha"] or inp["sha"]
+        inp["run_url"] = item["run_url"] or inp["run_url"]
         result = plan(inp, open_issues)
         if not any(a["op"] == "create" for a in result["actions"]):
             continue

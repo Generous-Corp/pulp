@@ -11,7 +11,7 @@ builds are unaffected.
 | **ThreadSanitizer** | `-DPULP_SANITIZER=thread` | Data races, lock ordering | Advisory |
 | UndefinedBehaviorSanitizer | `-DPULP_SANITIZER=undefined` | Signed overflow, null deref, alignment | On-demand (`scripts/run_ubsan.sh`) |
 | MemorySanitizer | `-DPULP_SANITIZER=memory` | Uninitialized reads (Clang only; requires all-deps instrumented) | Manual |
-| RealtimeSanitizer | `-DPULP_SANITIZER=realtime` | Malloc / lock / syscall inside an RT section (Clang 18+) | Manual |
+| RealtimeSanitizer | `-DPULP_SANITIZER=realtime` | Malloc / lock / syscall inside an RT section (Clang 20+ in CI; Apple Clang has no RTSan) | Manual |
 
 Coverage and sanitizers are **mutually exclusive**. Use separate build
 directories (`build-coverage/`, `build-asan/`, etc.) so they coexist.
