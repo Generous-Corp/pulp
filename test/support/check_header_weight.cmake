@@ -3,7 +3,8 @@
 # pulls in a header matching FORBID or exceeds MAX_LINES preprocessed lines.
 # Prints the measured size either way, so a header's weight is visible in the
 # test log. COMPILER, FLAGS (a list), HEADER, FORBID and MAX_LINES are passed
-# with -D; WORK is a scratch directory.
+# with -D; WORK is a scratch directory. RELAX_LINE_BUDGET (optional, -D) skips
+# only the MAX_LINES comparison: the forbidden-header check always runs.
 foreach(_var COMPILER HEADER MAX_LINES WORK)
     if(NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
         message(FATAL_ERROR "check_header_weight: ${_var} is required")
@@ -32,6 +33,8 @@ if(DEFINED FORBID AND NOT "${FORBID}" STREQUAL "")
         endif()
     endforeach()
 endif()
-if(_lines GREATER MAX_LINES)
+if(RELAX_LINE_BUDGET)
+    message(STATUS "${HEADER}: line budget of ${MAX_LINES} not enforced on this toolchain")
+elseif(_lines GREATER MAX_LINES)
     message(FATAL_ERROR "${HEADER}: ${_lines} preprocessed lines, over its budget of ${MAX_LINES}")
 endif()
