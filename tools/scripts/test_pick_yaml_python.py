@@ -31,7 +31,12 @@ def fake(directory: Path, name: str, has_yaml: bool, old: bool = False, has_json
 
 
 def pick(candidates: list[str], **extra: str) -> tuple[str, str]:
-    env = dict(os.environ, PULP_PYTHON_CANDIDATES=" ".join(candidates), **extra)
+    env = dict(os.environ)
+    env.update(
+        PULP_PYTHON_CANDIDATES=" ".join(candidates),
+        PULP_GATES_PYTHON_VENV="/nonexistent/pulp-gates-python",
+    )
+    env.update(extra)
     done = subprocess.run(
         ["/bin/bash", "-c", f'source "{SCRIPT}"; pulp_pick_yaml_python'],
         capture_output=True, text=True, encoding="utf-8", env=env, check=True,
