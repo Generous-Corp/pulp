@@ -3,25 +3,16 @@ name: CodeQL (advanced)
 on:
   push:
     branches: [main]
-  # A pull request that changes only Markdown, docs/ or the planning gitlink
-  # has nothing for CodeQL to analyze, so it does not run; every other pull
-  # request, every push to main and the weekly schedule still do. CodeQL is not
-  # a required check, so skipping it never leaves a pull request on "Expected".
-  # This list is classify_changes.DOCS_PATHS_IGNORE: test_classify_changes.py
-  # proves every docs-only diff (impact_class) is skipped and no diff touching
-  # a file outside it is.
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "planning"
+  # No pull_request trigger: the hosted macOS Swift autobuild alone cost about
+  # 9,000 runner minutes a week on pull requests and found nothing, and CodeQL
+  # is not a required check. Every push to main, the schedule and manual
+  # dispatch still analyze, and the results land in code scanning.
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
 
-# A new push to a PR retires the previous head's analysis: CodeQL is advisory
-# and only the latest PR head's results matter. Main, schedule, and manual runs
-# get a group per run so every main commit keeps its own analysis.
+# Main, schedule, and manual runs get a group per run so every main commit keeps
+# its own analysis. A dispatch on a PR ref still retires the previous one.
 concurrency:
   group: codeql-advanced-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

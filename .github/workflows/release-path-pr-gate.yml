@@ -51,6 +51,13 @@ on:
   # A queue batch runs the gate only when it touches the paths above;
   # merge_group takes no `paths:` filter, so the classify job decides.
   merge_group:
+  # The darwin-arm64 leg runs here and on dispatch only: it ran 104 times in a
+  # week on hosted macos-15 (about 4,300 minutes) and never failed. A pull
+  # request or queue batch builds the linux-x64 leg, the canonical one for
+  # link-order and pin breakage; release-cli.yml still builds darwin at tag
+  # time, and this daily run catches a darwin-only regression before then.
+  schedule:
+    - cron: '37 5 * * *'
   workflow_dispatch:
 
 # Multiple PRs touching the same release-path files can stack up;
@@ -70,6 +77,7 @@ jobs:
   # against the same list (tools/ci/release_path_changed.py reads it from
   # this file).
   classify:
+    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.decide.outputs.run }}
@@ -167,11 +175,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x64
-          - os: macos-15
-            platform: darwin-arm64
+        include: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"os":"ubuntu-24.04","platform":"linux-x64"}]' || '[{"os":"ubuntu-24.04","platform":"linux-x64"},{"os":"macos-15","platform":"darwin-arm64"}]') }}
 
     runs-on: ${{ matrix.os == 'macos-15' && fromJSON(needs.resolve-macos-runner.outputs.runs_on_json) || matrix.os }}
 
