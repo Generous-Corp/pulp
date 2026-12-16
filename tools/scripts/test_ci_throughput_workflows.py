@@ -1066,6 +1066,74 @@ class HostedAdvisoryTriggerPolicyTests(unittest.TestCase):
         self.assertNotIn("darwin-arm64", linux_only)
         self.assertIn("darwin-arm64", both)
 
+    # -- release-path gate: concurrency, reporting and schedule eligibility --
+
+    RELEASE_PATH = ROOT / ".github" / "workflows" / "release-path-pr-gate.yml"
+
+    @staticmethod
+    def _expr(text: str, event: str, repo: str = "Generous-Corp/pulp",
+              primary: str = "Generous-Corp/pulp", ref: str = "refs/heads/main") -> object:
+        """Evaluate the small ${{ }} subset the gate uses (no calls, no !)."""
+        text = text.strip()
+        if text.startswith("${{") and text.endswith("}}"):
+            text = text[3:-2].strip()
+        for src, val in (
+            ("github.event_name", repr(event)),
+            ("github.repository", repr(repo)),
+            ("vars.PULP_PRIMARY_REPO", repr(primary)),
+            ("github.workflow", repr("wf")),
+            ("github.ref", repr(ref)),
+        ):
+            text = text.replace(src, val)
+        text = text.replace("&&", " and ").replace("||", " or ").replace("!=", " != ")
+        return eval(text, {"__builtins__": {}}, {"true": True, "false": False})  # noqa: S307 - fixed workflow text
+
+    @staticmethod
+    def _group(group: str, event: str, ref: str = "refs/heads/main") -> str:
+        return (group.replace("${{ github.workflow }}", "wf")
+                .replace("${{ github.event_name }}", event)
+                .replace("${{ github.ref }}", ref))
+
+    def test_release_path_schedule_and_dispatch_never_share_a_cancelling_group(self) -> None:
+        conc = load_workflow(self.RELEASE_PATH)["concurrency"]
+        sched = self._group(conc["group"], "schedule")
+        disp = self._group(conc["group"], "workflow_dispatch")
+        self.assertNotEqual(sched, disp)
+        for event, cancels in (("pull_request", True), ("merge_group", True),
+                               ("schedule", False), ("workflow_dispatch", False)):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    bool(self._expr(str(conc["cancel-in-progress"]), event)), cancels)
+        # Negative control: the earlier key puts both on one group.
+        old = "release-path-pr-gate-${{ github.workflow }}-${{ github.ref }}"
+        self.assertEqual(self._group(old, "schedule"), self._group(old, "workflow_dispatch"))
+
+    def test_release_path_nightly_reports_through_the_offgate_reporter(self) -> None:
+        job = load_workflow(self.RELEASE_PATH)["jobs"]["offgate-report"]
+        self.assertEqual(job["uses"], "./.github/workflows/offgate-report.yml")
+        self.assertEqual(job["with"]["lane"], "release-path-nightly")
+        self.assertEqual(job["if"], "always()")
+        report = job["with"]["report_issue"]
+        self.assertFalse(self._expr(report, "pull_request"))
+        self.assertTrue(self._expr(report, "schedule"))
+        self.assertFalse(self._expr(report, "workflow_dispatch"))
+        self.assertFalse(self._expr(report, "schedule", repo="someone/fork"))
+        lanes = json.loads((ROOT / "tools" / "ci" / "offgate-lanes.json").read_text())["lanes"]
+        lane = next(l for l in lanes if l["lane"] == "release-path-nightly")
+        self.assertEqual((lane["workflow"], lane["job"], lane["event"]),
+                         ("release-path-pr-gate.yml", "offgate-report", "schedule"))
+
+    def test_release_path_schedule_runs_in_the_primary_repo_not_a_fork(self) -> None:
+        guard = load_workflow(self.RELEASE_PATH)["jobs"]["classify"]["if"]
+        self.assertTrue(self._expr(guard, "schedule"))
+        self.assertFalse(self._expr(guard, "schedule", repo="someone/fork"))
+        self.assertTrue(self._expr(guard, "workflow_dispatch", repo="someone/fork"))
+        self.assertTrue(self._expr(guard, "pull_request", repo="someone/fork"))
+        # Negative control: with the guard removed a fork's schedule builds, so
+        # the assertion above would fail.
+        self.assertTrue(self._expr("true", "schedule", repo="someone/fork"))
+
+
     def test_build_merge_group_omits_the_advisory_linux_leg(self) -> None:
         text = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
         self.assertIn('if macos_only or EVENT_NAME == "merge_group":', text)
