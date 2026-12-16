@@ -1222,6 +1222,10 @@ combined tree that failed it on 2026-11-10) and could not be made required. The
   inert, just like the workflow's former path filter; naming a script in a
   lint filter does not execute it in the native gate. Keep actual native
   workflow and action references blocking.
+- **Bumping the pinned actionlint action:** the `raven-actions/actionlint` SHA
+  is asserted verbatim by `test_actionlint_step_keeps_core_actionlint_enabled`
+  in `tools/scripts/test_workflow_lint.py`. Change both together, or the bump
+  fails workflow-lint.
 - **Adding a suite job:** give it `needs: scope` plus
   `if: needs.scope.outputs.run == 'true'`, add it to the aggregate's `needs`,
   and pass its result as a `--job name=result` to `workflow_lint_scope.py
@@ -3891,6 +3895,13 @@ examples-ON Debug `build/` and a Release examples-OFF `build-gate/` of the
 same tree write byte-identical lists, so never hand-drop `auval-*` entries
 or rename a build-dir path; if the two differ, the generator is wrong.
 `PULP_SCRIPT_INPUTS_STRICT=1` makes it block anywhere.
+
+Exception: `changed-surface-script-families-drift` is registered strict, so it blocks in
+a merge group too. #13762 was fresh on its branch, and stale combined with main's
+`a2t-repin-selftest` and `prepush-affected-tests` (they name the `tools/scripts`
+directory, so they read the new `toolchain_guard.py`); the advisory group run let it
+land and every later branch failed `gates.sh` "generated test manifests". If a
+group is ejected on it, regenerate with `--configure-only --write` and push once.
 
 ## The affected-tests shadow annotation selects nothing
 
