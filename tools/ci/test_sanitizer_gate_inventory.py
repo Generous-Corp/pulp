@@ -153,6 +153,23 @@ class SanitizerWorkflowTests(unittest.TestCase):
 PYTHON_ONLY_SELFTESTS = ("deps-audit-vellum-drift-selftest", "clean-lane-builds-selftest",
                          "format-core-public-headers-ui-free-closure")
 
+# Python and shell selftests that run no instrumented code and take 75 s to 13 min on
+# the 3-core hosted runner. The required macOS gate keeps running them.
+SCRIPT_ONLY_SELFTESTS = ("sample-region-compat-baseline",
+                         "gpu-first-visible-role-producers-selftest",
+                         "cmake-link-floor-selftest",
+                         "script-test-inputs-selftest",
+                         "confirm-failure-harness",
+                         "version-at-land-selftest",
+                         "agent-capability-manifest-selftest",
+                         "clean-worktree-builds-selftest",
+                         "governed-build-selftest",
+                         "wide-non-native-selftest",
+                         "setup-cache-lock",
+                         "pulp-ui-deletion-inventory-selftest")
+
+BUILD_WORKFLOW = REPO / ".github" / "workflows" / "build.yml"
+
 
 def exclude_regex(workflow: str, build_dir: str) -> str:
     """The --exclude-regex of the ctest run over `build_dir`."""
@@ -206,6 +223,54 @@ class AsanExcludeSelectionTests(unittest.TestCase):
     def test_control_a_run_with_no_exclude_regex_is_reported(self) -> None:
         with self.assertRaises(AssertionError):
             exclude_regex("          ctest --test-dir build-asan -L lifecycle\n", "build-asan")
+
+
+class SanitizerLaneScriptSelftestTests(unittest.TestCase):
+    """The script-only selftests leave the ASan and UBSan lanes and stay in the required gate."""
+
+    def regex(self, build_dir: str) -> str:
+        return exclude_regex(WORKFLOW.read_text(encoding="utf-8"), build_dir)
+
+    def test_both_lanes_exclude_every_listed_selftest(self) -> None:
+        for build_dir in ("build-asan", "build-ubsan"):
+            for name in SCRIPT_ONLY_SELFTESTS:
+                with self.subTest(lane=build_dir, name=name):
+                    self.assertFalse(selected(self.regex(build_dir), name))
+
+    def test_control_without_the_alternatives_the_selftests_are_selected(self) -> None:
+        for build_dir in ("build-asan", "build-ubsan"):
+            old = "|".join(part for part in self.regex(build_dir).split("|")
+                            if part.strip("^$") not in SCRIPT_ONLY_SELFTESTS)
+            self.assertNotEqual(old, self.regex(build_dir))
+            for name in SCRIPT_ONLY_SELFTESTS:
+                with self.subTest(lane=build_dir, name=name):
+                    self.assertTrue(selected(old, name))
+
+    def test_names_match_whole_names_only(self) -> None:
+        for name in SCRIPT_ONLY_SELFTESTS:
+            for lookalike in (f"{name}-negative", f"pre-{name}"):
+                with self.subTest(lookalike=lookalike):
+                    self.assertTrue(selected(self.regex("build-asan"), lookalike))
+                    self.assertTrue(selected(self.regex("build-ubsan"), lookalike))
+
+    def test_the_required_gate_and_other_lanes_do_not_carry_the_exclusion(self) -> None:
+        # The exclusion is a property of the sanitizer lanes only: no other workflow
+        # may name these tests in a ctest exclusion, so the required gate still runs them.
+        workflows = sorted((REPO / ".github" / "workflows").glob("*.yml"))
+        self.assertIn(BUILD_WORKFLOW, workflows)
+        for path in workflows:
+            if path == WORKFLOW:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for name in SCRIPT_ONLY_SELFTESTS:
+                with self.subTest(workflow=path.name, name=name):
+                    self.assertNotIn(f"^{name}$", text)
+                    self.assertNotRegex(text, rf"(?:exclude-regex|-E)\b[^\n]*{re.escape(name)}")
+
+    def test_the_tsan_lane_selection_is_untouched(self) -> None:
+        for name in SCRIPT_ONLY_SELFTESTS:
+            with self.subTest(name=name):
+                self.assertNotIn(name, self.regex("build-tsan"))
 
 
 if __name__ == "__main__":
