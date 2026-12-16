@@ -139,10 +139,16 @@ class TakeLane {
 struct TrackMixer {
     float gain_linear = 1.0f;
     float pan = 0.0f;
+    /// Silences the track's contribution to the mix.
     bool muted = false;
+    /// Solos the track. While any track is soloed, every track that is neither
+    /// soloed nor solo-safe is silenced.
     bool soloed = false;
+    /// Keeps the track audible while another track is soloed.
     bool solo_safe = false;
+    /// Inverts the polarity of the track's output.
     bool phase_inverted = false;
+    /// Returns whether any mute, solo, solo-safe or polarity control is set.
     constexpr bool has_audibility_controls() const noexcept {
         return muted || soloed || solo_safe || phase_inverted;
     }
