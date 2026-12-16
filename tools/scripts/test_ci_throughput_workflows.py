@@ -1118,7 +1118,7 @@ class HostedAdvisoryTriggerPolicyTests(unittest.TestCase):
         self.assertTrue(self._expr(report, "schedule"))
         self.assertFalse(self._expr(report, "workflow_dispatch"))
         self.assertFalse(self._expr(report, "schedule", repo="someone/fork"))
-        lanes = json.loads((ROOT / "tools" / "ci" / "offgate-lanes.json").read_text())["lanes"]
+        lanes = json.loads((ROOT / "tools" / "ci" / "offgate-lanes.json").read_text(encoding="utf-8"))["lanes"]
         lane = next(l for l in lanes if l["lane"] == "release-path-nightly")
         self.assertEqual((lane["workflow"], lane["job"], lane["event"]),
                          ("release-path-pr-gate.yml", "offgate-report", "schedule"))
