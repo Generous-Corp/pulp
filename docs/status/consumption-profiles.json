@@ -1791,6 +1791,9 @@
     ],
     "tools/testing/rt_allocation_probe/include": [
       "pulp/test/rt_allocation_probe.hpp"
+    ],
+    "tools/wgsl/src": [
+      "wgsl_compile.hpp"
     ]
   },
   "profiles": {
@@ -1815,91 +1818,91 @@
         "PULP_BUILD_EXAMPLES": "OFF"
       },
       "summary": {
-        "installed_target_count": 94,
+        "installed_target_count": 95,
         "ranked_by_closure": [
           {
             "exported_as": "Pulp::inspect-standalone-runtime",
-            "closure_node_count": 117
+            "closure_node_count": 118
           },
           {
             "exported_as": "Pulp::inspect-agent-toolkit",
-            "closure_node_count": 105
+            "closure_node_count": 106
           },
           {
             "exported_as": "Pulp::inspect",
-            "closure_node_count": 101
+            "closure_node_count": 102
           },
           {
             "exported_as": "Pulp::standalone",
-            "closure_node_count": 101
+            "closure_node_count": 102
           },
           {
             "exported_as": "Pulp::standalone-native",
-            "closure_node_count": 101
+            "closure_node_count": 102
           },
           {
             "exported_as": "Pulp::inspect-offline-runtime",
-            "closure_node_count": 100
+            "closure_node_count": 101
           },
           {
             "exported_as": "Pulp::inspect-ui-runtime",
-            "closure_node_count": 99
+            "closure_node_count": 100
           },
           {
             "exported_as": "Pulp::format",
-            "closure_node_count": 97
+            "closure_node_count": 98
           },
           {
             "exported_as": "Pulp::format-view",
-            "closure_node_count": 96
+            "closure_node_count": 97
           },
           {
             "exported_as": "Pulp::view-graph-editor",
-            "closure_node_count": 94
+            "closure_node_count": 95
           },
           {
             "exported_as": "Pulp::inspect-runtime-eval",
-            "closure_node_count": 92
+            "closure_node_count": 93
           },
           {
             "exported_as": "Pulp::view",
-            "closure_node_count": 91
+            "closure_node_count": 92
           },
           {
             "exported_as": "Pulp::view-native",
-            "closure_node_count": 89
+            "closure_node_count": 90
           },
           {
             "exported_as": "Pulp::view-audio",
-            "closure_node_count": 85
+            "closure_node_count": 86
           },
           {
             "exported_as": "Pulp::view-tooling",
-            "closure_node_count": 77
+            "closure_node_count": 78
           },
           {
             "exported_as": "Pulp::view-platform",
-            "closure_node_count": 76
+            "closure_node_count": 77
           },
           {
             "exported_as": "Pulp::design-import-audio-pack",
-            "closure_node_count": 75
+            "closure_node_count": 76
           },
           {
             "exported_as": "Pulp::view-script",
-            "closure_node_count": 75
+            "closure_node_count": 76
           },
           {
             "exported_as": "Pulp::design-import",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::view-core",
-            "closure_node_count": 72
+            "closure_node_count": 73
           },
           {
             "exported_as": "Pulp::render",
-            "closure_node_count": 65
+            "closure_node_count": 66
           },
           {
             "exported_as": "Pulp::gpu-audio",
@@ -2123,6 +2126,10 @@
           },
           {
             "exported_as": "Pulp::simd",
+            "closure_node_count": 3
+          },
+          {
+            "exported_as": "Pulp::wgsl",
             "closure_node_count": 3
           },
           {
@@ -3001,7 +3008,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -3018,7 +3025,8 @@
               "pulp-runtime",
               "pulp-simd",
               "pulp-state",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -3128,7 +3136,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 76,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -3146,7 +3154,8 @@
               "pulp-runtime",
               "pulp-simd",
               "pulp-state",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -3591,7 +3600,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 97,
+            "node_count": 98,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -3624,7 +3633,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -3937,7 +3947,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 96,
+            "node_count": 97,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -3969,7 +3979,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -4681,7 +4692,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 101,
+            "node_count": 102,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -4716,7 +4727,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -4849,7 +4861,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 105,
+            "node_count": 106,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -4886,7 +4898,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -5423,7 +5436,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 100,
+            "node_count": 101,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -5456,7 +5469,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -5746,7 +5760,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 92,
+            "node_count": 93,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -5777,7 +5791,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -5998,7 +6013,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 117,
+            "node_count": 118,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -6039,7 +6054,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -6259,7 +6275,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 99,
+            "node_count": 100,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -6294,7 +6310,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -7090,7 +7107,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/render",
           "closure": {
-            "node_count": 65,
+            "node_count": 66,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -7101,7 +7118,8 @@
               "pulp-platform",
               "pulp-render",
               "pulp-runtime",
-              "pulp-simd"
+              "pulp-simd",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -7207,6 +7225,7 @@
             "pulp-gpu-device",
             "pulp-gpu-device-api",
             "pulp-runtime",
+            "pulp-wgsl",
             "skia::skia"
           ]
         },
@@ -7866,7 +7885,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 101,
+            "node_count": 102,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -7902,7 +7921,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -8120,7 +8140,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 101,
+            "node_count": 102,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -8156,7 +8176,8 @@
               "pulp-view-native",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -8607,7 +8628,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 91,
+            "node_count": 92,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -8638,7 +8659,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -8759,7 +8781,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 85,
+            "node_count": 86,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -8784,7 +8806,8 @@
               "pulp-state",
               "pulp-timebase",
               "pulp-view-audio",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -8902,7 +8925,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 72,
+            "node_count": 73,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -8918,7 +8941,8 @@
               "pulp-runtime",
               "pulp-simd",
               "pulp-state",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -9045,7 +9069,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view/audio",
           "closure": {
-            "node_count": 94,
+            "node_count": 95,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -9074,7 +9098,8 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-view-core",
-              "pulp-view-graph-editor"
+              "pulp-view-graph-editor",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -9196,7 +9221,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 89,
+            "node_count": 90,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -9225,7 +9250,8 @@
               "pulp-view-core",
               "pulp-view-native",
               "pulp-view-platform",
-              "pulp-view-script"
+              "pulp-view-script",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -9344,7 +9370,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 76,
+            "node_count": 77,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -9363,7 +9389,8 @@
               "pulp-state",
               "pulp-view-core",
               "pulp-view-platform",
-              "pulp-view-script"
+              "pulp-view-script",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -9477,7 +9504,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 76,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -9495,7 +9522,8 @@
               "pulp-simd",
               "pulp-state",
               "pulp-view-core",
-              "pulp-view-script"
+              "pulp-view-script",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -9612,7 +9640,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 77,
+            "node_count": 78,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -9632,7 +9660,8 @@
               "pulp-state",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -9775,6 +9804,41 @@
             "generated_include_roots": 0
           },
           "direct_dependencies": []
+        },
+        "wgsl": {
+          "target": "pulp-wgsl",
+          "exported_as": "Pulp::wgsl",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "tools/wgsl",
+          "closure": {
+            "node_count": 3,
+            "pulp_targets": [
+              "pulp-gpu-device-api",
+              "pulp-wgsl"
+            ],
+            "third_party_targets": [
+              "gpu-runtime-device-api"
+            ]
+          },
+          "external_dependencies": {
+            "count": 1,
+            "third_party_targets": [
+              "gpu-runtime-device-api"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [],
+            "system_libraries": []
+          },
+          "public_headers": {
+            "roots": [
+              "tools/wgsl/src"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-gpu-device-api"
+          ]
         },
         "yaml-cpp": {
           "target": "yaml-cpp",
@@ -23490,91 +23554,91 @@
         "PULP_BUILD_EXAMPLES": "OFF"
       },
       "summary": {
-        "installed_target_count": 92,
+        "installed_target_count": 93,
         "ranked_by_closure": [
           {
             "exported_as": "Pulp::inspect-standalone-runtime",
-            "closure_node_count": 115
+            "closure_node_count": 116
           },
           {
             "exported_as": "Pulp::inspect-agent-toolkit",
-            "closure_node_count": 103
+            "closure_node_count": 104
           },
           {
             "exported_as": "Pulp::inspect",
-            "closure_node_count": 101
+            "closure_node_count": 102
           },
           {
             "exported_as": "Pulp::inspect-ui-runtime",
-            "closure_node_count": 99
+            "closure_node_count": 100
           },
           {
             "exported_as": "Pulp::standalone",
-            "closure_node_count": 99
+            "closure_node_count": 100
           },
           {
             "exported_as": "Pulp::standalone-native",
-            "closure_node_count": 99
+            "closure_node_count": 100
           },
           {
             "exported_as": "Pulp::inspect-offline-runtime",
-            "closure_node_count": 98
+            "closure_node_count": 99
           },
           {
             "exported_as": "Pulp::format",
-            "closure_node_count": 95
+            "closure_node_count": 96
           },
           {
             "exported_as": "Pulp::format-view",
-            "closure_node_count": 94
+            "closure_node_count": 95
           },
           {
             "exported_as": "Pulp::inspect-runtime-eval",
-            "closure_node_count": 92
+            "closure_node_count": 93
           },
           {
             "exported_as": "Pulp::view-graph-editor",
-            "closure_node_count": 92
+            "closure_node_count": 93
           },
           {
             "exported_as": "Pulp::view",
-            "closure_node_count": 91
+            "closure_node_count": 92
           },
           {
             "exported_as": "Pulp::view-native",
-            "closure_node_count": 89
+            "closure_node_count": 90
           },
           {
             "exported_as": "Pulp::view-audio",
-            "closure_node_count": 85
+            "closure_node_count": 86
           },
           {
             "exported_as": "Pulp::view-tooling",
-            "closure_node_count": 77
+            "closure_node_count": 78
           },
           {
             "exported_as": "Pulp::view-platform",
-            "closure_node_count": 76
+            "closure_node_count": 77
           },
           {
             "exported_as": "Pulp::design-import-audio-pack",
-            "closure_node_count": 75
+            "closure_node_count": 76
           },
           {
             "exported_as": "Pulp::view-script",
-            "closure_node_count": 75
+            "closure_node_count": 76
           },
           {
             "exported_as": "Pulp::design-import",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::view-core",
-            "closure_node_count": 72
+            "closure_node_count": 73
           },
           {
             "exported_as": "Pulp::render",
-            "closure_node_count": 65
+            "closure_node_count": 66
           },
           {
             "exported_as": "Pulp::gpu-audio",
@@ -23794,6 +23858,10 @@
           },
           {
             "exported_as": "Pulp::simd",
+            "closure_node_count": 3
+          },
+          {
+            "exported_as": "Pulp::wgsl",
             "closure_node_count": 3
           },
           {
@@ -24630,7 +24698,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -24647,7 +24715,8 @@
               "pulp-runtime",
               "pulp-simd",
               "pulp-state",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -24757,7 +24826,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 76,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -24775,7 +24844,8 @@
               "pulp-runtime",
               "pulp-simd",
               "pulp-state",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -25216,7 +25286,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 95,
+            "node_count": 96,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -25249,7 +25319,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -25548,7 +25619,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 94,
+            "node_count": 95,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -25580,7 +25651,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -26283,7 +26355,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 101,
+            "node_count": 102,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -26318,7 +26390,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -26451,7 +26524,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 103,
+            "node_count": 104,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -26488,7 +26561,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -27017,7 +27091,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 98,
+            "node_count": 99,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -27050,7 +27124,8 @@
               "pulp-view-audio",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -27336,7 +27411,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 92,
+            "node_count": 93,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -27367,7 +27442,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -27584,7 +27660,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 115,
+            "node_count": 116,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -27625,7 +27701,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -27841,7 +27918,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 99,
+            "node_count": 100,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -27876,7 +27953,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -28672,7 +28750,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/render",
           "closure": {
-            "node_count": 65,
+            "node_count": 66,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -28683,7 +28761,8 @@
               "pulp-platform",
               "pulp-render",
               "pulp-runtime",
-              "pulp-simd"
+              "pulp-simd",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -28789,6 +28868,7 @@
             "pulp-gpu-device",
             "pulp-gpu-device-api",
             "pulp-runtime",
+            "pulp-wgsl",
             "skia::skia"
           ]
         },
@@ -29444,7 +29524,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 99,
+            "node_count": 100,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -29480,7 +29560,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -29690,7 +29771,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 99,
+            "node_count": 100,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -29726,7 +29807,8 @@
               "pulp-view-native",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -30173,7 +30255,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 91,
+            "node_count": 92,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -30204,7 +30286,8 @@
               "pulp-view-core",
               "pulp-view-platform",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -30325,7 +30408,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 85,
+            "node_count": 86,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -30350,7 +30433,8 @@
               "pulp-state",
               "pulp-timebase",
               "pulp-view-audio",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -30468,7 +30552,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 72,
+            "node_count": 73,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -30484,7 +30568,8 @@
               "pulp-runtime",
               "pulp-simd",
               "pulp-state",
-              "pulp-view-core"
+              "pulp-view-core",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -30611,7 +30696,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view/audio",
           "closure": {
-            "node_count": 92,
+            "node_count": 93,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -30640,7 +30725,8 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-view-core",
-              "pulp-view-graph-editor"
+              "pulp-view-graph-editor",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -30758,7 +30844,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 89,
+            "node_count": 90,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -30787,7 +30873,8 @@
               "pulp-view-core",
               "pulp-view-native",
               "pulp-view-platform",
-              "pulp-view-script"
+              "pulp-view-script",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -30906,7 +30993,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 76,
+            "node_count": 77,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -30925,7 +31012,8 @@
               "pulp-state",
               "pulp-view-core",
               "pulp-view-platform",
-              "pulp-view-script"
+              "pulp-view-script",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -31039,7 +31127,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 76,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -31057,7 +31145,8 @@
               "pulp-simd",
               "pulp-state",
               "pulp-view-core",
-              "pulp-view-script"
+              "pulp-view-script",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -31174,7 +31263,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 77,
+            "node_count": 78,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -31194,7 +31283,8 @@
               "pulp-state",
               "pulp-view-core",
               "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-tooling",
+              "pulp-wgsl"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -31306,6 +31396,41 @@
             "pulp-render",
             "pulp-view-core",
             "pulp-view-script"
+          ]
+        },
+        "wgsl": {
+          "target": "pulp-wgsl",
+          "exported_as": "Pulp::wgsl",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "tools/wgsl",
+          "closure": {
+            "node_count": 3,
+            "pulp_targets": [
+              "pulp-gpu-device-api",
+              "pulp-wgsl"
+            ],
+            "third_party_targets": [
+              "gpu-runtime-device-api"
+            ]
+          },
+          "external_dependencies": {
+            "count": 1,
+            "third_party_targets": [
+              "gpu-runtime-device-api"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [],
+            "system_libraries": []
+          },
+          "public_headers": {
+            "roots": [
+              "tools/wgsl/src"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-gpu-device-api"
           ]
         },
         "yaml-cpp": {
