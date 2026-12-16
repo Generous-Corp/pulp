@@ -166,7 +166,15 @@ class PostsubmitWorkflowTests(unittest.TestCase):
         # verdict.
         cutoff = reaper_cutoff()
         for lane, config in self.tier["lanes"].items():
-            jobs = {name: job for name, job in load(config["workflow"])["jobs"].items() if runs_on_push(job)}
+            # A caller that passes report_issue: false switches off every job
+            # gated on that input (the tracking-issue writer), so it adds no
+            # time to this run.
+            quiet = (self.jobs[lane].get("with") or {}).get("report_issue") is False
+            jobs = {
+                name: job
+                for name, job in load(config["workflow"])["jobs"].items()
+                if runs_on_push(job) and not (quiet and "inputs.report_issue" in str(job.get("if", "")))
+            }
 
             def chain(name: str) -> int:
                 job = jobs[name]
