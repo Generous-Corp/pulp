@@ -69,7 +69,7 @@ on:
         default: false
         type: boolean
       correlation_id:
-        description: "Opaque id from linux-nightly.yml. Names the dispatch-correlation job so the launcher can find exactly this run; nothing else reads it"
+        description: "Opaque id from linux-nightly.yml. Names a step of the dispatch-correlation job so the launcher can find exactly this run; nothing else reads it"
         required: false
         default: ""
         type: string

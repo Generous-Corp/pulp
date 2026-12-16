@@ -1126,6 +1126,39 @@ def self_legs() -> list[str]:
 LINUX_NIGHTLY = ROOT / ".github" / "workflows" / "linux-nightly.yml"
 
 
+# The launcher's only write grants, by job: everything else is read-only.
+LAUNCHER_WRITES = {("dispatch", "actions"), ("offgate-report", "issues")}
+
+
+def launcher_permission_problems(launcher) -> list[str]:
+    """Why ``launcher`` could hand a write token to code from a selectable ref.
+
+    A schedule runs the default branch's latest commit; any other trigger can
+    run a ref someone else picks. Each job declares its permissions, so none
+    inherits the repository default token, whatever that is.
+    """
+    problems = []
+    triggers = launcher.get(True, launcher.get("on"))
+    triggers = set(triggers) if isinstance(triggers, (dict, list)) else {triggers}
+    if triggers != {"schedule"}:
+        problems.append(f"triggers {sorted(map(str, triggers))} are not exactly schedule")
+    top = launcher.get("permissions")
+    if not isinstance(top, dict):
+        problems.append("no explicit top-level permissions map")
+    elif any(value != "read" and value != "none" for value in top.values()):
+        problems.append(f"top-level permissions grant more than read: {top}")
+    writes = set()
+    for name, job in launcher.get("jobs", {}).items():
+        grants = job.get("permissions")
+        if not isinstance(grants, dict):
+            problems.append(f"job {name} does not declare its permissions")
+            continue
+        writes |= {(name, scope) for scope, value in grants.items() if value not in ("read", "none")}
+    if writes != LAUNCHER_WRITES:
+        problems.append(f"write grants {sorted(writes)} != {sorted(LAUNCHER_WRITES)}")
+    return problems
+
+
 def _eval(expression, facts: dict):
     """Evaluate a workflow expression against fixed facts (unknown paths are null)."""
     def resolve(path: str):
@@ -1260,6 +1293,16 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
             self.assertIsNone(binder.bind(runs, names.__getitem__, "nonce-c"))
         # A nonce that is a prefix of another never matches it.
         self.assertIsNone(binder.bind([{"id": 1}], names.__getitem__, "nonce"))
+        # Two runs carrying the same id: the binder refuses to pick either.
+        twins = {1: [binder.JOB_PREFIX + "dup"], 2: [binder.JOB_PREFIX + "dup"]}
+        with self.assertRaises(binder.AmbiguousBinding):
+            binder.bind([{"id": 1}, {"id": 2}], twins.__getitem__, "dup")
+        runs = lambda: [{"id": 1, "created_at": "t"}, {"id": 2, "created_at": "t"}]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(binder.poll(runs, twins.__getitem__, "dup", 60, 15,
+                                         clock=lambda: 0.0, sleep=lambda _: None), 2)
+        self.assertEqual(out.getvalue(), "")
 
     def test_the_launcher_reports_the_linux_runs_outcome_and_the_lane_is_registered(self) -> None:
         launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
@@ -1291,6 +1334,29 @@ class LinuxOnlyDispatchTest(unittest.TestCase):
         self.assertIn("--json status,conclusion", script)
         self.assertIn('if [ "${state%% *}" = "completed" ]; then', script)
         self.assertNotIn("|| true", script)
+
+    def test_the_launcher_writes_only_from_a_schedule_and_only_where_needed(self) -> None:
+        import copy
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        self.assertEqual(launcher_permission_problems(launcher), [])
+        # Negative controls: each way a selectable ref or an inherited token
+        # could reach a write grant is caught.
+        def mutated(change):
+            copy_ = copy.deepcopy(launcher)
+            change(copy_)
+            return launcher_permission_problems(copy_)
+        controls = {
+            "workflow_dispatch back": lambda w: w[True].__setitem__("workflow_dispatch", None),
+            "pull_request_review added": lambda w: w[True].__setitem__("pull_request_review", {"types": ["submitted"]}),
+            "top-level write": lambda w: w["permissions"].__setitem__("actions", "write"),
+            "top-level write-all": lambda w: w.__setitem__("permissions", "write-all"),
+            "dispatch job inherits": lambda w: w["jobs"]["dispatch"].pop("permissions"),
+            "reporter job inherits": lambda w: w["jobs"]["offgate-report"].pop("permissions"),
+            "extra job grant": lambda w: w["jobs"]["offgate-report"]["permissions"].__setitem__("actions", "write"),
+        }
+        for label, change in controls.items():
+            with self.subTest(control=label):
+                self.assertNotEqual(mutated(change), [])
 
     def test_the_binder_retries_a_failed_read_until_its_deadline(self) -> None:
         import importlib.util

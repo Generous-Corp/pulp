@@ -8,7 +8,8 @@ job has a step named `dispatch-correlation <id>`, so exactly one run carries tha
 step name. This looks for it among the dispatch runs created since `--started`.
 
 Prints the run id and creation time as `<id> <created_at>` and exits 0 when the
-run is found, and exits 1 when it never appears before the deadline. A failed
+run is found, exits 1 when it never appears before the deadline, and exits 2
+when more than one run carries the id (it never picks one of them). A failed
 GitHub read is retried until the deadline, never taken as "no run".
 """
 from __future__ import annotations
@@ -22,22 +23,32 @@ import time
 JOB_PREFIX = "dispatch-correlation "
 
 
+class AmbiguousBinding(Exception):
+    """More than one run carries the same correlation id."""
+
+
 def bind(runs, job_names, nonce):
     """Return the run (dict with ``id``) whose job steps name ``nonce``, or None.
 
     ``runs``: candidate runs, each with ``id``. ``job_names(run_id)``: the step
     names of that run's jobs. Only an exact `dispatch-correlation <nonce>` matches, so
-    a concurrent dispatch with another id is never picked.
+    a concurrent dispatch with another id is never picked. Two runs carrying the
+    same id raise AmbiguousBinding rather than picking either.
     """
     wanted = JOB_PREFIX + nonce
-    for run in runs:
-        if wanted in job_names(run["id"]):
-            return run
-    return None
+    matches = [run for run in runs if wanted in job_names(run["id"])]
+    if len(matches) > 1:
+        raise AmbiguousBinding(f"runs {', '.join(str(run['id']) for run in matches)} all carry {wanted!r}")
+    return matches[0] if matches else None
+
+
+READ_TIMEOUT = 60
 
 
 def _gh(*args: str) -> str:
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    # Each read is bounded, so one stalled call cannot use up the deadline.
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True,
+                          encoding="utf-8", timeout=READ_TIMEOUT).stdout
 
 
 def main(argv=None) -> int:
@@ -70,7 +81,10 @@ def poll(candidates, job_names, nonce, timeout, interval, clock=time.monotonic, 
     while True:
         try:
             run = bind(candidates(), job_names, nonce)
-        except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        except AmbiguousBinding as error:
+            print(f"bind_dispatch_run: {error}; refusing to pick one", file=sys.stderr)
+            return 2
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
             print(f"bind_dispatch_run: read failed, retrying: {error}", file=sys.stderr)
             run = None
         if run:

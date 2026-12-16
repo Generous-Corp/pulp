@@ -9650,7 +9650,6 @@ outcome:
 gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
 ```
 
-`tools/scripts/test_workflow_lint.py` fails a workflow that pairs a write
-permission with a ref-selectable trigger (`workflow_dispatch`, `push`,
-`pull_request`, `merge_group`), except the workflows listed there that had
-that shape before the check. The list may only shrink.
+Every job in `linux-nightly.yml` declares its own `permissions:`, so none
+inherits the repository default token. `tools/ci/test_build_pr_dispatch.py`
+pins its trigger set (exactly `schedule`) and each write grant.

@@ -1,8 +1,8 @@
 name: Linux nightly
 
-# The Linux leg of a merge group is advisory and failed every run on test
-# failures tracked in the PARKED/linux issue
-# https://github.com/Generous-Corp/pulp/issues/13789, and
+# A merge group runs the macOS leg only (resolve-provider leaves Linux out;
+# that leg failed every run on test failures tracked in the PARKED/linux
+# issue https://github.com/Generous-Corp/pulp/issues/13789), and
 # nightly-full-build.yml is macOS only. This workflow keeps a daily Linux
 # signal by dispatching build.yml on main with the Windows and macOS legs off
 # (a Linux-only dispatch: run_macos=false with no pr_number). The dispatched
@@ -19,8 +19,9 @@ name: Linux nightly
 # that ref's copy. For a manual Linux run, dispatch build.yml directly (it
 # reports no off-gate outcome):
 #   gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
-# tools/scripts/test_workflow_lint.py fails a new workflow that pairs a
-# write permission with a ref-selectable trigger.
+# Every job declares its own permissions, so none inherits the repository
+# default token; tools/ci/test_build_pr_dispatch.py pins the trigger set and
+# each grant.
 
 on:
   schedule:
@@ -73,7 +74,7 @@ jobs:
           # run in the same minute.
           if ! bound="$(python3 tools/ci/bind_dispatch_run.py --repo "$GITHUB_REPOSITORY" \
               --nonce "$nonce" --started "$started")"; then
-            echo "::error title=linux-nightly::build.yml was dispatched but no run named dispatch-correlation $nonce appeared within 10 minutes"
+            echo "::error title=linux-nightly::build.yml was dispatched but no single run carrying dispatch-correlation $nonce was found within 10 minutes"
             exit 1
           fi
           run_id="${bound%% *}"
@@ -87,7 +88,7 @@ jobs:
           conclusion=""
           deadline=$(( $(date +%s) + 105 * 60 ))
           while [ "$(date +%s)" -lt "$deadline" ]; do
-            if state="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" \
+            if state="$(timeout 60 gh run view "$run_id" --repo "$GITHUB_REPOSITORY" \
                 --json status,conclusion --jq '.status + " " + .conclusion')"; then
               if [ "${state%% *}" = "completed" ]; then
                 conclusion="${state#* }"
