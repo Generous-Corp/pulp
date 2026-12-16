@@ -191,6 +191,14 @@ Routing is driven entirely by CTest `LABELS`, set in each test's
   the ASan lane excludes them because the instrumented prefixes exhaust a hosted
   runner's disk. `graph-paced-timing-matrix-selftest` counts wall-clock deadline
   misses, so both instrumented lanes exclude it by name; the normal lanes run it.
+- **Script-only selftests in the sanitizer lanes** — twelve Python and shell
+  selftests that run no instrumented code (for example
+  `sample-region-compat-baseline`, `cmake-link-floor-selftest` and
+  `setup-cache-lock`) are excluded by anchored name from the ASan and UBSan
+  `ctest` runs, because on the 3-core hosted runner they cost about 14% of the
+  CPU time of the lane's ctest pass. The normal lanes and the required gate run
+  them. `tools/ci/test_sanitizer_gate_inventory.py` holds the list and checks
+  that no other workflow excludes them.
 - **no special label** — a normal unit/integration test. Runs on the **required
   gate**. This is where the vast majority of tests belong.
 

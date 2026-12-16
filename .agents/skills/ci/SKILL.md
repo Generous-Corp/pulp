@@ -1930,6 +1930,14 @@ Two things worth keeping straight when reading that lane:
   `ctest_label_exclusion_guard` rejects; and UBSan instruments none of what they
   run. Exclude them by name in the lane, as the two timer cases skip themselves
   when a raw run-loop timer wakes more than 15 ms late.
+- **Script-only selftests are the bulk of the sanitizer lanes' runtime.** In run
+  49644283261 the ASan job spent 90 minutes in ctest (about 26,000 tests on a
+  3-core runner), and twelve Python and shell selftests that run no
+  instrumented code took 2,132 of its 15,376 CPU-seconds (`sample-region-compat-baseline`
+  alone 783 s). Both lanes exclude those twelve by anchored name; the required
+  `macos` gate still runs them. `SanitizerLaneScriptSelftestTests` in
+  `tools/ci/test_sanitizer_gate_inventory.py` pins the list. Before adding a
+  slow test to a sanitizer lane, check whether it exercises instrumented code.
 - **A wall-clock deadline test needs a name exclusion.**
   `graph-paced-timing-matrix-selftest` is unlabelled; its zero-miss control
   fails under instrumentation, so both lanes exclude it by name.
