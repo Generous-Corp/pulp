@@ -527,7 +527,20 @@ class CombinedInstallerTest(unittest.TestCase):
                 '    esac\n'
                 '  fi\n'
                 '  idx=$((idx+1))\n'
-                'done < "$CAPTURE_PKG_COMPONENTS"\n',
+                'done < "$CAPTURE_PKG_COMPONENTS"\n'
+                'if [[ "$PAYLOAD_MODE" == overlapping_component ]]; then\n'
+                '  target="$expanded/Woodwind.app.pkg/Payload/Library/Audio/Plug-Ins/CLAP"\n'
+                '  mkdir -p "$target"\n'
+                '  cp -Rp "$expanded/Kick.clap.pkg/Payload/Library/Audio/Plug-Ins/CLAP/Kick.clap" "$target/"\n'
+                '  printf "stale overwrite\\n" > "$target/Kick.clap/Contents/MacOS/Kick"\n'
+                'elif [[ "$PAYLOAD_MODE" == overlapping_app ]]; then\n'
+                '  target="$expanded/Kick.clap.pkg/Payload/Applications"\n'
+                '  mkdir -p "$target"\n'
+                '  cp -Rp "$expanded/Woodwind.app.pkg/Payload/Applications/Woodwind.app" "$target/"\n'
+                '  printf "stale overwrite\\n" > "$target/Woodwind.app/Contents/MacOS/Woodwind"\n'
+                'elif [[ "$PAYLOAD_MODE" == overlapping_ancestor ]]; then\n'
+                '  ln -s /missing "$expanded/Woodwind.app.pkg/Payload/Library"\n'
+                'fi\n',
             )
 
             # Records each strip and marks the file it was given, so a case can
@@ -925,6 +938,16 @@ class CombinedInstallerTest(unittest.TestCase):
                     expect_success=False, refused_after_verification=True,
                     payload_gate_failure=True,
                 )
+
+    def test_another_component_cannot_overwrite_a_verified_bundle(self) -> None:
+        for mode in ("overlapping_component", "overlapping_app", "overlapping_ancestor"):
+            with self.subTest(mode=mode):
+                output, _ = self._run_installer(
+                    plugins=[("Kick", "clap")], apps=[("Standalone", "Woodwind")],
+                    payload_mode=mode, expect_success=False,
+                    refused_after_verification=True, payload_gate_failure=True,
+                )
+                self.assertIn("another component overwrites verified payload", output)
 
     def test_filesystem_shape_and_modes_are_bound(self) -> None:
         for mode in ("linked_directory", "no_execute", "missing_link", "changed_link"):

@@ -85,6 +85,26 @@ def verify_component(expanded: Path, package: str, identifier: str, choice: str,
             or len(outline_entries) != 1
             or [ref.get("id") for ref in choices[0].findall("pkg-ref")] != [identifier]):
         raise ValueError(f"packaged component choice/reference mismatch: {package}")
+    # Every component this recipe builds installs its staged tree at /. Another
+    # component must not overwrite a verified bundle or replace its ancestors.
+    for other in expanded.iterdir():
+        if other.suffix != ".pkg" or other.name == package:
+            continue
+        if not stat.S_ISDIR(other.lstat().st_mode):
+            raise ValueError(f"component must be a real directory: {other}")
+        other_info = ET.parse(other / "PackageInfo").getroot()
+        if other_info.tag != "pkg-info" or other_info.get("install-location") != "/":
+            raise ValueError(f"packaged component install-location mismatch: {other.name}")
+        cursor = other
+        parts = ("Payload", *Path(install_dir).parts[1:], bundle)
+        for index, part in enumerate(parts):
+            cursor = cursor / part
+            try:
+                mode = cursor.lstat().st_mode
+            except FileNotFoundError:
+                break
+            if index == len(parts) - 1 or not stat.S_ISDIR(mode):
+                raise ValueError(f"another component overwrites verified payload: {cursor}")
 
 
 def main() -> int:
