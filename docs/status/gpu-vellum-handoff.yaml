@@ -2751,8 +2751,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/skia-gpu-build/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "002c111a5fe7edb62b7ee72e08219a860f564470",
-          "object_id": "a118cd7633701ac3dce3bce3d1d7a417daa54aa6",
+          "revision": "74bfb936bd33688261532d3b4d880f366622cea7",
+          "object_id": "5b99533f7e3d4ffeed3f0a52a8206d304f39c900",
           "object_type": "blob"
         },
         {
