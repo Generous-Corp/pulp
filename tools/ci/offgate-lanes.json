@@ -29,6 +29,16 @@
       "max_hours": 192
     },
     {
+      "lane": "linux-nightly",
+      "workflow": "linux-nightly.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "linux",
+      "area": "ci",
+      "max_hours": 36,
+      "event": "schedule"
+    },
+    {
       "lane": "sanitizers-nightly",
       "workflow": "sanitizers.yml",
       "job": "offgate-report",

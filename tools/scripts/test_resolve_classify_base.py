@@ -505,7 +505,8 @@ class CacheSaveScopeTests(unittest.TestCase):
                     "github.event_name != 'push'", job_condition(self.text, alias)
                 )
         self.assertIn(
-            "&& (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')",
+            "&& (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch'"
+            " && (inputs.run_macos || inputs.pr_number != '')))",
             job_condition(self.text, "macos"),
         )
         # windows-msvc-release-gate, windows-midi2-gate, windows-ble-gate, and

@@ -1298,7 +1298,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         self.assertNotIn("if", upload)
         self.assertFalse(export.get("continue-on-error", False))
 
-        required = "pulp-gpu-device"
+        # The gpu-device unit carries the device layer and the WGSL tooling.
+        required = ["pulp-gpu-device", "pulp-wgsl"]
         optional = "pulp-skia-chromium-raw-ptr-compat"
         canvas = ["pulp-canvas", "pulp-bundled-fonts"]
         simulator_selector = "ios-simulator-arm64-x86_64"
@@ -1306,10 +1307,10 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         _, other_asset = manifest_asset("ios-device-arm64", REPO_ROOT)
         asset_sha = asset["sha256"]
         cases = [
-            ("gpu-device", ["Release"], [required, optional], False, None, ""),
-            ("gpu-device", ["Release"], [required], False, None, ""),
-            ("gpu-device", ["Release"], [], False, None, f"missing required targets: {required}"),
-            ("gpu-device", ["Debug", "Release"], [required], False, None, "expected Release codemodel, got 'Debug'"),
+            ("gpu-device", ["Release"], [*required, optional], False, None, ""),
+            ("gpu-device", ["Release"], required, False, None, ""),
+            ("gpu-device", ["Release"], [], False, None, f"missing required targets: {', '.join(required)}"),
+            ("gpu-device", ["Debug", "Release"], required, False, None, "expected Release codemodel, got 'Debug'"),
             ("canvas", ["Release"], canvas, True, asset_sha, ""),
             ("canvas", ["Release"], canvas, True, None, "pulp-canvas compiles against Skia but records no Skia link input"),
             ("canvas", ["Release"], canvas, False, None, "iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA"),
@@ -1332,10 +1333,10 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         export_cases = [
             (*case, "ios-simulator-arm64", "STRING=iphonesimulator", "iphonesimulator", "arm64", "") for case in cases
         ] + [
-            ("gpu-device", ["Release"], [required], False, None, error, platform, sdk, expected, "arm64", "")
+            ("gpu-device", ["Release"], required, False, None, error, platform, sdk, expected, "arm64", "")
             for platform, sdk, expected, error in sdk_cases
         ] + [
-            ("gpu-device", ["Release"], [required], False, None, error, "ios-simulator-arm64",
+            ("gpu-device", ["Release"], required, False, None, error, "ios-simulator-arm64",
              "STRING=iphonesimulator", "iphonesimulator", arch, processor)
             for arch, processor, error in [
                 ("arm64", "arm64", ""),
