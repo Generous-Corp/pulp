@@ -85,7 +85,10 @@ struct SharedSource {
     std::mutex mutex;
     std::size_t users = 0;
     CFRunLoopSourceRef source = nullptr;
-    std::vector<std::weak_ptr<MainThreadScopeState>> pending;
+    // Each entry carries the ticket it was queued under, so a callout can tell
+    // the scopes pending when it started from the ones posted during it.
+    std::vector<std::pair<std::uint64_t, std::weak_ptr<MainThreadScopeState>>> pending;
+    std::uint64_t next_ticket = 0;
 
     static SharedSource& instance() {
         // Never destroyed: a scope in a plug-in's statics may outlive main().
@@ -115,7 +118,7 @@ struct SharedSource {
             return;
         // The singleton outlives the last scope, so give back what it grew to:
         // clear() would keep the vector storage for the life of the process.
-        std::vector<std::weak_ptr<MainThreadScopeState>>().swap(pending);
+        decltype(pending)().swap(pending);
         CFRunLoopSourceInvalidate(source);
         CFRelease(source);
         source = nullptr;
@@ -126,7 +129,7 @@ struct SharedSource {
         std::lock_guard<std::mutex> lock(mutex);
         if (source == nullptr)
             return;
-        pending.push_back(std::move(scope));
+        pending.emplace_back(next_ticket++, std::move(scope));
         CFRunLoopSourceSignal(source);
         CFRunLoopWakeUp(CFRunLoopGetMain());
     }
@@ -153,14 +156,23 @@ void SharedSource::perform(void*) {
     // One scope per step. Scopes not yet visited stay on `pending` with the
     // source signalled, so a task that enters a nested run loop lets that loop
     // run the remaining scopes instead of stranding them in a local batch.
+    // Only scopes queued before this callout started are visited: a task that
+    // posts again (to its own scope or another) waits for the next callout,
+    // which the post already signalled, so the run loop gets a turn between.
+    std::uint64_t limit;
+    {
+        SharedSource& shared = instance();
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        limit = shared.next_ticket;
+    }
     for (;;) {
         std::weak_ptr<MainThreadScopeState> weak;
         {
             SharedSource& shared = instance();
             std::lock_guard<std::mutex> lock(shared.mutex);
-            if (shared.pending.empty())
+            if (shared.pending.empty() || shared.pending.front().first >= limit)
                 break;
-            weak = std::move(shared.pending.front());
+            weak = std::move(shared.pending.front().second);
             shared.pending.erase(shared.pending.begin());
             if (!shared.pending.empty() && shared.source != nullptr)
                 CFRunLoopSourceSignal(shared.source);
