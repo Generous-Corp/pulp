@@ -8,7 +8,7 @@
   "capability_families": [
     "render-assets-and-backends"
   ],
-  "rationale": "Moves Pulp's WGSL compile helper and diagnostics formatter (wgsl_compile.cpp/.hpp, wgsl_diagnostics.cpp) unchanged from core/render/src into a pulp-wgsl OBJECT library in tools/wgsl, beside the build-time validator, which moves there too. pulp-render compiles the same objects into its archive, so the renderer's sources, headers, export and behaviour are unchanged. Tooling relocation only: no design-import, Chromium, rendering or packaging authority moves.",
+  "rationale": "Builds Pulp's WGSL compile helper and diagnostics formatter (wgsl_compile.cpp/.hpp, wgsl_diagnostics.cpp, unchanged and still in core/render/src) as a pulp-wgsl static library defined in tools/wgsl beside the build-time validator, which moves there. pulp-render links pulp-wgsl instead of compiling the same files, so the renderer's headers and behaviour are unchanged. Tooling relocation only: no design-import, Chromium, rendering or packaging authority moves.",
   "tests": [
     "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
     "vellum-expansion-watch"

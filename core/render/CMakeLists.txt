@@ -407,8 +407,7 @@ if(TARGET pulp-render AND PULP_HAS_SKIA AND PULP_HAS_WEBGPU)
 endif()
 
 # GpuDevice::create_shader_module() and the WGSL diagnostics formatter come from
-# pulp-wgsl (tools/wgsl), which also carries the compile helper's include root
-# that gpu_pass.cpp uses.
+# pulp-wgsl (tools/wgsl), which compiles them from this directory.
 if(TARGET pulp-render)
     target_link_libraries(pulp-render PRIVATE pulp-wgsl)
 endif()
