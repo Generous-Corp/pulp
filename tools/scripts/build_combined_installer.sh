@@ -437,7 +437,7 @@ PLUGIN_ENTRIES=""    # one "pluginIndex<TAB>pluginName<TAB>choiceId" line per fo
 # Release provenance captured after the source bundle has been signed.  These
 # hashes are the guard against the failure mode where pkgbuild/productbuild
 # silently packages a different bundle than the signed source bundle.
-declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=()
+declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_DIR=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=()
 
 # Produce a stable digest for every regular file in a bundle.  The executable
 # hash catches stale embedded UI, but a plugin can also carry sidecar artwork,
@@ -471,20 +471,21 @@ bundle_executable_path() {  # $1=bundle; prints the exact signed executable
   printf '%s\n' "$executable"
 }
 
-record_plugin_payload_identity() {  # $1=bundle
+record_bundle_payload_identity() {  # $1=bundle $2=install directory inside Payload
   local bundle="$1" executable sha digest
   executable="$(bundle_executable_path "$bundle")" || exit 2
   sha="$(shasum -a 256 "$executable" | awk '{print $1}')" || exit 2
   [[ "$sha" =~ ^[0-9a-fA-F]{64}$ ]] || {
-    echo "error: unable to hash signed plugin executable: $executable" >&2
+    echo "error: unable to hash signed bundle executable: $executable" >&2
     exit 2
   }
   digest="$(bundle_payload_digest "$bundle")" || exit 2
   [[ "$digest" =~ ^[0-9a-fA-F]{64}$ ]] || {
-    echo "error: unable to digest signed plugin bundle: $bundle" >&2
+    echo "error: unable to digest signed bundle: $bundle" >&2
     exit 2
   }
   P_PAYLOAD_BUNDLE+=("$(basename "$bundle")")
+  P_PAYLOAD_DIR+=("$2")
   P_PAYLOAD_EXECUTABLE+=("$(basename "$executable")")
   P_PAYLOAD_SHA256+=("$sha")
   P_PAYLOAD_DIGEST+=("$digest")
@@ -494,10 +495,10 @@ record_plugin_payload_identity() {  # $1=bundle
 verify_product_payload_identities() {
   # Expand the unsigned product before productsign.  Verifying the unsigned
   # archive is intentional: productsign only wraps the archive and cannot fix
-  # a stale component payload.  Match by bundle leaf + CFBundleExecutable so
-  # two formats of one product do not get confused with one another.
-  local archive="$1" expanded="$STAGE/expanded-product" i bundle executable expected digest
-  local matches_file match count got packaged_digest
+  # a stale component payload. Match the package's actual installed path as
+  # well as the executable, so correct bytes in the wrong directory fail.
+  local archive="$1" expanded="$STAGE/expanded-product" i bundle install_dir executable expected digest
+  local component candidate match count got packaged_digest
   [[ "${#P_PAYLOAD_BUNDLE[@]}" -gt 0 ]] || return 0
   # pkgutil --expand-full requires a destination that does not already exist.
   # Do not pre-create it: the real macOS tool rejects an existing directory,
@@ -508,24 +509,23 @@ verify_product_payload_identities() {
   }
   for ((i=0; i<${#P_PAYLOAD_BUNDLE[@]}; i++)); do
     bundle="${P_PAYLOAD_BUNDLE[$i]}"; executable="${P_PAYLOAD_EXECUTABLE[$i]}"
+    install_dir="${P_PAYLOAD_DIR[$i]}"
     expected="${P_PAYLOAD_SHA256[$i]}"
     digest="${P_PAYLOAD_DIGEST[$i]}"
-    matches_file="$STAGE/payload-matches-$i"
-    # pkgbuild --component places the bundle directly at the payload root
-    # (Payload/$bundle).  The product archive may put that component beneath
-    # its component package directory, so match exactly one component payload
-    # and never a similarly named bundle nested inside another component.
-    # --install-location is metadata and does not add Library/Audio/... inside
-    # Payload.
-    find "$expanded" -type f \
-      -path "*/Payload/$bundle/Contents/MacOS/$executable" \
-      -print > "$matches_file"
-    count="$(wc -l < "$matches_file" | tr -d ' ')"
+    # pkgbuild --root preserves the staged Applications or Library subtree.
+    # Check literal filenames in each component, including names with spaces.
+    count=0; match=""
+    for component in "$expanded" "$expanded"/*.pkg; do
+      candidate="$component/Payload$install_dir/$bundle/Contents/MacOS/$executable"
+      if [[ -f "$candidate" && ! -L "$candidate" ]]; then
+        count=$((count + 1))
+        match="$candidate"
+      fi
+    done
     [[ "$count" == 1 ]] || {
       echo "error: expected exactly one packaged payload executable for $bundle/$executable; found $count" >&2
       exit 2
     }
-    match="$(cat "$matches_file")"
     got="$(shasum -a 256 "$match" | awk '{print $1}')"
     [[ "$got" == "$expected" ]] || {
       echo "error: packaged payload hash mismatch for $bundle/$executable" >&2
@@ -680,7 +680,8 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   # Capture the identity only after signing/verification.  pkgbuild below
   # copies this exact bundle; the product-level gate later proves the archive
   # still contains this executable byte-for-byte.
-  record_plugin_payload_identity "$p"
+  install_dir="$(plugin_dir "$k")"
+  record_bundle_payload_identity "$p" "$install_dir"
   pname="$(basename "$p")"; pname="${pname%.*}"        # e.g. VaDrum
   plugin_idx=-1
   for ((j=0; j<${#PLUGIN_NAMES[@]}; j++)); do
@@ -693,7 +694,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   cid="plugin-${plugin_idx}-${k}"                       # unique per plugin+format
   f="${pname}.${k}.pkg"
   plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}"
-  plugin_dest="$plugin_root$(plugin_dir "$k")/$(basename "$p")"
+  plugin_dest="$plugin_root$install_dir/$(basename "$p")"
   mkdir -p "$(dirname "$plugin_dest")"
   ditto --norsrc "$p" "$plugin_dest"
   SCRIPT_ARGS=()
@@ -737,6 +738,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     UNINSTALL_PLACED=1
   fi
   deep_sign "$p" "$ent"
+  record_bundle_payload_identity "$p" /Applications
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
   r="$STAGE/root-$id"; mkdir -p "$r/Applications"
   # Keep the signed app while excluding resource forks and Finder metadata

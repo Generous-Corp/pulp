@@ -2250,6 +2250,12 @@ result through `--component-plist`. Keep the app-relocation assertion in
 `test_build_combined_installer.py`, and on a real release verify the final paths
 under `/Applications` rather than accepting receipts alone.
 
+The combined recipe uses `pkgbuild --root`. After `pkgutil --expand-full`, a
+component's `Payload` contains the staged `Applications` or `Library` directory.
+Keep those directories in test fixtures. The recipe verifies the executable
+hash and bundle digest of every signed app and plug-in at its exact payload
+path before `productsign`. A byte-identical bundle at a different path fails.
+
 The script also accepts bundles from multiple products in one installer. Every
 component package and `pkg-ref` is keyed by the plugin's deterministic
 first-seen index plus format (`plugin-0-au`, `plugin-1-au`, ...), never by format
