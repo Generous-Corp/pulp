@@ -2,10 +2,21 @@
 """Judge postsubmit runs on main (.github/workflows/postsubmit.yml).
 
 The postsubmit tier runs the lanes the per-PR gate leaves out on a tip of
-main. It never blocks merging: it measures main after the fact,
-and its verdict is what a later stable ref advances on.
+main. It never blocks merging: it measures main after the fact and
+uploads its verdict as an advisory artifact. Nothing consumes that verdict yet.
 
-Two subcommands:
+Three subcommands:
+
+``last-run``
+    Find the last tested run: the newest successful run of this workflow file
+    (``.github/workflows/postsubmit.yml``) on ``main`` of this repository,
+    started by push, schedule or dispatch, that uploaded its own
+    ``postsubmit-verdict`` artifact. Runs of other workflows, runs from a fork,
+    runs on other branches and runs that did not conclude ``success`` are not
+    evidence. A run whose verdict was not green concludes ``failure``, so the
+    last tested run is the last green one. Missing or ambiguous evidence (no
+    such run among the newest few, two verdict artifacts, a failed lookup)
+    writes nothing, and ``select`` then tests the commit.
 
 ``select``
     Decide whether this run executes the tier. A run is cheap to start and
@@ -13,9 +24,9 @@ Two subcommands:
     executes when the commit is not the last tested one and either
     ``max_hours`` have passed since the last tested run started or at least
     ``min_merges`` merges have landed since its commit (first-parent count).
-    With no earlier tested run, it executes. A manual dispatch always does.
-    The last tested run is the newest one that uploaded a verdict: the
-    workflow's concurrency means no other run is executing when this decides.
+    With no earlier tested run, it executes. A manual dispatch always does,
+    without reading any history. The workflow's concurrency means no other run
+    is executing when this decides.
 
 ``verdict``
     Combine the lane results into one verdict and write it as JSON. Every
@@ -24,6 +35,7 @@ Two subcommands:
 
 Usage:
 
+    postsubmit.py last-run --repo <owner/name> --run-id <this run> --out last.json
     postsubmit.py select --event push --sha <sha> --now <iso> \\
         [--last-run last.json --compare compare.json]
     postsubmit.py verdict --sha <sha> --run-url <url> --lane full-suite=success \\
@@ -35,11 +47,28 @@ import argparse
 import datetime
 import json
 import pathlib
+import os
+import subprocess
 import sys
+import time
+from typing import Callable
 
 SCHEMA_VERSION = 1
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TIER_CONFIG = ROOT / "tools" / "ci" / "postsubmit_tier.json"
+WORKFLOW_PATH = ".github/workflows/postsubmit.yml"
+VERDICT_ARTIFACT = "postsubmit-verdict"
+# The events that start this workflow on main. A pull_request or
+# workflow_run event never produces evidence, even if a future edit adds one.
+EVIDENCE_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
+# Runs that decided not to test upload no verdict, so the walk passes over
+# them. The bound keeps the lookup within a few dozen API calls.
+MAX_CANDIDATE_RUNS = 25
+# The select job has 3 minutes. A lookup that has not finished by this many
+# seconds gives up, and select tests, rather than letting the job time out
+# and skip the suite.
+LOOKUP_DEADLINE_SECONDS = 75
+GH_CALL_TIMEOUT_SECONDS = 15
 
 def load_tier(path: pathlib.Path = TIER_CONFIG) -> dict:
     tier = json.loads(path.read_text(encoding="utf-8"))
@@ -81,6 +110,100 @@ def first_parent_merges(compare: dict, head: str, base: str) -> int | None:
             count += 1
         cursor = parents[cursor][0]
     return count
+
+
+def eligible_runs(runs: dict, repo: str, workflow_id: int | None,
+                  current_run_id: int | None = None) -> list[dict]:
+    """The runs that can stand as evidence, newest first.
+
+    ``runs`` is a ``GET /repos/{repo}/actions/workflows/{file}/runs`` payload
+    and ``workflow_id`` that workflow's id. A run qualifies only when it is a
+    run of this workflow file, on this repository's ``main`` (not a fork's
+    branch of the same name), from a push, schedule or dispatch, and concluded
+    ``success``.
+    """
+    keep = []
+    for run in runs.get("workflow_runs") or []:
+        head_repo = run.get("head_repository") or {}
+        base_repo = run.get("repository") or {}
+        if (run.get("path") == WORKFLOW_PATH
+                and workflow_id is not None and run.get("workflow_id") == workflow_id
+                and run.get("event") in EVIDENCE_EVENTS
+                and run.get("head_branch") == "main"
+                and head_repo.get("full_name") == repo
+                and base_repo.get("full_name") == repo
+                and run.get("status") == "completed"
+                and run.get("conclusion") == "success"
+                and run.get("id") != current_run_id
+                and run.get("head_sha") and run.get("run_started_at")):
+            keep.append(run)
+    return sorted(keep, key=lambda run: run["run_started_at"], reverse=True)
+
+
+def verdict_artifact(run: dict, artifacts: dict) -> tuple[str, dict | None]:
+    """The run's own verdict artifact: ("found", artifact), ("none", None) or
+    ("ambiguous", None). ``artifacts`` is that run's
+    ``GET /repos/{repo}/actions/runs/{id}/artifacts`` payload."""
+    named = [a for a in artifacts.get("artifacts") or [] if a.get("name") == VERDICT_ARTIFACT]
+    if not named:
+        return "none", None
+    if len(named) > 1:
+        return "ambiguous", None
+    artifact = named[0]
+    producer = artifact.get("workflow_run") or {}
+    head_repo = run.get("head_repository") or {}
+    if (artifact.get("expired") is not False
+            or producer.get("id") != run.get("id")
+            or producer.get("head_sha") != run.get("head_sha")
+            or producer.get("head_branch") != "main"
+            or producer.get("head_repository_id") != head_repo.get("id")):
+        return "ambiguous", None
+    return "found", artifact
+
+
+def last_tested(fetch: Callable[[str], dict], repo: str, current_run_id: int | None,
+                limit: int = MAX_CANDIDATE_RUNS, deadline: float = LOOKUP_DEADLINE_SECONDS,
+                clock: Callable[[], float] = time.monotonic) -> tuple[dict | None, str]:
+    """``{"sha", "started_at", "run_id"}`` of the last tested run, or None
+    with the reason. ``fetch`` takes an API path and returns its JSON. Past
+    ``deadline`` seconds the lookup gives up with None."""
+    stop = clock() + deadline
+    raw_fetch = fetch
+
+    def fetch(path: str) -> dict:
+        if clock() >= stop:
+            raise TimeoutError(f"history lookup passed its {deadline:g} s deadline")
+        return raw_fetch(path)
+
+    try:
+        return _last_tested(fetch, repo, current_run_id, limit)
+    except TimeoutError as exc:
+        return None, str(exc)
+
+
+def _last_tested(fetch: Callable[[str], dict], repo: str, current_run_id: int | None,
+                 limit: int) -> tuple[dict | None, str]:
+    workflow_file = WORKFLOW_PATH.rsplit("/", 1)[1]
+    workflow = fetch(f"repos/{repo}/actions/workflows/{workflow_file}")
+    if workflow.get("path") != WORKFLOW_PATH:
+        return None, f"workflow {workflow_file} resolves to {workflow.get('path')!r}"
+    runs = fetch(f"repos/{repo}/actions/workflows/{workflow_file}/runs"
+                 "?branch=main&status=success&exclude_pull_requests=true&per_page=50")
+    for run in eligible_runs(runs, repo, workflow.get("id"), current_run_id)[:limit]:
+        state, _ = verdict_artifact(run, fetch(
+            f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={VERDICT_ARTIFACT}&per_page=10"))
+        if state == "ambiguous":
+            return None, f"run {run['id']} has ambiguous verdict evidence"
+        if state == "found":
+            return {"sha": run["head_sha"], "started_at": run["run_started_at"], "run_id": run["id"]}, \
+                f"last tested run {run['id']}"
+    return None, f"no green run with a verdict among the newest {limit} eligible runs"
+
+
+def _gh_fetch(path: str) -> dict:
+    out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True, encoding="utf-8",
+                         timeout=GH_CALL_TIMEOUT_SECONDS)
+    return json.loads(out.stdout)
 
 
 def _parse_time(value: str) -> datetime.datetime:
@@ -144,6 +267,11 @@ def main(argv: list[str] | None = None) -> int:
     sel.add_argument("--compare", type=pathlib.Path, help="compare/{last_sha}...{sha} payload")
     sel.add_argument("--tier", type=pathlib.Path, default=TIER_CONFIG)
 
+    last = sub.add_parser("last-run")
+    last.add_argument("--repo", required=True)
+    last.add_argument("--run-id", type=int, required=True, help="this run, never its own evidence")
+    last.add_argument("--out", type=pathlib.Path, required=True)
+
     ver = sub.add_parser("verdict")
     ver.add_argument("--sha", required=True)
     ver.add_argument("--run-url", required=True)
@@ -152,6 +280,20 @@ def main(argv: list[str] | None = None) -> int:
     ver.add_argument("--out", type=pathlib.Path, required=True)
 
     args = parser.parse_args(argv)
+
+    if args.command == "last-run":
+        # Never fails the job: no evidence means select tests the commit.
+        try:
+            found, reason = last_tested(_gh_fetch, args.repo, args.run_id)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            found, reason = None, f"history lookup failed: {exc}"
+        if found:
+            # Written whole or not at all: a killed job never leaves half a file.
+            partial = args.out.with_name(args.out.name + ".partial")
+            partial.write_text(json.dumps(found) + "\n", encoding="utf-8")
+            os.replace(partial, args.out)
+        print(f"last-run: {reason}", file=sys.stderr)
+        return 0
 
     if args.command == "select":
         def read(path: pathlib.Path | None) -> dict | None:

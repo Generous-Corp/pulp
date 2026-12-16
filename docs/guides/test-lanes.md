@@ -529,14 +529,27 @@ carries a required context's name.
   tests its commit: yes when the commit is not the last tested one and either 6
   hours have passed since the last tested run started or at least 20 merges
   (merge commits, those with two parents, on the first-parent chain) have landed since its commit. The thresholds live in
-  `tools/ci/postsubmit_tier.json`. The last tested run is the newest one that
-  uploaded a verdict. The workflow's concurrency group keeps one run executing
-  and replaces any older pending run with the newest, so `select` always sees
-  the previous run finished and decides for the newest tip.
-- **Backstop and dispatch.** A 6-hourly cron catches an idle `main` whose last
-  tip was covered by a push that decided not to run (this repository's crons
-  fire about every four hours whatever they say). A manual dispatch always
-  tests the tip.
+  `tools/ci/postsubmit_tier.json`. The workflow's concurrency group keeps one
+  run executing and replaces any older pending run with the newest, so
+  `select` always sees the previous run finished and decides for the newest
+  tip.
+- **The last tested run** (`tools/ci/postsubmit.py last-run`) is the newest
+  run of `postsubmit.yml` itself that concluded `success`, on this
+  repository's `main` (not a fork's branch of that name), started by a push,
+  the schedule or a dispatch, read through that run's own
+  `postsubmit-verdict` artifact. A run with a red, skipped or cancelled lane
+  concludes `failure` or `cancelled`, so it does not count, and the next push
+  or cron tick tests again; while `main` is red, every run that `select` sees
+  tests. A same-named artifact from another workflow or run is never read. No
+  such run among the newest 25, two verdict artifacts on one run, or a failed
+  lookup all mean `select` tests the commit.
+- **Backstop and dispatch.** The 6 hours make a tip eligible; a push or a
+  cron tick still has to start the run. A 6-hourly cron catches an idle `main`
+  whose last tip was covered by a push that decided not to run (this
+  repository's crons fire about every four hours whatever they say), so an
+  idle changed tip is tested at the first tick after it becomes eligible,
+  which can be a few hours past the 6. A manual dispatch always tests the tip
+  and reads no history, so a failed history lookup cannot stop it.
 - **Lanes.** `tools/ci/postsubmit_tier.json` lists them and says which gate
   the verdict; at least one must. Each is a reusable workflow called with
   `uses:`, so the tier never carries a copy. A called workflow inherits the
@@ -555,12 +568,22 @@ carries a required context's name.
   informational, so a green full-suite lane means the build passed and ctest
   finished, not that every test passed. Nothing may treat it as a stable
   candidate until green is defined from the per-test results.
+- **Verdict is advisory.** Nothing reads the verdict artifact to promote or
+  release a commit yet.
 - **Budget.** The run must end before the stale-run reaper's 240-minute cutoff
   or it is cancelled whole. The `select` job, a queue allowance, the longest
-  `needs` chain of each lane and the verdict job stay under it.
+  `needs` chain of each lane and the verdict job stay under it, for every
+  event that starts the tier (push, schedule and dispatch). A called job is
+  left out only when its `if:` is provably false for that event and the
+  caller's inputs; a condition the check cannot decide counts.
 
 `tools/scripts/test_postsubmit_workflow.py` holds the structure and the
-`select` and verdict rules.
+`select`, `last-run` and verdict rules. It parses each `if:` rather than
+matching text: the fork guard and the dependence on `select` must be
+top-level conjuncts, which an `||` cannot override, the concurrency group is
+compared exactly, the verdict's lane input must be the exact result
+expression, and the tracking-issue writer's own condition must be provably
+false under `report_issue: false`.
 
 ## The fuzz lanes
 

@@ -2,9 +2,10 @@ name: Postsubmit
 
 # The postsubmit tier: the full suite, run on a tip of main after it lands. It
 # never blocks merging. It measures main after the fact, so a test the required
-# gate skipped is still caught before anything ships from main. It posts
-# nothing on a pull request head or merge group, and none of its jobs carries a
-# required context's name.
+# gate skipped still shows up in an advisory verdict artifact. Nothing reads
+# that verdict to promote or release a commit yet. It posts nothing on a pull
+# request head or merge group, and none of its jobs carries a required
+# context's name.
 #
 # Cadence: every 20 merges or 6 hours, whichever comes first
 # (tools/ci/postsubmit_tier.json `cadence`). Every push to main starts a run
@@ -12,9 +13,13 @@ name: Postsubmit
 # workflow-level concurrency below (cancel-in-progress: false) keeps one run
 # executing and lets GitHub replace any older pending run with the newest, so
 # select always sees the previous run finished and decides for the newest tip.
-# The schedule catches an idle main whose last tip was covered by a push that
-# decided not to run; this repository's crons fire about every four hours
-# whatever they say, which is enough for a 6-hour bound. A dispatch always runs.
+# The last tested run is the newest green run of this workflow on main (see
+# postsubmit.py last-run), so a red or cancelled run does not count and the
+# next push or tick tests again. The 6 hours make a tip eligible; something
+# still has to start a run. The schedule catches an idle main whose last tip
+# was covered by a push that decided not to run, so an idle changed tip is
+# tested at the first cron tick after it becomes eligible, which can be a few
+# hours past the 6. A dispatch always runs and reads no history.
 #
 # Lanes are reusable workflows called with `uses:`, never copies. The full
 # suite is judged by the result its own report job computed, because a called
@@ -66,15 +71,22 @@ jobs:
         run: |
           set -euo pipefail
           args=(select --event "$EVENT" --sha "$SHA" --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
-          # The last tested run is the newest one that uploaded a verdict.
-          last_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=postsubmit-verdict&per_page=20" \
-            --jq '[.artifacts[] | select(.workflow_run.head_branch == "main")][0].workflow_run.id // ""')"
-          if [ -n "$last_id" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${last_id}" \
-              --jq '{sha: .head_sha, started_at: .run_started_at}' > last.json
+          # A dispatch always tests, so it reads no history and cannot be
+          # stopped by a failed lookup. Otherwise the last tested run is the
+          # newest green run of this workflow file on this repository's main,
+          # read through its own run id (postsubmit.py last-run). No evidence,
+          # or a failed lookup, leaves last.json unwritten and select tests.
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            python3 tools/ci/postsubmit.py last-run --repo "$GITHUB_REPOSITORY" \
+              --run-id "$GITHUB_RUN_ID" --out last.json || true
+          fi
+          if [ -s last.json ]; then
+            args+=(--last-run last.json)
             last_sha="$(python3 -c 'import json; print(json.load(open("last.json", encoding="utf-8"))["sha"])')"
-            gh api "repos/${GITHUB_REPOSITORY}/compare/${last_sha}...${SHA}?per_page=250" > compare.json
-            args+=(--last-run last.json --compare compare.json)
+            # A failed compare leaves the merges uncountable, and select tests.
+            if timeout 30 gh api "repos/${GITHUB_REPOSITORY}/compare/${last_sha}...${SHA}?per_page=250" > compare.json; then
+              args+=(--compare compare.json)
+            fi
           fi
           python3 tools/ci/postsubmit.py "${args[@]}" | tee -a "$GITHUB_OUTPUT"
 
