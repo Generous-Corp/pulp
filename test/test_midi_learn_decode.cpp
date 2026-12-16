@@ -506,9 +506,10 @@ TEST_CASE("learn: a selection's start follows the decoder's own selection state"
     REQUIRE(r.valid);
     CHECK(r.source.kind == MidiSourceKind::pitch_bend);
 
-    // The same replacing the LSB while the MSB stays held.
-    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), bend(0, 0, 64),
-                                                     cc(0, 98, 5), cc(0, 6, 10)});
+    // The same replacing the LSB while the MSB stays held, after the MSB was
+    // itself replaced while the LSB was held.
+    r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 98, 2), cc(0, 99, 1), cc(0, 99, 3),
+                                                     bend(0, 0, 64), cc(0, 98, 4), cc(0, 6, 10)});
     REQUIRE(r.valid);
     CHECK(r.source.kind == MidiSourceKind::pitch_bend);
 
@@ -526,13 +527,14 @@ TEST_CASE("learn: a selection's start follows the decoder's own selection state"
     REQUIRE(r.valid);
     CHECK(r.source.kind == MidiSourceKind::pitch_bend);
 
-    // After the null RPN the decoder holds nothing, so the same selector value
-    // sent again begins a new selection after the bend, not at the null's own bytes.
+    // After the null RPN the decoder holds nothing, so an MSB sent again with the
+    // value the null left behind begins a new selection there, ahead of the CC
+    // that follows it and not at the null's own bytes or at the LSB after it.
     r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 101, 127), cc(0, 100, 127),
-                                                     bend(0, 0, 64), cc(0, 101, 127), cc(0, 100, 5),
+                                                     cc(0, 101, 127), cc(0, 74, 10), cc(0, 100, 3),
                                                      cc(0, 6, 10)});
     REQUIRE(r.valid);
-    CHECK(r.source.kind == MidiSourceKind::pitch_bend);
+    CHECK(r.source == MidiSource{MidiSourceKind::rpn, 0, (127 << 7) | 3});
 
     // Switching from NRPN to RPN starts over as well.
     r = classify_learn_sequence(std::vector<RawMidi>{cc(0, 99, 1), cc(0, 98, 2), bend(0, 0, 64),
