@@ -118,10 +118,19 @@ for gates_arg in "$@"; do
     esac
 done
 set -- ${gates_positional[@]+"${gates_positional[@]}"}
-if [ -z "${PYTHON:-}" ] && [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+if [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
     # shellcheck source=pick_yaml_python.sh
     source "$ROOT/tools/scripts/pick_yaml_python.sh"
-    PYTHON="$(pulp_pick_yaml_python)"
+    gates_python="$(pulp_pick_yaml_python)"
+    # Preserve the configured PYTHON until bootstrap has tried it as a venv base.
+    if [ "${gates_bootstrap_args[0]:-}" = "--bootstrap" ] && ! pulp_gate_python_has_deps "$gates_python"; then
+        pulp_bootstrap_gate_python || exit 1
+        gates_python="$(pulp_pick_yaml_python)"
+    fi
+    PYTHON="$gates_python"
+fi
+if [ -f "$ROOT/tools/scripts/gate_python_deps_check.py" ]; then
+    "$PYTHON" "$ROOT/tools/scripts/gate_python_deps_check.py" || exit $?
 fi
 gates_preflight_skipped=0
 if [ "${PULP_GATES_SKIP_PREFLIGHT:-}" = "1" ]; then

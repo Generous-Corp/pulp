@@ -123,13 +123,7 @@ fi
 # Resolve the configured interpreter before any advisory helper runs. GUI
 # environments may omit Homebrew from PATH, while PYTHON may be a command name
 # (for example PYTHON=python3.12) rather than an absolute path.
-if [ -n "${PYTHON:-}" ]; then
-    if [[ "${PYTHON}" == */* ]]; then
-        PULP_PYTHON="${PYTHON}"
-    else
-        PULP_PYTHON="$(command -v "${PYTHON}" 2>/dev/null || true)"
-    fi
-elif [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+if [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
     # shellcheck source=../tools/scripts/pick_yaml_python.sh
     source "$ROOT/tools/scripts/pick_yaml_python.sh"
     PULP_PYTHON="$(pulp_pick_yaml_python)"
@@ -155,6 +149,9 @@ if [ -z "${PULP_PYTHON:-}" ] || [ ! -x "${PULP_PYTHON}" ]; then
     echo "[pre-push] required Python interpreter is unavailable; checked PYTHON, PATH, and standard macOS locations." >&2
     echo "[pre-push] set PYTHON=/absolute/path/to/python3 and retry." >&2
     exit 2
+fi
+if [ -f "$ROOT/tools/scripts/gate_python_deps_check.py" ]; then
+    "$PULP_PYTHON" "$ROOT/tools/scripts/gate_python_deps_check.py" || exit $?
 fi
 
 # ── Per-push receipt ───────────────────────────────────────────────────────

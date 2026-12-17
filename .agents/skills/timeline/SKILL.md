@@ -2649,6 +2649,10 @@ A `Track` owns a `TrackMixer` — a linear `gain_linear` and a stereo balance
 `pan` — and `AutomationTarget` has a `TrackMixerTarget` alternative naming one of
 those controls. Sends, mute, solo, and routing are deliberately absent.
 
+The generated schema describes the optional track `mixer` with the
+`pulp.timeline.track_mixer` type. Its `gain_linear_bits` and `pan_bits` fields
+are decimal strings that carry the authored floating-point bit patterns.
+
 Things that are easy to get wrong here:
 
 - **A default mixer is written as absence.** `write_track` emits the `mixer`
