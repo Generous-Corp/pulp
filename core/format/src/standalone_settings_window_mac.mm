@@ -23,6 +23,7 @@
     pulp::format::StandaloneApp* app;
     pulp::format::StandaloneSettingsModel* model;
     NSWindow* window;
+    NSInteger returnWindowNumber;
     NSPopUpButton* outputPopup;
     NSPopUpButton* inputPopup;
     NSPopUpButton* ratePopup;
@@ -191,6 +192,9 @@ int selected_model_index(NSPopUpButton* popup) {
 }
 
 - (void)show {
+    NSWindow* keyWindow = NSApp.keyWindow;
+    if (keyWindow != nil && keyWindow != window)
+        returnWindowNumber = keyWindow.windowNumber;
     [window center];
     pulp::platform::order_in_window(window);
     pulp::platform::activate_app_for_window();
@@ -238,6 +242,13 @@ int selected_model_index(NSPopUpButton* popup) {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (g_controller == self_) {
           g_controller = nil;
+          // Closing Settings can leave the active app without a key window.
+          // Restore keyboard input to the editor after AppKit finishes closing.
+          if (NSApp.isActive && NSApp.keyWindow == nil && self_->returnWindowNumber > 0) {
+              NSWindow* previousWindow = [NSApp windowWithWindowNumber:self_->returnWindowNumber];
+              if (previousWindow.isVisible)
+                  [previousWindow makeKeyWindow];
+          }
           [self_ release];
       }
     });
