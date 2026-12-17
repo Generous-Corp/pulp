@@ -529,6 +529,22 @@ class ResolverTests(unittest.TestCase):
             self.assertEqual(row["pin"], "unresolved")
             self.assertNotIn("patched", row)
 
+    def test_direct_fetch_checkout_with_pulp_patch_is_portable(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            checkout, build, head = self.make_checkout(root)
+            patch_file = root / "tools/cmake/PulpPatchDep.cmake"
+            patch_file.parent.mkdir(parents=True, exist_ok=True)
+            patch_file.write_text(
+                'function(pulp_patch_dep dir)\n'
+                '    file(WRITE "${dir}/include/a.h" "int patched;\\n")\n'
+                'endfunction()\n', encoding="utf-8")
+            (checkout / "include/a.h").write_text("int patched;\n", encoding="utf-8")
+            row = self.resolver(root, build, head).identify(str(checkout / "include/a.h"))
+            self.assertTrue(row["path"].startswith(f"@external/dep/{head}+patch-"))
+            self.assertEqual(row["sha256"], hashlib.sha256(b"int patched;\n").hexdigest())
+            self.assertEqual(row["patch_set"]["pulp_path"], "tools/cmake/PulpPatchDep.cmake")
+
     def test_untracked_file_in_clean_checkout_is_unresolved(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()

@@ -697,10 +697,32 @@ class ExternalResolver:
                                                                "replay": patch_replay(self.source / source_of_patch["pulp_path"], source_of_patch["pulp_blob"])}}}
             else:
                 base = self._git_state(root, pin)
-                # A modified checkout has no recorded patch set to rebuild it
-                # from, so it cannot be identified.
                 if base and not base["modification"]:
                     state = {"commit": base["commit"], "tracked": base["tracked"], "root": root, "patch": ""}
+                elif base and base["modification"]:
+                    actual = {
+                        path.relative_to(root).as_posix(): sha256(path)
+                        for path in root.rglob("*")
+                        if path.is_file() and not path.is_symlink() and ".git" not in path.relative_to(root).parts
+                    }
+                    for patch_file in sorted((self.source / "tools/cmake").glob("PulpPatch*.cmake")):
+                        expected = replay_patch_set(root, pin, patch_file, self.cmake)
+                        if not expected or actual != expected["files"]:
+                            continue
+                        key = hashlib.sha256(patch_file.read_bytes()).hexdigest()
+                        patch_set = patch_set_source(self.source, key)
+                        if patch_set:
+                            state = {"commit": expected["commit"], "tracked": None,
+                                     "expected": expected["files"],
+                                     "patch": patch_id(key, base["modification"], expected["tree"]),
+                                     "patch_fields": {"patch_set": patch_set,
+                                                      "base_modification": base["modification"],
+                                                      "copy_tree": expected["tree"],
+                                                      "patch_recipe": {"id": PATCH_RECIPE_ID,
+                                                                       "formula": PATCH_RECIPE_FORMULA,
+                                                                       "replay": patch_replay(patch_file, patch_set["pulp_blob"])}},
+                                     }
+                        break
         self._states[root] = state
         return state
 
