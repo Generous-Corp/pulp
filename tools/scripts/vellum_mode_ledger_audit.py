@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Inventory Windows test registrations without configuring or building Pulp.
+"""Inventory platform test registrations without configuring or building Pulp.
 
 Replay the registration statements in a compiler-free CMake project so CMake
 expands names, loops, functions, platform branches and deferred registrations.
-The profile models the GPU-enabled Windows build.yml test leg with examples
-off. Catch discovery is counted by suite, and groups are counted by member.
+The profiles model the GPU-enabled build.yml test legs with examples off. Catch
+discovery is counted by suite, and groups are counted by member.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from dataclasses import dataclass
 
 from core_vellum_direction import cmake_commands, first_cmake_argument, strip_cmake_comments
 
@@ -82,8 +83,8 @@ SYSTEM_MODULES = {"CTest", "GNUInstallDirs"}
 EXTERNAL_DEFERRED = {"pulp_legacy_view_check_definitions"}
 
 # Configure facts normally supplied by the top level, CI and package discovery.
-WINDOWS = """
-    WIN32 MSVC PULP_WINDOWS Python3_Interpreter_FOUND PULP_ENABLE_GPU
+COMMON_FACTS = """
+    Python3_Interpreter_FOUND PULP_ENABLE_GPU
     PULP_HAS_SKIA PULP_HAS_SDL3 PULP_HAS_VST3 PULP_HAS_CLAP PULP_ENABLE_INSPECTOR
     PULP_ENABLE_DESIGN_IMPORT PULP_ENABLE_PROJECT_PACKAGE
     PULP_ENABLE_AUTHORING_CAPSULE PULP_ENABLE_DEVICE_PACKAGE
@@ -101,6 +102,54 @@ WINDOWS_UI = {
     "pulp-test-plugin-view-host-factory",
     "pulp-test-text-accessibility-windows", "pulp-test-uia-mapping",
     "pulp-test-win-plugin-input-router", "pulp-test-win-pointer-input",
+}
+
+LINUX_UI = {
+    "pulp-test-linux-backends",
+    "pulp-test-linux-pure-helpers",
+    "pulp-test-native-gl-surface-x11",
+    "pulp-test-plugin-view-host-factory",
+    "pulp-test-atspi-mapping",
+    "pulp-test-text-accessibility-linux",
+    "pulp-test-x11-resize-echo",
+    "pulp-test-webview-backend-detect",
+    "pulp-test-webview-backend-platform",
+    "view-webview-detector-owner",
+}
+
+UI_EVIDENCE = {
+    "pulp-test-linux-backends": "integrations/legacy-platform-hosts/linux (Avahi/libnotify)",
+    "pulp-test-linux-pure-helpers": "integrations/legacy-platform-hosts/linux",
+    "pulp-test-native-gl-surface-x11": "X11 host surface",
+    "pulp-test-plugin-view-host-factory": "integrations/legacy-platform-hosts/linux (X11)",
+    "pulp-test-atspi-mapping": "integrations/legacy-platform-hosts/linux (AT-SPI)",
+    "pulp-test-text-accessibility-linux": "integrations/legacy-platform-hosts/linux (AT-SPI)",
+    "pulp-test-x11-resize-echo": "integrations/legacy-platform-hosts/linux (X11)",
+    "pulp-test-webview-backend-detect": "integrations/legacy-platform-hosts/linux (WebKitGTK)",
+    "pulp-test-webview-backend-platform": "integrations/legacy-platform-hosts/linux (WebKitGTK)",
+    "view-webview-detector-owner": "integrations/legacy-platform-hosts/linux (WebKitGTK)",
+}
+
+
+@dataclass(frozen=True)
+class PlatformProfile:
+    facts: tuple[str, ...]
+    ui: frozenset[str]
+    evidence: dict[str, str]
+    system_name: str
+    compiler_id: str
+
+
+PLATFORMS = {
+    "windows": PlatformProfile(
+        facts=tuple(COMMON_FACTS) + ("WIN32", "MSVC", "PULP_WINDOWS"),
+        ui=frozenset(WINDOWS_UI), evidence={}, system_name="Windows", compiler_id="MSVC",
+    ),
+    "linux": PlatformProfile(
+        facts=tuple(COMMON_FACTS) + ("UNIX", "LINUX", "PULP_LINUX", "X11_FOUND",
+                                     "PULP_NATIVE_HAS_X11"),
+        ui=frozenset(LINUX_UI), evidence=UI_EVIDENCE, system_name="Linux", compiler_id="GNU",
+    ),
 }
 
 HARNESS = r"""
@@ -401,7 +450,8 @@ def assert_projection_closed(work, local_functions):
         raise RuntimeError("audit projection is not closed:\n  " + "\n  ".join(problems))
 
 
-def registration_trace(root, *, vellum):
+def registration_trace(root, *, vellum, platform="windows"):
+    profile = PLATFORMS[platform]
     raw_files = [root / "test/CMakeLists.txt", *sorted((root / "test/cmake").rglob("*.cmake"))]
     manifests = {
         file: read_commands(file) for file in raw_files
@@ -438,8 +488,12 @@ def registration_trace(root, *, vellum):
         outputs = frozenset(projections.values()) | {ledger_path}
         facts = [
             HARNESS,
-            "set(APPLE FALSE)\nset(UNIX FALSE)\nset(WIN32 TRUE)",
-            "set(CMAKE_SYSTEM_NAME Windows)\nset(CMAKE_CXX_COMPILER_ID MSVC)",
+            "set(APPLE FALSE)\nset(ANDROID FALSE)\n"
+            + "set(UNIX " + ("TRUE" if "UNIX" in profile.facts else "FALSE") + ")\n"
+            + "set(WIN32 " + ("TRUE" if "WIN32" in profile.facts else "FALSE") + ")\n"
+            + "set(LINUX " + ("TRUE" if "LINUX" in profile.facts else "FALSE") + ")",
+            f"set(CMAKE_SYSTEM_NAME {profile.system_name})\n"
+            f"set(CMAKE_CXX_COMPILER_ID {profile.compiler_id})",
             "set(CMAKE_BUILD_TYPE Release)\nset(Python3_VERSION 3.12)",
             'set(Python3_EXECUTABLE python3)\nset(GIT_EXECUTABLE "C:/Git/bin/git.exe")',
             'set(PULP_TEST_STANDALONE ' + ("pulp::standalone-contract)" if vellum else "pulp::standalone)"),
@@ -454,8 +508,9 @@ def registration_trace(root, *, vellum):
             f'set(PULP_ROOT_DIR "{root.as_posix()}")',
             'set(CMAKE_SOURCE_DIR "${PULP_ROOT_DIR}")',
             'set(CMAKE_CURRENT_SOURCE_DIR "${PULP_ROOT_DIR}/test")',
+            'set(PULP_VELLUM_LEDGER_AUDIT ON)',
             "_audit_target(pulp-gpu-device-api)\n_audit_target(pulp-platform)",
-            *(f"set({name} ON)" for name in WINDOWS),
+            *(f"set({name} ON)" for name in profile.facts),
             *(f"_audit_target({target})" for target in sorted(external_targets)),
             *(["set(PULP_UI_FROM_VELLUM_IN_TREE ON)", "set(PULP_HAS_GPU_RUNTIME ON)",
                "set(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF OFF)"] if vellum else []),
@@ -514,10 +569,10 @@ def registration_trace(root, *, vellum):
                 yield suite
 
 
-def graph(root, *, vellum):
+def graph(root, *, vellum, platform="windows"):
     tests = {}
     deps = defaultdict(set)
-    for source, command, args in registration_trace(root, vellum=vellum):
+    for source, command, args in registration_trace(root, vellum=vellum, platform=platform):
         if not args:
             continue
         name, *args = args
@@ -560,18 +615,22 @@ def target_closure(name, deps):
     return closure
 
 
-def audit(root):
+def audit(root, platform="windows"):
+    if platform not in PLATFORMS:
+        raise ValueError(f"unknown platform: {platform}")
+    profile = PLATFORMS[platform]
     retired = ledger_entries(root)
     unbuilt, skipped = target_names(root)
-    default_tests, _ = graph(root, vellum=False)
-    mode_tests, mode_deps = graph(root, vellum=True)
+    default_tests, _ = graph(root, vellum=False, platform=platform)
+    mode_tests, mode_deps = graph(root, vellum=True, platform=platform)
     rows = []
     for name, source in sorted(default_tests.items()):
         blockers = target_closure(name, mode_deps) & (unbuilt | skipped)
         if name in mode_tests and blockers:
             status, evidence = "needs-ledger", ",".join(sorted(blockers))
-        elif name in WINDOWS_UI:
-            status, evidence = "needs-porting", retired.get(name, ["windows-host"])[0]
+        elif name in profile.ui:
+            status, evidence = "needs-porting", profile.evidence.get(
+                name, retired.get(name, [f"{platform}-legacy-host"])[0])
         elif name in retired and name not in mode_tests:
             status, evidence = "already-retired", retired[name][0]
         else:
@@ -595,11 +654,11 @@ def render(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", required=True, choices=["windows"])
+    parser.add_argument("--platform", required=True, choices=sorted(PLATFORMS))
     parser.add_argument("--check", action="store_true",
                         help="exit 1 when a registration still needs a ledger entry")
     args = parser.parse_args()
-    rows = audit(ROOT)
+    rows = audit(ROOT, args.platform)
     if args.check:
         missing = [name for name, status, _, _ in rows if status == "needs-ledger"]
         if missing:
