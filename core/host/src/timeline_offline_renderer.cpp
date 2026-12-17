@@ -1,6 +1,7 @@
 #include <pulp/host/timeline_offline_renderer.hpp>
 
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/host/timeline_monitor_session.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -105,16 +106,20 @@ TimelineOfflineRenderResult render_timeline_offline(
     }
 
     // ---- Transport ----
-    playback::MasterTransport transport;
+    TimelineMonitorSession session(binding, program);
     playback::MasterTransportConfig transport_config;
     transport_config.max_buffer_size = static_cast<std::uint32_t>(config.block_frames);
     transport_config.initially_playing = true;
-    if (auto error = transport.prepare(tempo_map, transport_config);
-        error != playback::TransportError::None) {
+    const auto meter = timebase::CompiledMeterMap::compile(
+        program.project_owner() ? program.project_owner()->meter_map() : timebase::MeterMap{});
+    if (!meter ||
+        !session.prepare(meter.value(), static_cast<std::uint32_t>(config.output_channels),
+                         transport_config)) {
         auto result = fail(Code::TransportRejected);
-        result.transport_error = error;
+        result.transport_error = playback::TransportError::NotPrepared;
         return result;
     }
+    auto& transport = session.transport();
 
     // Always start from tick origin. A region that begins mid-timeline is
     // reached by pre-rolling and discarding, never by seeking straight to it:
@@ -145,7 +150,6 @@ TimelineOfflineRenderResult render_timeline_offline(
     for (auto& channel : result.audio.channels)
         channel.reserve(static_cast<std::size_t>(total_frames));
 
-    playback::TransportSnapshot snapshot;
     // MasterTransport exposes no public playing() query, so the renderer tracks
     // its own stop rather than inferring one.
     bool transport_stopped = false;
@@ -181,22 +185,20 @@ TimelineOfflineRenderResult render_timeline_offline(
             transport_stopped = true;
         }
 
-        if (auto error = transport.begin_block(frames, snapshot);
-            error != playback::TransportError::None) {
-            auto failure = fail(Code::TransportRejected);
-            failure.transport_error = error;
-            return failure;
-        }
-
         for (std::size_t c = 0; c < channels; ++c)
             std::fill_n(block_storage[c].data(), block, 0.0f);
 
         audio::BufferView<float> output(block_ptrs.data(), channels, frames);
         audio::BufferView<const float> input(input_ptrs.data(), channels, frames);
-        auto processed = binding.process(output, input, snapshot);
+        auto processed = session.process(output, input);
+        if (processed.transport_error != playback::TransportError::None) {
+            auto failure = fail(Code::TransportRejected);
+            failure.transport_error = processed.transport_error;
+            return failure;
+        }
         if (!processed) {
             auto failure = fail(Code::ProcessFailed);
-            failure.process = processed;
+            failure.process = processed.program;
             return failure;
         }
 

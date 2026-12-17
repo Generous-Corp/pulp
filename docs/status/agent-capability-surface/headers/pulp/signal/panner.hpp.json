@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/panner.hpp",
-  "fingerprint": "sha256:2642e7237385c323d7d89e434132285f5c917449d7db51c3d8535d754b4fcce6",
+  "fingerprint": "sha256:1abc51794f7eaf3b80c343fee98c4db3d711c4fad36018d0423a9a84d0998664",
   "include": "pulp/signal/panner.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Stereo pan-law gains and their application; the pure evaluator shares the existing panner law. Mixer authoring utility owned by hosting."
 }

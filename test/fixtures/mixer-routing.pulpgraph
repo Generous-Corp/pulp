@@ -1,0 +1,30 @@
+{
+  "format_version": 1,
+  "nodes": [
+    {"id": 1, "type": "audio_in", "name": "Input", "num_input_ports": 0, "num_output_ports": 2, "gain": 1},
+    {"id": 2, "type": "gain", "name": "Fader", "num_input_ports": 2, "num_output_ports": 2, "gain": 0.5},
+    {"id": 3, "type": "gain", "name": "Pre-fader send", "num_input_ports": 2, "num_output_ports": 2, "gain": 0.25},
+    {"id": 4, "type": "gain", "name": "Post-fader send", "num_input_ports": 2, "num_output_ports": 2, "gain": 0.25},
+    {"id": 5, "type": "gain", "name": "Return", "num_input_ports": 2, "num_output_ports": 2, "gain": 1},
+    {"id": 6, "type": "gain", "name": "Master", "num_input_ports": 2, "num_output_ports": 2, "gain": 1},
+    {"id": 7, "type": "audio_out", "name": "Output", "num_input_ports": 2, "num_output_ports": 0, "gain": 1}
+  ],
+  "connections": [
+    {"source_node": 1, "source_port": 0, "dest_node": 2, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 1, "source_port": 1, "dest_node": 2, "dest_port": 1, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 1, "source_port": 0, "dest_node": 3, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 1, "source_port": 1, "dest_node": 3, "dest_port": 1, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 2, "source_port": 0, "dest_node": 4, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 2, "source_port": 1, "dest_node": 4, "dest_port": 1, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 3, "source_port": 0, "dest_node": 5, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 3, "source_port": 1, "dest_node": 5, "dest_port": 1, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 4, "source_port": 0, "dest_node": 5, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 4, "source_port": 1, "dest_node": 5, "dest_port": 1, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 2, "source_port": 0, "dest_node": 6, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 2, "source_port": 1, "dest_node": 6, "dest_port": 1, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 5, "source_port": 0, "dest_node": 6, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 5, "source_port": 1, "dest_node": 6, "dest_port": 1, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 6, "source_port": 0, "dest_node": 7, "dest_port": 0, "feedback": false, "midi": false, "automation": false},
+    {"source_node": 6, "source_port": 1, "dest_node": 7, "dest_port": 1, "feedback": false, "midi": false, "automation": false}
+  ]
+}

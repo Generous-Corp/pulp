@@ -12,7 +12,6 @@
 #include <pulp/host/anticipation_subgraph.hpp>
 #include <pulp/host/signal_graph_executor_routing.hpp>
 #include <pulp/host/signal_graph_runtime.hpp>
-#include <thread>
 #include <vector>
 
 namespace pulp::host {
@@ -156,13 +155,7 @@ bool SignalGraph::build_routed_for_snapshot_(CompiledGraph& compiled, double sam
             // previously failed start, safe because routed.parallel.valid was
             // false so process() never entered the parallel branch). A re-
             // prepare just re-checks running(); it must not restart the pool.
-            if (worker_pool_.worker_count() == 0) {
-                const unsigned hw = std::thread::hardware_concurrency();
-                const std::uint32_t workers = std::clamp<std::uint32_t>(hw == 0 ? 2 : hw, 2, 16);
-                ok = worker_pool_.start(workers);
-            } else {
-                ok = worker_pool_.running();
-            }
+            ok = start_parallel_worker_pool_locked_();
         }
         cg->routed.parallel.valid = ok;
     }

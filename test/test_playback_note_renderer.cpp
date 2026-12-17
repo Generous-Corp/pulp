@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -1431,4 +1432,145 @@ TEST_CASE("each lane's authored groove lands that lane on its own exact samples"
     // The straight lane is untouched either way, so the displacement each lane
     // received is that lane's own and not the arrangement's.
     REQUIRE(straight_hats == expected_hats);
+}
+
+namespace {
+
+class SampleClock final : public TempoSyncSource {
+  public:
+    double initial_beat = 0.0;
+    std::int64_t frame = 0;
+
+    TempoSyncHostTime time() const noexcept {
+        return make_host_time(std::llround(frame * 1'000'000.0 / 48'000));
+    }
+
+    TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
+                                       TempoSyncBlockState& state) noexcept override {
+        state.beat_start = initial_beat + frame / 24'000.0;
+        frame += request.frame_count;
+        state.beat_end = initial_beat + frame / 24'000.0;
+        state.tempo_bpm = 120.0;
+        state.is_playing = true;
+        return TempoSyncError::None;
+    }
+};
+
+struct HostNoteOutput {
+    std::vector<EventBytes> events;
+    std::vector<std::uint64_t> passes;
+    std::vector<std::int64_t> wraps;
+    auto operator<=>(const HostNoteOutput&) const = default;
+};
+
+HostNoteOutput render_host_notes(ProgramHarness& programs, const CompiledTempoMap& map,
+                                 std::span<const std::uint32_t> partitions, double initial_beat,
+                                 std::int64_t first_frame, LoopRegion loop = {}) {
+    SampleClock source;
+    source.initial_beat = initial_beat;
+    source.frame = first_frame;
+    MasterTransport transport;
+    REQUIRE(transport.prepare(
+                map, {.max_buffer_size = 128, .loop = loop, .tempo_sync_source = &source}) ==
+            TransportError::None);
+    ArrangementNoteRenderer renderer({10});
+    REQUIRE(renderer.prepare(64));
+    PlaybackProgramBlockLatch latch;
+    HostNoteOutput result;
+    auto frame = first_frame;
+    for (const auto size : partitions) {
+        TransportSnapshot snapshot;
+        REQUIRE(transport.begin_block(size, source.time(), snapshot) == TransportError::None);
+        CAPTURE(frame, size);
+        for (std::uint8_t i = 0; i < snapshot.range_count; ++i) {
+            const auto& range = snapshot.ranges[i];
+            result.passes.insert(result.passes.end(), range.frame_count, range.loop_pass_index);
+            if (range.discontinuity)
+                result.wraps.push_back(frame + range.sample_offset);
+        }
+        auto program = latch.begin_block(programs.store);
+        REQUIRE(renderer.process(program, snapshot).code == NoteRenderCode::Ok);
+        for (const auto& event : renderer.events())
+            result.events.push_back(
+                {frame + event.sample_offset, {event.data()[0], event.data()[1], event.data()[2]}});
+        frame += size;
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("fractional host loop MIDI retains phase across callback partitions",
+          "[playback][host-note-partitions]") {
+    const auto map = tempo_map();
+    ProgramHarness programs;
+    programs.publish(note_project(*map,
+                                  {
+                                      {{30}, {0}, {147}, 0xffff, 60, 0},
+                                      {{31}, {1}, {147}, 0xffff, 61, 0},
+                                      {{32}, {28}, {147}, 0xffff, 62, 0},
+                                      {{33}, {30}, {147}, 0xffff, 63, 0},
+                                      {{34}, {59}, {147}, 0xffff, 64, 0},
+                                      {{35}, {9'408}, {147}, 0xffff, 65, 0},
+                                  }),
+                     map, 1);
+    const std::array<std::vector<std::uint32_t>, 5> partitions{
+        {{64}, {10, 54}, {11, 53}, {10, 1, 53}, {11, 1, 52}}};
+    const auto golden =
+        render_host_notes(programs, *map, partitions[0], 0.0, 310, {true, {0}, {9'409}});
+    REQUIRE(golden.passes.size() == 64);
+    for (std::size_t i = 0; i < golden.passes.size(); ++i)
+        CHECK(golden.passes[i] == (i < 11 ? 0 : 1));
+    CHECK(golden.wraps == std::vector<std::int64_t>{321});
+    // The wrap owns the first whole sample after the crossing. Onsets before
+    // that sample share it; subsequent onsets keep the original clock slope.
+    const std::vector<EventBytes> expected{
+        {320, {0x90, 65, 127}}, {321, {0x80, 65, 0}},   {321, {0x90, 60, 127}},
+        {321, {0x90, 61, 127}}, {321, {0x90, 62, 127}}, {321, {0x90, 63, 127}},
+        {322, {0x90, 64, 127}}, {325, {0x80, 60, 0}},   {325, {0x80, 61, 0}},
+        {325, {0x80, 62, 0}},   {326, {0x80, 63, 0}},   {327, {0x80, 64, 0}},
+    };
+    CHECK(golden.events == expected);
+    for (const auto& partition : partitions) {
+        CAPTURE(partition);
+        CHECK(render_host_notes(programs, *map, partition, 0.0, 310, {true, {0}, {9'409}}) ==
+              golden);
+    }
+
+    const auto repeated = render_host_notes(programs, *map, std::vector<std::uint32_t>(12, 64), 0.0,
+                                            310, {true, {0}, {9'409}});
+    CHECK(repeated.wraps == std::vector<std::int64_t>{321, 641, 961});
+    CHECK(render_host_notes(programs, *map, std::vector<std::uint32_t>(768, 1), 0.0, 310,
+                            {true, {0}, {9'409}}) == repeated);
+}
+
+TEST_CASE("authored host MIDI endpoints stay half open at high beats",
+          "[playback][host-note-endpoints]") {
+    const auto map = tempo_map();
+    for (const auto beat : {0.0, 256.0}) {
+        const auto origin = static_cast<std::int64_t>(beat * kTicksPerQuarter);
+        ProgramHarness programs;
+        programs.publish(note_project(*map,
+                                      {
+                                          {{30}, {origin + 293}, {147}, 0xffff, 60, 0},
+                                          {{31}, {origin + 294}, {147}, 0xffff, 61, 0},
+                                          {{32}, {origin + 295}, {147}, 0xffff, 62, 0},
+                                      },
+                                      static_cast<std::int64_t>(beat * 24'000) + 100),
+                         map, 1);
+        for (const auto phase : {0.0, 0.5 / 24'000.0}) {
+            CAPTURE(beat, phase);
+            const std::array<std::vector<std::uint32_t>, 4> partitions{
+                {{15}, {10, 5}, {9, 1, 5}, {10, 1, 4}}};
+            const auto golden = render_host_notes(programs, *map, partitions[0], beat + phase, 0);
+            REQUIRE(golden.events.size() >= 3);
+            CHECK(golden.events[0].sample == 9);
+            CHECK(golden.events[1].sample == (phase == 0.0 ? 10 : 9));
+            CHECK(golden.events[2].sample == (phase == 0.0 ? 10 : 9));
+            for (const auto& partition : partitions) {
+                CAPTURE(partition);
+                CHECK(render_host_notes(programs, *map, partition, beat + phase, 0) == golden);
+            }
+        }
+    }
 }

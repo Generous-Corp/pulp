@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -35,11 +36,14 @@ struct CaptureEngineConfig {
     std::uint64_t maximum_take_frames = 0;
     std::uint32_t take_slots_per_track = 0;
     std::uint32_t midi_events_per_take = 0;
+    /// Budget for storage reserved by prepare(), including the event queue.
     std::uint64_t maximum_preallocated_bytes = kDefaultMaximumPreallocatedBytes;
     std::vector<CaptureTrackConfig> tracks;
 };
 
 struct CaptureSession {
+    /// Window boundaries are document samples, projected through host beat
+    /// mapping when present. Captured frame counts remain input-sample counts.
     timebase::SamplePosition count_in_start;
     timebase::SamplePosition punch_in;
     bool has_punch_out = false;
@@ -88,6 +92,9 @@ enum class CaptureEventType : std::uint8_t {
     TakeCapacityExceeded,
     MidiCapacityExceeded,
     TakeCancelled,
+    /// Click delivery was refused by its callback budget; recording continues.
+    /// Reported at most once per accepted Start, including across loop passes.
+    MetronomeOverloaded,
 };
 
 struct CaptureEvent {
@@ -124,6 +131,8 @@ class CaptureEngine {
     static constexpr std::size_t kMaximumTracks = 32;
     static constexpr std::size_t kMaximumTakeSlotsPerTrack = 64;
     static constexpr std::size_t kCommandQueueCapacity = 128;
+    static constexpr std::size_t kMaximumMidiEventsPerBlock = 8'192;
+    /// Queue depth at which only take completions can still be enqueued.
     static constexpr std::size_t kEventQueueCapacity = 256;
     static constexpr audio::RtSafetyClass process_rt_safety_class =
         audio::RtSafetyClass::AudioCallbackSafeAfterPrepare;
@@ -132,8 +141,14 @@ class CaptureEngine {
     void release() noexcept;
 
     bool enqueue_command(const CaptureCommand& command) noexcept;
+    /// Delivers events in publication order, including click diagnostics.
     bool pop_event(CaptureEvent& event) noexcept;
 
+    /// Host-beat-mapped ranges require precise tick endpoints. More than
+    /// kMaximumMidiEventsPerBlock short MIDI events returns InvalidBuffers.
+    /// Rejected blocks leave commands queued and active takes untouched.
+    /// After a skipped block, interrupted takes are cancelled before commands
+    /// run. Commands arriving during the drain wait for the next valid block.
     CaptureProcessResult process(const audio::BufferView<const float>& input,
                                  audio::BufferView<float>& monitor_output,
                                  const midi::MidiBuffer& midi_input,
@@ -148,6 +163,11 @@ class CaptureEngine {
     bool recording() const noexcept;
 
   private:
+    friend struct CaptureEngineTestAccess;
+
+    static constexpr std::size_t kCompletionReserve = kMaximumTracks * kMaximumTakeSlotsPerTrack;
+    using EventQueue = runtime::SpscQueue<CaptureEvent, kEventQueueCapacity + kCompletionReserve>;
+
     enum class SlotState : std::uint8_t { Free, Recording, Completed };
 
     struct TakeSlot {
@@ -168,12 +188,29 @@ class CaptureEngine {
         bool capture_disabled = false;
     };
 
-    static bool valid_config(const CaptureEngineConfig& config) noexcept;
+    // Borrowed only within one process_range call; each track still owns its copy.
+    struct MidiAppendCache {
+        std::span<const CapturedMidiEvent> events;
+        std::uint64_t base = 0;
+        std::uint32_t frames = 0;
+        bool complete = false;
+    };
+
+    static bool valid_config(const CaptureEngineConfig& config,
+                             std::uint64_t storage_bytes) noexcept;
     static bool valid_session(const CaptureSession& session) noexcept;
     static timebase::SamplePosition add_frames(timebase::SamplePosition start,
                                                std::uint32_t frames) noexcept;
 
-    void apply_commands() noexcept;
+    template <typename Apply> void drain_commands(Apply&& apply) noexcept {
+        // The consumer owns the read position. Refills can only add work
+        // beyond the queue depth observed here.
+        const auto admitted = commands_.size_approx();
+        CaptureCommand command;
+        for (std::size_t index = 0; index < admitted && commands_.try_pop(command); ++index)
+            apply(command);
+    }
+
     void apply_command(const CaptureCommand& command) noexcept;
     void start_session(const CaptureCommand& command) noexcept;
     void stop_session(const CaptureCommand& command, bool cancelled) noexcept;
@@ -185,7 +222,8 @@ class CaptureEngine {
     void render_metronome(audio::BufferView<float>& output,
                           const TransportSnapshot& transport) noexcept;
     void process_range(const audio::BufferView<const float>& input,
-                       const midi::MidiBuffer& midi_input, const TransportRange& range) noexcept;
+                       const midi::MidiBuffer& midi_input, const TransportRange& range,
+                       const timebase::CompiledTempoMap& tempo_map) noexcept;
     void handle_range_boundary(const TransportRange& range) noexcept;
     void finalize_active_takes() noexcept;
     void cancel_active_takes() noexcept;
@@ -194,8 +232,10 @@ class CaptureEngine {
     void append_audio(TakeSlot& slot, const CaptureTrackConfig& track,
                       const audio::BufferView<const float>& input, std::uint32_t source_offset,
                       std::uint32_t frames) noexcept;
-    void append_midi(TakeSlot& slot, const midi::MidiBuffer& input, std::uint32_t source_offset,
-                     std::uint32_t frames) noexcept;
+    // Returns input visits for deterministic work tests, without persistent counters.
+    std::size_t append_midi(TakeSlot& slot, const midi::MidiBuffer& input,
+                            std::uint32_t source_offset, std::uint32_t frames,
+                            MidiAppendCache& cache) noexcept;
     bool valid_handle(CaptureTakeHandle take) const noexcept;
 
     CaptureEngineConfig config_;
@@ -203,11 +243,16 @@ class CaptureEngine {
     std::vector<TakeSlot> slots_;
     std::array<std::atomic<float>, kMaximumTracks> input_peaks_{};
     runtime::SpscQueue<CaptureCommand, kCommandQueueCapacity> commands_;
-    runtime::SpscQueue<CaptureEvent, kEventQueueCapacity> events_;
+    std::optional<EventQueue> events_;
     CaptureSession session_;
     std::uint64_t active_sequence_ = 0;
     timebase::SamplePosition expected_timeline_sample_;
-    bool has_expected_timeline_sample_ = false;
+    std::uint64_t previous_block_index_ = 0;
+    std::uint64_t previous_playback_epoch_ = 0;
+    std::uint64_t previous_loop_pass_index_ = 0;
+    bool previous_host_beat_mapping_ = false;
+    bool has_previous_range_ = false;
+    bool metronome_overload_reported_ = false;
     bool recording_ = false;
     bool prepared_ = false;
     std::atomic<bool> recording_snapshot_{false};

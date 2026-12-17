@@ -39,8 +39,12 @@ project_process_context(const playback::TransportSnapshot& snapshot,
     context.is_playing = snapshot.is_playing;
     context.is_recording = false;
     context.tempo_bpm = range.tempo_bpm;
+    // Beat position describes the first rendered sample, including fractional
+    // carry after a loop cut; the event window can start earlier than that sample.
     context.position_beats =
-        range.has_precise_host_ticks
+        range.host_ticks_per_frame > 0.0
+            ? range.host_sample_tick_start / static_cast<double>(timebase::kTicksPerQuarter)
+        : range.has_precise_host_ticks
             ? range.host_tick_start / static_cast<double>(timebase::kTicksPerQuarter)
             : static_cast<double>(range.timeline_tick_start.value) /
                   static_cast<double>(timebase::kTicksPerQuarter);

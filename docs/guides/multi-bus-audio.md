@@ -70,6 +70,20 @@ Disconnected buses are always delivered inactive/silent **without reordering**
 the bus→buffer mapping: `audio.outputs[b].info.index` is stable, so a plugin can
 always address a bus by its declared index.
 
+## Routing tracks and returns in SignalGraph
+
+Connect each track to a subgroup gain node, then connect the subgroup outputs
+to the master. Tap a pre-fader send at the insert output and a post-fader send
+at the track gain output. Give each tap its own gain node before summing into the
+return insert. Use `connect_sidechain` to route a key into the insert's
+dedicated input port. This uses ordinary graph gain and routing operations
+and the existing latency declarations on insert nodes.
+
+The mixer topology test uses a mono strip per channel and distinct master
+ports. It includes a four-track, three-subgroup stereo configuration and checks
+that the channels stay independent through both routed executors. See the
+[mixer alignment test procedure](latency-proof.md#measuring-alignment-inside-a-mixer-graph).
+
 ## Manual DAW bus-visibility checklist (NOT automated)
 
 `auval` validates that a multi-output `aumu` negotiates its output elements and

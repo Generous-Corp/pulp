@@ -145,7 +145,7 @@ modules:
       - frozen promoted-parameter contracts
       - plugin hosting
       - retained-state snapshot adoption
-      - SignalGraph binding that compiles an authored graph including retained native Processor nodes into an immutable routed runtime snapshot with latency compensation, dense audio-rate modulation and anticipation lanes
+      - SignalGraph binding that compiles an authored graph including retained native Processor nodes into an immutable routed runtime snapshot with configurable levelized routing latency compensation, dense audio-rate modulation and anticipation lanes
       - signed bake/load lowering
       - transport-aware one-shot offline renderer for bouncing a timeline region
     status: experimental
