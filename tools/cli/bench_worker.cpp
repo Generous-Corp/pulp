@@ -1,0 +1,368 @@
+#include "cmd_audio_plugin_common.hpp"
+#include "cmd_audio_render_step.hpp"
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <choc/text/choc_JSON.h>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <numeric>
+#include <pulp/audio/audio_file.hpp>
+#include <pulp/bench/worker.hpp>
+#include <pulp/events/message_loop_integration.hpp>
+#include <pulp/host/plugin_slot.hpp>
+#include <pulp/runtime/crypto.hpp>
+#include <stdexcept>
+#include <thread>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
+namespace pulp::bench {
+namespace {
+using Clock = std::chrono::steady_clock;
+using Value = choc::value::Value;
+using View = choc::value::ValueView;
+using namespace pulp::cli;
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        throw std::runtime_error("cannot read " + path);
+    in.seekg(0, std::ios::end);
+    const auto size = in.tellg();
+    if (size < 0 || size > 64 * 1024 * 1024)
+        throw std::runtime_error("worker input exceeds 64 MiB");
+    in.seekg(0);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+std::int64_t integer(const View& value) {
+    if (value.isInt32())
+        return value.getInt32();
+    if (value.isInt64())
+        return value.getInt64();
+    throw std::runtime_error("stimulus integer expected");
+}
+int channels(const View& value) {
+    const auto count = integer(value);
+    if (count < 0 || count > 64)
+        throw std::runtime_error("stimulus channel count out of range");
+    return static_cast<int>(count);
+}
+std::string json(const View& value) {
+    return choc::json::toString(value, false);
+}
+std::optional<double> process_cpu() {
+#ifndef _WIN32
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) == 0)
+        return usage.ru_utime.tv_sec + usage.ru_utime.tv_usec * 1e-6 + usage.ru_stime.tv_sec +
+               usage.ru_stime.tv_usec * 1e-6;
+#endif
+    return {};
+}
+double percentile(std::vector<double> values, double fraction) {
+    std::sort(values.begin(), values.end());
+    return values[static_cast<std::size_t>(std::ceil(fraction * values.size())) - 1];
+}
+void spin_for(double ns) {
+    const auto end = Clock::now() + std::chrono::nanoseconds(static_cast<long long>(ns));
+    while (Clock::now() < end)
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+void append_u64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i)
+        bytes.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+}
+struct Stimulus {
+    int inputs = 2, outputs = 2;
+    std::uint64_t frames = 0;
+    audio::Buffer<float> input;
+    std::vector<std::pair<std::uint32_t, float>> parameters;
+};
+Stimulus stimulus(const Plan& plan, Config config) {
+    Stimulus result;
+    result.frames = std::max<std::uint64_t>(config.rate * 5ULL, config.block * 10000ULL);
+    Value document = choc::value::createObject("");
+    if (!plan.stimulus.empty()) {
+        document = choc::json::parse(read_file(plan.stimulus));
+        if (!document.isObject())
+            throw std::runtime_error("stimulus must be an object");
+        if (document.hasObjectMember("input_channels"))
+            result.inputs = channels(document["input_channels"]);
+        if (document.hasObjectMember("output_channels"))
+            result.outputs = channels(document["output_channels"]);
+        if (document.hasObjectMember("frames")) {
+            const auto n = integer(document["frames"]);
+            if (n <= 0)
+                throw std::runtime_error("stimulus frames must be positive");
+            result.frames = static_cast<std::uint64_t>(n);
+        }
+    }
+    if (result.inputs < 0 || result.inputs > 64 || result.outputs < 1 || result.outputs > 64 ||
+        result.frames > 16000000 || result.frames * (result.inputs + result.outputs) > 32000000)
+        throw std::runtime_error("stimulus dimensions exceed worker limits");
+    result.input.resize(static_cast<std::size_t>(result.inputs), result.frames);
+    result.input.clear();
+    if (document.hasObjectMember("input_wav")) {
+        auto path = std::filesystem::path(std::string(document["input_wav"].getString()));
+        if (path.is_relative())
+            path = std::filesystem::path(plan.stimulus).parent_path() / path;
+        const auto data = audio::read_audio_file(path.string());
+        if (!data || data->sample_rate != static_cast<unsigned>(config.rate) ||
+            data->num_frames() < result.frames ||
+            data->channels.size() != static_cast<std::size_t>(result.inputs))
+            throw std::runtime_error(
+                "stimulus WAV must match rate, channels and requested frame count");
+        for (int ch = 0; ch < result.inputs; ++ch)
+            std::copy_n(data->channels[ch].begin(), result.frames,
+                        result.input.channel(ch).begin());
+    } else {
+        // The same seeded mono signal is supplied on every input channel.
+        std::uint64_t seed = plan.seed;
+        for (std::size_t frame = 0; frame < result.frames; ++frame) {
+            seed += 0x9e3779b97f4a7c15ULL;
+            auto n = seed;
+            n = (n ^ (n >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            n = (n ^ (n >> 27)) * 0x94d049bb133111ebULL;
+            n ^= n >> 31;
+            const float value = static_cast<float>(static_cast<double>(n >> 40) / 16777216.0 - .5);
+            for (int ch = 0; ch < result.inputs; ++ch)
+                result.input.channel(ch)[frame] = value;
+        }
+    }
+    if (document.hasObjectMember("parameters")) {
+        const auto values = document["parameters"];
+        if (!values.isArray() || values.size() > 4096)
+            throw std::runtime_error("invalid stimulus parameters");
+        for (const auto p : values) {
+            const auto id = integer(p["id"]);
+            const double value =
+                p["value"].getWithDefault<double>(std::numeric_limits<double>::quiet_NaN());
+            if (id < 0 || id > std::numeric_limits<std::uint32_t>::max() || !std::isfinite(value))
+                throw std::runtime_error("invalid stimulus parameter");
+            result.parameters.emplace_back(static_cast<std::uint32_t>(id),
+                                           static_cast<float>(value));
+        }
+    }
+    return result;
+}
+struct SlotRelease {
+    host::PluginSlot& slot;
+    ~SlotRelease() {
+        slot.release();
+    }
+};
+} // namespace
+
+bool worker_available() {
+    return true;
+}
+WorkerResult execute_worker(const std::string& request_document) {
+    WorkerResult result;
+    try {
+        std::string error;
+        auto parsed = parse_request(request_document, error);
+        if (!parsed)
+            throw std::runtime_error(error);
+        const auto& [plan, request] = *parsed;
+        const auto metrics = metric_catalog(plan.suites);
+        for (const auto& metric : metrics)
+            result.samples.push_back({metric.id, {}, 0, "suite or counter unavailable"});
+        if (plan.suites != std::vector<std::string>{"cpu"}) {
+            result.exit_code = 3;
+            result.reason = "worker supports the CPU suite only";
+            return result;
+        }
+        if (request.control != "comparison" && request.control != "aa" && request.control != "cpu")
+            throw std::runtime_error("unsupported CPU control");
+        const auto config = plan.configs[request.config];
+        const bool use_b = request.control == "comparison" && request.side == 'B';
+        const std::string& bundle = use_b ? plan.b : plan.a;
+        std::string format = plan.format;
+        if (format.empty()) {
+            const auto extension = std::filesystem::path(bundle).extension().string();
+            format = extension == ".component" ? "au"
+                     : extension == ".vst3"    ? "vst3"
+                     : extension == ".clap"    ? "clap"
+                                               : "";
+        }
+        const auto native_format = plugin_lab::parse_format(format);
+        if (!native_format)
+            throw std::runtime_error("cannot infer plugin format");
+        auto spec = stimulus(plan, config);
+        auto info = plugin_lab::resolve_plugin_info(bundle, *native_format, "");
+        auto slot = host::PluginSlot::load(info);
+        if (!slot)
+            throw std::runtime_error("plugin load failed");
+        SlotRelease release{*slot};
+        slot->set_preferred_channel_layout(spec.inputs, spec.outputs);
+        const auto& state_path = use_b ? plan.state_b : plan.state_a;
+        if (!state_path.empty()) {
+            const auto bytes = read_file(state_path);
+            if (!slot->restore_state(std::vector<std::uint8_t>(bytes.begin(), bytes.end())))
+                throw std::runtime_error("plugin state restore failed");
+            result.state_hash = runtime::sha256_hex(bytes);
+        }
+        if (!slot->prepare(config.rate, config.block))
+            throw std::runtime_error("plugin prepare failed");
+        const auto parameters = slot->parameters();
+        for (const auto [id, value] : spec.parameters) {
+            const auto parameter = std::find_if(parameters.begin(), parameters.end(),
+                                                [id](const auto& p) { return p.id == id; });
+            if (parameter == parameters.end() || parameter->flags.read_only ||
+                value < parameter->min_value || value > parameter->max_value)
+                throw std::runtime_error("stimulus parameter is unavailable or out of range");
+            slot->set_parameter(id, value);
+        }
+        if (slot->latency_query() == host::PluginSlot::LatencyQuery::Available)
+            result.reported_latency = slot->latency_samples();
+        audio::Buffer<float> warm_input(spec.inputs, config.block),
+            warm_output(spec.outputs, config.block);
+        warm_input.clear();
+        warm_output.clear();
+        midi::MidiBuffer midi_in, midi_out;
+        state::ParameterEventQueue parameter_events;
+        std::vector<double> calibration;
+        const auto warm_calls = (config.rate + config.block - 1) / config.block;
+        calibration.reserve(warm_calls);
+        for (int i = 0; i < warm_calls; ++i) {
+            const auto offset = (static_cast<std::uint64_t>(i) * config.block) % spec.frames;
+            const auto available = std::min<std::uint64_t>(config.block, spec.frames - offset);
+            warm_input.clear();
+            for (int ch = 0; ch < spec.inputs; ++ch)
+                std::copy_n(spec.input.channel(ch).begin() + offset, available,
+                            warm_input.channel(ch).begin());
+            auto out = warm_output.view();
+            const auto in = static_cast<const audio::Buffer<float>&>(warm_input).view();
+            const auto begin = Clock::now();
+            slot->process(out, in, midi_in, midi_out, parameter_events, config.block);
+            calibration.push_back(
+                std::chrono::duration<double, std::nano>(Clock::now() - begin).count());
+            if (plugin_lab::is_apple_audio_unit(*native_format))
+                events::MessageLoopIntegration::pump_main_loop_for(std::chrono::milliseconds(1));
+        }
+        for (const auto [id, value] : spec.parameters) {
+            const float actual = slot->get_parameter(id);
+            if (!std::isfinite(actual) ||
+                std::abs(actual - value) > 1e-5f * std::max(1.0f, std::abs(value)))
+                throw std::runtime_error(
+                    "stimulus parameter readback differs from requested value");
+        }
+        const double plant_ns = request.control == "cpu" && request.side == 'B'
+                                    ? percentile(calibration, .5) * 2 * plan.margin
+                                    : 0;
+        auto content = choc::value::createObject("");
+        if (!plan.content_manifest.empty()) {
+            const auto manifest = choc::json::parse(read_file(plan.content_manifest));
+            content = manifest;
+        }
+        result.content_hashes_json = json(content);
+        const auto calls = (spec.frames + config.block - 1) / config.block;
+        std::vector<double> durations(calls);
+        std::size_t index = 0;
+        audio::Buffer<float> output;
+        audio_render::StepStats stats;
+        const auto cpu_before = process_cpu();
+        const bool rendered = audio_render::render_blocks(
+            {static_cast<unsigned>(spec.inputs), static_cast<unsigned>(spec.outputs),
+             static_cast<unsigned>(config.block), spec.frames, static_cast<unsigned>(config.block)},
+            static_cast<const audio::Buffer<float>&>(spec.input).view(), {}, output, stats,
+            [&](auto& out, const auto& in, const auto& incoming, auto& outgoing, const auto& params,
+                int n) {
+                const auto start = Clock::now();
+                slot->process(out, in, incoming, outgoing, params, n);
+                if (plant_ns > 0)
+                    spin_for(plant_ns);
+                durations[index++] =
+                    std::chrono::duration<double, std::nano>(Clock::now() - start).count();
+                if (plugin_lab::is_apple_audio_unit(*native_format))
+                    events::MessageLoopIntegration::pump_main_loop_for(
+                        std::chrono::milliseconds(1));
+            });
+        const double wall_seconds = std::accumulate(durations.begin(), durations.end(), 0.0) * 1e-9;
+        const auto cpu_after = process_cpu();
+        if (!rendered || index == 0)
+            throw std::runtime_error("render failed");
+        const double audio_seconds = static_cast<double>(spec.frames) / config.rate;
+        std::vector<std::uint8_t> pcm;
+        pcm.reserve(24 + output.num_samples() * output.num_channels() * 4);
+        append_u64(pcm, config.rate);
+        append_u64(pcm, output.num_channels());
+        append_u64(pcm, output.num_samples());
+        double sum = 0;
+        for (std::size_t frame = 0; frame < output.num_samples(); ++frame)
+            for (std::size_t ch = 0; ch < output.num_channels(); ++ch) {
+                const float value = output.channel(ch)[frame];
+                if (!std::isfinite(value))
+                    throw std::runtime_error("plugin produced non-finite audio");
+                sum += static_cast<double>(value) * value;
+                const auto bits = std::bit_cast<std::uint32_t>(value);
+                for (int byte = 0; byte < 4; ++byte)
+                    pcm.push_back(static_cast<std::uint8_t>(bits >> (byte * 8)));
+            }
+        result.output_hash = runtime::sha256_hex(pcm.data(), pcm.size());
+        result.rms = std::sqrt(sum / (output.num_samples() * output.num_channels()));
+        const auto set = [&](const std::string& name, std::optional<double> value,
+                             const char* reason = "") {
+            auto found = std::find_if(result.samples.begin(), result.samples.end(),
+                                      [&](const auto& s) { return s.metric == name; });
+            *found = {name, value, calls, reason};
+        };
+        set("cpu.call_median", percentile(durations, .5));
+        set("cpu.call_p99", percentile(durations, .99));
+        set("cpu.rtf", audio_seconds / wall_seconds);
+        set("cpu.process",
+            cpu_before && cpu_after ? std::optional((*cpu_after - *cpu_before) / audio_seconds)
+                                    : std::nullopt,
+            cpu_before && cpu_after ? "" : "process CPU counter unavailable");
+        auto fairness = choc::value::createObject("");
+        fairness.setMember("bus_layout",
+                           std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs));
+        fairness.setMember("channel_layout",
+                           std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs));
+        fairness.setMember("plugin_type",
+                           slot->info().category.empty() ? Value{} : Value(slot->info().category));
+        fairness.setMember("format", format);
+        fairness.setMember("sample_rate", config.rate);
+        fairness.setMember("block_size", config.block);
+        fairness.setMember("parameter_count", static_cast<int>(parameters.size()));
+        fairness.setMember("latency",
+                           result.reported_latency ? Value(*result.reported_latency) : Value{});
+        fairness.setMember("state", result.state_hash.empty() ? Value{} : Value(result.state_hash));
+        result.fairness_json = json(fairness);
+        result.environment_json = capture_environment();
+        result.exit_code = 0;
+        result.reason.clear();
+    } catch (const std::exception& e) {
+        result.reason = e.what();
+    }
+    return result;
+}
+GateReading capture_gate(const std::filesystem::path& volume) {
+    GateReading reading;
+    std::error_code error;
+    const auto space = std::filesystem::space(volume, error);
+    if (!error)
+        reading.free_bytes = static_cast<double>(space.available);
+#ifndef _WIN32
+    double load = 0;
+    if (getloadavg(&load, 1) == 1)
+        reading.load = load;
+#endif
+    return reading;
+}
+std::string capture_environment() {
+    auto environment = choc::value::createObject("");
+    environment.setMember("logical_cores", static_cast<int>(std::thread::hardware_concurrency()));
+    environment.setMember("analysis_version", std::string(kAnalysisVersion));
+    environment.setMember("worker_available", true);
+    environment.setMember("platform_probes",
+                          std::string("power, input-idle and thermal unavailable"));
+    return json(environment);
+}
+} // namespace pulp::bench

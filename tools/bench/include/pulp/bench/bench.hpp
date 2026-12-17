@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pulp::bench {
@@ -169,6 +170,7 @@ Report make_report(const Batch&);
 std::string plan_json(const Plan&);
 std::optional<Plan> parse_plan(const std::string&, std::string& error);
 std::string request_json(const Plan&, const Request&);
+std::optional<std::pair<Plan, Request>> parse_request(const std::string&, std::string& error);
 std::string worker_json(const WorkerResult&);
 std::optional<WorkerResult> parse_worker(const std::string&, std::string& error);
 std::string chunk_begin_json(const Chunk&);
