@@ -476,6 +476,17 @@ def _wait_for_evidence(log_path: str, before: str, patch: str, modules: int,
 
 
 def _document_open(app: str, patch: str) -> None:
+    # LaunchServices can start Rack successfully while dropping the document
+    # argument. A cold launch must invoke Rack's executable directly so the
+    # patch path reaches Rack's own argv parser. Warm handoffs still use
+    # LaunchServices, which is the path Rack supports for an existing process.
+    if not rack_running(app):
+        executable = Path(app) / "Contents" / "MacOS" / "Rack"
+        if executable.is_file():
+            subprocess.Popen([str(executable), patch],
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            return
     subprocess.run(["/usr/bin/open", "-a", app, patch], check=True)
 
 
