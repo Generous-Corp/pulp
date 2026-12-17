@@ -933,10 +933,12 @@ class StructuralScanner {
                 return false;
             for (const auto& flag : flags) {
                 if (flag.found &&
-                    !require_shape(flag,
-                                   version >= detail::track_schema_policy.mixer_flags_introduced_version
-                                       ? BooleanShape : 0,
-                                   mixer.begin, mixer_path))
+                    !require_shape(
+                        flag,
+                        version >= detail::track_schema_policy.mixer_flags_introduced_version
+                            ? BooleanShape
+                            : 0,
+                        mixer.begin, mixer_path))
                     return false;
             }
         }
