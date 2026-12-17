@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261216-autocaps-bridge-fingerprints-watch",
+  "created_at": "2026-12-16T22:22:09Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Refresh only the generated input-fingerprint comments in the bridge declarations, mock registries, and JS bridge documentation after the autocaps header changed. Generated API declarations and executable code are unchanged. No design-import, Chromium, rendering, or packaging authority moves.",
+  "tests": [
+    "python3 tools/scripts/generate_widget_bridge_api.py --check",
+    "python3 -m unittest tools.scripts.test_generate_widget_bridge_api.WidgetBridgeApiGeneratorTest.test_generated_outputs_include_input_fingerprint tools.scripts.test_generate_widget_bridge_api.WidgetBridgeApiGeneratorTest.test_fingerprint_normalizes_text_line_endings",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --repo . --base origin/main --head HEAD"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
