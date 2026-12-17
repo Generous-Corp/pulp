@@ -1360,16 +1360,16 @@ class IosBuildTargetTests(unittest.TestCase):
 
 
 class AndroidPlatformClosureTests(unittest.TestCase):
-    def manifest(self, *, abi="arm64-v8a", toolchain=True, archive_dir="android-gpu"):
+    def manifest(self, *, abi="arm64-v8a", toolchain=True, archive_dir="android-gpu", target="pulp-canvas"):
         toolchain_file = "/opt/android-sdk/ndk/30.0.14904198/build/cmake/android.toolchain.cmake" if toolchain else ""
         return {
             "configure": {
                 "options": {"CMAKE_SYSTEM_NAME": "Android", "CMAKE_TOOLCHAIN_FILE": toolchain_file,
                             "ANDROID_ABI": abi, "ANDROID_PLATFORM": "android-26",
                             "CMAKE_ANDROID_NDK_VERSION": "30.0.14904198"},
-                "identity": {"system": "Android"},
+                "identity": {"system": "Android", "gpu": True, "skia": True},
             },
-            "targets": [{"name": "pulp-canvas", "external_link_inputs": [{
+            "targets": [{"name": target, "external_link_inputs": [{
                 "dependency": "skia", "archive": {"path": f"@external/skia/{'a' * 40}/build/{archive_dir}/lib/Release/libskia.a"},
             }]}],
         }
@@ -1388,24 +1388,81 @@ class AndroidPlatformClosureTests(unittest.TestCase):
         from vellum_closure import android_platform_violations
         self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(toolchain=False)))
 
+    def test_android_export_accepts_foundation_without_skia(self):
+        from vellum_closure import android_platform_violations
+        manifest = self.manifest(target="pulp-foundation")
+        del manifest["targets"][0]["external_link_inputs"]
+        self.assertEqual(android_platform_violations("android-arm64-v8a", manifest), [])
+
+    def test_android_export_refuses_canvas_without_skia(self):
+        from vellum_closure import android_platform_violations
+        manifest = self.manifest()
+        del manifest["targets"][0]["external_link_inputs"]
+        self.assertEqual(android_platform_violations("android-arm64-v8a", manifest),
+                         ["Android closure records no Skia link input"])
+
     def test_android_export_refuses_wrong_skia_archive(self):
         from vellum_closure import android_platform_violations
-        self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(archive_dir="linux-gpu")))
+        for target in ("pulp-canvas", "pulp-render-2d"):
+            with self.subTest(target=target):
+                manifest = self.manifest(target=target, archive_dir="linux-gpu")
+                self.assertEqual(android_platform_violations("android-arm64-v8a", manifest),
+                                 ["Android Skia link input does not use the android-gpu archive"])
 
-    def test_android_configure_record_keeps_toolchain_identity_portable(self):
-        from vellum_closure import configure_record
+    def test_android_configure_record_reads_ndk_revision_from_toolchain(self):
+        from vellum_closure import android_platform_violations, configure_record
         with tempfile.TemporaryDirectory() as td:
-            build = Path(td)
-            (build / "CMakeCache.txt").write_text(
-                "CMAKE_SYSTEM_NAME:INTERNAL=Android\n"
-                "CMAKE_TOOLCHAIN_FILE:FILEPATH=/opt/android-sdk/ndk/30.0.14904198/build/cmake/android.toolchain.cmake\n"
-                "ANDROID_ABI:STRING=arm64-v8a\nANDROID_PLATFORM:STRING=android-26\n"
-                "CMAKE_ANDROID_NDK_VERSION:INTERNAL=30.0.14904198\n", encoding="utf-8")
+            root = Path(td)
+            build = root / "build"
+            build.mkdir()
+            ndk = root / "android-sdk/ndk/30.0.14904198"
+            toolchain = ndk / "build/cmake/android.toolchain.cmake"
+            toolchain.parent.mkdir(parents=True)
+            toolchain.touch()
+            cache = build / "CMakeCache.txt"
+            cache_entries = (
+                f"CMAKE_TOOLCHAIN_FILE:FILEPATH={toolchain}\n"
+                "ANDROID_ABI:STRING=arm64-v8a\nANDROID_PLATFORM:STRING=android-26\n")
+            cache.write_text(cache_entries, encoding="utf-8")
             system = build / "CMakeFiles/fixture/CMakeSystem.cmake"
             system.parent.mkdir(parents=True)
-            system.write_text('set(CMAKE_SYSTEM_NAME "Android")\nset(CMAKE_SYSTEM_PROCESSOR "aarch64")\n', encoding="utf-8")
+            system.write_text('set(CMAKE_SYSTEM_NAME "Android")\nset(CMAKE_SYSTEM_PROCESSOR "aarch64")\n',
+                              encoding="utf-8")
+            manifest = self.manifest()
+            properties = ndk / "source.properties"
+            properties.write_text("Pkg.Desc = Android NDK\nPkg.Revision = 30.0.14904198\n", encoding="utf-8")
             record = configure_record(build)
-        self.assertEqual(record["options"]["CMAKE_TOOLCHAIN_FILE"], "android.toolchain.cmake")
+            manifest["configure"] = record
+            self.assertEqual(record["options"]["CMAKE_TOOLCHAIN_FILE"], "android.toolchain.cmake")
+            self.assertEqual(record["options"].get("CMAKE_ANDROID_NDK_VERSION"), "30.0.14904198")
+            self.assertEqual(android_platform_violations("android-arm64-v8a", manifest), [])
+
+            override = root / "custom-ndk"
+            override.mkdir()
+            (override / "source.properties").write_text("Pkg.Revision = 29.0.14206865\n", encoding="utf-8")
+            cache.write_text(cache_entries + f"ANDROID_NDK:PATH={override}\n", encoding="utf-8")
+            manifest["configure"] = configure_record(build)
+            self.assertEqual(manifest["configure"]["options"].get("CMAKE_ANDROID_NDK_VERSION"), "29.0.14206865")
+            self.assertEqual(android_platform_violations("android-arm64-v8a", manifest),
+                             ["Android closure requires NDK 30.0.14904198"])
+
+            cache.write_text(cache_entries + "CMAKE_ANDROID_NDK_VERSION:STRING=30.0.14904198\n", encoding="utf-8")
+            for contents, revision in (
+                    ("Pkg.Revision = 29.0.14206865\n", "29.0.14206865"),
+                    ("Pkg.Revision = invalid\n", None),
+                    ("Pkg.Revision = 30.0.14904198\nPkg.Revision = 29.0.14206865\n", None),
+                    (None, None)):
+                with self.subTest(contents=contents):
+                    if contents is None:
+                        properties.unlink()
+                    else:
+                        properties.write_text(contents, encoding="utf-8")
+                    record = configure_record(build)
+                    manifest["configure"] = record
+                    self.assertEqual(record["options"].get("CMAKE_ANDROID_NDK_VERSION"), revision)
+                    self.assertEqual(android_platform_violations("android-arm64-v8a", manifest),
+                                     ["Android closure requires NDK 30.0.14904198"])
+
 
 class ProducerAttributionTests(unittest.TestCase):
     SDL_REVISION = "@build/_deps/sdl3-build/include-revision/SDL3/SDL_revision.h"

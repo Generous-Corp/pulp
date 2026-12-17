@@ -1904,9 +1904,10 @@ def android_platform_violations(platform: str, manifest: dict) -> list[str]:
     if options.get("CMAKE_ANDROID_NDK_VERSION") != ANDROID_NDK_REVISION:
         violations.append(f"Android closure requires NDK {ANDROID_NDK_REVISION}")
     expected_dir = "android-gpu" if expected_abi == "arm64-v8a" else "android-gpu-x86_64"
-    links = [link for target in manifest.get("targets", []) for link in target.get("external_link_inputs", [])
+    targets = manifest.get("targets", [])
+    links = [link for target in targets for link in target.get("external_link_inputs", [])
              if isinstance(link, dict) and link.get("dependency") == "skia"]
-    if not links:
+    if not links and any(target.get("name") == "pulp-canvas" for target in targets):
         violations.append("Android closure records no Skia link input")
     for link in links:
         path = str((link.get("archive") or {}).get("path", ""))
@@ -1915,14 +1916,27 @@ def android_platform_violations(platform: str, manifest: dict) -> list[str]:
     return violations
 
 
+def android_ndk_revision(ndk: Path) -> str | None:
+    if not ndk.is_absolute():
+        return None
+    try:
+        properties = (ndk / "source.properties").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    revisions = re.findall(r"^[ \t]*Pkg\.Revision[ \t]*=(.*)$", properties, re.M)
+    if len(revisions) == 1 and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", revisions[0].strip()):
+        return revisions[0].strip()
+    return None
+
+
 def configure_record(build: Path) -> dict:
     """The configure a closure came from: its Pulp options and identity.
 
     Every ``PULP_*`` option (BOOL or STRING) is recorded, with the derived
     ``PULP_HAS_*`` results, the build type and the target system and
     processor. iOS also records the SDK name and requested architectures.
-    An iOS SDK path becomes its SDK name. An Android toolchain path remains
-    its canonical path suffix. Other host locations become
+    An iOS SDK path becomes its SDK name. Android records the toolchain name
+    and the NDK revision from its source.properties. Other host locations become
     ``@host-path``.
     """
     cache = _cmake_cache_typed(build)
@@ -1938,8 +1952,7 @@ def configure_record(build: Path) -> dict:
             except (OSError, ValueError):
                 options[key] = "@host-path"
         elif (key.startswith("PULP_") and kind in {"BOOL", "STRING"}) or (key.startswith("PULP_HAS_") and kind == "INTERNAL") \
-                or key == "CMAKE_BUILD_TYPE" or key in {"ANDROID_ABI", "ANDROID_PLATFORM",
-                                                         "CMAKE_ANDROID_NDK_VERSION", "CMAKE_TOOLCHAIN_FILE"}:
+                or key in {"CMAKE_BUILD_TYPE", "ANDROID_ABI", "ANDROID_PLATFORM", "CMAKE_TOOLCHAIN_FILE"}:
             options[key] = "@host-path" if host_path(value) else value
     system = {}
     for candidate in sorted((build / "CMakeFiles").glob("*/CMakeSystem.cmake")):
@@ -1966,8 +1979,13 @@ def configure_record(build: Path) -> dict:
                 system["CMAKE_SYSTEM_PROCESSOR"] = value
     if system.get("CMAKE_SYSTEM_NAME") == "Android" and "CMAKE_TOOLCHAIN_FILE" in cache:
         toolchain = cache["CMAKE_TOOLCHAIN_FILE"][1].replace("\\", "/")
-        options["CMAKE_TOOLCHAIN_FILE"] = "android.toolchain.cmake" \
-            if toolchain.endswith("/build/cmake/android.toolchain.cmake") else "@host-path"
+        options["CMAKE_TOOLCHAIN_FILE"] = "@host-path"
+        if toolchain.endswith("/build/cmake/android.toolchain.cmake") and Path(toolchain).is_absolute():
+            options["CMAKE_TOOLCHAIN_FILE"] = "android.toolchain.cmake"
+            ndk = cache.get("ANDROID_NDK", ("", ""))[1]
+            ndk_root = Path(ndk) if ndk else Path(toolchain).parents[2]
+            if revision := android_ndk_revision(ndk_root):
+                options["CMAKE_ANDROID_NDK_VERSION"] = revision
     options.update(system)
     options.update(cxx_compiler_options(build))
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":
