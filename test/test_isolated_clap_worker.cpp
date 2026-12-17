@@ -734,6 +734,7 @@ TEST_CASE("Isolated CLAP graph refuses saving and parameter writes without fault
 
 TEST_CASE("Isolated CLAP cross-process publication wraps slots with changing audio",
           "[host][isolation]") {
+    Witness witness;
     auto result = load_isolated_clap(options());
     REQUIRE(result);
     REQUIRE(result.slot->prepare(48000, 64));
@@ -748,8 +749,14 @@ TEST_CASE("Isolated CLAP cross-process publication wraps slots with changing aud
         // This checks ownership and sample identity, not a scheduling budget.
         // Keep explicit functional slack on shared CI hosts; paced RT admission
         // requires a separate quiet-host qualification lane.
-        if (block)
+        // The host reads block N-1's completion while submitting block N, so
+        // wait for the worker to have finished it (the sibling cases do the
+        // same). The fixed sleep alone let a late worker latch
+        // deadline_missed on a loaded gate VM (reason 7 at publication 27).
+        if (block) {
+            wait_for_previous_block(block, result.control->status().worker_pid);
             std::this_thread::sleep_for(100ms);
+        }
         buffers.process(*result.slot);
         INFO("publication=" << block);
         REQUIRE(result.control->status().reason == IsolationReason::none);
