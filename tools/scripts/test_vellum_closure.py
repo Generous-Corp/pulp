@@ -1450,6 +1450,8 @@ class AndroidPlatformClosureTests(unittest.TestCase):
             for contents, revision in (
                     ("Pkg.Revision = 29.0.14206865\n", "29.0.14206865"),
                     ("Pkg.Revision = invalid\n", None),
+                    ("Pkg.Revision = 29.0.14206865-beta1\n", "29.0.14206865"),
+                    ("Pkg.Revision = 30.0.14904198-preview\n", None),
                     ("Pkg.Revision = 30.0.14904198\nPkg.Revision = 29.0.14206865\n", None),
                     (None, None)):
                 with self.subTest(contents=contents):
@@ -1462,6 +1464,19 @@ class AndroidPlatformClosureTests(unittest.TestCase):
                     self.assertEqual(record["options"].get("CMAKE_ANDROID_NDK_VERSION"), revision)
                     self.assertEqual(android_platform_violations("android-arm64-v8a", manifest),
                                      ["Android closure requires NDK 30.0.14904198"])
+
+
+    def test_preview_ndk_revision_records_its_base_version(self):
+        from vellum_closure import android_ndk_revision
+
+        with tempfile.TemporaryDirectory() as td:
+            ndk = Path(td) / "ndk"
+            ndk.mkdir()
+            (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = 30.0.14904198-beta1\n",
+                                                  encoding="utf-8")
+            self.assertEqual(android_ndk_revision(ndk), "30.0.14904198")
+            (ndk / "source.properties").write_text("Pkg.Revision = 30.0.14904198-beta1x\n", encoding="utf-8")
+            self.assertIsNone(android_ndk_revision(ndk))
 
 
 class ProducerAttributionTests(unittest.TestCase):
