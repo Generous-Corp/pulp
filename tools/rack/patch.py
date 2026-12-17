@@ -8319,6 +8319,17 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             misses=len(topology) + len(diagnosis.behaviour) +
                    len(diagnosis.modifiers) + len(diagnosis.deferred) +
                    (1 if verdict == SILENT else 0)))
+        # A measured musical verdict is evidence about the rendered result,
+        # not a technical defect the same unconstrained model retry can repair.
+        # Keep the patch and its report for handoff. Technical failures remain
+        # retryable through the topology, modifier, silence, and crash paths.
+        if (effective_claimed.gating and diagnosis.behaviour and
+                not topology and not diagnosis.modifiers and
+                verdict != SILENT and
+                any("acid behavior FAIL:" in item for item in diagnosis.behaviour)):
+            print("  no automatic retry: measured acid behavior is a "
+                  "musical verdict, not a technical patch failure.", flush=True)
+            break
         model_actionable = bool(topology or diagnosis.behaviour or
                                 diagnosis.modifiers or verdict == SILENT)
         # UNMEASURED evidence blocks a full-success claim but is not an edit
