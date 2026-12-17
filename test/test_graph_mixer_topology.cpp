@@ -72,8 +72,9 @@ TEST_CASE("Mixer buses and return deliver every path to the master on the same s
                 const auto expected = impulse(kArrival, gain);
                 CHECK(render(input, {.parallel = parallel, .stem = stem}) == expected);
                 if (stem == Stem::kDry) {
-                    const auto broken = render(input, {.parallel = parallel, .stem = stem,
-                                                        .missing = MissingCompensation::kReturn});
+                    const auto broken = render(input, {.parallel = parallel,
+                                                       .stem = stem,
+                                                       .missing = MissingCompensation::kReturn});
                     CHECK(broken == impulse(kImpulse + 13, gain));
                 }
             }
