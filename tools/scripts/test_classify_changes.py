@@ -1054,9 +1054,12 @@ class EntryDeltaClassTests(unittest.TestCase):
 class CodeqlDocsSkipTests(unittest.TestCase):
     """CodeQL's paths-ignore is the classifier's, and skips only docs."""
 
-    def test_workflow_uses_the_classifier_list(self) -> None:
-        self.assertEqual(_workflow_paths_ignore("codeql-advanced.yml"),
-                         list(classify.DOCS_PATHS_IGNORE))
+    def test_workflow_has_no_pull_request_trigger(self) -> None:
+        # CodeQL runs on main and the schedule only; a pull_request block would
+        # bring back the hosted macOS Swift autobuild on every PR.
+        self.assertEqual(_workflow_event_block("codeql-advanced.yml", "pull_request"), [])
+        # Negative control: the same reader sees a trigger that exists.
+        self.assertTrue(_workflow_event_block("codeql-advanced.yml", "push"))
 
     def test_every_docs_only_diff_is_skipped(self) -> None:
         for files, expected in IMPACT_TABLE:
