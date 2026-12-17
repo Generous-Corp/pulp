@@ -6368,13 +6368,24 @@ bisectable.
       no bump PR open, the drain holds a new one while other PRs wait in the
       merge queue and the last bump landed under `PULP_BUMP_COALESCE_MINUTES`
       (120) ago, so one bump PR covers many merges instead of each merge
-      spending a queue validation on its own. It opens when the queue drains,
-      the window ends (the `*/15` drain), or on a `release_now: true` dispatch.
-      The pending-intent grace (210 min) must stay above window + cadence +
-      queue validation; raise both together. Do not name a test file's stem in
+      spending a queue validation on its own. This rule stops holding when the
+      queue drains or the window ends (the `*/15` drain), but the PR opens only
+      once release spacing also allows it, or on a `release_now: true`
+      dispatch. The pending-intent grace (210 min) must stay above window +
+      cadence + queue validation; raise both together. Do not name a test file's stem in
       a comment of a reachable script such as `version_at_land.py`: the
       changed-surface reachability scan treats the mention as a call and
       unmaps that test and everything it imports from its bounded family.
+  - **A green `spaced` drain is a deliberate hold, not a lost bump.** The
+      rule spaces every bump PR (an SDK bump's `vX.Y.Z` tag runs the Mac CLI
+      builds), so with no bump PR open the drain holds a new one until
+      `PULP_RELEASE_MIN_SPACING_MINUTES` (360) have passed since the last
+      verified release-bot bump landed (signed by a key
+      `release_bot_signing.json` pins), even on an empty merge queue. Only a
+      `release_now: true` dispatch bypasses it (a due plugin patch waits too).
+      A red `spacing-unverified` drain is the gate failing closed: the open-PR
+      lookup failed or no verified bump landing was found. The liveness alarm
+      reads the same spacing value and counts its grace from eligibility.
   - **A plugin-only patch intent is held, not lost.** With no bump PR open
       and only `plugin=patch` pending, the PR-route drain reports `held` and
       opens nothing. The intent rides the next bump another surface needs (or
@@ -6389,7 +6400,7 @@ bisectable.
       gets the normal 210 min counted from that landing, but never a later
       deadline than it already had. The hold needs a confirmed absence of a
       bump PR (a failed lookup does not hold), and a due release skips new-PR
-      coalescing.
+      coalescing but not the release spacing.
   - **Intent is read `--no-merges`-scoped.** `version_at_land.intent_trailers`
     reads `Version-Bump:` trailers only from the range's NON-merge commits
     (`git_range_trailers(..., no_merges=True)`). A "Merge origin/main into
@@ -14592,9 +14603,9 @@ timings rather than on a runner's scheduler.
 
 ## Off-gate lanes report through one workflow
 
-A lane that runs nightly, postsubmit or by dispatch calls `.github/workflows/offgate-report.yml` from a final `offgate-report` job (`needs: [<lane jobs>]`, `if: always()`, `permissions: contents: read, issues: write`, `conclusion: ${{ needs.<job>.result }}`). `tools/ci/offgate_report.py` keeps ONE open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<main-broken|release|advisory>`, plus `PARKED/<platform>` for linux or windows): a red, cancelled, startup_failure or timed_out run opens it or comments on it, the next green run comments and closes it, and `skipped` writes nothing. Writes happen only when `report_issue` is true and `github.ref` is `refs/heads/main`, never on the event name, and every write is best effort so the report cannot turn a lane red. Never make the report job a required check.
+A lane that runs nightly, postsubmit or by dispatch calls `.github/workflows/offgate-report.yml` from a final `offgate-report` job (`needs: [<lane jobs>]`, `if: always()`, `permissions: contents: read, issues: write, actions: read`, `conclusion: ${{ needs.<job>.result }}`). `tools/ci/offgate_report.py` keeps ONE open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<main-broken|release|advisory>`, plus `PARKED/<platform>` for linux or windows): a red, cancelled, startup_failure or timed_out run opens it or comments on it, the next green run comments and closes it, and `skipped` writes nothing. Writes happen only when `report_issue` is true and `github.ref` is `refs/heads/main`, never on the event name, and every write is best effort so the report cannot turn a lane red. Never make the report job a required check.
 
-Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severity, `max_hours` between runs). `offgate-heartbeat.yml` reads it every 6 hours and reports a lane whose newest run on main is older than `max_hours`, which is how a disabled schedule or a `startup_failure` (no jobs, so no report job) is noticed. `tools/ci/test_offgate_report.py` fails if a manifest lane's job does not call the reusable workflow. Dry-run the issue logic with `python3 tools/ci/offgate_report.py plan <recorded.json>`. A lane that already keeps its own tracker (nightly full build, nightly intel, iOS compile gate, debug-O0, software GPU proof, cross-platform check) moves onto this one when its owning change next touches it.
+Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severity, `area`, `max_hours` between runs, optional `watch_job` and `repro`). `area` becomes an `area:<x>` label, so every issue carries exactly `ci-offgate`, `severity:*`, `area:*` and `PARKED/<platform>`; do not add another label scheme. A lane with `"job": null` has no report job yet: the heartbeat reads its newest completed run on main (or just the job named by `watch_job`) and opens, updates and closes the same issue, so a lane can be tracked without editing its workflow. The issue body names the workflow and job, the first failing step with a ~30 line log excerpt, the last green sha with a compare link, the repro command and a Pick up section. `offgate-heartbeat.yml` reads it every 6 hours and reports a lane whose newest run on main is older than `max_hours`, which is how a disabled schedule or a `startup_failure` (no jobs, so no report job) is noticed. `tools/ci/test_offgate_report.py` fails if a manifest lane's job does not call the reusable workflow. Dry-run the issue logic with `python3 tools/ci/offgate_report.py plan <recorded.json>`. A lane that already keeps its own tracker (nightly full build, nightly intel, iOS compile gate, debug-O0, software GPU proof, cross-platform check) moves onto this one when its owning change next touches it.
 
 ## Python test entrypoint last
 
