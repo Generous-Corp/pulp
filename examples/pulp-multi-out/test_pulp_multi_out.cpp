@@ -267,11 +267,12 @@ midi::MidiBuffer same_block_note() {
 
 double energy(std::span<const float> ch, std::size_t begin, std::size_t end) {
     double acc = 0.0;
-    for (std::size_t i = begin; i < end; ++i) acc += static_cast<double>(ch[i]) * ch[i];
+    for (std::size_t i = begin; i < end; ++i)
+        acc += static_cast<double>(ch[i]) * ch[i];
     return acc;
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("multi-out synth sounds a note-on/off pair inside one block",
           "[example-midi-offsets][multi-out]") {
