@@ -1,12 +1,10 @@
 # Windows and Linux CLAP editor A/B
 
-Use the same Pulp revision, release configuration and PulpGain CLAP product in two build
-directories. Enable `PULP_BUILD_EXAMPLES` and `PULP_BUILD_EDITOR_AB_NONMAC`. Set
-`PULP_UI_FROM_VELLUM_IN_TREE=OFF` for A and `ON` for B. B needs a Vellum SDK for
-the exact platform and the Vellum audio and graph integration options. Use the
-same native architecture and render configuration for both. Build `PulpGain_CLAP`
-in each directory and `pulp-editor-ab-nonmac-probe` once. The probe links the
-CLAP headers and OS APIs.
+The native probe is not part of this change. Pass a built probe with `--probe`; it is
+tracked in pulp#13864 and preserved on branch `editor-ab/nonmac-probe`. Use the same Pulp
+revision, release configuration and PulpGain CLAP product in two build directories, with
+`PULP_UI_FROM_VELLUM_IN_TREE=OFF` for A and `ON` for B (B needs a Vellum SDK for the exact
+platform and the Vellum audio and graph integration options).
 
 Use an isolated Windows desktop session or Linux Xvfb display. The host embeds
 the editor through CLAP and needs no DAW or audio device. Keep the top-left
