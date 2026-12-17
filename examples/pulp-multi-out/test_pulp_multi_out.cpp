@@ -3,6 +3,7 @@
 // process(ProcessBuffers&) surface — the format-agnostic contract every adapter
 // (VST3, CLAP, AU v2) relies on.
 
+#include "agent_toolkit_synth.hpp"
 #include "multi_out_synth.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,7 +15,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <span>
+#include <vector>
 
 using namespace pulp;
 using namespace pulp::examples::multi_out;
@@ -236,4 +239,93 @@ TEST_CASE("multi-out: reusable instances keep parameter state independent",
     REQUIRE(unity > 1e-4f);
     REQUIRE(half > 1e-4f);
     REQUIRE(std::abs(half / unity - 0.5f) < 0.03f);
+}
+
+// ── MIDI sample offsets ───────────────────────────────────────────────────────
+// The shipped synth examples apply MIDI at each event's sample_offset: a
+// note-on and note-off inside one block still sound for the frames between
+// them. These live with the examples, not in a core test, so core tests never
+// use a demo as their subject. The agent-toolkit synth is covered here because
+// this target already owns the example MIDI-offset assertions, and a second
+// test translation unit would add header fan-out.
+namespace {
+
+constexpr std::size_t kOffsetBlock = 512;
+constexpr int kNoteOn = 16;
+constexpr int kNoteOff = 300;
+
+midi::MidiBuffer same_block_note() {
+    midi::MidiBuffer buf;
+    auto on = midi::MidiEvent::note_on(0, 69, 100);
+    on.sample_offset = kNoteOn;
+    buf.add(on);
+    auto off = midi::MidiEvent::note_off(0, 69, 0);
+    off.sample_offset = kNoteOff;
+    buf.add(off);
+    return buf;
+}
+
+double energy(std::span<const float> ch, std::size_t begin, std::size_t end) {
+    double acc = 0.0;
+    for (std::size_t i = begin; i < end; ++i)
+        acc += static_cast<double>(ch[i]) * ch[i];
+    return acc;
+}
+
+} // namespace
+
+TEST_CASE("multi-out synth sounds a note-on/off pair inside one block",
+          "[example-midi-offsets][multi-out]") {
+    state::StateStore store;
+    Processor proc;
+    proc.set_state_store(&store);
+    proc.define_parameters(store);
+    format::PrepareContext ctx;
+    ctx.sample_rate = 48000;
+    ctx.max_buffer_size = kOffsetBlock;
+    proc.prepare(ctx);
+
+    MultiOutHarness harness(kOffsetBlock);
+    auto midi_in = same_block_note();
+    midi::MidiBuffer midi_out;
+    format::ProcessContext pctx;
+    pctx.sample_rate = 48000;
+    pctx.num_samples = kOffsetBlock;
+    auto buffers = harness.buffers();
+    proc.process(buffers, midi_in, midi_out, pctx);
+
+    const auto ch = std::as_const(harness.out_views[0].buffer).channel(0);
+    REQUIRE(energy(ch, kNoteOn, kNoteOff) > 1e-3);
+    // Nothing is audible before the note-on frame.
+    REQUIRE(energy(ch, 0, kNoteOn) == 0.0);
+}
+
+TEST_CASE("agent-toolkit synth sounds a note-on/off pair inside one block",
+          "[example-midi-offsets][agent-toolkit]") {
+    state::StateStore store;
+    agent_toolkit_synth::Synth synth;
+    synth.set_state_store(&store);
+    synth.define_parameters(store);
+    format::PrepareContext ctx;
+    ctx.sample_rate = 48000;
+    ctx.max_buffer_size = kOffsetBlock;
+    synth.prepare(ctx);
+
+    audio::Buffer<float> out(2, kOffsetBlock);
+    audio::Buffer<float> in(0, kOffsetBlock);
+    auto out_view = out.view();
+    auto in_view = std::as_const(in).view();
+    auto midi_in = same_block_note();
+    midi::MidiBuffer midi_out;
+    format::ProcessContext pctx;
+    pctx.sample_rate = 48000;
+    pctx.num_samples = kOffsetBlock;
+    synth.process(out_view, in_view, midi_in, midi_out, pctx);
+
+    const auto ch = std::as_const(out).channel(0);
+    REQUIRE(energy(ch, kNoteOn, kNoteOff) > 1.0);
+    // Silent before the note-on and after the note-off, so the audio is
+    // anchored to the offsets rather than just being non-zero somewhere.
+    REQUIRE(energy(ch, 0, kNoteOn) == 0.0);
+    REQUIRE(energy(ch, kNoteOff, kOffsetBlock) == 0.0);
 }

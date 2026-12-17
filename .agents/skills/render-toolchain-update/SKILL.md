@@ -43,7 +43,9 @@ default pin for a milestone update.
 
 Keep these values distinct in notes and manifests:
 
-- `skia`: exact commit at `refs/heads/chrome/mNNN` used by skia-builder.
+- `built_skia`: exact Skia commit used by skia-builder, from the published
+  `skia-release-lock.json`.
+- `skia`: Chromium's raw Skia pin from the milestone branch DEPS.
 - `built_dawn`: Dawn from that Skia commit's own `DEPS`; this is the Dawn actually
   compiled into the Skia/Dawn artifacts.
 - `v8`: V8 from Chromium `refs/branch-heads/<branch>` DEPS for milestone NNN, after
@@ -52,13 +54,20 @@ Keep these values distinct in notes and manifests:
 - `dawn`: Chromium's Dawn pin. It can differ from `built_dawn`; record the mismatch.
   Do not claim all three are one identical Chromium DEPS tuple when it differs.
 
-`v8-builder/tools/milestone_pin.py` resolves and enforces this contract. For example:
+Set `milestone` to the target Chromium milestone. For a prepublication check,
+`v8-builder/tools/milestone_pin.py` can resolve the current Skia branch and
+Chromium DEPS:
 
 ```bash
-python3 ../v8-builder/tools/milestone_pin.py 157 \
-  --skia-release-tag chrome/m157 > /tmp/m157-render-lock.json
-python3 -m json.tool /tmp/m157-render-lock.json
+skia_tag="chrome/m${milestone:?set target Chromium milestone}"
+python3 ../v8-builder/tools/milestone_pin.py "$milestone" --skia-release-tag "$skia_tag"
 ```
+
+After publication, read `built_skia` and `built_dawn` from `skia-release-lock.json`
+for the selected provider. Pass both to the resolver with `--built-skia` and
+`--built-dawn`. Use the release's locked commits for pinning because branch heads move.
+The resolver accepts the canonical `chrome/mNNN` identity. Keep any
+`chrome/mNNN-attested.N` tag in the archive URLs and record its exact digests.
 
 The result must have the requested `milestone`, `skia_release_tag`, exact Chromium
 `skia`/`v8`/`dawn` SHAs, and exact `built_skia`/`built_dawn` provider SHAs. False
@@ -80,8 +89,8 @@ For a historical Skia release or recovery, manually start the same idempotent la
 ```bash
 ghapp workflow run matched-milestone.yml \
   --repo danielraffel/v8-builder \
-  -f milestone=157 \
-  -f skia_release_tag=chrome/m157
+  -f milestone="$milestone" \
+  -f skia_release_tag="$skia_tag"
 ```
 
 Do not update Pulp's V8 pin until that matched release is published and every requested
@@ -94,11 +103,15 @@ Present the Skia/Dawn and V8 release URLs together as the milestone collection, 
 download only the assets the user needs:
 
 ```bash
-ghapp release view chrome/m157 --repo danielraffel/skia-builder --json url
+ghapp release view "$skia_tag" --repo danielraffel/skia-builder --json url
 ghapp release list --repo danielraffel/v8-builder --limit 100 --json tagName \
-  --jq '.[] | select(.tagName | startswith("v8-m157-")) |
-    "https://github.com/danielraffel/v8-builder/releases/tag/\(.tagName)"'
+  --jq ".[] | .tagName | select(startswith(\"v8-m${milestone}-\")) |
+    \"https://github.com/danielraffel/v8-builder/releases/tag/\(.)\""
 ```
+
+Treat these V8 tags as candidates. Check each candidate's `release-metadata.json`
+against the exact Chromium V8 revision and published Skia and Dawn commits.
+Several releases can share a milestone prefix, and their order cannot establish a match.
 
 The collection is a provenance and compatibility convenience, not one combined archive:
 Skia/Dawn, V8, or both may be consumed independently.
@@ -185,6 +198,9 @@ retain those fields in the PR/landing evidence.
 
    Then grep `core`, `test`, `tools`, `examples` and `apple` for each hit. Test
    files count: CI compiles them on every lane.
+
+   Check type changes as well as removed names. Skia widened `SkImage::uniqueID()`
+   to 64 bits, so the Graphite image cache must preserve the full ID in its key.
 2. Inspect the published Skia release with `ghapp release view chrome/mNNN --repo
    danielraffel/skia-builder --json assets,publishedAt`. Update every platform URL and
    SHA-256 in `tools/deps/manifest.json`; do not omit Windows, Linux ARM64, Apple device
@@ -666,7 +682,7 @@ it and fails closed on a malformed field or a digest mismatch, and
 the release moves, do not hand-edit: run
 
 ```bash
-python3 tools/deps/pulp_lock_update.py --tag v0.2.4 [--dry-run]   # or --latest
+python3 tools/deps/pulp_lock_update.py --tag "$vellum_tag" --dry-run
 ```
 
 It reads the release read-only (`--ghread` routes the API calls through the
@@ -675,10 +691,10 @@ downloads the SDK and gpu-runtime archives into a temporary directory and hashes
 them (never extracting), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
 `SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
-neither has it, or both disagree, it refuses. This is a same-origin integrity check (the archives match the
-checksums published in the same release), not proof of authenticity: it does not
-check the release's immutable flag, per-asset API digests or attestation, so the
-reviewer of the bump PR is the second check. Only after every check passes does it
+neither has it, or both disagree, it refuses. The release must be immutable and
+GitHub's per-asset SHA-256 digests must agree with the published checksums. The
+reviewer still verifies release authorship. Drop `--dry-run` after the preview
+passes to write the coordinated pin. Only after every check passes does it
 write `pulp.lock` and the mirrors the strict audit requires to agree with it (the
 `vellum-gpu-runtime` and `vellum-sdk` entries and the Skia
 `vellum_renderer_drift_check.commit` in `tools/deps/manifest.json`,
