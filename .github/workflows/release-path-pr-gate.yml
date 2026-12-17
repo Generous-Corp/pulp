@@ -443,6 +443,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: read
     uses: ./.github/workflows/offgate-report.yml
     with:
       lane: release-path-nightly
