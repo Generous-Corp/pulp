@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261215-main-thread-shared-source",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-15T10:23:11Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/platform/include/pulp/platform/main_thread.hpp",
+    "core/platform/src/main_thread.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Fixes nested-run-loop starvation of later scopes and the shared source retaining its pending storage. Vellum is past its framework transfer, so it re-ports main_thread.cpp and main_thread.hpp itself into framework/ at the merged commit.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1219",
+  "covers_commits": [
+    "c3c5faf1099a3f522191ea203ae447efa6ad8d12"
+  ]
+}

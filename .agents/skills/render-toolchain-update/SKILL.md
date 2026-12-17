@@ -820,3 +820,7 @@ lacks the field. Rules that keep the anchor honest:
 nor `GITHUB_TOKEN` is, so a release job fails early instead of hitting a 403
 late. Outside CI it prints a one-line warning and fetches anonymously within
 GitHub's rate limit, so local and external-cloner use is unchanged.
+
+## iOS archives come from the attested release
+
+The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.

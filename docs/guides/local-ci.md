@@ -9610,8 +9610,46 @@ changed-surface families check.
 
 ## Off-gate lane failure reporting
 
-Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write` and `contents: read`, every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's expected cadence, and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
+Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write`, `contents: read` and `actions: read` (to quote the failing log), every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's severity, `area` label and expected cadence (a lane with `"job": null` is read by the heartbeat from its newest completed run instead of a report job), and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
 
 ## Commit IDs are 40 or 64 hex
 
 The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queue checks in `build.yml`, `macos-ci-arm-refusal.yml` and `macos-tier-record.yml` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63. The Apple `cdhash` stays 40 hex.
+
+## A daily Linux run dispatches build.yml
+
+`linux-nightly.yml` runs at 10:07 UTC and dispatches `build.yml` on `main` with
+`run_windows=false` and `run_macos=false`, a Linux-only dispatch. The
+`run_macos` input defaults to true; only a plain `workflow_dispatch` honours
+it, and a dispatch with a `pr_number` always keeps the macOS leg because it is
+that pull request's required `macos` gate. On a Linux-only dispatch the
+`macos` aliases (`macos`, `macos-cheap-first-blocked`) neither run nor take the
+`macos` name, and the run has its own concurrency group
+(`build-linux-only-<ref>`, only when `pr_number` is empty), so it cannot cancel a push build of `main` or be
+replaced by one.
+
+The launcher passes a unique `correlation_id`, finds the run by the
+`dispatch-correlation <id>` step that carries it (`tools/ci/bind_dispatch_run.py`,
+so a concurrent dispatch is never mistaken for it), waits for that run and reports its terminal outcome
+through `offgate-report.yml`: a failed, cancelled or never-started Linux run
+opens the `off-gate red: linux-nightly` issue, and the lane is registered in
+`tools/ci/offgate-lanes.json` (36 hours, `schedule` runs only) so
+`offgate-heartbeat.yml` reports it if its scheduled run stops. It is advisory.
+Known failures are tracked in
+https://github.com/Generous-Corp/pulp/issues/13789.
+
+`linux-nightly.yml` runs on `schedule` only and has no `workflow_dispatch`.
+Its dispatch job holds `actions: write` and its reporter `issues: write`, and
+GitHub runs a `schedule` event from the latest commit on the default branch,
+so a topic branch cannot supply the code that runs with those tokens. A
+`workflow_dispatch` can select any branch and runs that branch's copy. For a
+manual Linux run, dispatch `build.yml` directly; it reports no off-gate
+outcome:
+
+```bash
+gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
+```
+
+Every job in `linux-nightly.yml` declares its own `permissions:`, so none
+inherits the repository default token. `tools/ci/test_build_pr_dispatch.py`
+pins its trigger set (exactly `schedule`) and each write grant.

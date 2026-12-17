@@ -48,6 +48,22 @@ from ctest_scheduling_policy import (
 )
 
 MINIMUM_EXPECTED_TESTS = 100
+SELF_NAME = "ctest-scheduling-contract"
+
+# The three load-sensitive Python selftests share one lock so they never run
+# beside each other: running together stretched the longest past its budget.
+HEAVY_PYTHON_LOCK = "pulp_python_heavy_selftests"
+HEAVY_PYTHON_TESTS = (
+    row("deps-audit-vellum-drift-selftest", companion=SELF_NAME),
+    # Registered in quality_tests.cmake's UNIX-only block. CMake passes
+    # --not-registered=reuse-record-selftest when that block is off (native
+    # Windows), from the same variable that gates the block.
+    row("reuse-record-selftest", companion=SELF_NAME),
+    # Registered unconditionally beside format-reloadable-shell-ui-free-closure
+    # in format_legacy_view_tests.cmake, so it is required whenever that sibling is.
+    row("format-core-public-headers-ui-free-closure",
+        companion="format-reloadable-shell-ui-free-closure"),
+)
 
 # A row set that checks almost nothing reads as clean; demand real coverage.
 MINIMUM_CHECKED_ROWS = 3
@@ -57,11 +73,36 @@ def properties(test):
     return {prop["name"]: prop["value"] for prop in test.get("properties", [])}
 
 
-def resolve(registered, entry, failures, skipped):
+def lock_names(props):
+    """Return (names, malformed): RESOURCE_LOCK must be a list of exact names."""
+    value = props.get("RESOURCE_LOCK")
+    if value is None:
+        return [], False
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return value, False
+    return [], True
+
+
+def holds_lock(name, props, lock, failures, detail):
+    names, malformed = lock_names(props)
+    if malformed:
+        failures.append(
+            f"{name}: RESOURCE_LOCK is {props.get('RESOURCE_LOCK')!r}, not a list of "
+            f"lock names, so {lock!r} cannot be checked"
+        )
+        return
+    if lock not in names:
+        failures.append(detail)
+
+
+def resolve(registered, entry, failures, skipped, not_registered=()):
     """Return the registered test for a row, or None after recording why."""
     test = registered.get(entry["name"])
     if test is not None:
         return test
+    if entry["name"] in not_registered:
+        skipped.append(f"{entry['name']}: CMake did not register it in this configuration")
+        return None
     companion = entry["companion"]
     if entry["optional"] or (companion is not None and companion not in registered):
         skipped.append(f"{entry['name']}: not registered in this build")
@@ -78,7 +119,8 @@ def resolve(registered, entry, failures, skipped):
     return None
 
 
-def audit(tests, browser_rows, long_rows, serial_first_rows=()):
+def audit(tests, browser_rows, long_rows, serial_first_rows=(), heavy_rows=(),
+          not_registered=()):
     """Return (failures, skipped, checked) for the rows against registrations."""
     registered = {test["name"]: test for test in tests}
     serial_first = {entry["name"] for entry in serial_first_rows}
@@ -96,11 +138,10 @@ def audit(tests, browser_rows, long_rows, serial_first_rows=()):
                 f"`{BROWSER_LOCK}` lock is the isolation it needs unless the "
                 f"policy lists it as serial-first"
             )
-        if BROWSER_LOCK not in (props.get("RESOURCE_LOCK") or []):
-            failures.append(
-                f"{entry['name']}: launches Chrome without RESOURCE_LOCK "
-                f"{BROWSER_LOCK!r}, so it can overlap another capture"
-            )
+        holds_lock(
+            entry["name"], props, BROWSER_LOCK, failures,
+            f"{entry['name']}: launches Chrome without RESOURCE_LOCK "
+            f"{BROWSER_LOCK!r}, so it can overlap another capture")
     others = [
         properties(test).get("COST") or 0
         for test in tests if test["name"] not in serial_first
@@ -142,6 +183,15 @@ def audit(tests, browser_rows, long_rows, serial_first_rows=()):
                 f"{processors}, RUN_SERIAL={bool(props.get('RUN_SERIAL'))}), so "
                 f"it runs alone after the suite drains whatever its COST"
             )
+    for entry in heavy_rows:
+        test = resolve(registered, entry, failures, skipped, not_registered)
+        if test is None:
+            continue
+        checked += 1
+        holds_lock(
+            entry["name"], properties(test), HEAVY_PYTHON_LOCK, failures,
+            f"{entry['name']}: heavy Python selftest without RESOURCE_LOCK "
+            f"{HEAVY_PYTHON_LOCK!r}, so it can run beside the other two")
     return failures, skipped, checked
 
 
@@ -198,11 +248,89 @@ def self_check():
         raise SystemExit(f"detector self-check failed: unexpected skips {skipped}")
     if checked != 9:
         raise SystemExit(f"detector self-check failed: checked {checked} rows, expected 9")
+    heavy_self_check()
+
+
+SIBLING = "format-reloadable-shell-ui-free-closure"
+
+
+def heavy_self_check():
+    """Prove the heavy-selftest rows pass when right and fail on every drift."""
+    names = [entry["name"] for entry in HEAVY_PYTHON_TESTS]
+
+    def registrations(locks=None, drop=(), sibling=True):
+        locks = locks or {}
+        made = [{"name": SELF_NAME, "properties": []}]
+        if sibling:
+            made.append({"name": SIBLING, "properties": []})
+        for name in names:
+            if name in drop:
+                continue
+            props = []
+            value = locks.get(name, [HEAVY_PYTHON_LOCK])
+            if value is not None:
+                props = [{"name": "RESOURCE_LOCK", "value": value}]
+            made.append({"name": name, "properties": props})
+        return made
+
+    def flagged(tests, not_registered=()):
+        failures, _, _ = audit(tests, (), (), (), HEAVY_PYTHON_TESTS, not_registered)
+        return sorted(line.split(":")[0] for line in failures)
+
+    def expect(label, got, want):
+        if got != sorted(want):
+            raise SystemExit(f"detector self-check failed: {label}: expected "
+                             f"{sorted(want)}, got {got}")
+
+    expect("correct locks", flagged(registrations()), [])
+    for victim in names:
+        for label, value in (
+            ("missing lock", None),
+            ("misspelled lock", [HEAVY_PYTHON_LOCK + "_x"]),
+            ("wrong name", ["pulp_python_heavy_selftest"]),
+            ("lock as a string", HEAVY_PYTHON_LOCK),
+            ("lock as a substring of a string", "x_" + HEAVY_PYTHON_LOCK + "_x"),
+            ("lock list holding a non-string", [HEAVY_PYTHON_LOCK, 3]),
+        ):
+            expect(f"{label} on {victim}",
+                   flagged(registrations({victim: value})), [victim])
+    # A Windows-like configuration: CMake did not register reuse-record-selftest
+    # and says so, so its absence is expected and nothing else is flagged.
+    windows = registrations(drop=("reuse-record-selftest",))
+    expect("windows-like absence told by CMake",
+           flagged(windows, ("reuse-record-selftest",)), [])
+    # The same absence without CMake saying so is a dropped registration.
+    expect("reuse-record dropped on a UNIX configuration",
+           flagged(windows), ["reuse-record-selftest"])
+    # The decision does not excuse other rows.
+    expect("other row dropped while reuse-record is excused",
+           flagged(registrations(drop=("reuse-record-selftest",
+                                       "deps-audit-vellum-drift-selftest")),
+                   ("reuse-record-selftest",)),
+           ["deps-audit-vellum-drift-selftest"])
+    # The format closure is required whenever its sibling is registered...
+    expect("format closure missing while its sibling is registered",
+           flagged(registrations(drop=("format-core-public-headers-ui-free-closure",))),
+           ["format-core-public-headers-ui-free-closure"])
+    # ...and skipped only when the sibling is absent too (same conditions).
+    expect("format closure and its sibling both absent",
+           flagged(registrations(drop=("format-core-public-headers-ui-free-closure",),
+                                 sibling=False)), [])
+    # A string RESOURCE_LOCK must not satisfy the browser check either.
+    browser = [{"name": "b", "properties": [
+        {"name": "RESOURCE_LOCK", "value": "x" + BROWSER_LOCK}]}]
+    failures, _, _ = audit(browser, [row("b")], (), ())
+    if len(failures) != 1:
+        raise SystemExit("detector self-check failed: string browser lock accepted")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
+    parser.add_argument(
+        "--not-registered", action="append", default=[], metavar="TEST",
+        help="a test CMake did not register in this configuration, from the "
+             "same variable that gates it (e.g. reuse-record-selftest without UNIX)")
     args = parser.parse_args()
 
     self_check()
@@ -222,7 +350,8 @@ def main():
         return 1
 
     failures, skipped, checked = audit(
-        tests, BROWSER_TESTS, LONG_TESTS, SERIAL_FIRST_TESTS)
+        tests, BROWSER_TESTS, LONG_TESTS, SERIAL_FIRST_TESTS, HEAVY_PYTHON_TESTS,
+        set(args.not_registered))
     for line in skipped:
         print(f"skipped {line}")
     if failures:
