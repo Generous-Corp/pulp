@@ -399,11 +399,12 @@ TEST_CASE("A v7 track upgrades to v8 and a modulating v8 track refuses to downgr
     SECTION("the refusal belongs to the modulation step, not to later steps") {
         // Negative control: every step above the modulation version is lossless for modulation, so
         // the same bytes reach it and are refused only on the way below it.
-        const auto at_modulation = schemas.migrate(SchemaDomain::Document, "pulp.timeline.track", current,
-                                           kModulationVersion, modulating, {});
+        const auto at_modulation = schemas.migrate(SchemaDomain::Document, "pulp.timeline.track",
+                                                   current, kModulationVersion, modulating, {});
         REQUIRE(at_modulation);
         REQUIRE_FALSE(schemas.migrate(SchemaDomain::Document, "pulp.timeline.track",
-                                      kModulationVersion, kPreModulationVersion, at_modulation.value(), {}));
+                                      kModulationVersion, kPreModulationVersion,
+                                      at_modulation.value(), {}));
     }
 
     SECTION("a macro alone also blocks the downgrade") {

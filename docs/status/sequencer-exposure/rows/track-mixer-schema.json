@@ -28,6 +28,7 @@
     "docs/status/sequencer-exposure/rows/track-mixer-schema.json",
     "test/test_timeline_command_persistence.cpp",
     "test/test_timeline_document_fuzz.cpp",
+    "test/test_timeline_modulation.cpp",
     "test/test_timeline_persistence_registry.cpp",
     "test/test_timeline_schema_codegen.cpp",
     "test/test_timeline_track_mixer.cpp"
