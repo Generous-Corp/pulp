@@ -17,6 +17,7 @@ struct TrackSchemaVersionPolicy {
     std::uint32_t mixer_introduced_version;
     std::uint32_t tuning_introduced_version;
     std::uint32_t modulation_introduced_version;
+    std::uint32_t mixer_flags_introduced_version;
 
     [[nodiscard]] constexpr bool requires_device_chain(std::uint32_t version) const noexcept {
         return version >= device_chain_introduced_version;
@@ -57,7 +58,7 @@ struct TrackSchemaVersionPolicy {
 };
 
 inline constexpr TrackSchemaVersionPolicy track_schema_policy{
-    "pulp.timeline.track", 1, 9, 2, 3, 4, 5, 6, 7, 8, 9,
+    "pulp.timeline.track", 1, 10, 2, 3, 4, 5, 6, 7, 8, 9, 10,
 };
 static_assert(
     track_schema_policy.oldest_readable_version > 0 &&

@@ -48,6 +48,9 @@ description: Build, edit, validate, explain, render, import, or integrate Pulp t
   misleading mismatch.
 - Use the generated schema surfaces to discover command/document shapes; do
   not hand-copy schema vocabularies into a client.
+- Track mixer persistence carries authored `muted`, `phase_inverted`,
+  `solo_safe`, and `soloed` flags alongside gain and pan. Older track documents
+  omit those flags and decode them as false.
 - Use the **live control plane** when the sequencer you need to read or edit is
   already running inside a host, rather than sitting on disk as a document. The
   timeline surfaces above all open a project; `dev.pulp.sequencer/state.read@1`
