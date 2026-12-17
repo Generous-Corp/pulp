@@ -9,6 +9,19 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12991"></a>
+## [1.299.1] - 2026-12-17
+
+- release/version bump ([#13862](https://github.com/Generous-Corp/pulp/pull/13862))
+- build/closure preview ndk ([#13861](https://github.com/Generous-Corp/pulp/pull/13861))
+- feature/pu06 example midi offsets ([#13663](https://github.com/Generous-Corp/pulp/pull/13663))
+- lane/pulp toolchain m161 ready ([#13860](https://github.com/Generous-Corp/pulp/pull/13860))
+- lane/pulp 13525 split s2 ([#13858](https://github.com/Generous-Corp/pulp/pull/13858))
+- lane/pulp android closure validator ([#13859](https://github.com/Generous-Corp/pulp/pull/13859))
+- lane/pulp closure choc portable ([#13857](https://github.com/Generous-Corp/pulp/pull/13857))
+- ci/postsubmit tier ([#13709](https://github.com/Generous-Corp/pulp/pull/13709))
+- lane/pulp prod android closure gate ([#13856](https://github.com/Generous-Corp/pulp/pull/13856))
+
 <a id="v12990"></a>
 ## [1.299.0] - 2026-12-17
 
@@ -14884,6 +14897,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.299.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.299.1
 [1.299.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.299.0
 [1.298.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.298.0
 [1.297.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.297.0
