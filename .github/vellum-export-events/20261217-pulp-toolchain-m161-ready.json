@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "event_id": "20261217-pulp-toolchain-m161-ready",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-17T11:55:16Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/render/src/graphite_image_provider.hpp"
+  ],
+  "vellum_inherits": true,
+  "rationale": "Preserves the full 64-bit SkImage ID in the shared Graphite image-provider cache key so Chromium 161 image identities cannot collide. The next Vellum re-export should carry this compatibility fix.",
+  "covers_commits": [
+    "ae3adb06e7218c4e085594068c556124d0f9ff79"
+  ]
+}
