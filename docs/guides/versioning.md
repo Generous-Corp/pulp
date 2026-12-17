@@ -212,6 +212,8 @@ PR, or dequeue it through the guarded `ghapp` path with a stated reason
 
 ## CI workflow
 
+The `Version & skill sync checks` job exports `PULP_VERIFIED_PR_AUTHOR` from `github.event.pull_request.user.login`. The Dependabot uses-only exemption in `gate_common.py` applies only when that value is `dependabot[bot]`; commit author and committer fields are not evidence, because any committer can set them. Outside CI the variable is unset and the exemption never applies. The exempt range must also be a content-only modification of regular workflow files, checked per path from `git diff --raw`.
+
 `.github/workflows/version-skill-check.yml` runs on every PR to `main` or `develop`. It fetches full history (so `origin/base_ref` is reachable) and invokes the two scripts in `report` mode. Failure blocks merge. Its `concurrency` uses **`cancel-in-progress: false`** (2026-07-21): because it posts the *required* `Enforce version & skill sync` check, cancelling an in-flight run under a churning main would leave that required check stuck at `cancelled` (never `success`), silently blocking merge. Do not flip a required-check gate back to `cancel-in-progress: true`.
 
 Same-repository PR and merge-group runs select the restricted organization
@@ -277,7 +279,11 @@ pre-push hook. It counts the translation units whose static `#include` closure
 contains each tracked header. A tracked header over its `max_tus` ceiling fails
 only when the PR grew it relative to the merge-base, which is the same
 rebase-stable rule the hotspot guard uses. A `Fanout-Grow: <path|all> reason="..."`
-trailer authorizes deliberate growth.
+trailer authorizes deliberate growth. Growth is reported and does not fail only when every new include edge starts in
+a file under the top-level `test/` tree and no production translation unit is added
+(production TU sets are compared, not counts). A name like `test_*.cpp` outside
+`test/` is production, and a new edge from any non-test file, including a public
+header only tests include in the repo, still needs the trailer.
 
 The workflow runs every registration listed in
 `tools/ci/source_selftests.json` with `tools/ci/source_selftests.py run
@@ -364,7 +370,9 @@ There is deliberately no bypass in CI other than the commit trailers. The audit 
 
 Pulp ships on macOS; other platforms are "know they don't break," not the
 product. So CI runs on a per-platform CADENCE, not per-branch: the macOS gate
-+ macOS sanitizers + the required checks run on EVERY PR; heavy advisory /
++ the required checks run on EVERY PR; ASan, TSan and UBSan run on the nightly
+schedule and manual dispatch, and RTSan on manual dispatch only, with an
+off-gate issue opened when a scheduled run fails; heavy advisory /
 secondary-platform lanes (coverage, non-skia-build-guard, android,
 visual-harness, tracing-build, sandbox-e2e, install-consumer-smoke,
 pulp-react-build) moved OFF `pull_request` to `push: main` + nightly +
@@ -507,10 +515,17 @@ release-cli.yml  (build binaries, compose_release_notes.py, GitHub Release body)
 bump PR per merge. While other PRs are waiting in the merge queue and the last
 bump landed under two hours ago (`PULP_BUMP_COALESCE_MINUTES`, default 120), it
 holds the new bump PR, which then covers every merge since the last marker.
-Dispatch `version-at-land.yml` with `release_now: true` when a release needs
-the number sooner. The pending-intent liveness alarm's grace (210 minutes)
-sits above that window. Details: `docs/guides/version-at-land-cutover.md`,
-"Coalescing".
+Bump PRs are also spaced: no new bump PR opens until six hours after the last
+verified release-bot bump landed (`PULP_RELEASE_MIN_SPACING_MINUTES`, default
+360), even when the merge queue is empty. The rule spaces every bump PR; a bump
+that moves the SDK version is tagged `vX.Y.Z`, and that tag runs
+`release-cli.yml`'s CLI builds on the shared self-hosted Macs (plugin-only bumps
+get `plugin-v` tags, which do not). So a bump PR opens only when both the
+coalescing rule and the spacing allow it. Dispatch `version-at-land.yml` with
+`release_now: true` when a release needs the number sooner. The pending-intent
+liveness alarm reads the same spacing value and counts its grace (210 minutes)
+from when the spacing makes an intent eligible. Details:
+`docs/guides/version-at-land-cutover.md`, "Coalescing" and "Release spacing".
 
 The standing PR description is reconciled with its bump commit whenever the
 drain keeps or replaces that head. A failed description read or REST update is

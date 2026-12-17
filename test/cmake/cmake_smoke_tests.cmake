@@ -327,6 +327,21 @@ if(APPLE)
         TIMEOUT 60
         SKIP_RETURN_CODE 77
         SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
+    # The same check under a build directory deep enough that the scan edge's
+    # COMMAND runs to several thousand characters: the edge is read whole, not
+    # through a fixed-length window.
+    string(REPEAT "deep-fixture-directory/" 12 _pulp_auv3_scan_order_deep)
+    add_test(NAME cmake-auv3-host-scan-order-long-path
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/auv3-host-scan-order-long/${_pulp_auv3_scan_order_deep}fixture
+            "-DNINJA=${_pulp_auv3_scan_order_ninja}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_auv3_host_scan_order.cmake)
+    set_tests_properties(cmake-auv3-host-scan-order-long-path PROPERTIES
+        LABELS "cmake;auv3;control"
+        TIMEOUT 60
+        SKIP_RETURN_CODE 77
+        SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
 endif()
 # Toggling pulp_add_binary_data(COMPRESS) in an existing Makefile build dir
 # regenerates the embedded source without a clean reconfigure.
@@ -1349,7 +1364,8 @@ if(Python3_Interpreter_FOUND)
     # point and a TARGET check silently registers nothing. It is the same
     # condition the root CMakeLists uses to add the tool at all, and
     # $<TARGET_FILE:> below resolves at generate time, by which point it exists.
-    if(PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
+    pulp_test_retired_in_vellum_mode(import-layout-parity-gate _pulp_retired)
+    if(PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL AND NOT _pulp_retired)
         add_test(NAME import-layout-parity-gate
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/test_layout_parity_gate.py
@@ -1425,6 +1441,23 @@ if(UNIX)
     add_test(NAME pulp-test-timeout-scaling
         COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_test_timeout.cmake)
     set_tests_properties(pulp-test-timeout-scaling PROPERTIES TIMEOUT 60)
+
+    # Direction check for the AddressSanitizer detector that relaxes the widget
+    # bridge depth-cap assertions.
+    add_executable(pulp-test-address-sanitizer-build-guard
+        test_address_sanitizer_build_guard.cpp)
+    target_link_libraries(pulp-test-address-sanitizer-build-guard PRIVATE
+        Catch2::Catch2WithMain)
+    target_include_directories(pulp-test-address-sanitizer-build-guard PRIVATE
+        ${CMAKE_SOURCE_DIR}/test)
+    if(PULP_SANITIZER STREQUAL "address")
+        target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
+            PULP_TEST_EXPECT_ASAN=1)
+    endif()
+    catch_discover_tests(pulp-test-address-sanitizer-build-guard)
+    add_test(NAME pulp-header-weight-sanitizer-gating
+        COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_header_weight.cmake)
+    set_tests_properties(pulp-header-weight-sanitizer-gating PROPERTIES TIMEOUT 120)
     # Coverage flags are driver-specific: clang-cl rejects -g1, so the
     # Windows coverage leg broke on every -Werror dependency.
     add_test(NAME pulp-coverage-instrumentation-flags

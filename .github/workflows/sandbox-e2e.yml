@@ -18,16 +18,9 @@
 
 name: sandbox-e2e
 
+# Nightly on main plus manual dispatch: an advisory lane that has not failed on
+# a push to main gives the same verdict once a night as after every merge.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "tools/cli/**"
-      - "experimental/pulp-rs/**"
-      - ".claude/commands/**"
-      - ".claude-plugin/**"
-      - "tools/sandbox-e2e/**"
-      - ".github/workflows/sandbox-e2e.yml"
   # Let release workflows call this as a pre-publish gate.
   workflow_call:
 

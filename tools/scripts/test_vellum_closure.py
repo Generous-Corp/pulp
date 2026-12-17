@@ -529,6 +529,22 @@ class ResolverTests(unittest.TestCase):
             self.assertEqual(row["pin"], "unresolved")
             self.assertNotIn("patched", row)
 
+    def test_direct_fetch_checkout_with_pulp_patch_is_portable(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            checkout, build, head = self.make_checkout(root)
+            patch_file = root / "tools/cmake/PulpPatchDep.cmake"
+            patch_file.parent.mkdir(parents=True, exist_ok=True)
+            patch_file.write_text(
+                'function(pulp_patch_dep dir)\n'
+                '    file(WRITE "${dir}/include/a.h" "int patched;\\n")\n'
+                'endfunction()\n', encoding="utf-8")
+            (checkout / "include/a.h").write_text("int patched;\n", encoding="utf-8")
+            row = self.resolver(root, build, head).identify(str(checkout / "include/a.h"))
+            self.assertTrue(row["path"].startswith(f"@external/dep/{head}+patch-"))
+            self.assertEqual(row["sha256"], hashlib.sha256(b"int patched;\n").hexdigest())
+            self.assertEqual(row["patch_set"]["pulp_path"], "tools/cmake/PulpPatchDep.cmake")
+
     def test_untracked_file_in_clean_checkout_is_unresolved(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -1304,7 +1320,17 @@ class IosBuildTargetTests(unittest.TestCase):
             pbxproj = build / "Demo.xcodeproj/project.pbxproj"
             pbxproj.parent.mkdir()
             pbxproj.touch()
+            # SDKROOT=iphonesimulator is resolved through xcrun; a fixture SDK keeps the
+            # result independent of whether the host has Xcode.
+            sdk_directory = make_sdk(build / "iPhoneSimulator26.0.sdk")
+
+            def xcrun(command, **kwargs):
+                found = command[:2] == ["xcrun", "--sdk"] and command[2] == "iphonesimulator"
+                return subprocess.CompletedProcess(command, 0 if found else 1,
+                                                   str(sdk_directory) if found else "", "")
+
             with unittest.mock.patch.dict(os.environ, {"XCODE_XCCONFIG_FILE": ""}), \
+                 unittest.mock.patch("vellum_closure.subprocess.run", side_effect=xcrun), \
                  unittest.mock.patch("vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
                 self.assertEqual(ios_build_violations("ios-simulator-arm64", build, {"demo"}), [])
                 project["objects"]["source"]["settings"]["COMPILER_FLAGS"] = PULP_APPLE_FLAGS
@@ -1317,6 +1343,7 @@ class IosBuildTargetTests(unittest.TestCase):
                     with self.subTest(deployment=version), unittest.mock.patch(
                             "vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
                         self.assertTrue(ios_build_violations("ios-simulator-arm64", build, {"demo"}))
+
                 project["objects"]["demo-release"]["buildSettings"]["IPHONEOS_DEPLOYMENT_TARGET"] = "16.0"
                 with unittest.mock.patch("vellum_closure.subprocess.check_output",
                                          return_value=json.dumps(project)) as reader:
@@ -1331,6 +1358,54 @@ class IosBuildTargetTests(unittest.TestCase):
                             self.assertTrue(ios_build_violations("ios-simulator-arm64", build, {"demo"}))
 
 
+
+class AndroidPlatformClosureTests(unittest.TestCase):
+    def manifest(self, *, abi="arm64-v8a", toolchain=True, archive_dir="android-gpu"):
+        toolchain_file = "/opt/android-sdk/ndk/30.0.14904198/build/cmake/android.toolchain.cmake" if toolchain else ""
+        return {
+            "configure": {
+                "options": {"CMAKE_SYSTEM_NAME": "Android", "CMAKE_TOOLCHAIN_FILE": toolchain_file,
+                            "ANDROID_ABI": abi, "ANDROID_PLATFORM": "android-26",
+                            "CMAKE_ANDROID_NDK_VERSION": "30.0.14904198"},
+                "identity": {"system": "Android"},
+            },
+            "targets": [{"name": "pulp-canvas", "external_link_inputs": [{
+                "dependency": "skia", "archive": {"path": f"@external/skia/{'a' * 40}/build/{archive_dir}/lib/Release/libskia.a"},
+            }]}],
+        }
+
+    def test_android_export_accepts_matching_toolchain_abi_and_archive(self):
+        from vellum_closure import android_platform_violations
+        self.assertEqual(android_platform_violations("android-arm64-v8a", self.manifest()), [])
+        self.assertEqual(android_platform_violations(
+            "android-x86_64", self.manifest(abi="x86_64", archive_dir="android-gpu-x86_64")), [])
+
+    def test_android_export_refuses_wrong_abi(self):
+        from vellum_closure import android_platform_violations
+        self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(abi="x86_64")))
+
+    def test_android_export_refuses_host_configure_without_ndk_toolchain(self):
+        from vellum_closure import android_platform_violations
+        self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(toolchain=False)))
+
+    def test_android_export_refuses_wrong_skia_archive(self):
+        from vellum_closure import android_platform_violations
+        self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(archive_dir="linux-gpu")))
+
+    def test_android_configure_record_keeps_toolchain_identity_portable(self):
+        from vellum_closure import configure_record
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "CMakeCache.txt").write_text(
+                "CMAKE_SYSTEM_NAME:INTERNAL=Android\n"
+                "CMAKE_TOOLCHAIN_FILE:FILEPATH=/opt/android-sdk/ndk/30.0.14904198/build/cmake/android.toolchain.cmake\n"
+                "ANDROID_ABI:STRING=arm64-v8a\nANDROID_PLATFORM:STRING=android-26\n"
+                "CMAKE_ANDROID_NDK_VERSION:INTERNAL=30.0.14904198\n", encoding="utf-8")
+            system = build / "CMakeFiles/fixture/CMakeSystem.cmake"
+            system.parent.mkdir(parents=True)
+            system.write_text('set(CMAKE_SYSTEM_NAME "Android")\nset(CMAKE_SYSTEM_PROCESSOR "aarch64")\n', encoding="utf-8")
+            record = configure_record(build)
+        self.assertEqual(record["options"]["CMAKE_TOOLCHAIN_FILE"], "android.toolchain.cmake")
 
 class ProducerAttributionTests(unittest.TestCase):
     SDL_REVISION = "@build/_deps/sdl3-build/include-revision/SDL3/SDL_revision.h"
@@ -1394,7 +1469,7 @@ class MirroredLinkTests(unittest.TestCase):
         self.assertEqual(unit_manifest_targets(self.UNITS, "canvas"),
                          ["pulp-canvas", "pulp-bundled-fonts", "?pulp-bundled-noto-color-emoji"])
         self.assertEqual(unit_manifest_targets(self.UNITS, "gpu-device-api"),
-                         ["pulp-gpu-device", "?pulp-skia-chromium-raw-ptr-compat"])
+                         ["pulp-gpu-device", "pulp-wgsl", "?pulp-skia-chromium-raw-ptr-compat"])
         self.assertEqual(unit_manifest_targets(self.UNITS, "render-3d"), ["pulp-render"])
         self.assertEqual(unit_manifest_targets(self.UNITS, "design-ir"), ["pulp-view-core"])
         self.assertNotIn("pulp-platform", unit_manifest_targets(self.UNITS, "view-platform"))
@@ -1411,7 +1486,7 @@ class MirroredLinkTests(unittest.TestCase):
         self.assertEqual(aliases, {"render-3d": "render-2d"})
         self.assertEqual(unit_manifest_targets(self.UNITS),
                          ["pulp-events", "pulp-platform", "pulp-runtime", "pulp-simd",
-                          "pulp-gpu-device", "?pulp-skia-chromium-raw-ptr-compat",
+                          "pulp-gpu-device", "pulp-wgsl", "?pulp-skia-chromium-raw-ptr-compat",
                           "pulp-canvas", "pulp-bundled-fonts", "?pulp-bundled-noto-color-emoji", "pulp-render",
                           "pulp-state", "pulp-dataplane", "pulp-view-core", "pulp-design-import",
                           "pulp-view-script", "pulp-view-platform", "pulp-jsx-runtime-materialized-contract",
@@ -3537,6 +3612,14 @@ class ExportMetadataTests(unittest.TestCase):
         self.assertEqual(os_release_image_name(self.OS_RELEASE), "ubuntu-26.04")
         self.assertEqual(os_release_image_name("ID=ubuntu\n"), "")
 
+    def test_android_metadata_records_the_pinned_ndk_and_api(self):
+        env = {**self.ENV, "ANDROID_NDK_REVISION": "30.0.14904198", "ANDROID_API_LEVEL": "26"}
+        document = export_metadata(env, "android-arm64-v8a", "skia-build-android-arm64-v8a-gpu-release.zip",
+                                   os_release=self.OS_RELEASE)
+        self.assertEqual(document["android"], {"ndk_revision": "30.0.14904198", "api_level": "26"})
+        with self.assertRaisesRegex(SystemExit, "metadata"):
+            export_metadata(self.ENV, "android-arm64-v8a", "asset.zip", os_release=self.OS_RELEASE)
+
 
 def _git_sha256_blob(data: bytes) -> str:
     """The blob ID a real SHA-256 Git repository assigns to ``data``."""
@@ -3559,6 +3642,82 @@ class Sha256BlobTests(unittest.TestCase):
         self.assertEqual(git_blob_id(data, sha256_id), sha256_id)
         self.assertEqual(len(git_blob_id(data)), 40)
         self.assertEqual(len(git_blob_id(data, "0" * 40)), 40)
+
+
+
+class WgslShaderClosureTests(unittest.TestCase):
+    """A PULP_ENABLE_SCENE3D=ON configure embeds renderer3d's WGSL shader into pulp-render."""
+
+    HEADER = "@build/core/render/pulp_wgsl/pulp-render/renderer3d_scene_wgsl.hpp"
+    STAMP = "core/render/pulp_wgsl/pulp-render/renderer3d_scene_wgsl.validated"
+    SHADER = "core/render/shaders/renderer3d_scene.wgsl"
+
+    def test_embedded_header_names_its_generator(self):
+        from vellum_closure import generated_producers
+        self.assertEqual(generated_producers(self.HEADER, REPO_ROOT),
+                         ["tools/cmake/PulpWgslShaders.cmake", "tools/cmake/scripts/embed_wgsl.py", self.SHADER])
+        self.assertIsNone(generated_producers(
+            "@build/core/render/pulp_wgsl/pulp-render/unknown_wgsl.hpp", REPO_ROOT))
+
+    def test_embedded_header_digest_is_the_embed_scripts_output(self):
+        from vellum_closure import generated_digest
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "renderer3d_scene_wgsl.hpp"
+            subprocess.run(["python3", str(REPO_ROOT / "tools/cmake/scripts/embed_wgsl.py"),
+                            "--src", str(REPO_ROOT / self.SHADER), "--out", str(out),
+                            "--namespace", "pulp::render::shaders", "--var", "renderer3d_scene_wgsl"], check=True)
+            expected = hashlib.sha256(out.read_bytes()).hexdigest()
+        self.assertEqual(generated_digest(self.HEADER, Path("unbuilt"), REPO_ROOT), {"sha256": expected})
+
+    def test_validator_and_its_stamp_are_not_closure_inputs(self):
+        from vellum_closure import target_manifest
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "vellum-unit-headers.txt").write_text("", encoding="utf-8")
+            render = {"name": "pulp-render", "type": "STATIC_LIBRARY",
+                      "sources": [{"path": str(build / self.STAMP)}], "sourceGroups": [{"sourceIndexes": [0]}],
+                      "compileGroups": [], "dependencies": [{"id": "validate"}, {"id": "device"}]}
+            validate = {"name": "pulp-wgsl-validate", "type": "EXECUTABLE", "sources": [], "sourceGroups": [],
+                        "compileGroups": [], "dependencies": []}
+            device = {"name": "pulp-gpu-device", "type": "STATIC_LIBRARY", "sources": [], "sourceGroups": [],
+                      "compileGroups": [], "dependencies": []}
+            targets = {"render": render, "validate": validate, "device": device}
+            with unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, targets)):
+                manifest = target_manifest(REPO_ROOT, build, ["pulp-render"])
+        self.assertEqual(manifest["targets"][0]["link_targets"], ["pulp-gpu-device"])
+        self.assertNotIn("pulp-wgsl-validate", manifest["transitive_link_targets"])
+        self.assertEqual([row["path"] for row in manifest["generated_inputs"]
+                          if row["path"].endswith(".validated")], [])
+
+
+class GeneratorUtilityTargetTests(unittest.TestCase):
+    def manifest(self, extra_dependency):
+        from vellum_closure import target_manifest
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "vellum-unit-headers.txt").write_text("", encoding="utf-8")
+            targets = {
+                "rt-id": {"name": "pulp-runtime", "type": "STATIC_LIBRARY", "sources": [],
+                          "sourceGroups": [], "compileGroups": [], "dependencies": []},
+                "zc-id": {"name": "ZERO_CHECK", "type": "UTILITY", "sources": [],
+                          "sourceGroups": [], "compileGroups": [], "dependencies": []},
+                "ev-id": {"name": "pulp-events", "type": "STATIC_LIBRARY", "sources": [],
+                          "sourceGroups": [], "compileGroups": [],
+                          "dependencies": [{"id": "rt-id"}, {"id": "zc-id"}] + extra_dependency},
+            }
+            with unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, targets)):
+                return target_manifest(REPO_ROOT, build, ["pulp-events"])
+
+    def test_generator_utility_targets_are_not_link_targets(self):
+        manifest = self.manifest([{"id": "all-id"}])
+        link_targets = manifest["targets"][0]["link_targets"]
+        self.assertEqual(link_targets, ["all-id", "pulp-runtime"])
+        self.assertNotIn("ZERO_CHECK", link_targets)
+        self.assertNotIn("ZERO_CHECK", manifest.get("transitive_link_targets", []))
+
+    def test_a_real_target_that_is_not_a_generator_utility_stays(self):
+        manifest = self.manifest([])
+        self.assertEqual(manifest["targets"][0]["link_targets"], ["pulp-runtime"])
 
 
 if __name__ == "__main__":

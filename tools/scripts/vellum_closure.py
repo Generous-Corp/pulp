@@ -43,6 +43,10 @@ BUILD_DEPS_RE = re.compile(r"^@build/_deps/(?:pulp-mutable-)?(?P<name>[^/]+?)-(?
 SKIA_CACHE_RE = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-(?P<asset>[0-9a-f]{64})-receipt-v\d+")
 SKIA_RECEIPT = ".skia-generation-manifest.json"
 SKIA_ASSET_STAMP = ".skia-asset-sha256"
+# Utility targets a CMake generator (Visual Studio, Xcode) adds on its own and
+# lists as a dependency of every real target.
+GENERATOR_UTILITY_TARGETS = frozenset({"ZERO_CHECK", "ALL_BUILD", "INSTALL", "PACKAGE", "RUN_TESTS"})
+
 # The static archive FindSkia.cmake links (libskia.a, or skia.lib on Windows).
 SKIA_ARCHIVE_NAMES = frozenset({"libskia.a", "skia.lib"})
 SYSTEM_RE = re.compile(r"^@system/(?P<package>[^/]+)/(?P<version>[^/]+)(?:/|$)")
@@ -693,10 +697,32 @@ class ExternalResolver:
                                                                "replay": patch_replay(self.source / source_of_patch["pulp_path"], source_of_patch["pulp_blob"])}}}
             else:
                 base = self._git_state(root, pin)
-                # A modified checkout has no recorded patch set to rebuild it
-                # from, so it cannot be identified.
                 if base and not base["modification"]:
                     state = {"commit": base["commit"], "tracked": base["tracked"], "root": root, "patch": ""}
+                elif base and base["modification"]:
+                    actual = {
+                        path.relative_to(root).as_posix(): sha256(path)
+                        for path in root.rglob("*")
+                        if path.is_file() and not path.is_symlink() and ".git" not in path.relative_to(root).parts
+                    }
+                    for patch_file in sorted((self.source / "tools/cmake").glob("PulpPatch*.cmake")):
+                        expected = replay_patch_set(root, pin, patch_file, self.cmake)
+                        if not expected or actual != expected["files"]:
+                            continue
+                        key = hashlib.sha256(patch_file.read_bytes()).hexdigest()
+                        patch_set = patch_set_source(self.source, key)
+                        if patch_set:
+                            state = {"commit": expected["commit"], "tracked": None,
+                                     "expected": expected["files"],
+                                     "patch": patch_id(key, base["modification"], expected["tree"]),
+                                     "patch_fields": {"patch_set": patch_set,
+                                                      "base_modification": base["modification"],
+                                                      "copy_tree": expected["tree"],
+                                                      "patch_recipe": {"id": PATCH_RECIPE_ID,
+                                                                       "formula": PATCH_RECIPE_FORMULA,
+                                                                       "replay": patch_replay(patch_file, patch_set["pulp_blob"])}},
+                                     }
+                        break
         self._states[root] = state
         return state
 
@@ -1319,6 +1345,16 @@ def generated_digest(rel: str, path: Path, source: Path) -> dict | None:
             if completed.returncode or not output.is_file():
                 return None
             return {"sha256": sha256(output)}
+    shader = wgsl_embed(rel, source)
+    if shader:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="pulp-wgsl-") as td:
+            output = Path(td) / Path(rel).name
+            completed = subprocess.run(
+                [sys.executable, str(source / WGSL_EMBED_SCRIPT), "--src", str(source / shader[1]),
+                 "--out", str(output), "--namespace", shader[2], "--var", shader[3]],
+                capture_output=True, check=False)
+            return {"sha256": sha256(output)} if completed.returncode == 0 and output.is_file() else None
     data = re.fullmatch(r"@build/core/canvas/(?P<target>pulp-bundled-[A-Za-z0-9-]+?)_data_(?P<var>[A-Za-z0-9_]+)\.cpp", rel)
     if not data:
         return None
@@ -1386,6 +1422,48 @@ def generated_producers(rel: str, source: Path) -> list[str] | None:
     if data and data.group("target") in canvas_binary_data(source):
         return ["core/canvas/CMakeLists.txt", "tools/cmake/PulpEmbedData.cmake", "tools/cmake/scripts/encode_binary_data.py",
                 *canvas_binary_data(source)[data.group("target")]]
+    shader = wgsl_embed(rel, source)
+    if shader:
+        return ["tools/cmake/PulpWgslShaders.cmake", WGSL_EMBED_SCRIPT, shader[1]]
+    return None
+
+
+WGSL_EMBED_SCRIPT = "tools/cmake/scripts/embed_wgsl.py"
+WGSL_EMBED_OUTPUT = re.compile(r"@build/(?P<dir>.+)/pulp_wgsl/(?P<target>[^/]+)/(?P<var>[A-Za-z0-9_]+)\.hpp")
+# pulp_add_wgsl_shaders' validation stamp: proof the shader compiled, never compiled or included itself.
+WGSL_VALIDATION_STAMP = re.compile(r"(?:^|/)pulp_wgsl/[^/]+/[A-Za-z0-9_]+\.validated$")
+
+
+def wgsl_shader_calls(source: Path, directory: str) -> dict[str, dict]:
+    """``pulp_add_wgsl_shaders()`` calls in one directory's CMakeLists.txt: namespace and shader files by target."""
+    try:
+        text = (source / directory / "CMakeLists.txt").read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    calls = {}
+    for match in re.finditer(r"pulp_add_wgsl_shaders\(\s*([A-Za-z0-9_.+-]+)(.*?)\)", text, re.S):
+        words, files, namespace, mode = match.group(2).split(), [], None, None
+        for word in words:
+            if word in ("FILES", "NAMESPACE", "NO_VALIDATE"):
+                mode = word
+            elif mode == "FILES":
+                files.append(word)
+            elif mode == "NAMESPACE":
+                namespace, mode = word, None
+        calls[match.group(1)] = {"namespace": namespace or c_identifier(match.group(1) + "_wgsl"),
+                                 "files": [f"{directory}/{f}" for f in files]}
+    return calls
+
+
+def wgsl_embed(rel: str, source: Path) -> tuple[str, str, str, str] | None:
+    """(directory, shader, namespace, variable) for a header ``pulp_add_wgsl_shaders`` writes, or None."""
+    match = WGSL_EMBED_OUTPUT.fullmatch(rel)
+    if not match:
+        return None
+    call = wgsl_shader_calls(source, match.group("dir")).get(match.group("target"))
+    for shader in (call or {}).get("files", []):
+        if c_identifier(Path(shader).stem + "_wgsl") == match.group("var") and (source / shader).is_file():
+            return match.group("dir"), shader, call["namespace"], match.group("var")
     return None
 
 
@@ -1489,6 +1567,9 @@ def web_define_options(build: Path) -> dict[str, str]:
 
 IOS_SDK_NAME = re.compile(r"(iphoneos|iphonesimulator)(?:[0-9]+(?:\.[0-9]+)*)?")
 IOS_PLATFORM_SDK = {"ios-device-arm64": "iphoneos", "ios-simulator-arm64": "iphonesimulator"}
+ANDROID_PLATFORM_ABI = {"android-arm64-v8a": "arm64-v8a", "android-x86_64": "x86_64"}
+ANDROID_NDK_REVISION = "30.0.14904198"
+ANDROID_API_LEVEL = "26"
 
 
 def ios_sdk_family(value: str) -> str | None:
@@ -1802,13 +1883,46 @@ def ios_platform_violations(platform: str, configure: dict) -> list[str]:
     return violations
 
 
+def android_platform_violations(platform: str, manifest: dict) -> list[str]:
+    expected_abi = ANDROID_PLATFORM_ABI.get(platform)
+    if expected_abi is None:
+        return []
+    configure = manifest.get("configure") or {}
+    options = configure.get("options") or {}
+    identity = configure.get("identity") or {}
+    violations = []
+    if identity.get("system") != "Android" or options.get("CMAKE_SYSTEM_NAME") != "Android":
+        violations.append(f"{platform} requires an Android configure identity")
+    toolchain = options.get("CMAKE_TOOLCHAIN_FILE", "")
+    if toolchain not in {"android.toolchain.cmake", "/build/cmake/android.toolchain.cmake"} \
+            and not toolchain.endswith("/build/cmake/android.toolchain.cmake"):
+        violations.append("Android closure requires the NDK android.toolchain.cmake")
+    if options.get("ANDROID_ABI") != expected_abi:
+        violations.append(f"ANDROID_ABI {options.get('ANDROID_ABI')!r} must be {expected_abi!r} for {platform}")
+    if options.get("ANDROID_PLATFORM") not in {f"android-{ANDROID_API_LEVEL}", ANDROID_API_LEVEL}:
+        violations.append(f"ANDROID_PLATFORM must be android-{ANDROID_API_LEVEL} for {platform}")
+    if options.get("CMAKE_ANDROID_NDK_VERSION") != ANDROID_NDK_REVISION:
+        violations.append(f"Android closure requires NDK {ANDROID_NDK_REVISION}")
+    expected_dir = "android-gpu" if expected_abi == "arm64-v8a" else "android-gpu-x86_64"
+    links = [link for target in manifest.get("targets", []) for link in target.get("external_link_inputs", [])
+             if isinstance(link, dict) and link.get("dependency") == "skia"]
+    if not links:
+        violations.append("Android closure records no Skia link input")
+    for link in links:
+        path = str((link.get("archive") or {}).get("path", ""))
+        if f"/{expected_dir}/" not in f"/{path}":
+            violations.append(f"Android Skia link input does not use the {expected_dir} archive")
+    return violations
+
+
 def configure_record(build: Path) -> dict:
     """The configure a closure came from: its Pulp options and identity.
 
     Every ``PULP_*`` option (BOOL or STRING) is recorded, with the derived
     ``PULP_HAS_*`` results, the build type and the target system and
     processor. iOS also records the SDK name and requested architectures.
-    An iOS SDK path becomes its SDK name. Other host locations become
+    An iOS SDK path becomes its SDK name. An Android toolchain path remains
+    its canonical path suffix. Other host locations become
     ``@host-path``.
     """
     cache = _cmake_cache_typed(build)
@@ -1824,7 +1938,8 @@ def configure_record(build: Path) -> dict:
             except (OSError, ValueError):
                 options[key] = "@host-path"
         elif (key.startswith("PULP_") and kind in {"BOOL", "STRING"}) or (key.startswith("PULP_HAS_") and kind == "INTERNAL") \
-                or key == "CMAKE_BUILD_TYPE":
+                or key == "CMAKE_BUILD_TYPE" or key in {"ANDROID_ABI", "ANDROID_PLATFORM",
+                                                         "CMAKE_ANDROID_NDK_VERSION", "CMAKE_TOOLCHAIN_FILE"}:
             options[key] = "@host-path" if host_path(value) else value
     system = {}
     for candidate in sorted((build / "CMakeFiles").glob("*/CMakeSystem.cmake")):
@@ -1849,6 +1964,10 @@ def configure_record(build: Path) -> dict:
             # CMake's iOS Ninja configure can leave the target processor empty.
             if value == "arm64" and not system.get("CMAKE_SYSTEM_PROCESSOR"):
                 system["CMAKE_SYSTEM_PROCESSOR"] = value
+    if system.get("CMAKE_SYSTEM_NAME") == "Android" and "CMAKE_TOOLCHAIN_FILE" in cache:
+        toolchain = cache["CMAKE_TOOLCHAIN_FILE"][1].replace("\\", "/")
+        options["CMAKE_TOOLCHAIN_FILE"] = "android.toolchain.cmake" \
+            if toolchain.endswith("/build/cmake/android.toolchain.cmake") else "@host-path"
     options.update(system)
     options.update(cxx_compiler_options(build))
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":
@@ -2190,7 +2309,8 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
                 # A custom command's ``.rule`` pseudo-source and a custom
                 # target's CMakeFiles stamp are CMake's own bookkeeping, not
                 # inputs.
-                if raw and not raw.endswith(".rule") and "/CMakeFiles/" not in raw.replace("\\", "/"):
+                if (raw and not raw.endswith(".rule") and "/CMakeFiles/" not in raw.replace("\\", "/")
+                        and not WGSL_VALIDATION_STAMP.search(raw.replace("\\", "/"))):
                     p = codemodel_path(raw, source)
                     all_files.add(p)
                     rel = normalized_path(p)
@@ -2225,7 +2345,13 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
         deps: list[str] = []
         for dep in data.get("dependencies", []):
             dep_data = targets.get(dep.get("id"))
+            if dep_data and dep_data.get("type") == "EXECUTABLE":
+                continue
             dep_name = dep_data.get("name") if dep_data else dep.get("id")
+            # A Visual Studio or Xcode generator adds its own utility targets to
+            # every target's dependencies; they are not part of the closure.
+            if dep_name in GENERATOR_UTILITY_TARGETS:
+                continue
             if dep_name:
                 links.add(dep_name)
                 deps.append(dep_name)
@@ -2688,6 +2814,12 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
     }
     if image_os:
         document["image_os"] = image_os
+    if platform in ANDROID_PLATFORM_ABI:
+        ndk = folded.get("ANDROID_NDK_REVISION", "").strip()
+        api = folded.get("ANDROID_API_LEVEL", "").strip()
+        if ndk != ANDROID_NDK_REVISION or api != ANDROID_API_LEVEL:
+            raise SystemExit("Android export metadata must record the pinned NDK revision and API level")
+        document["android"] = {"ndk_revision": ndk, "api_level": api}
     return document
 
 

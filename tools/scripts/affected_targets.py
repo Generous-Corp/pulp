@@ -12,8 +12,8 @@ unstaged, and untracked files to the targets that own them, adds the test
 programs named after them, follows ``add_dependencies`` and CTest fixture
 edges, honours the Shipyard policy families in ``.shipyard/config.toml``, and
 falls back to ``all`` (saying why) whenever the mapping is incomplete or too
-large to be worth focusing. The pre-push hook and Shipyard keep building
-``all``; this is a development-loop optimization, not a correctness gate.
+large to be worth focusing. The pre-push hook also uses this projection.
+Shipyard reads the policy directly.
 """
 
 from __future__ import annotations

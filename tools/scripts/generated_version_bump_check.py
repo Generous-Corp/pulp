@@ -515,7 +515,10 @@ def _bind_trusted_regenerators(module: Any, worktree: Path) -> None:
     for output, command in module._DERIVED_REGENERATORS:
         if tuple(output) and set(output) <= set(UNREPRODUCED_DERIVED):
             continue
-        if len(command) < 2 or command[0] != "python3":
+        # The writer names its interpreter either as bare `python3` or as the
+        # running `sys.executable`; both resolve to the interpreter that is
+        # already executing this check, and the script itself stays pinned below.
+        if len(command) < 2 or command[0] not in ("python3", sys.executable):
             raise NotGeneratedBump("trusted derived regenerator has an unknown command shape")
         relative = Path(command[1])
         if relative.as_posix() not in TRUSTED_WRITER_PATHS:

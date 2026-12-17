@@ -152,7 +152,7 @@ class ActiveCommandTests(unittest.TestCase):
         a = argparse.Namespace(repo="o/r", sha="abc", pr=None, source_root=str(self.root),
                                out_dir=str(self.root / "out"), mode=mode, bot_login=fq.BOT_LOGIN)
         scope = scope or fx.Scope(frozenset(), frozenset({"core/x.cpp"}))
-        fq.cmd_active(a, issues_fn=lambda: issues, scope_fn=lambda: scope, now=NOW)
+        self.rc = fq.cmd_active(a, issues_fn=lambda: issues, scope_fn=lambda: scope, now=NOW)
         return ((self.root / "out/names.txt").read_text(encoding="utf-8"), (self.root / "out/exclude.regex").read_text(encoding="utf-8"))
 
     def test_active_writes_names_and_an_escaped_anchored_fragment(self) -> None:
@@ -175,6 +175,27 @@ class ActiveCommandTests(unittest.TestCase):
 
     def test_unreadable_issues_quarantine_nothing(self) -> None:
         self.assertEqual(self.run_active(None), ("", ""))
+        self.assertEqual(self.rc, fq.NOT_APPLIED, "an unread list is not 'nothing quarantined'")
+
+    def test_a_read_that_raises_is_not_applied(self) -> None:
+        argv = ["flake_quarantine.py", "active", "--repo", "o/r", "--sha", "abc", "--mode", "enforce",
+                "--source-root", str(self.root), "--out-dir", str(self.root / "out")]
+        def boom(*_a, **_k):
+            raise RuntimeError("read failed")
+        orig, fq.list_issues = fq.list_issues, boom
+        try:
+            self.assertEqual(fq.main(argv), fq.NOT_APPLIED)
+        finally:
+            fq.list_issues = orig
+        self.assertEqual((self.root / "out/names.txt").read_text(encoding="utf-8"), "")
+
+    def test_an_active_quarantine_and_no_quarantine_both_apply(self) -> None:
+        self.run_active([issue(7, FLAKY, 1)])
+        self.assertEqual(self.rc, 0)
+        self.run_active([])
+        self.assertEqual(self.rc, 0)
+        self.run_active([issue(7, FLAKY, 1)], mode="shadow")
+        self.assertEqual(self.rc, 0)
 
     def test_kill_switch_quarantines_nothing(self) -> None:
         self.assertEqual(self.run_active([issue(7, FLAKY, 1)], mode="shadow"), ("", ""))
@@ -210,10 +231,143 @@ class WorkflowTrustTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/build.yml").read_text(encoding="utf-8")
         block = workflow[workflow.index("- name: Resolve flake quarantine"):workflow.index("- name: Test (non-Windows)")]
         self.assertIn("TRUSTED_BASE_SHA", block)
-        self.assertIn('git show "$TRUSTED_BASE_SHA:tools/ci/$module"', block)
-        self.assertIn('python3 "$trusted/flake_quarantine.py"', block)
+        self.assertIn('git archive "$TRUSTED_BASE_SHA" tools/ci tools/scripts', block)
+        self.assertIn('python3 "$trusted/tools/ci/flake_quarantine.py"', block)
         self.assertNotIn("GH_TOKEN: ${{ github.token }}", block)
         self.assertNotIn("python3 tools/ci/flake_quarantine.py", block)
+
+
+def import_closure(entry: Path) -> list[Path]:
+    """The repository modules `entry` imports, directly or through each other.
+
+    The tools add their own directory and the sibling scripts directory to
+    sys.path, so a module resolves to a file in either. The replay base holds
+    exactly these, which keeps this test's declared inputs to what it reads."""
+    import ast
+    dirs = (HERE, HERE.parent / "scripts")
+    seen: dict[str, Path] = {}
+    todo = [entry]
+    while todo:
+        path = todo.pop()
+        if path.stem in seen:
+            continue
+        seen[path.stem] = path
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                     else [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level
+                     else [])
+            for name in names:
+                for d in dirs:
+                    cand = d / (name.split(".")[0] + ".py")
+                    if cand.is_file():
+                        todo.append(cand)
+                        break
+    return sorted(seen.values())
+
+
+class QuarantineStepReplayTests(unittest.TestCase):
+    """Runs the workflow's own "Resolve flake quarantine" script against a base
+    commit holding this checkout's tools, with a fake runner environment."""
+
+    REPO = HERE.parents[1]
+    OLD_EXTRACTION = (
+        'for module in base_poison_detector.py flake_exoneration.py flake_quarantine.py; do\n'
+        '  git show "$TRUSTED_BASE_SHA:tools/ci/$module" > "$trusted/$module"\n'
+        'done\n')
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        workflow = (cls.REPO / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        block = workflow[workflow.index("- name: Resolve flake quarantine"):workflow.index("- name: Test (non-Windows)")]
+        body = block[block.index("run: |") + len("run: |"):].splitlines()
+        lines = [line for line in body if line.strip()]
+        indent = min(len(line) - len(line.lstrip()) for line in lines)
+        cls.script = "\n".join(line[indent:] for line in body).replace("${{ github.token }}", "unused") + "\n"
+
+    def setUp(self) -> None:
+        import shutil
+        for tool in ("bash", "git", "tar"):
+            if not shutil.which(tool):
+                self.skipTest(f"needs {tool}")
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.base = root / "base"
+        for module in import_closure(HERE / "flake_quarantine.py"):
+            dest = self.base / module.relative_to(self.REPO)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(module, dest)
+        self.runner_temp = root / "runner"
+        self.runner_temp.mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def commit_base(self) -> str:
+        import subprocess
+        git = ["git", "-C", str(self.base), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(git[:3] + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "base"], check=True)
+        return subprocess.run(git[:3] + ["rev-parse", "HEAD"], check=True, capture_output=True,
+                              text=True, encoding="utf-8").stdout.strip()
+
+    def run_step(self, script: str, sha: str, **extra: str) -> tuple[int, str, dict, str]:
+        import os
+        import subprocess
+        out, summary = self.runner_temp / "github_output", self.runner_temp / "summary.md"
+        out.write_text("", encoding="utf-8")
+        summary.write_text("", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "PULP_FLAKE"))}
+        env.update(RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary),
+                   GITHUB_REPOSITORY="o/r", GITHUB_WORKSPACE=str(self.base), TRUSTED_BASE_SHA=sha,
+                   HEAD_SHA=sha, PR_NUMBER="", PULP_GH_CLI="false")
+        env.update(extra)
+        r = subprocess.run(["bash", "-c", script], cwd=self.base, env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=120)
+        outputs = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
+        return r.returncode, r.stdout + r.stderr, outputs, summary.read_text(encoding="utf-8")
+
+    def test_the_tool_runs_from_the_base(self) -> None:
+        rc, log, outputs, summary = self.run_step(self.script, self.commit_base())
+        self.assertEqual(rc, 0, log)
+        self.assertIn("shadow mode", log, "the quarantine tool itself ran")
+        self.assertEqual(outputs, {"applied": "true", "count": "0"}, log)
+        self.assertEqual(summary, "")
+
+    def test_a_tool_that_cannot_run_says_so_and_sets_no_count(self) -> None:
+        (self.base / "tools/ci/gate_suite_executed.py").unlink(missing_ok=True)
+        (self.base / "tools/scripts/gate_suite_executed.py").unlink(missing_ok=True)
+        rc, log, outputs, summary = self.run_step(self.script, self.commit_base())
+        self.assertEqual(rc, 0, "the step stays advisory")
+        self.assertEqual(outputs, {"applied": "false"}, log)
+        self.assertIn("::warning title=flake-quarantine::quarantine NOT applied", log)
+        self.assertIn("did NOT run", summary)
+        self.assertIn("exited", summary)
+
+    def test_an_unreadable_issue_list_is_not_reported_as_zero(self) -> None:
+        # Enforce mode reads the issues through PULP_GH_CLI, which is `false` here.
+        rc, log, outputs, summary = self.run_step(self.script, self.commit_base(),
+                                                  PULP_FLAKE_EXONERATION_MODE="enforce")
+        self.assertEqual(rc, 0, "the step stays advisory")
+        self.assertEqual(outputs, {"applied": "false"}, log)
+        self.assertIn("issues unreadable", summary)
+
+    def test_an_unavailable_base_says_so(self) -> None:
+        self.commit_base()
+        rc, log, outputs, summary = self.run_step(self.script, "0" * 40)
+        self.assertEqual((rc, outputs), (0, {"applied": "false"}), log)
+        self.assertIn("protected base is unavailable", summary)
+
+    def test_negative_control_the_hand_picked_extraction_cannot_import(self) -> None:
+        # The three-module copy this step used to make: the tool fails to
+        # import, and under that script the failure read as count=0.
+        start = self.script.index('git archive "$TRUSTED_BASE_SHA"')
+        end = self.script.index("rc=0", start)
+        old = (self.script[:start] + self.OLD_EXTRACTION + self.script[end:]).replace(
+            '$trusted/tools/ci', '$trusted')
+        rc, log, outputs, summary = self.run_step(old, self.commit_base())
+        self.assertIn("ModuleNotFoundError", log)
+        self.assertEqual(outputs, {"applied": "false"}, "the new step reports the failure instead of count=0")
 
 
 class TrustTests(unittest.TestCase):

@@ -123,11 +123,15 @@ fi
 # Resolve the configured interpreter before any advisory helper runs. GUI
 # environments may omit Homebrew from PATH, while PYTHON may be a command name
 # (for example PYTHON=python3.12) rather than an absolute path.
-if [ -n "${PYTHON:-}" ]; then
-    if [[ "${PYTHON}" == */* ]]; then
-        PULP_PYTHON="${PYTHON}"
-    else
-        PULP_PYTHON="$(command -v "${PYTHON}" 2>/dev/null || true)"
+if [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+    # shellcheck source=../tools/scripts/pick_yaml_python.sh
+    source "$ROOT/tools/scripts/pick_yaml_python.sh"
+    PULP_PYTHON="$(pulp_pick_yaml_python)"
+    if [ ! -x "${PULP_PYTHON}" ]; then
+        # No candidate was usable by the picker (for example only the system
+        # python exists): keep the original lookup.
+        PULP_PYTHON="$(command -v python3 2>/dev/null || true)"
+        [ -x "${PULP_PYTHON:-}" ] || PULP_PYTHON=/usr/bin/python3
     fi
 else
     for _python_candidate in \
@@ -145,6 +149,9 @@ if [ -z "${PULP_PYTHON:-}" ] || [ ! -x "${PULP_PYTHON}" ]; then
     echo "[pre-push] required Python interpreter is unavailable; checked PYTHON, PATH, and standard macOS locations." >&2
     echo "[pre-push] set PYTHON=/absolute/path/to/python3 and retry." >&2
     exit 2
+fi
+if [ -f "$ROOT/tools/scripts/gate_python_deps_check.py" ]; then
+    "$PULP_PYTHON" "$ROOT/tools/scripts/gate_python_deps_check.py" || exit $?
 fi
 
 # ── Per-push receipt ───────────────────────────────────────────────────────
@@ -754,8 +761,10 @@ if [ -f "$VELLUM_HINT" ]; then
     "$PYTHON" "$VELLUM_HINT" --repo "$ROOT" --base "$BASE" --enforce --inventories
     vellum_rc=$?
     if [ "$vellum_rc" -eq 10 ] || [ "$vellum_rc" -eq 11 ] || [ "$vellum_rc" -eq 12 ] ||
-       [ "$vellum_rc" -eq 13 ] || [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
+       [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
         prepush_fail "vellum watch events (exit $vellum_rc)" "output above names the event or inventory owed"
+    elif [ "$vellum_rc" -eq 13 ]; then
+        echo "[pre-push] vellum freeze inventories: NOT CHECKED (a verifier could not run under $PYTHON, named above; CI runs it). Not a failure." >&2
     fi
 fi
 
@@ -915,7 +924,7 @@ CODECOV_CFG_TEST="$ROOT/tools/scripts/test_codecov_config.py"
 CODECOV_COMP_TEST="$ROOT/tools/scripts/test_codecov_components.py"
 if [ -f "$CODECOV_CFG_TEST" ] && [ -f "$CODECOV_COMP_TEST" ]; then
     if ! "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
-        : # PyYAML missing locally — CI enforces this gate.
+        echo "[pre-push] codecov-config: NOT CHECKED (PyYAML is not installed for $PYTHON; CI enforces it)." >&2
     elif ! "$PYTHON" "$CODECOV_CFG_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_COMP_TEST" >/dev/null 2>&1; then
         echo "[pre-push] codecov-config: drift detected — codecov.yml is stale. Run \`python3 tools/scripts/test_codecov_config.py\` and \`python3 tools/scripts/test_codecov_components.py\` for details." >&2
@@ -1032,11 +1041,14 @@ fi
 # history and tombstone rules apply rather than a weaker subset. The slowest
 # gate here (~20s): it resolves released evidence out of git, which is what
 # catches evidence that no longer exists.
+_prepush_seq_exposure_not_checked=0
 if [ -f "$SEQ_EXPOSURE" ]; then
     run_gate_captured "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"
     gate_rc=$?; case $gate_rc in
         0) ;;
         1) echo "[pre-push] sequencer-exposure ledger: the ledger is invalid or a delivery slice is unclassified — run \`python3 tools/scripts/sequencer_exposure_check.py --base $BASE\` for the offending row(s)." >&2; prepush_fail ;;
+        3) prepush_receipt_note skipped sequencer-exposure-ledger "timeout"
+           _prepush_seq_exposure_not_checked=1 ;;
         *) gate_could_not_run "sequencer_exposure_check" "$gate_rc"; prepush_fail ;;
     esac
 fi
@@ -1405,6 +1417,9 @@ _prepush_final_verdict_line() {
     if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ]; then
         skipped="merge-tree script-state NOT CHECKED (advisory; CI builds the merged tree)"
     fi
+    if [ "$_prepush_seq_exposure_not_checked" = "1" ]; then
+        skipped="${skipped:+$skipped; }sequencer-exposure ledger NOT CHECKED (timeout; CI runs it)"
+    fi
     if [ -n "${_prepush_fixtures_not_checked:-}" ]; then
         skipped="${skipped:+$skipped; }fixture tests: $_prepush_fixtures_not_checked NOT CHECKED (commands above)"
     fi
@@ -1456,7 +1471,8 @@ if [ "$fail" = "0" ] && [ "$diff_cover_failed" = "0" ] && [ "$compat_flip_failed
     if [ "$_prepush_diff_cover_refused" = "1" ]; then
         echo "[pre-push] diff coverage: NOT CHECKED (gate host; run tools/scripts/local_diff_cover.sh on a TARTCI_ROLE=light host such as m1, or a disposable VM)." >&2
     fi
-    if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ] || [ -n "${_prepush_fixtures_not_checked:-}" ]; then
+    if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ] || [ -n "${_prepush_fixtures_not_checked:-}" ] \
+        || [ "$_prepush_seq_exposure_not_checked" = "1" ]; then
         _prepush_final_verdict_line
     fi
     exit 0

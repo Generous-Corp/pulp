@@ -109,7 +109,9 @@ std::string sanitize_component(std::string value) {
         if (c == '/' || c == '\\' || c == ':' || c == '\0' || c == '*' || c == '?' || c == '"' ||
             c == '<' || c == '>' || c == '|')
             c = '_';
-    return value.empty() ? "_" : value;
+    // "." and ".." are path components, not names: joined under the data root they
+    // would stay in or leave it.
+    return (value.empty() || value == "." || value == "..") ? "_" : value;
 }
 
 int source_rank(PresetSource s) {

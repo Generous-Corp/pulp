@@ -470,16 +470,12 @@ class Collector:
             return json.loads(zf.read(name)) if name else None
 
         def fetch() -> dict:
-            listing = self.gh.json(f"repos/{self.gh.repository}/actions/runs/{run_id}/artifacts?per_page=100")
-            art = next((a for a in listing.get("artifacts", [])
-                        if a.get("name") == REUSE_RECORD_ARTIFACT and not a.get("expired")), None)
             empty = {"targets": None, "link": None, "executables": None, "binaries": None,
                      "digest_schema": None, "generated_headers": None, "declared_commit_bound": None,
                      "deps": None}
-            if art is None:
+            blob = self.record_zip(run_id)
+            if blob is None:
                 return empty
-            with self.gh._request(art["archive_download_url"], "application/vnd.github+json") as resp:
-                blob = resp.read()
             with zipfile.ZipFile(io.BytesIO(blob)) as zf:
                 # The gate's alias jobs write a no-suite record under the same
                 # artifact name from a Linux runner: only a macOS host's record
@@ -546,6 +542,43 @@ class Collector:
                     "generated_headers": None if model is None else model.get("generated_headers"),
                     "declared_commit_bound": declared, "deps": recorded_deps(deps_doc)}
         return self._cached(f"record-v8/{run_id}.json.gz", fetch)
+
+    def record_zip(self, run_id: str) -> bytes | None:
+        """The run's `reuse-record-macos` artifact as downloaded, or None when
+        it has none. Kept under `cache/record-zips/`, so every reader shares
+        one download and the record outlives the artifact's retention."""
+        path = self.cache / "record-zips" / f"{run_id}.zip"
+        if path.exists():
+            return path.read_bytes()
+        listing = self.gh.json(f"repos/{self.gh.repository}/actions/runs/{run_id}/artifacts?per_page=100")
+        art = next((a for a in listing.get("artifacts", [])
+                    if a.get("name") == REUSE_RECORD_ARTIFACT and not a.get("expired")), None)
+        if art is None:
+            return None
+        with self.gh._request(art["archive_download_url"], "application/vnd.github+json") as resp:
+            blob = resp.read()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_bytes(blob)
+        tmp.replace(path)
+        return blob
+
+    def registration_rows(self, run_id: str) -> dict[str, dict] | None:
+        """Test name -> {command, properties}: every ctest registration the
+        run's reuse record projected, or None when it recorded none."""
+        def fetch() -> dict | None:
+            blob = self.record_zip(run_id)
+            if blob is None:
+                return None
+            with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+                name = next((n for n in zf.namelist() if Path(n).name.startswith("registrations-")), None)
+                if name is None:
+                    return None
+                doc = json.loads(zf.read(name))
+            return {row["name"]: {"command": list(row.get("command") or []),
+                                  "properties": dict(row.get("properties") or {})}
+                    for row in (entry.get("row") or {} for entry in doc.get("rows") or []) if row.get("name")}
+        return self._cached(f"registrations-v2/{run_id}.json.gz", fetch)
 
     def codemodel_targets(self, run_id: str) -> dict[str, dict] | None:
         """The per-target codemodel digests a run recorded, or None."""
@@ -1405,8 +1438,19 @@ def codemodel_rekeyed(head: dict[str, dict], group: dict[str, dict],
     is new. By default so is every target that depends on one, transitively:
     the digest names its dependencies but does not cover their content.
 
+    The digest covers a target's compile flags and the paths of its sources,
+    but NOT the bytes of its sources: an edit to a source file leaves every
+    digest equal, so an equal digest must never be read as equal sources.
+    Generated-header content is covered only by content-keyed records (the
+    v2 schema with Ninja dependency data, see `content_keyed`); a legacy
+    record falls back to the configure-stamp rule. The Ninja graph result
+    (`rebuilt = graph.affected_outputs(drift)` in the caller) is one input
+    to test selection. The classifier also matches drift against each
+    test's mapped sources, and the recorded replay computes rebuilds from
+    link members and object dependencies.
+
     With `link_edges_only` (content-keyed digests, which already cover each
-    target's own compile inputs and generated headers) a change travels only
+    target's generated headers, for those records) a change travels only
     where bytes do: from a library to the libraries that depend on it, and
     on to a target whose recorded link (`link`) pulled that library's
     archive members or objects, or, with no recorded link, that depends on

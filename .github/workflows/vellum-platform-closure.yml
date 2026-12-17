@@ -24,6 +24,8 @@
 # Run it by hand (workflow_dispatch) or call it from another workflow
 # (workflow_call). The defaults describe linux-x64. Another platform passes its
 # own platform key, runner and toolchain command.
+# Android dispatches use toolchain_command: ':' with the runner-provided NDK.
+# The workflow accepts NDK 30.0.14904198 and uses the Android API floor 26.
 #
 # This workflow only reads the repository. It holds no credential beyond the
 # read-only default token and publishes nothing but the artifact.
@@ -117,6 +119,16 @@ jobs:
     outputs:
       artifact: ${{ steps.inputs.outputs.artifact }}
     steps:
+      - name: Keep line endings as committed
+        shell: bash
+        run: |
+          # Windows runner images set core.autocrlf=true. A checkout under it
+          # holds CRLF bytes, so the record's patch_set pulp_blob would name a
+          # blob Pulp never committed, and the closure's digests would describe
+          # bytes no other platform sees.
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
       - uses: actions/checkout@v7.0.1
         with:
           lfs: false
@@ -215,6 +227,28 @@ jobs:
             ios-device-arm64|ios-simulator-arm64)
               args+=("-DCMAKE_OSX_ARCHITECTURES:STRING=arm64")
               ;;
+            android-arm64-v8a|android-x86_64)
+              ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
+              expected_ndk="30.0.14904198"
+              if [[ -z "$ndk_root" || "$(basename "$ndk_root")" != "$expected_ndk" ]]; then
+                echo "Android closure requires NDK $expected_ndk from ANDROID_NDK_ROOT or ANDROID_NDK_LATEST_HOME" >&2
+                exit 1
+              fi
+              toolchain="$ndk_root/build/cmake/android.toolchain.cmake"
+              if [[ ! -f "$toolchain" ]]; then
+                echo "Android NDK toolchain file is missing: $toolchain" >&2
+                exit 1
+              fi
+              abi="arm64-v8a"
+              [[ "$PLATFORM" == "android-x86_64" ]] && abi="x86_64"
+              args+=("-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchain"
+                     "-DANDROID_ABI:STRING=$abi"
+                     "-DANDROID_PLATFORM:STRING=android-26")
+              {
+                echo "ANDROID_NDK_REVISION=$expected_ndk"
+                echo "ANDROID_API_LEVEL=26"
+              } >> "$GITHUB_ENV"
+              ;;
           esac
           while IFS= read -r line; do
             if [ -n "$line" ]; then args+=("$line"); fi
@@ -250,8 +284,9 @@ jobs:
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
           from vellum_closure import (
-              IOS_PLATFORM_SDK, configure_violations, external_link_violations,
-              gpu_skia_configure, ios_build_violations, ios_platform_violations,
+              ANDROID_PLATFORM_ABI, IOS_PLATFORM_SDK, android_platform_violations,
+              configure_violations, external_link_violations, gpu_skia_configure,
+              ios_build_violations, ios_platform_violations,
           )
 
           path = Path(sys.argv[1])
@@ -268,6 +303,8 @@ jobs:
               violations.extend(ios_build_violations(platform, Path("build-closure").resolve(), names))
               if not gpu_skia_configure(manifest):
                   violations.append("iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA")
+          if platform in ANDROID_PLATFORM_ABI:
+              violations.extend(android_platform_violations(platform, manifest))
           if platform in IOS_PLATFORM_SDK or "pulp-canvas" in names:
               violations.extend(configure_violations(manifest))
           if "pulp-canvas" in names and platform not in IOS_PLATFORM_SDK:

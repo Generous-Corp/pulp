@@ -699,6 +699,7 @@ class RepositoryTests(unittest.TestCase):
                                "gpu-first-visible-external-adapter-selftest"],
              "exclusive-2/2": ["agent-capability-manifest-selftest",
                                "agent-capability-rederive-selftest",
+                               "agent-capability-store-selftest",
                                "gpu-dpr-v2-evidence-selftest"]},
         )
 

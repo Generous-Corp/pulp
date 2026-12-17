@@ -1,0 +1,10 @@
+{
+ "name": "toolchain-guard-selftest",
+ "record": {
+  "entry": "tools/scripts/test_toolchain_guard.py",
+  "inputs": [
+   "tools/scripts/test_toolchain_guard.py"
+  ],
+  "kind": "python"
+ }
+}

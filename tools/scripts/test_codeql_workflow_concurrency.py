@@ -41,11 +41,13 @@ class CodeqlWorkflowConcurrencyTests(unittest.TestCase):
         group = load()["concurrency"]["group"]
         self.assertIn("|| github.run_id", group)
 
-    def test_main_still_triggers_analysis(self) -> None:
+    def test_main_and_schedule_trigger_analysis_but_not_pull_requests(self) -> None:
         # PyYAML reads the bare `on:` key as boolean True.
         triggers = load()[True]
         self.assertEqual(triggers["push"]["branches"], ["main"])
-        self.assertIn("pull_request", triggers)
+        self.assertNotIn("pull_request", triggers)
+        self.assertNotIn("merge_group", triggers)
+        self.assertIn("schedule", triggers)
 
 
 class CodeqlCppShardTests(unittest.TestCase):

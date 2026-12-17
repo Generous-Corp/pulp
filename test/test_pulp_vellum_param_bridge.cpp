@@ -236,7 +236,11 @@ TEST_CASE("a state restore reaches the model after the tick pump and is not an e
 TEST_CASE("a restore during a drag leaves the gesture open", "[pulp-vellum][restore][gesture]") {
     Fixture f;
     const auto drag = f.model->resolve("Drag");
-    f.store.set_value(kDrag, 0.9f);
+    {
+        // The saved state is the host's value, not an edit by the editor.
+        const pulp::format::ScopedHostParameterWrite host_write;
+        f.store.set_value(kDrag, 0.9f);
+    }
     const auto saved = f.store.serialize();
 
     f.model->begin(drag);
@@ -261,8 +265,13 @@ TEST_CASE("a subscriber that writes back what it heard does not create a host ed
         f.model->set_normalized(h, n); // a widget whose set_value raises on_change
     });
 
-    f.store.set_value_rt(kGain, 0.8f);
-    const int values_before_tick = f.host.values; // the automation write itself
+    {
+        // Host automation, marked the way a format adapter marks it, so the
+        // store write is not mistaken for a bare editor write.
+        const pulp::format::ScopedHostParameterWrite host_write;
+        f.store.set_value_rt(kGain, 0.8f);
+    }
+    const int values_before_tick = f.host.values;
     f.tick();
 
     REQUIRE(heard == 1);

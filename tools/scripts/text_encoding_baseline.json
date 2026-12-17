@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "comment": "Per-file count of text I/O calls without encoding=. Only ever lowered; regenerate with text_encoding_lint.py --write.",
-  "total": 4115,
+  "total": 4111,
   "files": {
     "test/cmake/test_forge_catalog_install.py": 22,
     "test/harness/test_canvas2d_adapter.py": 1,
@@ -99,8 +99,8 @@
     "tools/ci/test_proxmox_ephemeral_runner_linux.py": 13,
     "tools/ci/test_pulp_worktree_cache_env.py": 7,
     "tools/ci/test_pulp_worktree_gc.py": 8,
-    "tools/ci/test_read_audit.py": 2,
-    "tools/ci/test_receipts_shadow.py": 4,
+    "tools/ci/test_read_audit.py": 1,
+    "tools/ci/test_receipts_shadow.py": 2,
     "tools/ci/test_require_build_generator.py": 3,
     "tools/ci/test_reuse_record.py": 67,
     "tools/ci/test_run_auval_component.py": 4,

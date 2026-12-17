@@ -20,6 +20,7 @@
    "test/cmake/gpu_audio_web_tests.cmake",
    "test/fixtures/refactor-baselines/downstream-consumers.json",
    "tools/ci/governed-build.sh",
+   "tools/ci/offgate-lanes.json",
    "tools/ci/tart-run-job.sh",
    "tools/ci/test_build_governance_paths.py",
    "tools/ci/wasm-fixture-lane.sh",
