@@ -9,6 +9,17 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12990"></a>
+## [1.299.0] - 2026-12-17
+
+- release/version bump ([#13854](https://github.com/Generous-Corp/pulp/pull/13854))
+- lane/pulp 13525 split ([#13852](https://github.com/Generous-Corp/pulp/pull/13852))
+- lane/pulp gate python deps ([#13816](https://github.com/Generous-Corp/pulp/pull/13816))
+- lane/pulp prod linux ledger audit ([#13850](https://github.com/Generous-Corp/pulp/pull/13850))
+- ci/cut zero catch hosted jobs ([#13842](https://github.com/Generous-Corp/pulp/pull/13842))
+- agent/flake family quarantine ([#13848](https://github.com/Generous-Corp/pulp/pull/13848))
+- l11b/autocaps sorted names ([#13801](https://github.com/Generous-Corp/pulp/pull/13801))
+
 <a id="v12980"></a>
 ## [1.298.0] - 2026-12-16
 
@@ -14873,6 +14884,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.299.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.299.0
 [1.298.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.298.0
 [1.297.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.297.0
 [1.296.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.296.1
