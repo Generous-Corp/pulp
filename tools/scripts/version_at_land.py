@@ -51,6 +51,7 @@ import fnmatch
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +90,14 @@ BUMP_BRANCH = "release/version-bump"
 # bump landed. The pending-intent liveness grace sits above this window plus
 # the drain cadence; the liveness alarm's own tests check that margin.
 COALESCE_WINDOW_MINUTES = 120
+# PR-route release spacing. Every bump PR that lands is tagged, and every tag
+# runs the release build on the shared self-hosted Macs, where a release job
+# outranks merge-queue work. The coalescing window above only holds while the
+# merge queue is busy, so on a quiet queue a bump opened after every merge and
+# main released every hour or two. This floor holds a NEW bump PR until this
+# many minutes have passed since the last bump landed, whatever the queue holds.
+# Only `release_now` bypasses it. 0 disables it.
+RELEASE_MIN_SPACING_MINUTES = 360
 PLUGIN_PATCH_HOLD_MESSAGE = (
     "held: plugin-only patch (next other bump, 24 hours, or the 06:00 UTC drain)"
 )
@@ -195,6 +204,140 @@ def coalesce_decision(*, other_queue_entries: int | None,
     return True, (f"{other_queue_entries} other PR(s) in the merge queue and the "
                   f"last bump landed {minutes_since_last_bump} min ago; the bump "
                   f"opens once the queue drains or at {window_minutes} min")
+
+
+def spacing_decision(*, minutes_since_last_bump: int | None,
+                     spacing_minutes: int, release_now: bool) -> tuple[bool, str]:
+    """Whether the release spacing holds a new bump PR, as `(hold, reason)`.
+
+    It holds while the last verified bump landed under `spacing_minutes` ago,
+    and it fails closed: with no verified landing to measure from it holds,
+    because a bump that opens on a fact it could not read is a release the
+    spacing never allowed. Only a release that needs the number or a spacing
+    of 0 opens the bump without a verified landing."""
+    if release_now:
+        return False, "a release needs the number now"
+    if spacing_minutes <= 0:
+        return False, "release spacing is off"
+    if minutes_since_last_bump is None:
+        return True, ("no verified release-bot bump landing could be read, so "
+                      "the spacing cannot be measured; dispatch version-at-land "
+                      "with release_now to release")
+    if minutes_since_last_bump >= spacing_minutes:
+        return False, (f"the last bump landed {minutes_since_last_bump} min ago "
+                       f"(release spacing {spacing_minutes} min)")
+    return True, (f"the last bump landed {minutes_since_last_bump} min ago; "
+                  f"releases are spaced at least {spacing_minutes} min apart, "
+                  f"so the bump opens at {spacing_minutes} min (dispatch "
+                  "version-at-land with release_now to release sooner)")
+
+
+SPACING_ENV = "PULP_RELEASE_MIN_SPACING_MINUTES"
+
+
+def parse_spacing_minutes(value: object, source: str = SPACING_ENV) -> int:
+    """A release spacing in whole minutes: a non-negative integer, where 0 is
+    the explicit opt-out. Anything else raises ValueError naming `source`, so a
+    typo or a negative value never silently turns spacing off."""
+    text = str(value).strip()
+    if not re.fullmatch(r"[0-9]+", text):
+        raise ValueError(
+            f"{source} must be a whole number of minutes, 0 or more (0 turns "
+            f"release spacing off); got {value!r}")
+    return int(text)
+
+
+def _spacing_arg(value: str) -> int:
+    try:
+        return parse_spacing_minutes(
+            value, f"--release-spacing-minutes / {SPACING_ENV}")
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+# The release bot's identity, as configure_release_bot_ssh_signing.sh sets it,
+# and the pin of its SSH signing key(s). The spacing clock trusts a bump only
+# when the key that signed it is one main pins: a name, an email or a marker
+# line is text any commit can carry.
+RELEASE_BOT_NAME = "pulp-release-bot"
+RELEASE_BOT_EMAIL = "25807+danielraffel@users.noreply.github.com"
+RELEASE_BOT_SIGNING_PIN = "tools/scripts/release_bot_signing.json"
+VERIFIED_BUMP_SEARCH_LIMIT = 200
+
+
+def _allowed_signers(repo: Path, ref: str) -> str | None:
+    """An ssh allowed-signers body for the release-bot keys pinned at `ref`
+    (read from the commit, never the working tree), or None when the pin is
+    missing, unreadable or empty."""
+    shown = _git(repo, "show", f"{ref}:{RELEASE_BOT_SIGNING_PIN}", check=False)
+    if shown.returncode != 0:
+        return None
+    try:
+        entries = json.loads(shown.stdout).get("ssh_signing_keys")
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    if not isinstance(entries, list):
+        return None
+    lines = []
+    for entry in entries:
+        key = entry.get("public_key") if isinstance(entry, dict) else None
+        parts = key.split() if isinstance(key, str) else []
+        if len(parts) < 2 or not re.fullmatch(r"[A-Za-z0-9+/=]+", parts[1]):
+            return None
+        lines.append(f'{RELEASE_BOT_NAME} namespaces="git" {parts[0]} {parts[1]}')
+    return "\n".join(lines) + "\n" if lines else None
+
+
+def _is_verified_bump(repo: Path, config: Config, sha: str,
+                      signers_file: str) -> bool:
+    """Whether `sha` is a bump the release bot made: a good signature from a
+    pinned key, the bot as author and committer, the bump subject, and a change
+    to at least one surface's version file."""
+    shown = _git(repo, "-c", f"gpg.ssh.allowedSignersFile={signers_file}",
+                 "log", "-1", "--format=%G?%x00%an%x00%ae%x00%cn%x00%ce%x00%s",
+                 sha, check=False)
+    fields = shown.stdout.rstrip("\n").split("\x00")
+    if shown.returncode != 0 or len(fields) != 6:
+        return False
+    good, an, ae, cn, ce, subject = fields
+    if (good != "G" or an != RELEASE_BOT_NAME or cn != RELEASE_BOT_NAME
+            or ae != RELEASE_BOT_EMAIL or ce != RELEASE_BOT_EMAIL
+            or subject != BUMP_SUBJECT):
+        return False
+    changed = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r",
+                   f"{sha}^1", sha, check=False)
+    if changed.returncode != 0:
+        return False
+    version_files = {vf.path for surface in config.surfaces
+                     for vf in surface.version_files}
+    return bool(version_files & set(changed.stdout.split()))
+
+
+def verified_last_bump_landing(repo: Path, config: Config, head: str) -> int | None:
+    """Committer time of the first-parent commit on `head` that landed the
+    newest VERIFIED release-bot bump (see `_is_verified_bump`). Marker commits
+    that fail verification are skipped, never trusted. None when the key pin
+    cannot be read or no verified bump is found."""
+    signers = _allowed_signers(repo, head)
+    if signers is None:
+        return None
+    markers = _git(repo, "log", "-E", "--grep", f"^{APPLIED_MARKER}:",
+                   f"-{VERIFIED_BUMP_SEARCH_LIMIT}", "--format=%H", head,
+                   check=False)
+    if markers.returncode != 0:
+        return None
+    with tempfile.NamedTemporaryFile("w", suffix=".allowed_signers",
+                                     encoding="utf-8") as handle:
+        handle.write(signers)
+        handle.flush()
+        for sha in markers.stdout.split():
+            if not _is_verified_bump(repo, config, sha, handle.name):
+                continue
+            landed = _first_parent_boundary(repo, sha, head)
+            stamp = _git(repo, "log", "-1", "--format=%ct", landed,
+                         check=False).stdout.strip()
+            return int(stamp) if stamp.isdigit() else None
+    return None
 
 
 def _other_merge_queue_entries(repo: Path, branch: str) -> int | None:
@@ -1534,7 +1677,9 @@ def apply_via_pr(
     report: dict[str, str] | None = None,
     coalesce_window: int = 0,
     release_now: bool = False,
+    release_spacing: int = 0,
     queue_reader: Callable[[Path, str], int | None] | None = None,
+    landing_reader: Callable[[Path, Config, str], int | None] | None = None,
     now: int | None = None,
 ) -> tuple[str, list[Assignment]]:
     """PR-route bumper: keep ONE standing `chore: bump versions` PR on
@@ -1578,6 +1723,18 @@ def apply_via_pr(
                      an unknown state, or a dead end (ejected from the merge
                      queue, held, or a required check failed) with the heal
                      off. The run fails.
+      "spaced"     — no bump PR is open, but `spacing_decision` holds a new
+                     one: the last VERIFIED release-bot bump landed under
+                     `release_spacing` minutes ago, or main moved while this
+                     drain ran (the push that moved it re-runs the drain). The
+                     run is green; a later drain opens the PR once the spacing
+                     has passed, and it covers every merge since the last
+                     marker. Only `release_now` bypasses it (a due plugin patch
+                     does not). `release_spacing` 0 (the default) never holds.
+      "spacing-unverified" — spacing is on and the drain would open a new
+                     bump PR, but the open-PR lookup failed or no verified
+                     release-bot bump landing could be read. It holds (fails
+                     closed) and the run fails, so the gap is visible.
       "coalesced"  — no bump PR is open, but `coalesce_decision` holds a new
                      one: other PRs are waiting in the merge queue and the last
                      bump landed under `coalesce_window` minutes ago. The run is
@@ -1604,6 +1761,8 @@ def apply_via_pr(
       * Double-bump — independent of marker survival: a re-drained landed range
         yields an empty `_strictly_increasing` plan → noop.
     """
+    # Rejects a negative or non-integer spacing before anything is fetched.
+    parse_spacing_minutes(release_spacing, "release_spacing")
     _git(repo, "fetch", "--quiet", remote, branch)
     head = _rev_parse(repo, f"{remote}/{branch}")
     _git(repo, "reset", "--hard", head)
@@ -1634,6 +1793,41 @@ def apply_via_pr(
             if report is not None:
                 report["hold"] = PLUGIN_PATCH_HOLD_MESSAGE
             return "held", plan
+    if release_spacing > 0 and not release_now and (not ok or existing is None):
+        # Every landed bump is a tagged release build on the shared Macs, so a
+        # new bump PR waits out the spacing even on an empty merge queue. A due
+        # plugin patch waits too; only an explicit `release_now` skips it. The
+        # gate fails closed: an unknown PR state or an unverifiable landing
+        # holds the bump instead of opening it.
+        if not ok:
+            if report is not None:
+                report.update(spacing=(
+                    "the open bump PR lookup failed, so the drain cannot tell "
+                    "whether a new bump PR is due"))
+            return "spacing-unverified", plan
+        # The fetch above came before the lookup. If a standing bump landed in
+        # between, the lookup reads "none open" while `head` still predates
+        # that landing, so the spacing would be measured from the bump before
+        # it. Read main again and hold if it moved: the push that moved it
+        # re-runs the drain against the new head.
+        _git(repo, "fetch", "--quiet", remote, branch)
+        fresh = _rev_parse(repo, f"{remote}/{branch}")
+        if fresh != head:
+            if report is not None:
+                report.update(spacing=(
+                    f"main moved from {head[:12]} to {fresh[:12]} while the "
+                    "drain ran; the drain that push started decides"))
+            return "spaced", plan
+        stamp = now if now is not None else int(time.time())
+        landed = (landing_reader or verified_last_bump_landing)(repo, config, head)
+        minutes = None if landed is None else max(0, (stamp - landed) // 60)
+        hold, why = spacing_decision(
+            minutes_since_last_bump=minutes,
+            spacing_minutes=release_spacing, release_now=release_now)
+        if report is not None:
+            report.update(spacing=why)
+        if hold:
+            return ("spacing-unverified" if minutes is None else "spaced"), plan
     if ok and existing is None and coalesce_window > 0:
         # Only a CONFIRMED absence of a bump PR is held; an open PR keeps its
         # re-arm / wait / heal handling below, and an unknown lookup opens as
@@ -1849,6 +2043,17 @@ def main(argv: list[str]) -> int:
                          "needs a higher version (0 disables). Default "
                          "PULP_BUMP_COALESCE_MINUTES or "
                          f"{COALESCE_WINDOW_MINUTES}.")
+    # argparse applies `type` to a string default too, so a bad value from the
+    # environment is rejected exactly like one on the command line (exit 2).
+    ap.add_argument("--release-spacing-minutes", type=_spacing_arg,
+                    default=os.environ.get(SPACING_ENV,
+                                           str(RELEASE_MIN_SPACING_MINUTES)),
+                    help="With --route pr: open no new bump PR (and so cut no "
+                         "release) until this many minutes after the last bump "
+                         "landed, even on an empty merge queue (0 disables). "
+                         "Only --release-now bypasses it. Default "
+                         "PULP_RELEASE_MIN_SPACING_MINUTES or "
+                         f"{RELEASE_MIN_SPACING_MINUTES}.")
     ap.add_argument("--release-now", action="store_true",
                     default=os.environ.get("PULP_BUMP_RELEASE_NOW", "") == "true",
                     help="With --route pr: open the bump PR now, ignoring "
@@ -1874,6 +2079,7 @@ def main(argv: list[str]) -> int:
                 fallback_base=args.base, heal_stale=args.heal_stale_pr,
                 report=report, coalesce_window=args.coalesce_minutes,
                 release_now=args.release_now,
+                release_spacing=args.release_spacing_minutes,
             )
         else:
             status, plan = apply_and_push(
@@ -1914,6 +2120,19 @@ def main(argv: list[str]) -> int:
                     "drain, which bumps the rest.")
             print(f"::notice title=version-at-land::{line}")
             _write_step_summary(line)
+        elif status == "spaced":
+            # A deliberate hold, not a failure: a later drain opens the bump PR
+            # once the spacing has passed, and it covers this merge too.
+            line = ("version-at-land: holding the bump PR to space releases: "
+                    f"{report.get('spacing')}.")
+            print(f"::notice title=version-at-land::{line}")
+            _write_step_summary(line)
+        elif status == "spacing-unverified":
+            sys.stderr.write(
+                "version-at-land: holding the bump PR because release spacing "
+                f"could not be verified: {report.get('spacing')}. The drain "
+                "fails closed; it retries on the next run.\n")
+            return 1
         elif status == "coalesced":
             # A deliberate hold, not a failure: the bump PR opens on a later
             # push or scheduled drain and covers this merge too.

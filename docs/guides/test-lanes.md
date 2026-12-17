@@ -26,6 +26,10 @@ pull request), routes it to the lane's
 GitHub-hosted fallback. See [local-ci.md](local-ci.md) for the rule and its
 lint.
 
+The nightly sanitizer lane reports through the off-gate reporter. Its reporting
+job needs `actions: read` (to quote the failing log) in addition to
+`issues: write`; this changes no trigger or cadence.
+
 The retired MacPro Linux pool is also excluded from workflow routing. If the
 legacy `PULP_LOCAL_LINUX_RUNS_ON_JSON` or `PULP_AUTO_LINUX_RUNS_ON_JSON`
 setting still contains `pulp-host-macpro`, the workflow uses hosted Linux until

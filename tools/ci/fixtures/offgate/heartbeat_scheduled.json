@@ -10,7 +10,8 @@
     "severity": "main-broken",
     "platform": "any",
     "max_hours": 48,
-    "event": "schedule"
+    "event": "schedule",
+    "area": "ci"
    },
    {
     "lane": "sched-red",
@@ -19,7 +20,8 @@
     "severity": "main-broken",
     "platform": "any",
     "max_hours": 48,
-    "event": "schedule"
+    "event": "schedule",
+    "area": "ci"
    },
    {
     "lane": "sched-red-filed",
@@ -28,7 +30,8 @@
     "severity": "main-broken",
     "platform": "any",
     "max_hours": 48,
-    "event": "schedule"
+    "event": "schedule",
+    "area": "ci"
    },
    {
     "lane": "sched-green",
@@ -37,7 +40,8 @@
     "severity": "main-broken",
     "platform": "any",
     "max_hours": 48,
-    "event": "schedule"
+    "event": "schedule",
+    "area": "ci"
    }
   ]
  },
