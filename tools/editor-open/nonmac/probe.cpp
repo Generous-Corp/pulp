@@ -1,3 +1,5 @@
+#include "pulp_probe_guard.h"
+
 #include <clap/clap.h>
 #include <clap/ext/gui.h>
 #include <clap/ext/params.h>
@@ -476,6 +478,7 @@ int wmain(int argc, wchar_t** argv) {
 }
 #else
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     if (argc != 3 || (std::strcmp(argv[2], "normal") != 0 && std::strcmp(argv[2], "defect") != 0))
         return fail("Usage: pulp-editor-ab-nonmac-probe PulpGain.clap normal|defect");
     return probe(std::filesystem::absolute(argv[1]), std::strcmp(argv[2], "defect") == 0);
