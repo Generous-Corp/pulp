@@ -23,6 +23,13 @@ std::uint32_t current_track_version() {
     return current_schema_version("pulp.timeline.track");
 }
 
+// Modulation arrived at v9, so the refusal this file tests lives in the v9 to
+// v8 step. The versions are pinned rather than derived from the current one,
+// because each later slice adds its own step on top and would otherwise move the
+// pair under test onto a step that has nothing to do with modulation.
+constexpr std::uint32_t kModulationVersion = 9;
+constexpr std::uint32_t kPreModulationVersion = 8;
+
 template <typename T, typename E> T take_result(pulp::runtime::Result<T, E> result) {
     REQUIRE(result);
     return std::move(result).value();
@@ -368,7 +375,8 @@ TEST_CASE("A v7 track upgrades to v8 and a modulating v8 track refuses to downgr
         track_envelope(serialized(project_of(take_result(make_track(base_track({}, {}, {}))))));
     REQUIRE(plain.find(track_version_stamp()) != std::string::npos);
     const auto current = current_track_version();
-    const auto previous = current - 1;
+    REQUIRE(current >= kModulationVersion);
+    const auto previous = kPreModulationVersion;
 
     // A track with no modulation says the same thing at v7 as at v8, because
     // absence is how v8 spells the empty collections. The pair is lossless.
@@ -387,6 +395,16 @@ TEST_CASE("A v7 track upgrades to v8 and a modulating v8 track refuses to downgr
     REQUIRE(modulating.find("\"modulators\":") != std::string::npos);
     REQUIRE_FALSE(
         schemas.migrate(SchemaDomain::Document, "pulp.timeline.track", current, previous, modulating, {}));
+
+    SECTION("the refusal belongs to the modulation step, not to later steps") {
+        // Negative control: every step above the modulation version is lossless for modulation, so
+        // the same bytes reach it and are refused only on the way below it.
+        const auto at_modulation = schemas.migrate(SchemaDomain::Document, "pulp.timeline.track", current,
+                                           kModulationVersion, modulating, {});
+        REQUIRE(at_modulation);
+        REQUIRE_FALSE(schemas.migrate(SchemaDomain::Document, "pulp.timeline.track",
+                                      kModulationVersion, kPreModulationVersion, at_modulation.value(), {}));
+    }
 
     SECTION("a macro alone also blocks the downgrade") {
         const auto with_macro = track_envelope(serialized(project_of(
@@ -407,14 +425,14 @@ TEST_CASE("A pre-modulation document opens and reads as empty collections",
     const auto v8_track = track_envelope(document);
     const auto v7_track = take_result(
         registry().migrate(SchemaDomain::Document, "pulp.timeline.track", current_track_version(),
-                           current_track_version() - 1, v8_track, {}));
+                           kPreModulationVersion, v8_track, {}));
 
     const auto at = document.find(v8_track);
     REQUIRE(at != std::string::npos);
     auto older = document;
     older.replace(at, v8_track.size(), v7_track);
     REQUIRE(older.find("\"type_name\":\"pulp.timeline.track\",\"version\":" +
-                       std::to_string(current_track_version() - 1)) != std::string::npos);
+                       std::to_string(kPreModulationVersion)) != std::string::npos);
 
     const auto restored = take_result(deserialize_project(older, registry()));
     REQUIRE(track_of(restored).modulators().empty());
@@ -439,7 +457,7 @@ TEST_CASE("A pre-modulation document may not carry modulation members",
     auto smuggled = document;
     smuggled.replace(at, stamp.size(),
                      "\"type_name\":\"pulp.timeline.track\",\"version\":" +
-                         std::to_string(current_track_version() - 1));
+                         std::to_string(kPreModulationVersion));
 
     REQUIRE_FALSE(deserialize_project(smuggled, registry()));
 
