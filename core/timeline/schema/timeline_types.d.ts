@@ -708,7 +708,7 @@ export interface PulpTimelineTakeLane {
   takes: readonly unknown[];
 }
 
-/** `pulp.timeline.track` (Document domain, schema version 9). */
+/** `pulp.timeline.track` (Document domain, schema version 10). */
 export interface PulpTimelineTrack {
   active_take_lane_id: number | string;
   automation_lanes: readonly unknown[];
