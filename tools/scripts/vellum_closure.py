@@ -1924,9 +1924,10 @@ def android_ndk_revision(ndk: Path) -> str | None:
     except (OSError, UnicodeError):
         return None
     revisions = re.findall(r"^[ \t]*Pkg\.Revision[ \t]*=(.*)$", properties, re.M)
-    if len(revisions) == 1 and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", revisions[0].strip()):
-        return revisions[0].strip()
-    return None
+    # Preview NDKs report "30.0.14904198-beta1"; the build number already names the exact NDK.
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:-(?:beta|rc)[0-9]+)?", revisions[0].strip()) \
+        if len(revisions) == 1 else None
+    return match.group(1) if match else None
 
 
 def configure_record(build: Path) -> dict:
