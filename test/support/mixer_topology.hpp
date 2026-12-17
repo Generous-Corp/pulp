@@ -53,9 +53,9 @@ class KeyedInsert final : public host::PluginSlot {
     }
     void release() override {}
 
-    void process(audio::BufferView<float>& out, const audio::BufferView<const float>& in,
-                 const midi::MidiBuffer&, midi::MidiBuffer&, const host::ParameterEventQueue&,
-                 int frames) override {
+    void process(::pulp::audio::BufferView<float>& out,
+                 const ::pulp::audio::BufferView<const float>& in, const midi::MidiBuffer&,
+                 midi::MidiBuffer&, const host::ParameterEventQueue&, int frames) override {
         const auto main = in.channel(0);
         const auto key = in.channel(1);
         for (int i = 0; i < frames; ++i)
@@ -112,8 +112,8 @@ inline host::NodeId add_delay(host::SignalGraph& graph, const std::string& name,
         return new Delay{std::vector<float>(static_cast<std::size_t>(samples))};
     };
     type.destroy = [](void* instance) { delete static_cast<Delay*>(instance); };
-    type.process_instance = [](void* instance, audio::BufferView<float>& out,
-                               const audio::BufferView<const float>& in, int frames) {
+    type.process_instance = [](void* instance, ::pulp::audio::BufferView<float>& out,
+                               const ::pulp::audio::BufferView<const float>& in, int frames) {
         auto& [history, cursor] = *static_cast<Delay*>(instance);
         for (int i = 0; i < frames; ++i) {
             out.channel(0)[i] = history[cursor];
@@ -203,8 +203,8 @@ inline Signal render(const Inputs& input, const Options& options = {}) {
         std::array<const float*, kTracks> in_channels{
             input[0].data() + offset, input[1].data() + offset, input[2].data() + offset};
         std::array<float*, 1> out_channels{output.data() + offset};
-        audio::BufferView<const float> in(in_channels.data(), kTracks, kBlockFrames);
-        audio::BufferView<float> out(out_channels.data(), 1, kBlockFrames);
+        ::pulp::audio::BufferView<const float> in(in_channels.data(), kTracks, kBlockFrames);
+        ::pulp::audio::BufferView<float> out(out_channels.data(), 1, kBlockFrames);
         graph.process(out, in, kBlockFrames);
     }
     REQUIRE(graph.routed_walk_fallbacks() == 0);
