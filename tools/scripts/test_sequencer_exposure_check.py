@@ -4,11 +4,17 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
+import os
+import re
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
-from unittest import mock
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from unittest import TestCase, mock
 from pathlib import Path
 
 from sequencer_exposure_check import (
@@ -333,6 +339,288 @@ def initialize_history(root: Path) -> tuple[str, str, str, str]:
     return accepted, merge, squash_source, git(root, "rev-parse", "HEAD")
 
 
+def commit_batch_controls(root: Path, document: dict) -> None:
+    release = document["rows"][0]["release"]
+    revisions = sorted({release["accepted_head"], release["merge_sha"]})
+    requests = ("\n".join(revisions) + "\n").encode("ascii")
+    original = sequencer_exposure_check._git_bytes(root, "cat-file", "--batch-check", input_bytes=requests)
+    rows = original.stdout.splitlines(keepends=True)
+    if original.returncode or len(rows) != 2:
+        raise AssertionError(f"could not capture two commit replies: {original}")
+    first, second = rows
+    for reply, diagnostic in (
+        (first, "incomplete commit object batch"),
+        (original.stdout.removesuffix(b"\n"), "incomplete commit object batch"),
+        (second + first, "invalid commit object batch row"),
+        (f"{revisions[0]} blob\n".encode("ascii") + second, "invalid commit object batch row"),
+        (f"{revisions[0]} blob 1\n".encode("ascii") + second, "invalid commit object batch row"),
+        (f"{revisions[0]} commit unknown\n".encode("ascii") + second, "invalid commit object batch row"),
+        (f"{revisions[1]} missing\n".encode("ascii") + second, "invalid commit object batch row"),
+    ):
+        def batch_only(_root, *arguments, **kwargs):
+            if arguments != ("cat-file", "--batch-check") or kwargs["input_bytes"] != requests:
+                raise AssertionError(f"invalid commit batch caused another Git command: {arguments}")
+            return subprocess.CompletedProcess(original.args, 0, stdout=reply, stderr=b"")
+
+        with mock.patch.object(sequencer_exposure_check, "_git_bytes", side_effect=batch_only):
+            errors = validate_git_provenance(document, root)
+        if not errors or diagnostic not in errors[0]:
+            raise AssertionError(f"invalid commit batch lost its diagnostic: {errors}")
+        _CHECK_TALLY["calibrated"] += 1
+
+    wrong_type = copy.deepcopy(document)
+    wrong_type["rows"][0]["release"]["accepted_head"] = git(root, "rev-parse", "HEAD:squash.txt")
+    real_git = sequencer_exposure_check._git
+
+    def no_fetch(repo, *arguments, **kwargs):
+        if arguments[0] == "fetch":
+            raise AssertionError("a present non-commit object triggered the missing-object fetch")
+        return real_git(repo, *arguments, **kwargs)
+
+    with mock.patch.object(sequencer_exposure_check, "_git", side_effect=no_fetch):
+        errors = validate_git_provenance(wrong_type, root)
+    if not errors or "invalid commit object batch row" not in errors[0]:
+        raise AssertionError(f"present non-commit object was not refused: {errors}")
+    _CHECK_TALLY["calibrated"] += 1
+
+    with mock.patch.object(sequencer_exposure_check, "git_batch_stdin",
+                           side_effect=OSError("fixture spool allocation failed")), \
+         mock.patch.object(subprocess, "run") as launched:
+        errors = validate_git_provenance(document, root)
+    if launched.called or not errors or "fixture spool allocation failed" not in errors[0]:
+        raise AssertionError(f"spool failure lost its diagnostic or launched Git: {errors}")
+    _CHECK_TALLY["calibrated"] += 1
+
+
+def commit_missing_reply_controls(root: Path, document: dict) -> None:
+    probe = copy.deepcopy(document)
+    release = probe["rows"][0]["release"]
+    absent = "0" * len(release["merge_sha"])
+    release["accepted_head"] = absent
+    request = f"{absent}\n{release['merge_sha']}\n".encode("ascii")
+    command = ["git", "-C", str(root), "cat-file", "--batch-check"]
+    normal = subprocess.run(command, input=request, capture_output=True, check=True)
+    if normal.stderr or not normal.stdout.startswith(f"{absent} missing\n".encode("ascii")):
+        raise AssertionError(f"could not capture a healthy missing object response: {normal}")
+    broken = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(root / "absent-object-directory")}
+    damaged = subprocess.run(command, input=request, capture_output=True,
+                             env={**os.environ, **broken}, check=True)
+    if damaged.stdout != normal.stdout or b"alternate" not in damaged.stderr:
+        raise AssertionError(f"could not reproduce a degraded object store: {damaged}")
+
+    real_run = subprocess.run
+    failures = []
+    for name, extra_env, reply, diagnostic in (
+        ("broken alternate", broken, None, "alternate"),
+        ("bare carriage return", {}, normal.stdout.replace(b" missing\n", b" missing\r"),
+         "incomplete commit object batch"),
+    ):
+        fetches = []
+
+        def run_without_fetch(command, **kwargs):
+            if command[3:4] == ["fetch"]:
+                fetches.append(command)
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="fixture refuses fetch")
+            if command[-2:] == ["cat-file", "--batch-check"] and reply is not None:
+                return real_run([sys.executable, "-c", f"import sys; sys.stdout.buffer.write({reply!r})"],
+                                **kwargs)
+            return real_run(command, **kwargs)
+
+        with mock.patch.dict(os.environ, extra_env), \
+             mock.patch.object(subprocess, "run", side_effect=run_without_fetch):
+            errors = validate_git_provenance(probe, root)
+        if fetches or not errors or diagnostic not in errors[0]:
+            failures.append(f"{name}: fetch attempted={bool(fetches)}, errors={errors}")
+    if failures:
+        raise AssertionError("\n".join(failures))
+
+
+def spool_deadline_controls(root: Path) -> None:
+    for wrapper, kwargs, output in (
+        (sequencer_exposure_check._git, {"input_text": "HEAD\n"}, ""),
+        (sequencer_exposure_check._git_bytes, {"input_bytes": b"HEAD\n"}, b""),
+    ):
+        for limit, deadline in ((0.04, None), (1.0, 0.04), (0.08, None)):
+            clock = 0.0
+
+            @contextmanager
+            def spool(_requests):
+                nonlocal clock
+                clock += 0.06
+                yield None
+
+            with mock.patch.object(sequencer_exposure_check, "_GIT_DEADLINE", deadline), \
+                 mock.patch.object(sequencer_exposure_check.time, "monotonic", side_effect=lambda: clock), \
+                 mock.patch.object(sequencer_exposure_check, "git_batch_stdin", side_effect=spool), \
+                 mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                     ["git"], 0, stdout=output, stderr=output,
+                 )) as launched:
+                if limit < 0.06 or (deadline is not None and deadline < 0.06):
+                    with TestCase().assertRaises(subprocess.TimeoutExpired):
+                        wrapper(root, "cat-file", "--batch-check", timeout_seconds=limit, **kwargs)
+                    if launched.called:
+                        raise AssertionError(f"{wrapper.__name__} launched Git after its spool deadline")
+                    _CHECK_TALLY["calibrated"] += 1
+                else:
+                    result = wrapper(root, "cat-file", "--batch-check", timeout_seconds=limit, **kwargs)
+                    if result.returncode or not launched.called or not (
+                        0.019 <= launched.call_args.kwargs["timeout"] <= 0.021
+                    ):
+                        raise AssertionError(f"{wrapper.__name__} did not pass the remaining timeout to Git")
+                    _CHECK_TALLY["clean"] += 1
+
+
+def git_timeout_controls(root: Path, valid: dict) -> None:
+    schema = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+    ledger = root / LEDGER_PATH
+    write(root, LEDGER_PATH, json.dumps(valid))
+    git(root, "add", LEDGER_PATH)
+    git(root, "commit", "-qm", "Record fixture ledger")
+    args = ["--repo-root", str(root), "--schema", str(schema), "--base", "HEAD"]
+    real_run = subprocess.run
+    for probe in (("rev-parse", "--verify", "HEAD^{commit}"), ("cat-file", "--batch-check")):
+        for timeouts, expected in ((1, 0), (2, 3)):
+            attempts = 0
+
+            def run(command, **kwargs):
+                nonlocal attempts
+                if tuple(command[1:1 + len(probe)]) == probe or tuple(
+                    command[3:3 + len(probe)]
+                ) == probe:
+                    attempts += 1
+                    if attempts <= timeouts:
+                        if (stream := kwargs.get("stdin")) is not None:
+                            stream.read()
+                        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+                return real_run(command, **kwargs)
+
+            out = io.StringIO()
+            with mock.patch.object(subprocess, "run", side_effect=run), \
+                 redirect_stdout(out), redirect_stderr(out):
+                rc = sequencer_exposure_check.main(args)
+            message = out.getvalue()
+            assert rc == expected, (probe, timeouts, rc, message)
+            assert attempts >= 2, (probe, attempts)
+            if expected == 3:
+                assert attempts == 2 and "NOT CHECKED (timeout)" in message, message
+                assert "FAILED" not in message and "check: OK" not in message, message
+            else:
+                assert "check: OK" in message, message
+
+    out = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main([*args, "--base", "missing-base-ref"])
+    assert rc == 1 and "history unavailable" in out.getvalue(), out.getvalue()
+
+    invalid = copy.deepcopy(valid)
+    del invalid["rows"][0]["classification"]
+    ledger.write_text(json.dumps(invalid), encoding="utf-8")
+    with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(["git"], 30)), \
+         redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main(args)
+    assert rc == 1 and "missing fields: classification" in out.getvalue(), out.getvalue()
+    ledger.write_text(json.dumps(valid), encoding="utf-8")
+
+
+def staged_failure_control(root: Path, valid: dict) -> None:
+    """A failure found before a later Git probe times out still exits 1."""
+    schema = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+    args = ["--repo-root", str(root), "--schema", str(schema), "--base", "HEAD"]
+    real = _load_base_transition_with_receipt
+
+    def with_known_failure(*call_args, **call_kwargs):
+        base_document, paths, errors, comparison = real(*call_args, **call_kwargs)
+        return base_document, paths, [*errors, "known transition failure"], comparison
+
+    out = io.StringIO()
+    with mock.patch.object(sequencer_exposure_check, "_load_base_transition_with_receipt", side_effect=with_known_failure), \
+         mock.patch.object(sequencer_exposure_check, "_load_sequencer_trailers",
+                           side_effect=subprocess.TimeoutExpired(["git"], 30)), \
+         redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main(args)
+    assert rc == 1 and "known transition failure" in out.getvalue(), (rc, out.getvalue())
+    _CHECK_TALLY["clean"] += 1
+
+
+def validator_failure_survives_timeout_control(root: Path) -> None:
+    """A failure a validator collected but had not returned yet is not lost to a later timeout."""
+    schema = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+    args = ["--repo-root", str(root), "--schema", str(schema), "--base", "HEAD"]
+
+    def collects_then_times_out(*_args, **_kwargs):
+        errors = sequencer_exposure_check._tracked_errors()
+        errors.append("known provenance failure")
+        raise subprocess.TimeoutExpired(["git"], 30)
+
+    out = io.StringIO()
+    with mock.patch.object(sequencer_exposure_check, "validate_git_provenance", side_effect=collects_then_times_out), \
+         redirect_stdout(out), redirect_stderr(out):
+        rc = sequencer_exposure_check.main(args)
+    assert rc == 1 and "known provenance failure" in out.getvalue(), (rc, out.getvalue())
+    _CHECK_TALLY["clean"] += 1
+
+
+def shell_exit_controls() -> None:
+    """Both shell callers map checker exit 3 to NOT CHECKED and any other nonzero to a failure."""
+    repo = Path(__file__).resolve().parents[2]
+    gates = (repo / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+    hook = (repo / ".githooks/pre-push").read_text(encoding="utf-8")
+    gates_block = re.search(r'(?ms)^if \[ -f "\$SEQ_EXPOSURE" \]; then\n.*?^fi\n', gates)
+    hook_block = re.search(
+        r'(?ms)^_prepush_seq_exposure_not_checked=0\nif \[ -f "\$SEQ_EXPOSURE" \]; then\n.*?^fi\n', hook
+    )
+    assert gates_block and hook_block, "sequencer-exposure caller blocks moved"
+    prelude = (
+        'failures=; noted=; couldnt=; nc_log=$(mktemp)\n'
+        'gate_fail() { failures="$failures $1"; }\n'
+        'prepush_fail() { failures="$failures prepush"; }\n'
+        'prepush_receipt_note() { noted="$noted $*"; }\n'
+        'gate_could_not_run() { couldnt="$couldnt $2"; }\n'
+        'run_gate_captured() { "$@"; }\n'
+        'not_checked_log=$nc_log; PYTHON=sh; BASE=main\n'
+    )
+    for code, failed in ((0, False), (1, True), (3, False), (7, True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "checker.sh"
+            stub.write_text(f"exit {code}\n", encoding="utf-8")
+            for name, block in (("gates.sh", gates_block.group(0)), ("pre-push", hook_block.group(0))):
+                script = (
+                    prelude + f"SEQ_EXPOSURE={stub}\n" + block
+                    + 'echo "failures=[$failures] noted=[$noted] couldnt=[$couldnt] nc=[$(cat $nc_log)]'
+                    + ' flag=[${_prepush_seq_exposure_not_checked:-}]"\n'
+                )
+                out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, encoding="utf-8", check=True)
+                line = out.stdout.strip().splitlines()[-1]
+                assert ("failures=[]" not in line) == failed, (name, code, line)
+                if code == 3:
+                    if name == "gates.sh":
+                        assert "NOT CHECKED" in line, line
+                    else:
+                        assert "noted=[ skipped" in line and "flag=[1]" in line, line
+                else:
+                    assert "NOT CHECKED" not in line and "flag=[1]" not in line, (name, code, line)
+                if name == "pre-push" and code == 7:
+                    assert "couldnt=[ 7]" in line, line
+    _CHECK_TALLY["clean"] += 1
+
+
+def retry_deadline_control() -> None:
+    clock = 0.0
+    limits = []
+
+    def timeout(command, *, timeout, **kwargs):
+        nonlocal clock
+        limits.append(timeout)
+        clock += timeout
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    with mock.patch.object(sequencer_exposure_check.time, "monotonic", side_effect=lambda: clock), \
+         mock.patch.object(subprocess, "run", side_effect=timeout):
+        with TestCase().assertRaises(subprocess.TimeoutExpired):
+            sequencer_exposure_check._run_git_with_retry(["git"], deadline=35)
+    assert limits == [30, 5], limits
+
+
 def main() -> int:
     mixed_paths = [".github/workflows/timeline-fuzz.yml", "core/timeline/x.cpp"]
     with mock.patch.object(
@@ -443,28 +731,46 @@ def main() -> int:
             for error in validate_document(copy.deepcopy(valid), unreadable)
         ):
             raise AssertionError("an unreadable authority vocabulary was skipped, not refused")
-        provenance_errors = validate_git_provenance(valid, root)
+        real_run = subprocess.run
+        batch_failures = []
+
+        def run_with_batch_control(command, **kwargs):
+            if tuple(command[-2:]) in {("cat-file", "--batch-check"), ("cat-file", "--batch")}:
+                stream = kwargs.get("stdin")
+                if ("input" in kwargs or stream is None
+                        or not stat.S_ISREG(os.fstat(stream.fileno()).st_mode)):
+                    batch_failures.append(command[-1])
+            return real_run(command, **kwargs)
+
+        with mock.patch.object(subprocess, "run", side_effect=run_with_batch_control):
+            provenance_errors = validate_git_provenance(valid, root)
+            release_errors = validate_release_evidence(valid, root)
+        if batch_failures:
+            raise AssertionError(f"sequencer Git batches did not receive regular request files: {batch_failures}")
         if provenance_errors:
             raise AssertionError("valid provenance failed:\n" + "\n".join(provenance_errors))
+        if release_errors:
+            raise AssertionError("valid release evidence failed:\n" + "\n".join(release_errors))
         # The provenance pass must reuse immutable facts instead of spawning one
         # cat-file/rev-list/log/merge-base process per ledger row.
         calls: list[tuple[str, ...]] = []
-        real_git = sequencer_exposure_check._git
+        def count_calls(run):
+            def counted(repo: Path, *arguments: str, **kwargs):
+                calls.append(arguments)
+                return run(repo, *arguments, **kwargs)
+            return counted
 
-        def counting_git(repo: Path, *arguments: str, **kwargs):
-            calls.append(arguments)
-            return real_git(repo, *arguments, **kwargs)
-
-        with mock.patch.object(sequencer_exposure_check, "_git", counting_git):
+        with mock.patch.object(sequencer_exposure_check, "_git", count_calls(sequencer_exposure_check._git)), \
+             mock.patch.object(sequencer_exposure_check, "_git_bytes",
+                               count_calls(sequencer_exposure_check._git_bytes)):
             if validate_git_provenance(valid, root):
                 raise AssertionError("cached provenance control failed")
         if len(calls) > 4 or not any(
             command[:2] == ("cat-file", "--batch-check") for command in calls
         ):
             raise AssertionError(f"provenance facts were not batched: {calls}")
-        timeout_errors = validate_git_provenance(valid, root, timeout_seconds=0.0)
-        if not timeout_errors or "git provenance validation timed out" not in timeout_errors[0]:
-            raise AssertionError(f"provenance timeout lacked actionable receipt: {timeout_errors}")
+        with TestCase().assertRaises(subprocess.TimeoutExpired):
+            validate_git_provenance(valid, root, timeout_seconds=0.0)
         release_calls: list[tuple[str, ...]] = []
         real_git_bytes = sequencer_exposure_check._git_bytes
 
@@ -475,11 +781,29 @@ def main() -> int:
         with mock.patch.object(sequencer_exposure_check, "_git_bytes", counting_git_bytes):
             if validate_release_evidence(valid, root):
                 raise AssertionError("batched release evidence control failed")
-        if release_calls != [("cat-file", "--batch")]:
+        if release_calls != [("cat-file", "--batch-check"), ("cat-file", "--batch")]:
             raise AssertionError(f"release evidence was not batched: {release_calls}")
-        release_timeout = validate_release_evidence(valid, root, timeout_seconds=0.0)
-        if not release_timeout or "release evidence validation timed out" not in release_timeout[0]:
-            raise AssertionError(f"release evidence timeout lacked receipt: {release_timeout}")
+        def truncate_git_batch(repo: Path, *arguments: str, **kwargs):
+            result = real_git_bytes(repo, *arguments, **kwargs)
+            if arguments == ("cat-file", "--batch"):
+                result.stdout = result.stdout[:-1]
+            return result
+
+        with mock.patch.object(sequencer_exposure_check, "_git_bytes", truncate_git_batch):
+            if not validate_release_evidence(valid, root):
+                raise AssertionError("release evidence accepted a truncated Git batch")
+        def malformed_commit_batch(repo: Path, *arguments: str, **kwargs):
+            result = real_git_bytes(repo, *arguments, **kwargs)
+            if arguments == ("cat-file", "--batch-check"):
+                result.stdout = result.stdout[:-1]
+            return result
+
+        with mock.patch.object(sequencer_exposure_check, "_git_bytes", malformed_commit_batch):
+            batch_errors = validate_release_evidence(valid, root)
+        if not batch_errors or "release evidence validation failed" not in batch_errors[0]:
+            raise AssertionError(f"malformed commit batch was not a structured failure: {batch_errors}")
+        with TestCase().assertRaises(subprocess.TimeoutExpired):
+            validate_release_evidence(valid, root, timeout_seconds=0.0)
         with mock.patch.dict(
             sequencer_exposure_check.os.environ,
             {"PULP_SEQUENCER_PROVENANCE_TIMEOUT_SECONDS": "abc"},
@@ -487,14 +811,6 @@ def main() -> int:
             configured, config_error = _configured_provenance_timeout()
         if configured != 120.0 or not config_error or "positive number" not in config_error:
             raise AssertionError(f"malformed timeout was not fail-closed: {configured}, {config_error}")
-        with mock.patch.object(
-            sequencer_exposure_check.subprocess,
-            "run",
-            side_effect=subprocess.TimeoutExpired(["git"], 0.01),
-        ):
-            timed_git = sequencer_exposure_check._git(root, "log", "-1")
-        if timed_git.returncode != 124 or "timed out" not in timed_git.stderr:
-            raise AssertionError(f"generic git timeout lacked bounded receipt: {timed_git}")
         with mock.patch.object(
             gate_common.subprocess,
             "run",
@@ -520,6 +836,11 @@ def main() -> int:
         provenance_errors = validate_git_provenance(squash_valid, root)
         if provenance_errors:
             raise AssertionError("valid squash provenance failed:\n" + "\n".join(provenance_errors))
+        commit_batch_controls(root, squash_valid)
+        commit_missing_reply_controls(root, squash_valid)
+        spool_deadline_controls(root)
+        retry_deadline_control()
+        shell_exit_controls()
         frozen_provenance_errors = validate_git_provenance(
             squash_valid, root, merge_sha
         )
@@ -599,6 +920,9 @@ def main() -> int:
         shutil.rmtree(remote)
 
         schema_path = Path(__file__).resolve().parents[2] / "docs/status/sequencer-exposure.schema.json"
+        git_timeout_controls(root, valid)
+        staged_failure_control(root, valid)
+        validator_failure_survives_timeout_control(root)
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         schema_errors = validate_schema_contract(schema)
         if schema_errors:

@@ -450,7 +450,7 @@ is itself a symlink.
 If you build plugins with the installed SDK (`pulp create`, `pulp build` in a
 project with a `pulp.toml`), mise is **optional** and nothing in the SDK
 workflow reads it. The SDK ships compiled libraries, so you need the
-prerequisites listed in [Getting Started](getting-started.md#prerequisites),
+compiler and CMake listed in [Getting Started](getting-started.md#install),
 not Pulp's own build toolchain. You are free to use mise in your own project to
 pin your own tools.
 
@@ -491,7 +491,7 @@ section is here so the direction is visible, not as instructions.
 
 ## See also
 
-- [Getting Started](getting-started.md#building-from-source)
+- [Building from source](build.md)
 - [Building Pulp](build.md)
 - [Licensing & Acknowledgements](../reference/licensing.md)
 - [mise documentation](https://mise.jdx.dev/)

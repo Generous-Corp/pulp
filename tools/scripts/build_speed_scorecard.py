@@ -1343,10 +1343,12 @@ def to_sections(pipe: dict | None, fleet: list[dict] | None, local: dict | None)
                         vals[f"{row['file']} {label}"] = row[k]
             secs.append({"title": "Blast radius (edges)", "unit": "count", "lower_is_better": True,
                          "values": vals})
+    gate_ccache_values = {}
     for h in fleet or []:
         b = h.get("build")
         if h.get("status") != "ok" or not b:
             continue
+        gate_ccache_values[f"host {h['host']}"] = _r(gate_ccache_hit(b))
         cc = b.get("ccache_host") or {}
         vms = b.get("gate_vms") or {}
         mem = b.get("mem_bytes")
@@ -1366,6 +1368,10 @@ def to_sections(pipe: dict | None, fleet: list[dict] | None, local: dict | None)
                                 # a vm_stat/Activity Monitor "used" reading.
                                 "memory free %": free,
                                 "memory GB": _r(mem / 2**30) if mem else None}})
+    if gate_ccache_values:
+        secs.append({"title": "Gate ccache hit rate (%)", "unit": "%",
+                     "lower_is_better": False,
+                     "values": gate_ccache_values})
     return secs
 
 
@@ -1375,6 +1381,15 @@ def _fmt(v: Any, unit: str = "") -> str:
     if isinstance(v, float):
         return f"{v:,.1f}{(' ' + unit) if unit and unit != 'count' else ''}"
     return f"{v:,}{(' ' + unit) if unit and unit not in ('count',) else ''}"
+
+
+def gate_ccache_hit(build: dict) -> float | None:
+    """Return the gate-cache hit rate, or None when the instrument is blind."""
+    stats = build.get("ccache_gate")
+    if not isinstance(stats, dict):
+        return None
+    hit = stats.get("hit_pct")
+    return hit if isinstance(hit, (int, float)) else None
 
 
 def tartci_cell(tc: dict) -> str:
@@ -1496,7 +1511,7 @@ def render_markdown(rep: dict) -> str:
             cc = b.get("ccache_host")
             ccs = (f"{cc.get('hit_pct')}% / {cc.get('size_gb')} / {cc.get('max_gb')} GB / {cc.get('cleanups')}"
                    if cc else "NOT MEASURED (ccache absent, or its stats timed out)")
-            gcc = b.get("ccache_gate")
+            gate_hit = gate_ccache_hit(b)
             vms = b.get("gate_vms") or {}
             tc = b.get("tartci") or {}
             le = tc.get("leases")
@@ -1506,7 +1521,7 @@ def render_markdown(rep: dict) -> str:
             L.append(f"| {h['host']} | {h['source']} | {'/'.join(str(x) for x in load) or 'NOT MEASURED'} / "
                      f"{b.get('ncpu')} | {_fmt(b.get('memory_free_pct'), '%')} | "
                      f"{vms.get('count')} ({_fmt(vms.get('rss_mb'), 'MB')}, {vms.get('cpu_pct')}%) | {ccs} | "
-                     f"{(str(gcc.get('hit_pct')) + '%') if gcc else 'n/a'} | "
+                     f"{(str(gate_hit) + '%') if gate_hit is not None else 'INSTRUMENT BLIND'} | "
                      f"{tartci_cell(tc)} | "
                      f"{leases} | {'absent' if wh is None else f'{wh} wheels'} |")
     return "\n".join(L)

@@ -348,15 +348,19 @@ class AuV3Slot final : public detail::RequestDrivenSlot {
                 p = [all_parameters_[m->index] retain];
                 token = automation_token_;
                 generation = tree_generation_;
-                remember_host_write(m->address, plain_value);
                 // The next block also schedules it through the render path,
                 // which reaches a unit in another process with the render
                 // request itself; the parameter write below is asynchronous
                 // there. mapping_mutex_ makes this the queue's one producer.
-                if (attempt == 0 &&
-                    !host_edits_.try_push(HostEdit{m->address, plain_value,
-                                                   edit_epoch_.load(std::memory_order_relaxed)}))
-                    edits_dropped_.fetch_add(1, std::memory_order_relaxed);
+                const auto drained = blocks_drained_.load(std::memory_order_acquire);
+                bool queued = false;
+                if (attempt == 0) {
+                    queued = host_edits_.try_push(HostEdit{
+                        m->address, plain_value, edit_epoch_.load(std::memory_order_relaxed)});
+                    if (!queued)
+                        edits_dropped_.fetch_add(1, std::memory_order_relaxed);
+                }
+                remember_host_write(m->address, plain_value, queued ? drained : kNotQueued);
             }
             // The observer token as originator keeps the host's own edit from
             // coming back as a plugin edit.
@@ -687,11 +691,17 @@ class AuV3Slot final : public detail::RequestDrivenSlot {
         // this one, always: the new proxy can already show the edited value
         // locally while the unit itself never received it. The next block
         // also delivers them through the render path.
-        for (const auto& [address, value] : host_writes_) {
-            if (AUParameter* p = [tree_ parameterWithAddress:address]) {
-                [p setValue:value originator:automation_token_];
-                if (!host_edits_.try_push(
-                        HostEdit{address, value, edit_epoch_.load(std::memory_order_relaxed)}))
+        // A write still waiting in the queue (no block has run since it was
+        // queued) is delivered by that block, so queuing it again would only
+        // take a slot from a later host edit and count as a drop.
+        const auto drained = blocks_drained_.load(std::memory_order_acquire);
+        for (const auto& write : host_writes_) {
+            if (AUParameter* p = [tree_ parameterWithAddress:write.address]) {
+                [p setValue:write.value originator:automation_token_];
+                if (write.queued_at == drained)
+                    continue;
+                if (!host_edits_.try_push(HostEdit{write.address, write.value,
+                                                   edit_epoch_.load(std::memory_order_relaxed)}))
                     edits_dropped_.fetch_add(1, std::memory_order_relaxed);
             }
         }
@@ -699,13 +709,14 @@ class AuV3Slot final : public detail::RequestDrivenSlot {
     }
 
     /// mapping_mutex_ held.
-    void remember_host_write(AUParameterAddress address, float value) {
+    void remember_host_write(AUParameterAddress address, float value, std::uint64_t queued_at) {
         for (auto& w : host_writes_)
-            if (w.first == address) {
-                w.second = value;
+            if (w.address == address) {
+                w.value = value;
+                w.queued_at = queued_at;
                 return;
             }
-        host_writes_.emplace_back(address, value);
+        host_writes_.push_back({address, value, queued_at});
     }
 
     void drop_parameter_tree() {
@@ -967,6 +978,7 @@ class AuV3Slot final : public detail::RequestDrivenSlot {
             while (host_edits_.try_pop(edit))
                 if (edit.epoch == epoch)
                     param_block_(AUEventSampleTimeImmediate, 0, edit.address, edit.value);
+            blocks_drained_.fetch_add(1, std::memory_order_release);
             // The published mapping, read without a lock.
             const auto& map = mapping();
             for (const auto& pe : *request.param_events)
@@ -1123,7 +1135,14 @@ class AuV3Slot final : public detail::RequestDrivenSlot {
     // it; they read mapping_.
     mutable std::mutex mapping_mutex_;
     // Host edits since the current tree was read (mapping_mutex_ held).
-    std::vector<std::pair<AUParameterAddress, float>> host_writes_;
+    struct HostWrite {
+        AUParameterAddress address = 0;
+        float value = 0.0f;
+        // blocks_drained_ when the write was queued, or kNotQueued.
+        std::uint64_t queued_at = 0;
+    };
+    static constexpr std::uint64_t kNotQueued = ~std::uint64_t{0};
+    std::vector<HostWrite> host_writes_;
     std::uint64_t tree_generation_ = 0; // mapping_mutex_ held.
     struct HostEdit {
         AUParameterAddress address = 0;
@@ -1135,6 +1154,8 @@ class AuV3Slot final : public detail::RequestDrivenSlot {
     std::atomic<std::uint32_t> edit_epoch_{0};
     runtime::SpscQueue<HostEdit, 1024> host_edits_;
     std::atomic<std::uint64_t> edits_dropped_{0};
+    // Blocks that emptied host_edits_; a host write queued before the latest one is delivered.
+    std::atomic<std::uint64_t> blocks_drained_{0};
     std::atomic<bool> invalidated_{false};
     std::atomic<bool> invalidation_seen_{false};
     bool is_instrument_ = false;

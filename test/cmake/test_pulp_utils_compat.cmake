@@ -211,9 +211,11 @@ endif()
 file(READ "${_subdir_source}/CMakeLists.txt" _subdir_text)
 string(REPLACE "@PULP_SOURCE_DIR@" "${PULP_SOURCE_DIR}" _subdir_text "${_subdir_text}")
 file(WRITE "${_subdir_source}/CMakeLists.txt" "${_subdir_text}")
+# A cache entry for the retired switch must leave the parent build alone.
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${_subdir_source}" -B "${_subdir_build}"
             "-DCMAKE_BUILD_TYPE=${_config}"
+            -DPULP_GENERATE_VELLUM_CLOSURE=ON
     RESULT_VARIABLE _subdir_result
     OUTPUT_VARIABLE _subdir_output
     ERROR_VARIABLE _subdir_error)
@@ -222,4 +224,9 @@ if(NOT _subdir_result EQUAL 0)
         "add_subdirectory(Pulp) consumer configure failed (${_subdir_result})\n"
         "${_subdir_output}\n${_subdir_error}")
 endif()
+foreach(_closure_input IN ITEMS .cmake/api/v1/query/codemodel-v2 vellum-unit-headers.txt)
+    if(EXISTS "${_subdir_build}/${_closure_input}")
+        message(FATAL_ERROR "add_subdirectory(Pulp) with tests off wrote ${_closure_input} in the parent build")
+    endif()
+endforeach()
 message(STATUS "pulp_subdirectory_consumer_verified=true")

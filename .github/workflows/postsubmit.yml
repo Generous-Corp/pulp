@@ -1,0 +1,156 @@
+name: Postsubmit
+
+# The postsubmit tier: the full suite, run on a tip of main after it lands. It
+# never blocks merging. It measures main after the fact, so a test the required
+# gate skipped still shows up in an advisory verdict artifact. Nothing reads
+# that verdict to promote or release a commit yet. It posts nothing on a pull
+# request head or merge group, and none of its jobs carries a required
+# context's name.
+#
+# Cadence: every 20 merges or 6 hours, whichever comes first
+# (tools/ci/postsubmit_tier.json `cadence`). Every push to main starts a run
+# and the cheap `select` job decides (tools/ci/postsubmit.py select). The
+# workflow-level concurrency below (cancel-in-progress: false) keeps one run
+# executing and lets GitHub replace any older pending run with the newest, so
+# select always sees the previous run finished and decides for the newest tip.
+# The cadence baseline is the newest green run of this workflow on main (see
+# postsubmit.py last-run). Separately, a commit whose latest attempt here was
+# red or cancelled is tested again at the next push or tick, even when an
+# older run of it was green. The 6 hours make a tip eligible; something
+# still has to start a run. The schedule catches an idle main whose last tip
+# was covered by a push that decided not to run, so an idle changed tip is
+# tested at the first cron tick after it becomes eligible, which can be a few
+# hours past the 6. A dispatch always runs and reads no history.
+#
+# Lanes are reusable workflows called with `uses:`, never copies. The full
+# suite is judged by the result its own report job computed, because a called
+# workflow whose every job was skipped still reports success to its caller.
+# Sanitizers, Linux and Windows join as lanes once they are green on main.
+# tools/scripts/test_postsubmit_workflow.py holds the structure.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postsubmit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  select:
+    name: Select
+    # Forks copy workflows; this tier spends hours of hosted macOS per run.
+    if: github.repository == vars.PULP_PRIMARY_REPO && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: |
+            tools/ci/postsubmit.py
+            tools/ci/postsubmit_tier.json
+          sparse-checkout-cone-mode: false
+
+      - name: Decide whether this run tests its commit
+        id: select
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          args=(select --event "$EVENT" --sha "$SHA" --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+          # A dispatch always tests, so it reads no history and cannot be
+          # stopped by a failed lookup. Otherwise postsubmit.py last-run reads
+          # this workflow file's own runs on this repository's main: the
+          # newest green run (the cadence baseline) and the latest completed
+          # attempt at this commit. No evidence, or a failed lookup, leaves
+          # last.json unwritten and select tests.
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            python3 tools/ci/postsubmit.py last-run --repo "$GITHUB_REPOSITORY" \
+              --run-id "$GITHUB_RUN_ID" --sha "$SHA" --out last.json || true
+          fi
+          if [ -s last.json ]; then
+            args+=(--last-run last.json)
+            last_sha="$(python3 -c 'import json; print(json.load(open("last.json", encoding="utf-8"))["sha"])')"
+            # A failed compare leaves the merges uncountable, and select tests.
+            if timeout 30 gh api "repos/${GITHUB_REPOSITORY}/compare/${last_sha}...${SHA}?per_page=250" > compare.json; then
+              args+=(--compare compare.json)
+            fi
+          fi
+          python3 tools/ci/postsubmit.py "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+
+  full-suite:
+    name: Full suite
+    needs: select
+    if: needs.select.outputs.run == 'true'
+    uses: ./.github/workflows/nightly-full-build.yml
+    # The called workflow declares issues: write for its own scheduled run's
+    # tracking issue, and a caller must grant at least what it declares.
+    # report_issue: false keeps a postsubmit run from touching that issue.
+    permissions:
+      contents: read
+      issues: write
+    with:
+      report_issue: false
+
+  verdict:
+    name: Postsubmit verdict
+    needs: [select, full-suite]
+    if: always() && needs.select.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: |
+            tools/ci/postsubmit.py
+            tools/ci/postsubmit_tier.json
+          sparse-checkout-cone-mode: false
+
+      - name: Combine lane results
+        id: verdict
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # The full suite's own computed result, not only its job result: a
+          # called workflow whose every job was skipped reports success.
+          FULL_SUITE: ${{ needs.full-suite.result == 'success' && (needs.full-suite.outputs.result || 'no-result') || needs.full-suite.result }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 tools/ci/postsubmit.py verdict --sha "$SHA" --run-url "$RUN_URL" \
+            --lane "full-suite=${FULL_SUITE}" \
+            --out postsubmit-verdict.json || status=$?
+          {
+            echo "## Postsubmit verdict for \`${SHA}\`"
+            echo
+            echo '```json'
+            cat postsubmit-verdict.json 2>/dev/null || echo '(no verdict written)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload verdict
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: postsubmit-verdict
+          path: postsubmit-verdict.json
+          retention-days: 30
+          if-no-files-found: error

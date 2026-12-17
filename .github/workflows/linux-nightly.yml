@@ -1,0 +1,119 @@
+name: Linux nightly
+
+# A merge group runs the macOS leg only (resolve-provider leaves Linux out;
+# that leg failed every run on test failures tracked in the PARKED/linux
+# issue https://github.com/Generous-Corp/pulp/issues/13789), and
+# nightly-full-build.yml is macOS only. This workflow keeps a daily Linux
+# signal by dispatching build.yml on main with the Windows and macOS legs off
+# (a Linux-only dispatch: run_macos=false with no pr_number). The dispatched
+# run is advisory and off the merge path; this workflow waits for its
+# terminal outcome and reports it through offgate-report.yml, so a failed,
+# cancelled or never-started Linux run opens the `off-gate red: linux-nightly`
+# issue. The lane is registered in tools/ci/offgate-lanes.json, so
+# offgate-heartbeat.yml reports it if its scheduled run stops.
+#
+# Schedule only, never workflow_dispatch. This workflow holds `actions: write`
+# and its reporter `issues: write`. GitHub runs a `schedule` event from the
+# latest commit on the default branch, so no topic branch can supply the code
+# that runs with those tokens; a workflow_dispatch can select any ref and run
+# that ref's copy. For a manual Linux run, dispatch build.yml directly (it
+# reports no off-gate outcome):
+#   gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
+# Every job declares its own permissions, so none inherits the repository
+# default token; tools/ci/test_build_pr_dispatch.py pins the trigger set and
+# each grant.
+
+on:
+  schedule:
+    # 10:07 UTC: after the 09:13 nightly full build starts, when the fleet is
+    # quiet. Odd minute avoids the top-of-hour scheduler stampede.
+    - cron: '7 10 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-nightly
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Dispatch and watch the Linux-only build
+    if: github.repository == 'Generous-Corp/pulp' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      conclusion: ${{ steps.watch.outputs.conclusion }}
+      run_url: ${{ steps.watch.outputs.run_url }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci/bind_dispatch_run.py
+          sparse-checkout-cone-mode: false
+      - name: Dispatch build.yml on main (Linux only) and wait for its outcome
+        id: watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          nonce="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(date -u +%s)"
+          echo "conclusion=missing" >> "$GITHUB_OUTPUT"
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f run_windows=false -f run_macos=false -f "correlation_id=$nonce"
+          # The run is found by the correlation id this dispatch carries, never
+          # by "the newest dispatch": a person or another dispatch can start a
+          # run in the same minute.
+          if ! bound="$(python3 tools/ci/bind_dispatch_run.py --repo "$GITHUB_REPOSITORY" \
+              --nonce "$nonce" --started "$started")"; then
+            echo "::error title=linux-nightly::build.yml was dispatched but no single run carrying dispatch-correlation $nonce was found within 10 minutes"
+            exit 1
+          fi
+          run_id="${bound%% *}"
+          created_at="${bound#* }"
+          run_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id"
+          echo "run_url=$run_url" >> "$GITHUB_OUTPUT"
+          echo "Watching $run_url (created $created_at, correlation $nonce)" >> "$GITHUB_STEP_SUMMARY"
+          # Poll until the run is completed. A failed read is retried, never
+          # taken as the outcome. Past the deadline (inside the job's
+          # 120-minute timeout) the outcome stays "missing", which is red.
+          conclusion=""
+          deadline=$(( $(date +%s) + 105 * 60 ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            if state="$(timeout 60 gh run view "$run_id" --repo "$GITHUB_REPOSITORY" \
+                --json status,conclusion --jq '.status + " " + .conclusion')"; then
+              if [ "${state%% *}" = "completed" ]; then
+                conclusion="${state#* }"
+                break
+              fi
+            fi
+            sleep 60
+          done
+          echo "conclusion=${conclusion:-missing}" >> "$GITHUB_OUTPUT"
+          echo "Linux-only build concluded: ${conclusion:-missing}" >> "$GITHUB_STEP_SUMMARY"
+          [ "$conclusion" = "success" ]
+
+  # Off the required gate: one tracking issue per lane (offgate-report.yml).
+  offgate-report:
+    name: Off-gate report
+    needs: [dispatch]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: linux-nightly
+      severity: advisory
+      platform: linux
+      conclusion: ${{ needs.dispatch.outputs.conclusion || needs.dispatch.result }}
+      run_url: ${{ needs.dispatch.outputs.run_url }}

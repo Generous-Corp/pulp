@@ -322,9 +322,23 @@ class ClosureWalk(unittest.TestCase):
         code, _, _ = self.run_check(records, ["pulp-root"], ["pulp-view*"])
         self.assertEqual(code, 0)
 
+    def test_named_system_library_is_not_unresolved_beside_an_opaque_import(self) -> None:
+        # A directory-scoped import in the graph withdraws the "writer's refs
+        # list every target" assumption, so a bare word is judged by name. bsm is
+        # libbsm on macOS and must be one of the named system libraries; an
+        # unnamed bare word in the same graph stays inconclusive (the control).
+        def with_opaque(word: str) -> str:
+            text = graph_text({"pulp-root": (word, "", "", ""), "Vendor::Bridge": ("", "")})
+            return text.replace("Vendor::Bridge\tSTATIC_LIBRARY",
+                                "Vendor::Bridge\tIMPORTED_DIRECTORY_SCOPED", 1)
+        code, err = self.run_raw(with_opaque("bsm"), ["pulp-root"])
+        self.assertEqual(code, 0, err)
+        code, err = self.run_raw(with_opaque("somelib"), ["pulp-root"])
+        self.assertEqual(code, 2, err)
+
     def test_bare_system_library_is_not_unresolved_when_writer_lists_refs(self) -> None:
-        # bsm (macOS) and advapi32 (Windows) are not in SYSTEM_LINK_NAMES; the
-        # writer's refs field lists only real targets, so they are not targets.
+        # advapi32 (Windows) is not in SYSTEM_LINK_NAMES; the writer's refs
+        # field lists only real targets, so it is not a target.
         text = graph_text({"pulp-root": ("bsm;advapi32", "", "", "")})
         code, err = self.run_raw(text, ["pulp-root"])
         self.assertEqual(code, 0, err)

@@ -183,6 +183,11 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 120)
 
+    add_test(NAME pulp-ui-deletion-inventory-selftest
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
     # elsewhere a line naming one may only guard on it or comment on it.
@@ -544,6 +549,15 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME thread-safe-assertions-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_thread_assert_check.py")
 
+    # Apple libc++ withholds std::jthread / std::stop_token without
+    # -fexperimental-library, so a use compiles on Linux and Windows and breaks
+    # every macOS build. The selftest pairs each banned spelling with its safe
+    # twin so the gate is proven to distinguish them rather than proven quiet.
+    add_test(NAME cxx-library-portability COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py")
+    add_test(NAME cxx-library-portability-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/stdlib_portability_check.py" --selftest)
+
     # Unbounded-wait lint: a test wait that cannot time out turns a real
     # regression into a CI job timeout with no output. The selftest is the
     # load-bearing part — it scans the SAME wait unbounded and bounded, so the
@@ -582,6 +596,14 @@ if(Python3_Interpreter_FOUND)
         --file "${CMAKE_SOURCE_DIR}/core/view/js/web-compat-canvas.js")
     add_test(NAME canvas-path-flush-lint-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_canvas_path_flush.py")
+
+    # Host probes under tools/ call the shared launch guard (tools/probe-guard)
+    # first in main(), so a probe started outside a cmux shell cannot raise a
+    # macOS privacy prompt.
+    add_test(NAME probe-guard-lint COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/probe_guard_lint.py")
+    add_test(NAME probe-guard-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_probe_guard_lint.py")
 
     # Skip-not-pass lint: a case that cannot meet its precondition must report
     # Catch2's SKIP(), which ctest surfaces as ***Skipped. SUCCEED(), WARN(),
@@ -622,6 +644,11 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/scripts/build_parallelism_guard.py")
     add_test(NAME build-parallelism-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_parallelism_guard.py")
+
+    add_test(NAME toolchain-guard COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/toolchain_guard.py")
+    add_test(NAME toolchain-guard-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_toolchain_guard.py")
 
     # The Swift C bridge's parameter/state shims must not include view headers;
     # the motion shims live in the pulp-vellum integration.
@@ -1003,7 +1030,15 @@ if(Python3_Interpreter_FOUND)
     # store's reported capacity, floor when none) with a stub tartci — no
     # compile, no lease store, no host-size dependency. UNIX-only: it drives a
     # bash script, and the wrapper only runs on the macOS/Linux CI hosts.
+    # One decision for the whole block: the same variable gates the block and
+    # tells ctest-scheduling-contract which heavy selftests this configuration
+    # does not register (reuse-record-selftest below lives in it), so the
+    # contract cannot drift from the condition.
+    set(_pulp_unix_selftests_registered OFF)
     if(UNIX)
+        set(_pulp_unix_selftests_registered ON)
+    endif()
+    if(_pulp_unix_selftests_registered)
         add_test(NAME governed-build-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_governed_build.py")
         # The pull-request head step that runs the ctests a diff reaches: its
@@ -1046,15 +1081,30 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME flake-quarantine-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_quarantine.py")
         set_tests_properties(flake-quarantine-selftest PROPERTIES TIMEOUT 120)
+        # Same-SHA rerun evidence: the base's build identity read from its own
+        # reuse record, ours hashed from disk, and bounded, isolated reruns.
+        add_test(NAME flake-same-sha-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_same_sha.py")
+        set_tests_properties(flake-same-sha-selftest PROPERTIES TIMEOUT 120)
         # Advance notice on the gate before the A2T history-window guard fails.
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")
         set_tests_properties(a2t-headroom-annotation-selftest PROPERTIES TIMEOUT 120)
+        # The early re-pin PR: nothing below 60%, one PR from 60%, no duplicate
+        # while it is open, and an alert on it from 70%.
+        add_test(NAME a2t-repin-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_repin.py")
+        set_tests_properties(a2t-repin-selftest PROPERTIES TIMEOUT 120)
         # Reuse-policy replay over merge-queue history: false skips, flake-skips,
         # benefit, coverage, and the named incident scenarios.
         add_test(NAME reuse-policy-replay-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_reuse_policy_replay.py")
         set_tests_properties(reuse-policy-replay-selftest PROPERTIES TIMEOUT 120)
+        # Shadow census of which targets kept the same compile inputs (recorded
+        # object deps and git blob ids) between two existing reuse records.
+        add_test(NAME compile-input-census-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_compile_input_census.py")
+        set_tests_properties(compile-input-census-selftest PROPERTIES TIMEOUT 120)
         # Shadow-plan ranking over every PR head, and the advisory workflow
         # that records those plans without gating or executing anything.
         add_test(NAME changed-surface-shadow-plans-selftest COMMAND ${Python3_EXECUTABLE}
@@ -1096,7 +1146,8 @@ if(Python3_Interpreter_FOUND)
         # and runtime closures), and build.yml's wiring of it.
         add_test(NAME reuse-record-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_reuse_record.py")
-        set_tests_properties(reuse-record-selftest PROPERTIES TIMEOUT 120)
+        set_tests_properties(reuse-record-selftest PROPERTIES TIMEOUT 120
+            RESOURCE_LOCK pulp_python_heavy_selftests)
         # The local mac lane's own record: the test-stage wrapper and the
         # changed-surface runner's recording, and the generator guard that
         # keeps the lane on Ninja, whose dependency log the record reads.
@@ -1227,6 +1278,12 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_gate_args.py")
     set_tests_properties(ctest-gate-args-selftest PROPERTIES TIMEOUT 120)
 
+    # ctest-cost-data-selftest pins the trusted cost-data restore: which
+    # events may download it and what a partial or hostile archive may do.
+    add_test(NAME ctest-cost-data-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_cost_data.py")
+    set_tests_properties(ctest-cost-data-selftest PROPERTIES TIMEOUT 60)
+
     # build-matrix-contract keeps the macOS leg unconditional (a push to main is
     # the only lane that runs the full macOS suite against main) and compiles
     # every Python heredoc embedded in the workflow's YAML block scalars, where
@@ -1352,9 +1409,15 @@ if(Python3_Interpreter_FOUND)
     # COST so ctest starts them first, and every Chrome-launching test shares
     # the `browser` lock instead of RUN_SERIAL, so neither shape can reappear
     # as a serial tail at the end of the gate's test step.
+    set(_pulp_scheduling_contract_absent_args "")
+    if(NOT _pulp_unix_selftests_registered)
+        list(APPEND _pulp_scheduling_contract_absent_args
+            "--not-registered=reuse-record-selftest")
+    endif()
     add_test(NAME ctest-scheduling-contract COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_ctest_scheduling_contract.py"
-        --build-dir "${CMAKE_BINARY_DIR}")
+        --build-dir "${CMAKE_BINARY_DIR}"
+        ${_pulp_scheduling_contract_absent_args})
     set_tests_properties(ctest-scheduling-contract PROPERTIES TIMEOUT 120)
 
     # CoreMIDI endpoints are server-global, so every suite that creates them
@@ -1382,8 +1445,8 @@ if(Python3_Interpreter_FOUND)
     # gate's surface. Both directions are asserted, in throwaway git repos
     # seeded from this checkout's real acceptance artefact. No network.
     add_test(NAME vellum-watch-preflight-selftest COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_watch_preflight.py")
-    set_tests_properties(vellum-watch-preflight-selftest PROPERTIES TIMEOUT 180)
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_watch_preflight.py" --parallel)
+    set_tests_properties(vellum-watch-preflight-selftest PROPERTIES TIMEOUT 300)
 
     # Combined installer graph: fake the macOS signing/package tools and inspect
     # the generated Distribution XML. This pins unique plugin+format package IDs
@@ -1454,6 +1517,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-sh-fail-flag-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_lint_blocks.py")
 
+    add_test(NAME python-test-entrypoint-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_python_test_entrypoint_lint.py")
+
     # The bypass trailers that withhold a release tag, classified through the
     # same parse the pre-merge gates use. A tag that is withheld by a trailer
     # nobody declared reports nothing at all, so this failure mode has no other
@@ -1474,6 +1540,9 @@ if(Python3_Interpreter_FOUND)
     # by the hourly sweep, never by a ctest that would redden unrelated PRs.
     add_test(NAME runner-topology-static-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_runner_topology_static.py")
+    add_test(NAME bookkeeping-issue-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_bookkeeping_issue.py")
+    set_tests_properties(bookkeeping-issue-selftest PROPERTIES TIMEOUT 60)
     # Snapshot regeneration/freshness against a fake tartci checkout: profiles
     # are discovered by glob, so adding or removing a machine needs no edit here.
     add_test(NAME fleet-snapshot-selftest COMMAND ${Python3_EXECUTABLE}
@@ -1784,12 +1853,18 @@ if(Python3_Interpreter_FOUND)
                     "${CMAKE_SOURCE_DIR}/tools/scripts/changed_surface_script_families.py"
                     --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
                 # Diff-scoped like script-test-inputs-drift; see PULP_DIFF_SCOPED there.
+                # Strict in a merge group too (the script-inputs check keeps its
+                # advisory group run): a change can be fresh on its own branch and
+                # stale combined with one already on main, and a stale families
+                # file bounds later pull requests' tests wrongly and fails every
+                # branch's gates. Diff-scoped drift only: unrelated groups still pass.
                 set_tests_properties(changed-surface-script-families-drift PROPERTIES
-                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE)
+                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE
+                    ENVIRONMENT PULP_SCRIPT_INPUTS_STRICT=1)
                 # gate-inventory: see script-test-inputs-drift.
                 set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                     LABELS gate-inventory)
-                # Emit the expected families file for the CI failure artifact from
+                # Emit the expected families for the CI failure artifact from
                 # this real check only (never from the selftests, which run the
                 # same main() on fixtures). See .github/workflows/build.yml.
                 if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")

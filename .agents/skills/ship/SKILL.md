@@ -1791,6 +1791,28 @@ mode. Judging it by the SDK's mode instead failed the first Vellum-default
 release: its CLI host rightly declared GPU health. A matrix without
 `ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
 
+The verifier reads each archive's format from its bytes, and the archive reader
+uses that one decision: gzip tar everywhere except Windows, whose CLI is a ZIP
+and whose SDK keeps the `.tar.gz` name over ZIP or tar data. A gzip archive must
+be exactly one gzip member ending at end of file and must not also parse as a
+ZIP. Every entry passes one validator before any inventory check: only plain
+regular files and directories (no link, device, contiguous or sparse entry, and
+ZIP metadata that agrees with the name); a relative POSIX path with no
+backslash, colon, control character, or empty, `.` or `..` segment; no path that
+repeats after case, Unicode and trailing-dot folding; and no entry under a file.
+No member may carry a setuid, setgid or sticky bit, and Unix members may not be
+group- or world-writable (Windows archives record 0o777 and are exempt). ZIP
+entries are read in full (encryption and methods other than stored and deflate
+are refused), and entry counts and sizes are capped. Denylists compare folded
+paths.
+
+Darwin SDK signature checks cover present optional importers, bundled Node,
+all dylibs, and Mach-O payloads discovered from their headers, regardless of
+filename or executable mode. Universal static archives with only ar slices,
+scripts and ordinary static archives do not require code signatures. Version floors
+still decide which products must be present. TAR framing rejects negative
+stored sizes before PAX overrides; valid local size overrides remain supported.
+
 ### Shipyard pin: one source of truth
 
 `tools/shipyard.toml` is the only Shipyard pin. Local installs, `shipyard pr`,
@@ -2228,6 +2250,18 @@ result through `--component-plist`. Keep the app-relocation assertion in
 `test_build_combined_installer.py`, and on a real release verify the final paths
 under `/Applications` rather than accepting receipts alone.
 
+The combined recipe uses `pkgbuild --root`. After `pkgutil --expand-full`, a
+component's `Payload` contains the staged `Applications` or `Library` directory.
+Keep those directories in test fixtures. The recipe verifies the executable
+hash and bundle digest of every signed app and plug-in at its exact payload
+path before `productsign`. Bind it to the selected choice's package filename,
+receipt identifier, and `PackageInfo` install-location; identical bytes in a
+different selectable component do not count. All install-path directories must
+be real directories. Bundle manifests compare entry types, permissions and
+symlink targets as well as regular-file bytes, and fail on enumeration/read
+errors. Use literal filenames and the same exclusion arguments as `pkgbuild`
+so intentionally omitted Finder metadata does not cause a mismatch.
+
 The script also accepts bundles from multiple products in one installer. Every
 component package and `pkg-ref` is keyed by the plugin's deterministic
 first-seen index plus format (`plugin-0-au`, `plugin-1-au`, ...), never by format
@@ -2498,3 +2532,7 @@ fails packaging on any later member. `Compress-Archive` stores host-local time
 and produced a Windows x64 SDK whose files read as hours in the future, which
 made Ninja re-run CMake on every build until the clock caught up. The Windows
 asset is now a real gzip tar, so it extracts with the same `tar` as the others.
+
+## A manual release retry must run from the exact tag ref
+
+`release-cli.yml`'s dispatch guard refuses unless `github.ref` is `refs/tags/<version>`, in addition to the tag commit matching `github.sha`. A branch dispatch that happens to sit at the tag commit would otherwise publish with branch-ref provenance. `test_release_workflow_test_step.py` runs the guard against a fake `gh` for both the reject and accept paths.

@@ -196,7 +196,18 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertIn('codecov_page_url="$(jq -r', self.watchdog)
         self.assertIn('repos/${REPO}/compare/${last_success_sha}...${current_main_sha}', self.watchdog)
         self.assertIn("current-main lag ${coverage_lag}", self.watchdog)
-        self.assertIn('if [ "${DRY_RUN}" != "true" ]; then\n              exit 1', self.watchdog)
+        self.assertRegex(
+            self.watchdog,
+            r'if \[ "\$\{DRY_RUN\}" != "true" \]; then\n'
+            r' +python3 tools/ci/bookkeeping_issue\.py coverage-upload-watchdog --state failed \\\n'
+            r' +--error-file "\$RUNNER_TEMP/pulp-bookkeeping-error"\n +exit 1\n +fi',
+        )
+        self.assertIn(
+            'if [ "${DRY_RUN}" != "true" ]; then\n'
+            '              python3 tools/ci/bookkeeping_issue.py coverage-upload-watchdog --state ok\n'
+            '            fi',
+            self.watchdog,
+        )
 
     def test_receipt_checker_rejects_prefix_wrong_sha_and_expired(self) -> None:
         sha = "abc123"

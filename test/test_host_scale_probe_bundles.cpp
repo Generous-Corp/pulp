@@ -22,6 +22,7 @@
 #include "scale_probe_hosting.hpp"
 
 #include <pulp/audio/analysis/audio_spectrum.hpp>
+#include <pulp/events/message_loop_integration.hpp>
 #include <pulp/format/detail/vst3_midi_mapping.hpp>
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/state/store.hpp>
@@ -47,6 +48,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -84,6 +86,27 @@ float value_for(const host::HostParamInfo& info, int k) {
     const float v = info.min_value + static_cast<float>(frac) * (info.max_value - info.min_value);
     // Wide ranges include the stepped 0-127 ones: keep every value on a step.
     return info.max_value - info.min_value >= 2.0f ? std::round(v) : v;
+}
+
+/// The host's view of a parameter the plug-in wrote, once it has arrived or a
+/// deadline passed. VST3 and CLAP read the plug-in's value directly, but the
+/// system's AU v2 bridge caches each parameter's value and updates the cache
+/// from the plug-in's AUEventListenerNotify on its own queue, after the render
+/// call returns. Under load that delivery has measured up to ~90 ms, longer
+/// than the whole render loop, so an immediate read sees the old value.
+template <typename Arrived>
+float plugin_written_value(host::PluginSlot& slot, std::uint32_t id, Arrived&& arrived) {
+    using namespace std::chrono_literals;
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    float value = slot.get_parameter(id);
+    while (!arrived(value) && std::chrono::steady_clock::now() < deadline) {
+        const auto r = pulp::events::MessageLoopIntegration::pump_main_loop_for(10ms);
+        if (r == pulp::events::MainLoopPumpResult::Unsupported ||
+            r == pulp::events::MainLoopPumpResult::WrongThread)
+            std::this_thread::sleep_for(10ms);
+        value = slot.get_parameter(id);
+    }
+    return value;
 }
 
 struct BusLayout {
@@ -448,7 +471,9 @@ TEST_CASE("Every format renders each output bus's own tone and delivers the inpu
             }
         }
         // The input reached the processor, which reports its peak.
-        const float peak = slot->get_parameter(Probe::param_id(Probe::kInputPeakIndex));
+        const auto peak_ok = [](float peak) { return std::abs(peak - 0.5f) < 0.02f; };
+        const float peak =
+            plugin_written_value(*slot, Probe::param_id(Probe::kInputPeakIndex), peak_ok);
         CHECK(std::abs(peak - 0.5f) < 0.02f);
     }
 }

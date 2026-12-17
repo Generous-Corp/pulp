@@ -8,6 +8,25 @@ requires:
 
 # CLI Maintenance
 
+## Project design import delegation
+
+`pulp import-design --project` forwards to `vellum import` before resolving
+the legacy `pulp-import-design` helper. Exercise both routes with the legacy
+helper present, as it is in release archives. Project imports preserve the
+interaction plan and strict unresolved-binding flag as well as Vellum's
+exit code. Verify strict import against a Vellum CLI that provides
+`--fail-on-unbound-interactions`; older bundles lack that flag.
+
+## Plugin benchmark delegation
+
+`pulp bench` is C++-owned. Both front ends dispatch it before update or broker
+startup, which would perturb quiet measurements and JSON output. Keep Rust help,
+unchanged-argv delegation tests, C++ dispatch, the CLI manifest and the explicit
+CLI-only MCP/slash classification synchronized. Platform workers are currently
+unavailable; preserve exit 2 for missing workers and exit 3 for missing probes.
+The coordinator and deterministic replay contract live in
+`docs/guides/plugin-ab-bench.md`. Do not replace unavailable evidence with zeros.
+
 ## When to use this skill
 
 - Adding a new subcommand to the CLI
@@ -1306,6 +1325,10 @@ Same as above, focus on steps 2, 4, 5, 6, 7. Key risks:
   and `docs/status/cli-commands.yaml`. Do not invent convenience aliases such
   as `--formats`; for platform-gated defaults, document the real opt-in flag
   (for `pulp create`, `--targets android`) or omit the prompt entirely.
+- An option's value list in `--help` must match what the parser accepts. Do
+  not list a reserved or planned value: `pulp create --help` once offered
+  `--ui rmlui`, which the parser refused. `test_cli_create_shellout.cpp`
+  checks the `--ui` list in `create --help` against the accepted values.
 - `/test` must invoke `pulp test` or `./build/pulp test`, not raw
   `ctest --test-dir build`; the CLI owns project-root resolution, cold-start
   builds, FetchContent cache preflight, and ctest passthrough. If slash-command
@@ -4814,3 +4837,15 @@ Both verbs read their input through `read_text_file_checked` (`tools/cli/design_
 ## Commit IDs are 40 or 64 hex
 
 `gpu_health_run_attestation.py`, `verify_gpu_health_run_attestation.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## `pulp create` initializes standalone projects as SHA-256 Git repositories
+
+`pulp create` runs `git init --object-format=sha256` and makes one initial commit for a standalone project, unless `--no-git` is given or the project lands inside an existing work tree (`--object-format sha1` opts back to SHA-1 and needs no Git 2.29 gate). The initial commit disables signing, hooks and `core.hooksPath` so a user's Git config cannot break a scaffold. In-tree examples never get a repository. Keep the shell-out coverage in `test_cli_create_shellout.cpp` in step with any change here, and note that a GitHub remote for such a project must itself be created with `hash_algorithm=sha256`.
+
+## `pulp sdk available` walks every release page, so filter in `sdk_release_list.hpp`
+
+The repository publishes non-SDK prereleases (`artifact/<name>/<sha>`) alongside `vX.Y.Z` releases, and they sort between SDK versions. `pulp sdk available` therefore follows the `Link: rel="next"` chain (same origin only, `kMaxPages` pages of 100), skips drafts, prereleases and any tag that is not exactly `vX.Y.Z`, and prints a truncation line when the cap cut the list. Page walking, filtering and the cap live in `tools/cli/sdk_release_list.hpp` behind an injected fetcher; extend `test_cli_sdk_release_list.cpp` with a fake API rather than touching the network.
+
+## A forced importer reinstall moves the old install aside first
+
+`install_importer` renames the existing `tools/<id>/<version>` directory to `<version>.previous` before extracting, and restores it on every failure after that point (refused archive, missing skill source, skill or record write error); only a fully successful install deletes the `.previous` copy. A new failure path added after the extraction step must call `restore_previous()` before returning, or a failed `--force` leaves an empty install directory. The skill file is not rolled back if the record write is the step that fails.

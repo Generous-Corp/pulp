@@ -49,6 +49,89 @@ def cable(cid, om, op, im, ip):
             "inputModuleId": im, "inputId": ip, "color": "#3695ef"}
 
 
+def check_identity_repair() -> tuple:
+    inv = {
+        "CVfunk": {"modules": {"Alloy": {}, "Syncro": {}}},
+        "Befaco": {"modules": {"Muxlicer": {}}},
+        "Other": {"modules": {"Alloy": {}}},
+    }
+    patch = {"modules": [
+        {"plugin": "CV funk", "model": "Alloy"},
+        {"plugin": "Befaco", "model": "Syncro"},
+        {"plugin": "CVfunk", "model": "Alloy"},
+        {"plugin": "Unknown", "model": "Missing"},
+    ]}
+    repairs = P.repair_unique_installed_module_identities(patch, inv)
+    ran = 1
+    bad = 0
+    if repairs != ["Befaco/Syncro → CVfunk/Syncro"]:
+        bad += 1
+        print(f"  WRONG  identity repairs were {repairs!r}")
+    elif [m["plugin"] for m in patch["modules"]] != \
+            ["CV funk", "CVfunk", "CVfunk", "Unknown"]:
+        bad += 1
+        print(f"  WRONG  identity repair changed the wrong entries: {patch}")
+    else:
+        print("  ok     only a uniquely owned invalid module identity is repaired")
+
+    protected = {"modules": [{"plugin": "Befaco", "model": "Syncro"}]}
+    repairs = P.repair_unique_installed_module_identities(
+        protected, {"CVfunk": {"modules": {"Syncro": {}}}},
+        {("Befaco", "Syncro")})
+    ran += 1
+    if repairs or protected["modules"][0]["plugin"] != "Befaco":
+        bad += 1
+        print(f"  WRONG  protected identity was repaired: {repairs}, {protected}")
+    else:
+        print("  ok     explicitly named identities remain protected")
+    # A repair may not reintroduce an explicitly excluded identity.
+    excluded = {"modules": [{"plugin": "Core", "model": "Syncro"}]}
+    repairs = P.repair_unique_installed_module_identities(
+        excluded, {"CVfunk": {"modules": {"Syncro": {}}}},
+        set(), {"Core"})
+    ran += 1
+    if repairs or excluded["modules"][0]["plugin"] != "Core":
+        bad += 1
+        print(f"  WRONG  excluded identity was repaired: {repairs}, {excluded}")
+    else:
+        print("  ok     excluded identities stay excluded")
+
+    # An exclusive maker request admits Core and the named maker only.
+    exclusive = {"modules": [{"plugin": "Core", "model": "Syncro"}]}
+    repairs = P.repair_unique_installed_module_identities(
+        exclusive, {"CVfunk": {"modules": {"Syncro": {}}}},
+        set(), {"Core"})
+    ran += 1
+    if repairs or exclusive["modules"][0]["plugin"] != "Core":
+        bad += 1
+        print(f"  WRONG  exclusive request was bypassed: {repairs}, {exclusive}")
+    else:
+        print("  ok     exclusive maker repair cannot introduce another plugin")
+    # A repair may not land on a protected (absent/decreasing) identity.
+    landing = {"modules": [{"plugin": "Befaco", "model": "Syncro"}]}
+    repairs = P.repair_unique_installed_module_identities(
+        landing, {"CVfunk": {"modules": {"Syncro": {}}}},
+        {("CVfunk", "Syncro")})
+    ran += 1
+    if repairs or landing["modules"][0]["plugin"] != "Befaco":
+        bad += 1
+        print(f"  WRONG  repair landed on a protected identity: {repairs}, {landing}")
+    else:
+        print("  ok     repair cannot land on a protected identity")
+
+    # Malformed model output is left for identity_type_errors to reject.
+    ran += 1
+    try:
+        for junk in ([], None, {"modules": None}, {"modules": [None, 3, "x"]}):
+            P.repair_unique_installed_module_identities(
+                junk, {"CVfunk": {"modules": {"Syncro": {}}}})
+        print("  ok     malformed patches do not crash identity repair")
+    except Exception as exc:  # noqa: BLE001
+        bad += 1
+        print(f"  WRONG  identity repair raised on malformed patch: {exc!r}")
+    return bad, ran
+
+
 def voice(**over):
     """A patch that works: oscillator into filter into output."""
     p = {"version": "2.6.6",
@@ -4534,6 +4617,7 @@ def main():
     import test_deterministic_repair
     repair_bad, repair_ran = \
         test_deterministic_repair.check_deterministic_repairs()
+    identity_bad, identity_ran = check_identity_repair()
     # Lives in its own file (test_patch.py is far over the size ceiling), and
     # is called HERE as well as from its own main() -- before the skip below,
     # for the reason stated at the top of this function.
@@ -4562,9 +4646,11 @@ def main():
     # another lane's checks while the total still reads healthy.
     acq_bad += (vp_bad + mel_bad + domain_bad + beh_bad + aff_bad +
                 activation_bad + horizon_bad + repair_bad + intent_bad +
+                identity_bad +
                 ln_bad + rl_bad + ip_bad + rp_bad + sf_bad + hand_bad)
     acq_ran += (vp_ran + mel_ran + domain_ran + beh_ran + aff_ran +
                 activation_ran + horizon_ran + repair_ran + intent_ran +
+                identity_ran +
                 ln_ran + rl_ran + ip_ran + rp_ran + sf_ran + hand_ran)
     layout_bad += parts_bad + acq_bad; layout_ran += parts_ran + acq_ran
 

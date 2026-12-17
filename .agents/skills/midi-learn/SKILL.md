@@ -62,6 +62,13 @@ worked example is `examples/midi-learn-demo/`.
   changed. The menu's choice lists are in enum order, so adding an enum value
   means adding its label. Invert swaps the mapping's window ends; do not store a
   separate flag.
+- Persisted data is untrusted. `load_json()` and the binary chunk drop a malformed
+  or out-of-range entry and count it in `dropped`; they never keep a partial
+  record. In the JSON reader, a number is narrowed to an integer only after its
+  range check passes, and float fields (`min`, `max`, `step`, `acceleration`) are
+  range-limited in double first, because converting an out-of-range double is
+  undefined behaviour. Do not cast before the check, and keep a test with a
+  1e30 value next to any new numeric field.
 
 ## Testing traps
 
@@ -95,6 +102,22 @@ worked example is `examples/midi-learn-demo/`.
   `sizeof(Processor)` and the vtable do not change.
 - A `docs/reference/widgets.md` row is required for every developer-facing View
   primitive (`check-docs`).
+
+## Learn classification gotchas
+
+- `classify_learn_sequence` picks the controller whose first message comes
+  earliest in the burst, whatever its protocol. An NRPN or 14-bit pair counts
+  from its first message and wins over a 7-bit CC that starts at the same one.
+- CC 6, 38, 96 and 97 are ordinary 7-bit controllers unless a complete
+  NRPN/RPN selection is held on their channel (`NrpnDecoder::selected`). The
+  selector CCs 98..101 are never learned as 7-bit controllers.
+- Replaying the same selector bytes keeps the data transaction; a different
+  selection forgets the data MSB and LSB.
+- Order is by where a controller *started*, not which completed first. An
+  NRPN/RPN counts from the first selector of its current selection (a changed
+  selector or the other family starts over; the same bytes repeated keep the
+  start), and a 14-bit pair from its first half. A CC the protocol consumes is
+  never half of a pair. `detail::scan_multi` does both in one pass.
 
 ## Forge reachability
 

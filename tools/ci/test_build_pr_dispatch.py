@@ -13,6 +13,8 @@ throwaway git repository.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -319,6 +321,73 @@ class LinuxRoutingTest(unittest.TestCase):
                 return
         raise AssertionError("resolve-provider matrix step not found")
 
+    def _legs(self, event: str, run_macos: str, pr_number: str = "") -> list[str]:
+        """Leg keys the resolver emits for an event with the given run_macos input."""
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GITHUB_", "PULP_", "EXPLICIT_", "NAMESPACE_"))}
+        env.update({
+            "REQUESTED_PROVIDER": "github-hosted", "GITHUB_EVENT_NAME": event,
+            "PR_HEAD_REPO": REPO if event == "pull_request" else "",
+            "GITHUB_REPOSITORY": REPO, "GITHUB_WORKSPACE": str(ROOT),
+            "WORKFLOW_REF": f"{REPO}/.github/workflows/build.yml@refs/heads/topic",
+            "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON":
+                json.dumps(LOCAL_LINUX) if event == "workflow_dispatch" else "",
+            "EXPLICIT_WINDOWS_RUNNER_SELECTOR_JSON": "",
+            "CONFIGURED_LINUX_RUNNER_SELECTOR_JSON": json.dumps(LOCAL_LINUX),
+            "WORKFLOW_DISPATCH_LINUX_SELECTOR": "", "DISPATCH_PR_NUMBER": pr_number,
+            "WORKFLOW_DISPATCH_RUN_WINDOWS": "false",
+            # The value comes from build.yml's own env mapping, evaluated with the
+            # dispatch input the launcher sends, so a removed or miswired mapping
+            # changes the matrix this helper builds.
+            "WORKFLOW_DISPATCH_RUN_MACOS": self._mapped_run_macos(run_macos),
+            "WORKFLOW_DISPATCH_MACOS_SELECTOR": "",
+            "LOCAL_MACOS_RUNS_ON_JSON": json.dumps(["self-hosted", "macOS", "ARM64", "pulp-build"]),
+            "OVERFLOW_MACOS_RUNS_ON_JSON": "local-only",
+            "NAMESPACE_LINUX_RUNS_ON_JSON": "", "NAMESPACE_WINDOWS_RUNS_ON_JSON": "",
+            "WORKFLOW_DISPATCH_ALLOW_HOSTED_WINDOWS": "", "ALLOW_HOSTED_WINDOWS_VAR": "",
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            output.write_text("", encoding="utf-8")
+            env["GITHUB_OUTPUT"] = str(output)
+            proc = subprocess.run([sys.executable, "-c", self.resolver], cwd=ROOT, env=env,
+                                  capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            for line in output.read_text(encoding="utf-8").splitlines():
+                if line.startswith("matrix_json="):
+                    return [leg["key"] for leg in json.loads(line.split("=", 1)[1])["include"]]
+        raise AssertionError("resolver emitted no matrix_json")
+
+    def _mapped_run_macos(self, run_macos: str) -> str:
+        mapping = self.env.get("WORKFLOW_DISPATCH_RUN_MACOS", "")
+        if run_macos == "":
+            return ""
+        value = _eval(mapping, {"inputs.run_macos": run_macos == "true"}) if mapping else ""
+        return "" if value is None else str(value).lower()
+
+    def test_the_resolver_reads_run_macos_and_run_windows_from_the_dispatch_inputs(self) -> None:
+        self.assertEqual(self.env["WORKFLOW_DISPATCH_RUN_MACOS"], "${{ inputs.run_macos }}")
+        self.assertEqual(self.env["WORKFLOW_DISPATCH_RUN_WINDOWS"], "${{ inputs.run_windows }}")
+        inputs = workflow()[True]["workflow_dispatch"]["inputs"]
+        self.assertIs(inputs["run_macos"]["default"], True)
+        self.assertEqual(inputs["run_macos"]["type"], "boolean")
+        # The launcher's two opt-outs are inputs build.yml declares.
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        watch = next(st for st in launcher["jobs"]["dispatch"]["steps"] if st.get("id") == "watch")
+        for name in re.findall(r"-f \"?(\w+)=", watch["run"]):
+            self.assertIn(name, inputs)
+
+    def test_run_macos_false_drops_the_macos_leg_of_a_dispatch_only(self) -> None:
+        self.assertEqual(self._legs("workflow_dispatch", "false"), ["linux"])
+        # Controls: the default and every other event keep the macOS leg.
+        self.assertEqual(self._legs("workflow_dispatch", "true"), ["macos", "linux"])
+        self.assertEqual(self._legs("workflow_dispatch", ""), ["macos", "linux"])
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertIn("macos", self._legs(event, "false"))
+        # A pr_number dispatch is the required macOS gate and keeps the leg.
+        self.assertIn("macos", self._legs("workflow_dispatch", "false", pr_number="11053"))
+
     def _linux(self, event: str, *, pr_number: str = "", explicit: str = "",
                dispatch_selector: str = "") -> list | str:
         env = {k: v for k, v in os.environ.items()
@@ -603,7 +672,10 @@ class TrustAndIsolationTest(unittest.TestCase):
         # cancel either.
         group = self.workflow["concurrency"]["group"]
         self.assertTrue(group.startswith("build-${{") and group.rstrip().endswith("|| github.ref }}"), group)
-        self.assertNotIn("pr_number", group)
+        # pr_number appears only to EXCLUDE a bound PR dispatch from the Linux-only
+        # group (LinuxOnlyDispatchTest checks every case); it is never a discriminator.
+        self.assertEqual(group.count("pr_number"), 1)
+        self.assertIn("inputs.pr_number == ''", group)
         refs = {"dispatch": "refs/heads/topic", "pull_request": "refs/pull/7/merge",
                 "merge_group": "refs/heads/gh-readonly-queue/main/pr-7-" + "c" * 40}
         self.assertEqual(len({f"build-{ref}" for ref in refs.values()}), 3)
@@ -905,7 +977,8 @@ BOOTSTRAP_TESTED_STEP = (
     "Tested ${{ needs.classify.outputs.tested_ref }} at ${{ needs.classify.outputs.tested_sha }}"
     " onto ${{ needs.classify.outputs.merged_base }}")
 RESOLVER_INPUTS = ("allow_hosted_windows", "linux_runner_selector_json", "local_proof",
-                   "macos_runner_selector_json", "mise_candidate", "pr_number", "run_windows",
+                   "macos_runner_selector_json", "mise_candidate", "pr_number", "run_macos",
+                   "run_windows",
                    "runner_provider", "windows_runner_selector_json")
 
 # Every step a pr_number dispatch can run, reviewed. Each entry names the
@@ -945,7 +1018,7 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("build", "Install build-time Node dependencies"): ((), "workspace-local install, as on a PR run"),
     ("build", "Build"): ((), "the build itself; ccache writes stay in the PR-head pool's namespace"),
     ("build", "Ccache stats"): ((), "prints ccache stats"),
-    ("build", "Test (non-Windows)"): ((), "the full suite, as on any dispatch"),
+    ("build", "Test (non-Windows)"): (("pr_number",), "the full suite; pr_number only selects the verified merge base for the A2T soft budget"),
     ("build", "Announce A2T scope-history headroom"): ((), "annotation only"),
     ("build", "Observe ctest non-runs (non-Windows)"): ((), "writes the job summary"),
     ("build", "Quarantined flaky tests (advisory)"): ((), "runs only on a count from Resolve flake quarantine, which is merge_group or full-tier pull_request only: dead on this path"),
@@ -959,7 +1032,7 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("build", "Surface ctest failures (non-Windows)"): ((), "writes the job summary"),
     ("build", "Upload ctest logs and JUnit report"): ((), "diagnostic upload (7 days); no run consumes it"),
     ("build", "Upload expected script-inputs fragments (macos)"): ((), "failure-only diagnostic upload (7 days) of the expected script-inputs fragments, macos leg; `shipyard apply-derived` reads it and only the base branch's [derived_files] paths can be committed from it"),
-    ("build", "Upload expected changed-surface families file (macos)"): ((), "failure-only diagnostic upload (7 days) of the expected changed-surface families file, macos leg; `shipyard apply-derived` reads it and only the base branch's [derived_files] paths can be committed from it"),
+    ("build", "Upload expected changed-surface families (macos)"): ((), "failure-only diagnostic upload (7 days) of the expected changed-surface families, macos leg; `shipyard apply-derived` reads it and only the base branch's [derived_files] paths can be committed from it"),
     ("build", "Record per-test results for reuse replay (macOS)"): ((), "writes a local record; its upload is skipped on this path"),
     ("build", "Publish exact protected-validation receipt"): ((), "publishes only the pull_request-only issuer's output: dead on this path"),
     ("build", "Restore FetchContent sources (GitHub-hosted)"): ((), "restore-only cache"),
@@ -979,7 +1052,7 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("macos-cheap-first-blocked", "Refuse a head whose cheap required check is red"): ((), "prints an annotation and fails; reads only the cheap-first verdict and reason"),
 }
 DIAGNOSTIC_UPLOADS = {"Upload ctest logs and JUnit report", "Upload expected script-inputs fragments (macos)",
-                       "Upload expected changed-surface families file (macos)"}
+                       "Upload expected changed-surface families (macos)"}
 DEAD_UPLOADS = {"Upload exact GPU-audio SDK (macOS ARM64, retry)", "Publish A2T structural verification",
                 "Publish exact protected-validation receipt"}
 
@@ -1042,6 +1115,280 @@ class EveryJobReachabilityTest(unittest.TestCase):
         self.assertFalse(_can_be_true("vars.X == '1' && inputs.pr_number == ''", resolve))
         self.assertFalse(_can_be_true("${{ !cancelled() && matrix.lane == 'contract' }}", resolve))
         self.assertTrue(_can_be_true("contains(github.ref, 'topic')", resolve))
+
+
+def self_legs() -> list[str]:
+    case = LinuxRoutingTest("test_a_pr_dispatch_routes_linux_to_hosted")
+    LinuxRoutingTest.setUpClass()
+    return case._legs("workflow_dispatch", "false")
+
+
+LINUX_NIGHTLY = ROOT / ".github" / "workflows" / "linux-nightly.yml"
+
+
+# The launcher's only write grants, by job: everything else is read-only.
+LAUNCHER_WRITES = {("dispatch", "actions"), ("offgate-report", "issues")}
+
+
+def launcher_permission_problems(launcher) -> list[str]:
+    """Why ``launcher`` could hand a write token to code from a selectable ref.
+
+    A schedule runs the default branch's latest commit; any other trigger can
+    run a ref someone else picks. Each job declares its permissions, so none
+    inherits the repository default token, whatever that is.
+    """
+    problems = []
+    triggers = launcher.get(True, launcher.get("on"))
+    triggers = set(triggers) if isinstance(triggers, (dict, list)) else {triggers}
+    if triggers != {"schedule"}:
+        problems.append(f"triggers {sorted(map(str, triggers))} are not exactly schedule")
+    top = launcher.get("permissions")
+    if not isinstance(top, dict):
+        problems.append("no explicit top-level permissions map")
+    elif any(value != "read" and value != "none" for value in top.values()):
+        problems.append(f"top-level permissions grant more than read: {top}")
+    writes = set()
+    for name, job in launcher.get("jobs", {}).items():
+        grants = job.get("permissions")
+        if not isinstance(grants, dict):
+            problems.append(f"job {name} does not declare its permissions")
+            continue
+        writes |= {(name, scope) for scope, value in grants.items() if value not in ("read", "none")}
+    if writes != LAUNCHER_WRITES:
+        problems.append(f"write grants {sorted(writes)} != {sorted(LAUNCHER_WRITES)}")
+    return problems
+
+
+def _eval(expression, facts: dict):
+    """Evaluate a workflow expression against fixed facts (unknown paths are null)."""
+    def resolve(path: str):
+        if path in facts:
+            return facts[path]
+        if path.startswith(("github.event.pull_request.", "github.event.merge_group.")):
+            return None
+        return None
+    text = str(expression).strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    # The shared evaluator has no format(); fold each call to its literal.
+    text = re.sub(r"format\('([^']*)\{0\}', ([a-z_.]+)\)",
+                  lambda m: "'" + m.group(1) + str(facts.get(m.group(2))) + "'", text)
+    return _Expr(text, resolve).run()
+
+
+# Facts by event. A dispatch carries every input; other events carry none.
+_BASE = {"github.repository": REPO, "github.ref": "refs/heads/main", "github.run_id": "7",
+         "github.event.action": None, "vars.PULP_MACOS_PR_GATING": "true"}
+_EVENTS = {
+    "push": {**_BASE, "github.event_name": "push"},
+    "pull_request": {**_BASE, "github.event_name": "pull_request", "github.ref": "refs/pull/9/merge"},
+    "merge_group": {**_BASE, "github.event_name": "merge_group"},
+    "plain_dispatch": {**_BASE, "github.event_name": "workflow_dispatch", "inputs.run_macos": True,
+                       "inputs.pr_number": "", "inputs.local_proof": False},
+    "pr_dispatch": {**_BASE, "github.event_name": "workflow_dispatch", "inputs.run_macos": True,
+                    "inputs.pr_number": "11053", "inputs.local_proof": False},
+    "linux_only": {**_BASE, "github.event_name": "workflow_dispatch", "inputs.run_macos": False,
+                   "inputs.pr_number": "", "inputs.local_proof": False},
+    # A pr_number dispatch that also (wrongly) sets run_macos=false still gates the PR.
+    "pr_dispatch_no_macos": {**_BASE, "github.event_name": "workflow_dispatch",
+                             "inputs.run_macos": False, "inputs.pr_number": "11053",
+                             "inputs.local_proof": False},
+}
+
+
+class LinuxOnlyDispatchTest(unittest.TestCase):
+    """A Linux-only dispatch (run_macos=false, no pr_number) never owns `macos`,
+    never shares the push concurrency group, and the daily launcher is wired to it."""
+
+    def test_the_concurrency_group_is_separate_only_for_a_linux_only_dispatch(self) -> None:
+        group = workflow()["concurrency"]["group"]
+        prefix, body = group.split("${{", 1)
+        groups = {name: prefix + str(_eval(body.rsplit("}}", 1)[0], facts))
+                  for name, facts in _EVENTS.items()}
+        self.assertEqual(groups["push"], "build-refs/heads/main")
+        self.assertEqual(groups["plain_dispatch"], "build-refs/heads/main")
+        self.assertEqual(groups["linux_only"], "build-linux-only-refs/heads/main")
+        self.assertEqual(groups["pr_dispatch"], "build-refs/heads/main")
+        # A pr_number dispatch is the required PR gate: it keeps its usual group
+        # whatever run_macos says, so a Linux-only group can never cancel it.
+        self.assertEqual(groups["pr_dispatch_no_macos"], groups["pr_dispatch"])
+        # Both arrival orders: the push and the nightly never share a group, so
+        # neither can cancel nor replace the other.
+        self.assertNotEqual(groups["push"], groups["linux_only"])
+
+    def test_macos_aliases_do_not_run_or_take_the_name_on_a_linux_only_dispatch(self) -> None:
+        jobs = workflow()["jobs"]
+        resolved = {"needs.resolve-provider.result": "failure", "needs.classify.result": "failure",
+                    "needs.classify.outputs.native_build_required": "true",
+                    "needs.protected-receipt-reuse.result": "success",
+                    "needs.protected-receipt-reuse.outputs.build_required": "true",
+                    "needs.protected-receipt-reuse.outputs.macos_reused": "false",
+                    "needs.cheap-first.outputs.verdict": "block"}
+        skip_safe = {**resolved, "needs.resolve-provider.result": "success",
+                     "needs.classify.result": "success",
+                     "needs.classify.outputs.native_build_required": "false"}
+        cheap_first = {**resolved, "needs.resolve-provider.result": "success",
+                       "needs.classify.result": "success"}
+        cases = (("macos", resolved), ("macos", skip_safe), ("macos-cheap-first-blocked", cheap_first))
+        for job, extra in cases:
+            for event, owns in (("linux_only", False), ("plain_dispatch", True),
+                                ("pr_dispatch", True), ("pr_dispatch_no_macos", True)):
+                with self.subTest(job=job, event=event, extra=sorted(extra)[:1]):
+                    facts = {**_EVENTS[event], **extra}
+                    name = _eval(jobs[job]["name"], facts)
+                    runs = _truthy(_eval(jobs[job]["if"], facts)) is not False
+                    if owns:
+                        # The alias owns the name AND runs, or the required
+                        # context goes missing or runs under the wrong name.
+                        self.assertEqual(name, "macos")
+                        self.assertTrue(runs)
+                    else:
+                        self.assertNotEqual(name, "macos")
+                        self.assertFalse(runs)
+
+    def test_the_scheduled_launcher_dispatches_build_on_main_with_both_opt_outs(self) -> None:
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        self.assertEqual(launcher[True]["schedule"], [{"cron": "7 10 * * *"}])
+        job = launcher["jobs"]["dispatch"]
+        self.assertEqual(job["if"], "github.repository == 'Generous-Corp/pulp' && github.event_name == 'schedule'")
+        # Schedule only: a dispatch would run the selected ref's copy with
+        # actions: write (13793-r4-f1); a schedule runs from main.
+        self.assertEqual(set(launcher[True]), {"schedule"})
+        watch = next(step for step in job["steps"] if step.get("id") == "watch")
+        script = " ".join(watch["run"].replace("\\\n", " ").split())
+        self.assertIn('gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main '
+                      '-f run_windows=false -f run_macos=false -f "correlation_id=$nonce"', script)
+        self.assertNotIn("pr_number", script)
+        # The run is bound by its correlation id, never "the newest dispatch".
+        self.assertIn('python3 tools/ci/bind_dispatch_run.py --repo "$GITHUB_REPOSITORY" '
+                      '--nonce "$nonce" --started "$started"', script)
+        self.assertNotIn("gh run list", script)
+        # The resolver turns exactly this input set into a Linux-only matrix.
+        self.assertEqual(self_legs(), ["linux"])
+
+    def test_the_dispatch_correlation_job_names_the_run_for_the_binder(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bind_dispatch_run", ROOT / "tools/ci/bind_dispatch_run.py")
+        binder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(binder)
+        job = workflow()["jobs"]["dispatch-correlation"]
+        # The job's name is static; its step's evaluated name is the binder's
+        # prefix plus the id.
+        self.assertEqual(job["name"], "dispatch-correlation")
+        facts = {**_EVENTS["linux_only"], "inputs.correlation_id": "n1"}
+        self.assertEqual(_eval(job["steps"][0]["name"], facts), binder.JOB_PREFIX + "n1")
+        # It runs only on a plain dispatch that carries an id.
+        self.assertTrue(_truthy(_eval(job["if"], facts)))
+        for event in ("push", "pull_request", "merge_group", "pr_dispatch", "pr_dispatch_no_macos"):
+            with self.subTest(event=event):
+                self.assertFalse(_truthy(_eval(job["if"], {**_EVENTS[event], "inputs.correlation_id": "n1"})))
+        # Two concurrent dispatches: each nonce binds only its own run, whichever
+        # run is newer or listed first, and an id with no run yet binds nothing.
+        names = {1: ["resolve-provider", binder.JOB_PREFIX + "nonce-a"],
+                 2: ["resolve-provider", binder.JOB_PREFIX + "nonce-b"],
+                 3: ["resolve-provider"]}
+        for runs in ([{"id": 1}, {"id": 2}, {"id": 3}], [{"id": 3}, {"id": 2}, {"id": 1}]):
+            self.assertEqual(binder.bind(runs, names.__getitem__, "nonce-a")["id"], 1)
+            self.assertEqual(binder.bind(runs, names.__getitem__, "nonce-b")["id"], 2)
+            self.assertIsNone(binder.bind(runs, names.__getitem__, "nonce-c"))
+        # A nonce that is a prefix of another never matches it.
+        self.assertIsNone(binder.bind([{"id": 1}], names.__getitem__, "nonce"))
+        # Two runs carrying the same id: the binder refuses to pick either.
+        twins = {1: [binder.JOB_PREFIX + "dup"], 2: [binder.JOB_PREFIX + "dup"]}
+        with self.assertRaises(binder.AmbiguousBinding):
+            binder.bind([{"id": 1}, {"id": 2}], twins.__getitem__, "dup")
+        runs = lambda: [{"id": 1, "created_at": "t"}, {"id": 2, "created_at": "t"}]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(binder.poll(runs, twins.__getitem__, "dup", 60, 15,
+                                         clock=lambda: 0.0, sleep=lambda _: None), 2)
+        self.assertEqual(out.getvalue(), "")
+
+    def test_the_launcher_reports_the_linux_runs_outcome_and_the_lane_is_registered(self) -> None:
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        report = launcher["jobs"]["offgate-report"]
+        self.assertEqual(report["uses"], "./.github/workflows/offgate-report.yml")
+        self.assertEqual(report["needs"], ["dispatch"])
+        self.assertIn("always()", report["if"])
+        self.assertEqual(report["with"]["lane"], "linux-nightly")
+        self.assertIn("needs.dispatch.outputs.conclusion", report["with"]["conclusion"])
+        script = next(step for step in launcher["jobs"]["dispatch"]["steps"]
+                      if step.get("id") == "watch")["run"]
+        # A run that never appears or never concludes is red ("missing"), and
+        # only a success conclusion makes the launcher green.
+        self.assertIn('echo "conclusion=missing" >> "$GITHUB_OUTPUT"', script)
+        # The reporter reads that literal as red, and success as green.
+        import offgate_report
+        self.assertEqual(offgate_report.classify("missing"), "red")
+        self.assertEqual(offgate_report.classify("success"), "green")
+        self.assertIn('[ "$conclusion" = "success" ]', script)
+        lanes = json.loads((ROOT / "tools/ci/offgate-lanes.json").read_text(encoding="utf-8"))["lanes"]
+        lane = next(item for item in lanes if item["lane"] == "linux-nightly")
+        self.assertEqual((lane["workflow"], lane["job"]), ("linux-nightly.yml", "offgate-report"))
+        self.assertLessEqual(lane["max_hours"], 36)
+        # Freshness counts only scheduled runs, so a manual run cannot hide a
+        # broken cron.
+        self.assertEqual(lane["event"], "schedule")
+        # The watch waits for a completed status and retries a failed read; it
+        # never reads a still-running child's empty conclusion as the outcome.
+        self.assertIn("--json status,conclusion", script)
+        self.assertIn('if [ "${state%% *}" = "completed" ]; then', script)
+        self.assertNotIn("|| true", script)
+
+    def test_the_launcher_writes_only_from_a_schedule_and_only_where_needed(self) -> None:
+        import copy
+        launcher = yaml.safe_load(LINUX_NIGHTLY.read_text(encoding="utf-8"))
+        self.assertEqual(launcher_permission_problems(launcher), [])
+        # Negative controls: each way a selectable ref or an inherited token
+        # could reach a write grant is caught.
+        def mutated(change):
+            copy_ = copy.deepcopy(launcher)
+            change(copy_)
+            return launcher_permission_problems(copy_)
+        controls = {
+            "workflow_dispatch back": lambda w: w[True].__setitem__("workflow_dispatch", None),
+            "pull_request_review added": lambda w: w[True].__setitem__("pull_request_review", {"types": ["submitted"]}),
+            "top-level write": lambda w: w["permissions"].__setitem__("actions", "write"),
+            "top-level write-all": lambda w: w.__setitem__("permissions", "write-all"),
+            "dispatch job inherits": lambda w: w["jobs"]["dispatch"].pop("permissions"),
+            "reporter job inherits": lambda w: w["jobs"]["offgate-report"].pop("permissions"),
+            "extra job grant": lambda w: w["jobs"]["offgate-report"]["permissions"].__setitem__("actions", "write"),
+        }
+        for label, change in controls.items():
+            with self.subTest(control=label):
+                self.assertNotEqual(mutated(change), [])
+
+    def test_the_binder_retries_a_failed_read_until_its_deadline(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bind_dispatch_run", ROOT / "tools/ci/bind_dispatch_run.py")
+        binder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(binder)
+        now = [0.0]
+        calls = []
+
+        def candidates():
+            calls.append(now[0])
+            if len(calls) < 3:
+                raise subprocess.CalledProcessError(1, ["gh", "run", "list"])
+            return [{"id": 7, "created_at": "2026-12-16T10:07:00Z"}]
+
+        names = {7: [binder.JOB_PREFIX + "n1"]}
+        sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(binder.poll(candidates, names.__getitem__, "n1", 600, 15,
+                                         clock=lambda: now[0], sleep=sleep), 0)
+        self.assertEqual(out.getvalue().split(), ["7", "2026-12-16T10:07:00Z"])
+        self.assertEqual(len(calls), 3)
+        # Reads that keep failing end at the deadline as "never appeared".
+        def broken():
+            raise subprocess.CalledProcessError(1, ["gh"])
+        now[0] = 0.0
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(binder.poll(broken, names.__getitem__, "n1", 60, 15,
+                                         clock=lambda: now[0], sleep=sleep), 1)
+        self.assertGreaterEqual(now[0], 60)
+
 
 if __name__ == "__main__":
     unittest.main()

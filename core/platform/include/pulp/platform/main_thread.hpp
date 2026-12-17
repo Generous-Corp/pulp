@@ -140,6 +140,8 @@ std::uint64_t main_thread_timer_rearms() noexcept;
 /// main run loop: 0 with no live scope, otherwise 1, however many scopes there
 /// are (they share one source, so an idle scope adds nothing to each wake).
 std::size_t main_thread_source_count() noexcept;
+/// Capacity of the shared source's pending list; zero once the last scope is gone. For tests.
+std::size_t main_thread_pending_capacity() noexcept;
 #endif
 #if defined(_WIN32)
 /// Whether the message-window fallback currently exists: true while a scope

@@ -32,6 +32,11 @@ target_compile_features(pulp-gpu-device-api INTERFACE cxx_std_20)
 add_library(pulp-gpu-device)
 add_library(pulp::gpu-device ALIAS pulp-gpu-device)
 if(PULP_HAS_GPU_RUNTIME)
+    # ELF uses the C symbol directly; Darwin decorates it with an underscore.
+    set(_pulp_gpu_anchor_prefix "_")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(_pulp_gpu_anchor_prefix "")
+    endif()
     # macOS: the device layer is gpu-runtime's (tools/cmake/PulpGpuRuntime.cmake).
     # The Pulp headers forward to it under PULP_GPU_RUNTIME, so a pulp::render
     # GpuSurface is a gpu_runtime::GpuSurface, and the image has one Dawn
@@ -65,15 +70,16 @@ if(PULP_HAS_GPU_RUNTIME)
         # loads it.
         target_sources(pulp-gpu-device PRIVATE src/gpu_provider_dawn_bootstrap.cpp)
         target_link_options(pulp-gpu-device INTERFACE
-            "LINKER:-u,_pulp_gpu_provider_dawn_bootstrap_anchor")
+            "LINKER:-u,${_pulp_gpu_anchor_prefix}pulp_gpu_provider_dawn_bootstrap_anchor")
     else()
         target_sources(pulp-gpu-device PRIVATE src/gpu_runtime_hooks.cpp)
         target_link_libraries(pulp-gpu-device
             PUBLIC pulp::gpu-device-api VellumGpuRuntime::Device
             PRIVATE pulp::runtime VellumGpuRuntime::SkiaLogBridge
         )
-        target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,_pulp_gpu_runtime_hooks_anchor")
+        target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,${_pulp_gpu_anchor_prefix}pulp_gpu_runtime_hooks_anchor")
     endif()
+    unset(_pulp_gpu_anchor_prefix)
 else()
     target_sources(pulp-gpu-device PRIVATE
         src/gpu_diagnostics.cpp
@@ -126,40 +132,11 @@ endif()
 
 include("${PULP_ROOT_DIR}/tools/cmake/PulpWgslShaders.cmake")
 
-# Build-time WGSL validator behind pulp_add_wgsl_shaders(). It compiles each
-# shader on Dawn's Null adapter, so it needs a host build with Dawn. It links
-# the device layer only (never pulp-render), which is what lets pulp-render's
-# own shaders be validated while pulp-render builds. The Tint compiler it
-# reaches is part of the pinned Dawn (BSD-3-Clause) and is used only through
-# Dawn's public WebGPU API. Only where Dawn is linked statically inside the
-# Skia slice, so running the tool as a build step never depends on finding a
-# WebGPU runtime library.
-if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU AND PULP_SKIA_PROVIDES_DAWN AND NOT CMAKE_CROSSCOMPILING
-   AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT PULP_IOS)
-    add_executable(pulp-wgsl-validate
-        ${PULP_ROOT_DIR}/tools/wgsl/pulp_wgsl_validate.cpp
-        src/wgsl_compile.cpp
-        src/wgsl_diagnostics.cpp
-    )
-    target_include_directories(pulp-wgsl-validate PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${SKIA_INCLUDE_DIRS})
-    if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
-        target_include_directories(pulp-wgsl-validate PRIVATE "${SKIA_INCLUDE_DIRS}/dawn")
-    endif()
-    if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
-        # In a Vellum-UI tree the device layer is Vellum's provider library,
-        # which does not export Dawn's native API. This build tool is never
-        # shipped and links no UI, so it keeps its own static device and Dawn,
-        # isolated from the provider: the in-tree Vellum integration links it
-        # (PulpVellumUiInTree.cmake), since core names no Vellum target.
-        # Pulp runtime would pull in the UI provider when tracing forwards
-        # to its Perfetto session.
-        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device-api)
-    else()
-        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device)
-    endif()
-endif()
+# The WGSL compile helper and the build-time validator behind
+# pulp_add_wgsl_shaders() are Pulp-kept tooling, not renderer code. They come
+# after the device layer, which the validator links, and before pulp-render,
+# whose shaders it validates.
+add_subdirectory("${PULP_ROOT_DIR}/tools/wgsl" "${CMAKE_CURRENT_BINARY_DIR}/wgsl")
 
 # pulp-render is the 2D renderer (surfaces, the render loop, GPU passes, the 3D
 # renderer). The in-tree Vellum UI mode serves pulp::render from Vellum, so it
@@ -178,7 +155,6 @@ target_include_directories(pulp-render
 target_sources(pulp-render PRIVATE
     src/gpu_capabilities.cpp
     src/gpu_pass.cpp
-    src/wgsl_diagnostics.cpp
     src/headless_surface.cpp
     src/skia_surface.cpp
     src/skp_capture.cpp
@@ -421,12 +397,17 @@ if(TARGET pulp-render)
     target_link_libraries(pulp-render PUBLIC pulp::gpu-compute)
 endif()
 
-# Dawn-dependent sources of the typed GPU pass API and the readback helper
-# Renderer3D shares. They need the Dawn headers, which arrive with Skia, and
-# build under the same condition as Renderer3D's Dawn path.
+# The readback helper the typed GPU pass API and Renderer3D share. It needs
+# the Dawn headers, which arrive with Skia, and builds under the same condition
+# as Renderer3D's Dawn path.
 if(TARGET pulp-render AND PULP_HAS_SKIA AND PULP_HAS_WEBGPU)
     target_sources(pulp-render PRIVATE
         src/gpu_readback.cpp
-        src/wgsl_compile.cpp
     )
+endif()
+
+# GpuDevice::create_shader_module() and the WGSL diagnostics formatter come from
+# pulp-wgsl (tools/wgsl), which compiles them from this directory.
+if(TARGET pulp-render)
+    target_link_libraries(pulp-render PRIVATE pulp-wgsl)
 endif()

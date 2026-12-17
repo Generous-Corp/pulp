@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Dependency audit and upstream drift checker for Pulp.
 
+Threat model: this check defends against accidental misconfiguration, drift and agent error. It does not defend against a hostile author with commit access, who could edit this check itself in the same PR; human and agent review of the diff is the control for that. The deny list and shape-only ID checks are recorded boundaries of that model, not defects.
+
 This audit guards the four canonical attribution surfaces:
 
 - ``DEPENDENCIES.md``
@@ -1358,10 +1360,11 @@ GPU_RUNTIME_ALLOWED_INCLUDES = ("FetchContent",)
 # A second lock the audit evaluates the pin file against. The pin must follow
 # it, so a pin copied into CMake as a literal cannot pass.
 GPU_RUNTIME_PROBE_LOCK = {
-    "schema": "pulp.lock.v1",
+    "schema": "pulp.lock.v2",
     "vellum": {"tag": "v9.8.7", "sha": "0123456789abcdef0123456789abcdef01234567",
-               "sdk_digest": "1" * 64, "sdk_manifest_digest": "4" * 64,
-               "gpu_runtime_digest": "2" * 64},
+               "sdk": {"darwin-arm64": {"url": "https://example.invalid/sdk.tar.gz",
+                                        "digest": "1" * 64, "manifest_digest": "4" * 64}},
+               "gpu_runtime": {"darwin-arm64": {"digest": "2" * 64}}},
     "render_toolchain": {"lock_digest": "3" * 64},
 }
 # Set anywhere in the tree, these make FetchContent use a source other than the
@@ -1463,6 +1466,7 @@ def _driver_generator() -> tuple[str, str] | None:
 
 def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                            prefix: bool = False, lock_file: Path | None = None,
+                           platform: str | None = None,
                            cache_root: Path | None = None,
                            cmake: str | None = None) -> GpuRuntimeRun:
     """Evaluate `source` under `root` with gpu_runtime_driver.cmake.
@@ -1484,6 +1488,8 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                    f"-DPULP_DRIVER_PREFIX_MODE={'ON' if prefix else 'OFF'}"]
         if lock_file is not None:
             command.append(f"-D{GPU_RUNTIME_LOCK_PATH_VAR}={lock_file}")
+        if platform is not None:
+            command.append(f"-DPULP_DRIVER_PLATFORM={platform}")
         # The pin file always selects from a cache root the audit controls, never
         # the machine's own: empty unless a run prepares a checkout in it.
         if cache_root is None:
@@ -1711,7 +1717,8 @@ def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
     return problems
 
 
-def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
+def gpu_runtime_cmake_problems(root: Path, source: str, *,
+                               required_platforms: tuple[str, ...] = ()) -> list[str]:
     """Assert, by running it with real CMake, that `source` builds gpu-runtime from pulp.lock.
 
     tools/deps/gpu_runtime_driver.cmake evaluates `source` in a stub configure,
@@ -1729,7 +1736,8 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
     - configure stopping with FATAL_ERROR when, and only when, the fetched
       project's version differs from the lock's tag;
     - the prefix package found by the lock's version (EXACT), after the
-      record and archive checks ran with the lock's sha and archive digest.
+      record and archive checks ran with the lock's sha and the selected
+      platform's archive digest, for every gpu-runtime row.
 
     A file that replaces a recorded command (function(), macro() or
     cmake_language(EVAL)) leaves the recorder unrun, so the record it must
@@ -1743,11 +1751,17 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                 "with CMake, so the gpu-runtime pin cannot be verified"]
     try:
         lock = load_pulp_lock(root / "pulp.lock")
-        sha = lock["vellum"]["sha"]
-        version = str(lock["vellum"]["tag"]).removeprefix("v")
-        digest = lock["vellum"]["gpu_runtime_digest"]
-    except (ValueError, KeyError, TypeError) as error:
+    except ValueError as error:
         return [f"cannot read pulp.lock to check {source}: {error}"]
+    if invalid_lock := validate_pulp_lock(lock):
+        return invalid_lock
+    vellum = lock["vellum"]
+    sha = vellum["sha"]
+    version = vellum["tag"].removeprefix("v")
+    gpu_rows = vellum["gpu_runtime"]
+    missing = {"darwin-arm64", *required_platforms} - gpu_rows.keys()
+    if missing:
+        return [f"pulp.lock has no vellum.gpu_runtime.{platform} row" for platform in sorted(missing)]
     if not (root / source).is_file():
         return [f"{source} is missing"]
 
@@ -1756,7 +1770,7 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         probe_lock.write_text(json.dumps(GPU_RUNTIME_PROBE_LOCK), encoding="utf-8")
         probe_sha = GPU_RUNTIME_PROBE_LOCK["vellum"]["sha"]
         probe_version = GPU_RUNTIME_PROBE_LOCK["vellum"]["tag"].removeprefix("v")
-        probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime_digest"]
+        probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime"]["darwin-arm64"]["digest"]
         # Shared-cache selections, each in a cache root of its own, keyed as the
         # production helper keys them (vellum_gpu_runtime-<lock sha>). The pinned
         # and dirty entries are checkouts whose own HEAD the probe lock names; the
@@ -1783,7 +1797,6 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
             "fetched version below": lambda: run_gpu_runtime_driver(root, source, "0.0.0", cmake=cmake),
             "probe lock": lambda: run_gpu_runtime_driver(root, source, probe_version, cmake=cmake,
                                                  lock_file=probe_lock),
-            "prefix": lambda: run_gpu_runtime_driver(root, source, version, prefix=True, cmake=cmake),
             "prefix, probe lock": lambda: run_gpu_runtime_driver(root, source, probe_version, prefix=True,
                                                          cmake=cmake, lock_file=probe_lock),
             "pinned shared source": functools.partial(
@@ -1799,6 +1812,15 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                 run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
                 lock_file=probe_lock, cache_root=shared["stale, probe lock"][0]),
         }
+        prefix_expectations = {
+            "prefix, probe lock": (probe_lock, "darwin-arm64", probe_sha, probe_version, probe_digest),
+        }
+        for platform, row in sorted(gpu_rows.items()):
+            label = "prefix" if platform == "darwin-arm64" else f"prefix {platform}"
+            run_plan[label] = functools.partial(
+                run_gpu_runtime_driver, root, source, version, prefix=True, platform=platform,
+                cmake=cmake)
+            prefix_expectations[label] = (root / "pulp.lock", platform, sha, version, row["digest"])
         # Independent configures: run together, keep the labels in order.
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             futures = {label: pool.submit(call) for label, call in run_plan.items()}
@@ -1837,7 +1859,6 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                                     "PulpGpuRuntimeRecord.cmake and FetchContent")
         if problems:
             return problems
-
         problems += _source_mode_problems(root, source, runs["source"], sha, root / "pulp.lock",
                                           "source")
         problems += _source_mode_problems(root, source, runs["probe lock"], probe_sha, probe_lock,
@@ -1884,10 +1905,14 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                                 "only when, the fetched gpu-runtime's PROJECT_VERSION differs "
                                 f"from the lock's tag ({label})")
 
-        for label, run, want_sha, want_version, want_digest in (
-                ("prefix", runs["prefix"], sha, version, digest),
-                ("prefix, probe lock", runs["prefix, probe lock"], probe_sha, probe_version,
-                 probe_digest)):
+        for label, (lock_path, platform, want_sha, want_version, want_digest) in prefix_expectations.items():
+            run = runs[label]
+            lock_reads = [args for _, args in run.named("lock")]
+            if (len(lock_reads) != 1 or len(lock_reads[0]) != 2
+                    or Path(lock_reads[0][0]).resolve() != lock_path.resolve()
+                    or lock_reads[0][1] != platform):
+                problems.append(f"{source} ({label}) must read {platform} from {lock_path} "
+                                f"(found {lock_reads}, stopped with {_fatal_stop(run)})")
             finds = run.named("find_package")
             if run.named("FetchContent_Declare"):
                 problems.append(f"{source} ({label}) declares a FetchContent source although "
@@ -2270,6 +2295,9 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
         for name in _named_writes(command, protected):
             problems.append(f"{rel}:{command.line} sets {name} with {command.name}(), which "
                             "can make the gpu-runtime fetch use another source or lock")
+            if name in GPU_RUNTIME_SOURCE_OVERRIDE_VARS:
+                problems.append(f"{rel}:{command.line} static scan: {name} is a gpu-runtime "
+                                "source-override variable, and the pin file must not set it")
         if command.name == "cmake_language" and command.arguments:
             mode = command.arguments[0].value.upper()
             values = command.values()
@@ -2491,10 +2519,19 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
         if len(definitions.get(name, [])) != 1:
             problems.append(f"{home} must define {name}() exactly once, as the gpu-runtime pin "
                             f"relies on it (definitions seen: {definitions.get(name, [])})")
+            if name == GPU_RUNTIME_SHARED_CHECK:
+                problems.append(f"{home} static scan: {name}() is not defined exactly once, so "
+                                "the check that must stop configure with a FATAL_ERROR naming the "
+                                "lock's commit when the shared-cache source is ambiguous cannot "
+                                "be located")
+    if not (root / GPU_RUNTIME_HELPER_ENTRY).is_file():
+        problems.append(f"{GPU_RUNTIME_HELPER_ENTRY} static scan: file not found in the tree "
+                        "(no CMake probe ran)")
     return problems
 
 
-def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT) -> list[str]:
+def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT, *,
+                              required_platforms: tuple[str, ...] = ()) -> list[str]:
     """The build must fetch and version-check gpu-runtime from pulp.lock.
 
     tools/cmake/PulpGpuRuntime.cmake is what configure reads and the manifest
@@ -2525,7 +2562,12 @@ def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT) -> list[s
     if sources[0] != GPU_RUNTIME_PIN_FILE:
         return [f"{GPU_RUNTIME_ENTRY} source_files must be exactly {GPU_RUNTIME_PIN_FILE}, "
                 f"not {sources[0]!r}: the audit evaluates only that file"]
-    return [*gpu_runtime_cmake_problems(root, sources[0]), *gpu_runtime_tree_problems(root)]
+    tree_problems = gpu_runtime_tree_problems(root)
+    if tree_problems:
+        # Static tree findings, returned before the CMake driver runs: they are
+        # not probe evidence, so say so.
+        return [f"static tree scan: {problem}" for problem in tree_problems]
+    return gpu_runtime_cmake_problems(root, sources[0], required_platforms=required_platforms)
 
 
 
@@ -2852,6 +2894,10 @@ def main() -> int:
     parser.add_argument("--check-upstream", action="store_true", help="Query upstream repos")
     parser.add_argument("--format", choices=["text", "markdown"], default="text")
     parser.add_argument("--strict", action="store_true", help="Fail if docs/notices are incomplete")
+    parser.add_argument("--require-gpu-runtime-platform", action="append", default=[],
+                        metavar="PLATFORM",
+                        help="Require this gpu-runtime lock row in addition to auditing all present "
+                             "rows (repeatable, requires --strict)")
     parser.add_argument(
         "--verify-licenses",
         action="store_true",
@@ -2871,6 +2917,8 @@ def main() -> int:
     parser.add_argument("--build-dir", type=Path, default=None,
                         help="Configured build directory whose <name>_SOURCE_DIR names the tree")
     args = parser.parse_args()
+    if args.require_gpu_runtime_platform and (not args.strict or args.offline_fetch_only):
+        parser.error("--require-gpu-runtime-platform requires a full --strict audit")
     global BUILD_DIR
     BUILD_DIR = args.build_dir
     if args.offline_fetch_only:
@@ -3025,7 +3073,8 @@ def main() -> int:
                 print(f"  - {problem}")
         elif vellum_status == "match":
             print("\nVellum renderer pin: matches the manifest or is covered by the base pin transition")
-        pin_problems = gpu_runtime_pin_agreement(manifest)
+        pin_problems = gpu_runtime_pin_agreement(
+            manifest, required_platforms=tuple(args.require_gpu_runtime_platform))
         if pin_problems:
             print("\ngpu-runtime pin problems:")
             for problem in pin_problems:

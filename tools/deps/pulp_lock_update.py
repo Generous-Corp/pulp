@@ -5,18 +5,16 @@
     python3 tools/deps/pulp_lock_update.py --tag v0.2.4 [--dry-run]
     python3 tools/deps/pulp_lock_update.py --anchor-only [--dry-run]
 
-``--anchor-only`` keeps the pinned release and (re)writes only
-vellum.sdk_manifest_digest: the release is read and every other lock field must
-already match it, then the anchor is recomputed from its SDK archive. Use it when
-the field is missing or wrong, or after a change to what the staging manifest
-records.
+``--anchor-only`` keeps the pinned release and recomputes the manifest anchor
+for each SDK archive. Every other pin must already match the release.
+Successful writes use pulp.lock.v2, including updates from the v1 Darwin pin.
 
 Given a Vellum release tag the updater reads the release (read-only), requires
 its published SHA256SUMS, downloads the SDK and gpu-runtime archives into a
 temporary directory, hashes them, resolves the tag's commit, and checks the
 renderer lock at that commit. It also extracts the SDK archive the way staging
 does (tools/scripts/bundle_vellum_sdk.py) and records the sha256 of the staging
-manifest that produces as vellum.sdk_manifest_digest, which anchors every staged
+manifest produced for each platform, which anchors that platform's staged
 copy. Only after every check passes does it write anything: pulp.lock, and the
 places the strict dependency audit requires to agree with it
 (tools/deps/manifest.json, DEPENDENCIES.md, NOTICE.md).
@@ -113,31 +111,63 @@ def tag_commit(fetcher: Fetcher, tag: str) -> str:
 class Verified:
     """Everything proved about one release; built only after every check passed."""
 
-    def __init__(self, tag: str, sha: str, sdk_url: str, sdk_digest: str, gpu_digest: str,
-                 renderer_lock: bytes, sdk_archive: Path, gpu_archive: Path,
-                 sdk_manifest_digest: str) -> None:
-        self.tag, self.sha, self.sdk_url = tag, sha, sdk_url
-        self.sdk_digest, self.gpu_digest = sdk_digest, gpu_digest
-        self.sdk_manifest_digest = sdk_manifest_digest
+    def __init__(self, tag: str, sha: str, renderer_lock: bytes) -> None:
+        self.tag, self.sha = tag, sha
         self.renderer_lock = renderer_lock
-        self.sdk_archive, self.gpu_archive = sdk_archive, gpu_archive
+        self.sdk: dict[str, dict[str, str]] = {}
+        self.gpu_runtime: dict[str, dict[str, str]] = {}
+        self.sdk_archives: dict[str, Path] = {}
+        self.gpu_archives: dict[str, Path] = {}
 
 
-def verify_release(fetcher: Fetcher, tag: str, workdir: Path) -> Verified:
-    release = vellum_release.read_release(fetcher, tag, workdir)
-    sdk_name = vellum_release.sdk_asset_name(tag)
-    gpu_name = vellum_release.gpu_asset_name(tag)
-    sdk_archive = release.fetch(fetcher, sdk_name, workdir / sdk_name)
-    gpu_archive = release.fetch(fetcher, gpu_name, workdir / gpu_name)
+def verify_release(fetcher: Fetcher, tag: str, workdir: Path, vellum: dict) -> Verified:
+    platforms = sorted(vellum["sdk"].keys() | vellum["gpu_runtime"].keys())
+    if not platforms:
+        raise Refusal("pulp.lock has no Vellum SDK or gpu-runtime platforms to update")
     sha = tag_commit(fetcher, tag)
-    renderer_lock = fetcher.raw(REPOSITORY_URL, sha, RENDERER_LOCK_PATH)
-    try:
-        manifest = archive_manifest_digest(sdk_archive, release.digests[sdk_name])
-    except (OSError, ValueError, tarfile.TarError) as error:
-        raise Refusal(f"{sdk_name} cannot be staged to compute its manifest: {error}") from error
-    return Verified(tag, sha, vellum_release.download_url(tag, sdk_name),
-                    release.digests[sdk_name], release.digests[gpu_name], renderer_lock,
-                    sdk_archive, gpu_archive, manifest)
+    verified = Verified(tag, sha, fetcher.raw(REPOSITORY_URL, sha, RENDERER_LOCK_PATH))
+    for platform in platforms:
+        need_sdk = platform in vellum["sdk"]
+        need_gpu = platform in vellum["gpu_runtime"]
+        release = vellum_release.read_release(fetcher, tag, workdir, platform=platform,
+                                             need_sdk=need_sdk, need_gpu=need_gpu)
+        if need_sdk:
+            name = vellum_release.sdk_asset_name(tag, platform)
+            archive = release.fetch(fetcher, name, workdir / name)
+            digest = release.digests[name]
+            try:
+                manifest = archive_manifest_digest(archive, digest)
+            except (OSError, ValueError, tarfile.TarError) as error:
+                raise Refusal(f"{name} cannot be staged to compute its manifest: {error}") from error
+            verified.sdk[platform] = {"url": vellum_release.download_url(tag, name),
+                                      "digest": digest, "manifest_digest": manifest}
+            verified.sdk_archives[platform] = archive
+        if need_gpu:
+            name = vellum_release.gpu_asset_name(tag, platform)
+            verified.gpu_archives[platform] = release.fetch(fetcher, name, workdir / name)
+            verified.gpu_runtime[platform] = {"digest": release.digests[name]}
+    return verified
+
+
+def lock_v2(lock: dict[str, Any], *, repair_anchor: bool = False) -> dict[str, Any]:
+    """Convert the single-platform v1 layout, preserving every pin."""
+    if lock.get("schema") != "pulp.lock.v1":
+        return lock
+    vellum = lock.get("vellum")
+    required = {"tag", "sha", "sdk_url", "sdk_digest", "gpu_runtime_digest"}
+    allowed = required | {"sdk_manifest_digest"}
+    if (not isinstance(vellum, dict) or not required <= vellum.keys() <= allowed
+            or (not repair_anchor and vellum.keys() != allowed)):
+        raise Refusal("current pulp.lock has invalid v1 Vellum fields")
+    return {
+        **lock, "schema": "pulp.lock.v2",
+        "vellum": {
+            "tag": vellum["tag"], "sha": vellum["sha"],
+            "sdk": {"darwin-arm64": {"url": vellum["sdk_url"], "digest": vellum["sdk_digest"],
+                                     "manifest_digest": vellum.get("sdk_manifest_digest")}},
+            "gpu_runtime": {"darwin-arm64": {"digest": vellum["gpu_runtime_digest"]}},
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -162,9 +192,8 @@ def rewrite_lock(lock_text: str, old: dict[str, Any], v: Verified, renderer_dige
     if json.dumps(old, indent=2) + "\n" != lock_text:
         raise Refusal("pulp.lock is not in canonical formatting (2-space JSON, trailing newline); "
                       "refusing to reformat it")
-    new = json.loads(lock_text)
-    new["vellum"].update(tag=v.tag, sha=v.sha, sdk_url=v.sdk_url, sdk_digest=v.sdk_digest,
-                         sdk_manifest_digest=v.sdk_manifest_digest, gpu_runtime_digest=v.gpu_digest)
+    new = lock_v2(json.loads(lock_text))
+    new["vellum"].update(tag=v.tag, sha=v.sha, sdk=v.sdk, gpu_runtime=v.gpu_runtime)
     new["render_toolchain"]["lock_digest"] = renderer_digest
     return json.dumps(new, indent=2) + "\n"
 
@@ -207,8 +236,11 @@ def rewrite_notice_md(text: str, old_sha: str, new_sha: str) -> str:
 def check_staged(root: Path, lock_text: str, manifest_text: str, v: Verified) -> None:
     """Run the strict lock validation and the audit's agreement checks on the staged result."""
     new_lock = json.loads(lock_text)
-    problems = pulp_lock.validate(new_lock, tag_sha=v.sha, sdk_archive=v.sdk_archive,
-                                  gpu_archive=v.gpu_archive)
+    problems = []
+    for platform in v.sdk_archives.keys() | v.gpu_archives.keys():
+        problems += pulp_lock.validate(new_lock, tag_sha=v.sha, platform=platform,
+                                       sdk_archive=v.sdk_archives.get(platform),
+                                       gpu_archive=v.gpu_archives.get(platform))
     manifest = json.loads(manifest_text)["dependencies"]
 
     def read_bytes(_repository: str, commit: str, path: str) -> bytes:
@@ -255,49 +287,48 @@ def write_all(files: dict[Path, str]) -> None:
 
 def anchor_only(root: Path, fetcher: Fetcher, *, dry_run: bool = False,
                 log: Callable[[str], None] = print) -> str:
-    """Recompute vellum.sdk_manifest_digest for the pinned release; writes only pulp.lock."""
+    """Recompute the pinned SDK manifest anchors; writes only pulp.lock."""
     lock_path = root / "pulp.lock"
     lock_text = lock_path.read_text(encoding="utf-8")
-    old = pulp_lock.load(lock_path)
-    vellum = old.get("vellum")
-    if not isinstance(vellum, dict):
-        raise Refusal("current pulp.lock is invalid: vellum must be an object")
-    # Every field but the anchor must already be valid; the anchor may be missing or wrong.
+    original = pulp_lock.load(lock_path)
+    old = lock_v2(original, repair_anchor=True)
+    # Every field but the anchors must already be valid.
     probe = json.loads(json.dumps(old))
-    probe["vellum"]["sdk_manifest_digest"] = "0" * 64
+    vellum = probe.get("vellum")
+    sdk_map = vellum.get("sdk") if isinstance(vellum, dict) else None
+    if isinstance(sdk_map, dict):
+        for entry in sdk_map.values():
+            if isinstance(entry, dict):
+                entry["manifest_digest"] = "0" * 64
     errors = pulp_lock.validate(probe)
     if errors:
         raise Refusal("current pulp.lock is invalid apart from its manifest anchor: " + "; ".join(errors))
-    if json.dumps(old, indent=2) + "\n" != lock_text:
+    if json.dumps(original, indent=2) + "\n" != lock_text:
         raise Refusal("pulp.lock is not in canonical formatting (2-space JSON, trailing newline); "
                       "refusing to reformat it")
     tag = vellum["tag"]
     with tempfile.TemporaryDirectory(prefix="vellum-release-") as scratch:
-        verified = verify_release(fetcher, tag, Path(scratch))
-    if (verified.sha, verified.sdk_url, verified.sdk_digest, verified.gpu_digest) != (
-            vellum["sha"], vellum["sdk_url"], vellum["sdk_digest"], vellum["gpu_runtime_digest"]):
+        verified = verify_release(fetcher, tag, Path(scratch), vellum)
+    verified_sdk = {platform: {**entry, "manifest_digest": "0" * 64}
+                    for platform, entry in verified.sdk.items()}
+    if (verified.sha, verified_sdk, verified.gpu_runtime) != (
+            vellum["sha"], vellum["sdk"], vellum["gpu_runtime"]):
         raise Refusal(f"{tag} is pinned but the published release no longer matches the lock")
     renderer = hashlib.sha256(verified.renderer_lock).hexdigest()
     if renderer != old["render_toolchain"]["lock_digest"]:
         raise Refusal(f"{tag}'s renderer lock hashes to {renderer}, not pulp.lock's "
                       f"render_toolchain.lock_digest {old['render_toolchain']['lock_digest']}")
-    if vellum.get("sdk_manifest_digest") == verified.sdk_manifest_digest:
+    new = {**old, "vellum": {**vellum, "sdk": verified.sdk}}
+    if new == original:
         log(f"pulp.lock's manifest anchor for {tag} is current")
         return tag
-    new_vellum: dict[str, Any] = {}
-    for key, value in vellum.items():
-        if key != "sdk_manifest_digest":
-            new_vellum[key] = value
-        if key == "sdk_digest":
-            new_vellum["sdk_manifest_digest"] = verified.sdk_manifest_digest
-    new = {**old, "vellum": new_vellum}
-    if pulp_lock.validate(new):
-        raise Refusal("the re-anchored lock fails validation: " + "; ".join(pulp_lock.validate(new)))
+    if problems := pulp_lock.validate(new):
+        raise Refusal("the re-anchored lock fails validation: " + "; ".join(problems))
     if dry_run:
-        log(f"dry run: {tag} manifest anchor {verified.sdk_manifest_digest}; nothing written")
+        log(f"dry run: recompute {tag} manifest anchors; nothing written")
         return tag
     write_all({lock_path: json.dumps(new, indent=2) + "\n"})
-    log(f"anchored {tag}'s staging manifest: {verified.sdk_manifest_digest}")
+    log(f"anchored {tag}'s staging manifests")
     return tag
 
 
@@ -307,33 +338,42 @@ def update(root: Path, fetcher: Fetcher, *, tag: str | None, latest: bool,
     """Move the pin; returns the tag now pinned. Raises Refusal and writes nothing on any failure."""
     lock_path = root / "pulp.lock"
     lock_text = lock_path.read_text(encoding="utf-8")
-    old = pulp_lock.load(lock_path)
+    original = pulp_lock.load(lock_path)
+    old = lock_v2(original)
     errors = pulp_lock.validate(old)
     if errors:
         raise Refusal("current pulp.lock is invalid: " + "; ".join(errors))
     current = old["vellum"]["tag"]
     if latest == (tag is not None):
         raise Refusal("name exactly one of a tag or --latest")
-    target = latest_tag(fetcher) if latest else tag
+    vellum = old["vellum"]
+    target = latest_tag(fetcher, sdk_platforms=tuple(vellum["sdk"]),
+                        gpu_platforms=tuple(vellum["gpu_runtime"])) if latest else tag
     assert target is not None
     if semver(target) < semver(current) and not allow_downgrade:
         raise Refusal(f"{target} is older than the pinned {current}; refusing to downgrade")
-    if latest and target == current:
+    if latest and target == current and original == old:
         log(f"pulp.lock already pins the newest Vellum release, {current}")
         return current
 
     with tempfile.TemporaryDirectory(prefix="vellum-release-") as scratch:
-        verified = verify_release(fetcher, target, Path(scratch))
+        verified = verify_release(fetcher, target, Path(scratch), old["vellum"])
         if target == current:
-            same = (verified.sha, verified.sdk_digest, verified.sdk_manifest_digest, verified.gpu_digest) == (
-                old["vellum"]["sha"], old["vellum"]["sdk_digest"], old["vellum"]["sdk_manifest_digest"],
-                old["vellum"]["gpu_runtime_digest"])
+            renderer_digest = hashlib.sha256(verified.renderer_lock).hexdigest()
+            vellum = old["vellum"]
+            same = (verified.sha, verified.sdk, verified.gpu_runtime, renderer_digest) == (
+                vellum["sha"], vellum["sdk"], vellum["gpu_runtime"],
+                old["render_toolchain"]["lock_digest"])
             if not same:
                 raise Refusal(f"{current} is pinned but the published release no longer matches the lock")
+            if original != old:
+                migrated = rewrite_lock(lock_text, original, verified, renderer_digest)
+                if not dry_run:
+                    write_all({lock_path: migrated})
             log(f"pulp.lock matches the published {current}")
             return current
         renderer_digest = hashlib.sha256(verified.renderer_lock).hexdigest()
-        new_lock = rewrite_lock(lock_text, old, verified, renderer_digest)
+        new_lock = rewrite_lock(lock_text, original, verified, renderer_digest)
         old_sha = old["vellum"]["sha"]
         manifest_path = root / "tools/deps/manifest.json"
         deps_path, notice_path = root / "DEPENDENCIES.md", root / "NOTICE.md"
@@ -358,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--tag", help="Vellum release tag, for example v0.2.4")
     which.add_argument("--latest", action="store_true", help="the highest published non-prerelease tag")
     which.add_argument("--anchor-only", action="store_true",
-                       help="keep the pin; recompute only vellum.sdk_manifest_digest from its SDK archive")
+                       help="keep the pin and recompute the SDK manifest anchors")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--ghread", action="store_true", help="read the API through the ghread wrapper")
     parser.add_argument("--allow-downgrade", action="store_true")

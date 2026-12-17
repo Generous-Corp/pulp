@@ -32,3 +32,19 @@ jobs:
           # The same report is written to the run's step summary, which persists
           # with the run, so the artifact is a convenience download.
           retention-days: 14
+
+  # Off the required gate: one tracking issue per lane (offgate-report.yml).
+  offgate-report:
+    name: Off-gate report
+    needs: [audit]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: dependency-audit
+      severity: advisory
+      platform: any
+      conclusion: ${{ needs.audit.result }}

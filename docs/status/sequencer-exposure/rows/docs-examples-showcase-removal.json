@@ -1,0 +1,56 @@
+{
+  "id": "docs-examples-showcase-removal",
+  "title": "The example gallery page leaves the docs and the Timeline guides link the Timeline worked examples directly",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "0942b25e-00e6-4e6b-bbd2-952141cbfefb",
+  "owned_paths": [
+    "docs/examples/index.md",
+    "docs/guides/timeline-cookbook.md",
+    "docs/guides/timeline-sdk.md",
+    "docs/status/sequencer-exposure/rows/docs-examples-showcase-removal.json"
+  ],
+  "evidence": [
+    {
+      "path": "docs/guides/timeline-sdk.md",
+      "needles": [
+        "the [Timeline examples](../examples/timeline-phase1.md) are runnable"
+      ]
+    },
+    {
+      "path": "docs/guides/timeline-cookbook.md",
+      "needles": [
+        "- [Timeline engine examples](../examples/timeline-phase1.md)"
+      ]
+    },
+    {
+      "path": "docs/guides/examples.md",
+      "needles": [
+        "[Timeline examples page](../examples/timeline-phase1.md)",
+        "[`examples/timeline-plugin-proof/`](../examples/timeline-plugin-proof.md)"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "Documentation links only. No installed header, target, symbol, or sequencer API changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI verb, flag, handler, or document operation changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No Timeline MCP definition, handler, schema, or authority boundary changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live product capability, operation, executor binding, or profile policy changes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The design-time capability manifest is unchanged; removing a gallery page publishes no sequencer capability."
+    }
+  }
+}

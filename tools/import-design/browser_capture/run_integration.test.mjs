@@ -20,15 +20,16 @@ test("a 3-vCPU gate VM runs the browser files one at a time", () => {
   assert.equal(integrationConcurrency(1, 6), 1);
 });
 
-test("each concurrent browser file gets two cores", () => {
-  assert.equal(CORES_PER_BROWSER, 2);
-  assert.equal(integrationConcurrency(availableCores({ TARTCI_GUEST_CORES: "6" }, 2), 6), 3);
-  assert.equal(integrationConcurrency(availableCores({ TARTCI_GUEST_CORES: "12" }, 2), 6), 6);
+test("browser concurrency leaves compositor headroom", () => {
+  assert.equal(CORES_PER_BROWSER, 3);
+  assert.equal(integrationConcurrency(availableCores({ TARTCI_GUEST_CORES: "6" }, 2), 6), 2);
+  assert.equal(integrationConcurrency(availableCores({ TARTCI_GUEST_CORES: "8" }, 2), 6), 2);
+  assert.equal(integrationConcurrency(availableCores({ TARTCI_GUEST_CORES: "12" }, 2), 6), 4);
 });
 
 test("a declared memory lease can only narrow the width", () => {
   assert.equal(MEMORY_MB_PER_BROWSER, 2048);
-  assert.equal(integrationConcurrency(12, 6, 16384), 6);
+  assert.equal(integrationConcurrency(12, 6, 16384), 4);
   assert.equal(integrationConcurrency(12, 6, 8192), 4);
   assert.equal(integrationConcurrency(12, 6, 1024), 1);
   assert.equal(integrationConcurrency(3, 6, 65536), 1);

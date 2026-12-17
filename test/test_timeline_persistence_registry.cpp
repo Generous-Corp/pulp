@@ -9,6 +9,7 @@ TEST_CASE("Timeline persistence requires the complete compatible structural regi
         "pulp.timeline.asset_representation",
         "pulp.timeline.sequence",
         "pulp.timeline.track",
+        "pulp.timeline.track_mixer",
         "pulp.timeline.automation_lane",
         "pulp.timeline.automation_target.device_parameter",
         "pulp.timeline.device_placement",

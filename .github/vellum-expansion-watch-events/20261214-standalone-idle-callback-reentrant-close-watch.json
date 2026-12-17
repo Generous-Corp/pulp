@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261214-standalone-idle-callback-reentrant-close-watch",
+  "created_at": "2026-12-14T05:07:46Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "The macOS window hosts store their idle callback in a small slot type that parks a replacement made during the call and installs it when the call returns, so a close started from inside the idle callback no longer destroys the running std::function. The behaviour change is lifetime-only: the callback is invoked at the same points with the same cadence. It is covered by the IdleCallbackSlot cases in pulp-test-host-frame-pump. No design-import, Chromium, rendering or packaging authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-host-frame-pump",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

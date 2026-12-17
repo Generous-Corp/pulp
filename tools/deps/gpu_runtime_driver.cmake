@@ -1,5 +1,7 @@
 # Evaluate tools/cmake/PulpGpuRuntime.cmake with real CMake and record what it does.
 #
+# Threat model: this check defends against accidental misconfiguration, drift and agent error. It does not defend against a hostile author with commit access, who could edit this check itself in the same PR; human and agent review of the diff is the control for that. The deny list and shape-only ID checks are recorded boundaries of that model, not defects.
+#
 # tools/deps/audit.py runs this from a stub project(Pulp NONE) in a real
 # configure (a CMakeLists.txt that include()s this file; it also runs under
 # cmake -P) and asserts on the record, so
@@ -9,6 +11,7 @@
 #   cmake -DPULP_DRIVER_ROOT=<repo> [-DPULP_DRIVER_MODULE=<pin file>] -DPULP_DRIVER_RECORD=<file>
 #         -DPULP_DRIVER_FETCHED_VERSION=<x.y.z> [-DPULP_DRIVER_CACHE_ROOT=<dir>]
 #         [-DPULP_DRIVER_PREFIX_MODE=ON] [-DPULP_VELLUM_LOCK_FILE=<lock>]
+#         [-DPULP_DRIVER_PLATFORM=<lock platform>]
 #         [-DPULP_DRIVER_HELPER_INCLUDES=<file;...>]
 #         -P gpu_runtime_driver.cmake
 #
@@ -19,7 +22,7 @@
 #                                are really included; every other include is
 #                                recorded and skipped, and the audit refuses it.
 #                                After the lock reader, a `lock` line records the
-#                                PULP_VELLUM_LOCK_FILE it read.
+#                                PULP_VELLUM_LOCK_FILE and selected platform.
 #                                While the shared-cache helpers load: recorded as
 #                                helper_include, and really included when it is
 #                                one of PULP_DRIVER_HELPER_INCLUDES (absolute
@@ -59,7 +62,7 @@ if(NOT DEFINED PULP_DRIVER_MODULE)
 endif()
 # The inputs move to the driver's own variables and leave the cache, so the
 # files evaluated below find no PULP_DRIVER_* entry to tell the driver by.
-foreach(_pulp_driver_input ROOT MODULE RECORD FETCHED_VERSION CACHE_ROOT PREFIX_MODE HELPER_INCLUDES)
+foreach(_pulp_driver_input ROOT MODULE RECORD FETCHED_VERSION CACHE_ROOT PREFIX_MODE PLATFORM HELPER_INCLUDES)
     string(TOLOWER "_pulp_driver_${_pulp_driver_input}" _pulp_driver_own)
     if(DEFINED PULP_DRIVER_${_pulp_driver_input})
         set(${_pulp_driver_own} "${PULP_DRIVER_${_pulp_driver_input}}")
@@ -186,7 +189,7 @@ function(include)
     _include("${_pulp_driver_target}")
     if(_pulp_driver_loading_helpers)
     elseif(_pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake")
-        _pulp_driver_record_lock("${PULP_VELLUM_LOCK_FILE}")
+        _pulp_driver_record_lock("${PULP_VELLUM_LOCK_FILE}" "${PULP_VELLUM_LOCK_PLATFORM}")
     else()
         cmake_language(EVAL CODE "${_pulp_driver_prefix_stubs}")
     endif()
@@ -255,6 +258,36 @@ endif()
 set(_pulp_driver_loading_helpers TRUE)
 _include("${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
 set(_pulp_driver_loading_helpers FALSE)
+
+# Keep the module's device gate enabled while exercising the lock reader's
+# target selection. Clear host inputs so even script-mode probes are repeatable.
+foreach(_pulp_driver_target_var CMAKE_SYSTEM_NAME CMAKE_SYSTEM_PROCESSOR CMAKE_OSX_ARCHITECTURES
+                                CMAKE_OSX_SYSROOT MSVC_CXX_ARCHITECTURE_ID CMAKE_ANDROID_ARCH_ABI)
+    unset(${_pulp_driver_target_var})
+    unset(${_pulp_driver_target_var} CACHE)
+endforeach()
+if(_pulp_driver_platform STREQUAL "wasm32")
+    set(CMAKE_SYSTEM_NAME Emscripten)
+    set(CMAKE_SYSTEM_PROCESSOR wasm32)
+elseif(_pulp_driver_platform MATCHES "^ios-(device|simulator)-(.+)$")
+    set(CMAKE_SYSTEM_NAME iOS)
+    set(CMAKE_OSX_ARCHITECTURES "${CMAKE_MATCH_2}")
+    if(CMAKE_MATCH_1 STREQUAL "simulator")
+        set(CMAKE_OSX_SYSROOT iphonesimulator)
+    else()
+        set(CMAKE_OSX_SYSROOT iphoneos)
+    endif()
+elseif(_pulp_driver_platform MATCHES "^([^-]+)-(.+)$")
+    set(CMAKE_SYSTEM_NAME "${CMAKE_MATCH_1}")
+    set(CMAKE_SYSTEM_PROCESSOR "${CMAKE_MATCH_2}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "android")
+        set(CMAKE_ANDROID_ARCH_ABI "${CMAKE_SYSTEM_PROCESSOR}")
+    elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "x64")
+        set(CMAKE_SYSTEM_PROCESSOR x86_64)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+        set(CMAKE_SYSTEM_PROCESSOR aarch64)
+    endif()
+endif()
 
 _include("${_pulp_driver_module}")
 file(APPEND "${_pulp_driver_record}" "end\n")

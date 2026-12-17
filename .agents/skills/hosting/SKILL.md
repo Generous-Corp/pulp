@@ -3844,3 +3844,7 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+## AUv3 slot: a republished tree must not re-queue a pending host write
+
+`AuV3Slot::set_parameter` queues each host write in a 1024-slot queue that the next block drains, and remembers it so a republished parameter tree can be given the same value. The replay in `build_parameters()` used to queue the write a second time even when no block had run since, so a late republish (a unit republishes its tree about 2 ms after a format change; `prepare()` waits only 25 ms of quiet) took a slot from a later host edit and added one to `dropped_parameter_edit_count()`. A write is now replayed through the queue only when a block has drained since it was queued (`blocks_drained_`) or it never fit. A test that counts drops against the queue capacity must not assume the tree is quiet; `test_plugin_slot_auv3.mm` republishes mid-loop with the tree unit to pin the count.

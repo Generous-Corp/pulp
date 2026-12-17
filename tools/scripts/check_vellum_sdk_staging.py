@@ -150,10 +150,13 @@ def mode_errors(prefix: Path, expected: bool | None) -> tuple[bool, list[str]]:
     return expected, []
 
 
-def provenance_errors(prefix: Path, lock: Path) -> list[str]:
+def provenance_errors(prefix: Path, lock: Path, platform: str = "darwin-arm64") -> list[str]:
     """Why the bundled Vellum is not the verified pinned release, or nothing."""
-    vellum = json.loads(lock.read_text(encoding="utf-8"))["vellum"]
-    tag, digest = vellum["tag"], vellum["sdk_digest"]
+    try:
+        tag, sdk = bundle_vellum_sdk.locked_sdk(lock, platform)
+        digest = sdk["digest"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"cannot read the pinned Vellum SDK: {error}"]
     version = tag.removeprefix("v")
     record_path = prefix / "share/pulp/vellum-sdk" / version / "pulp-vellum-provenance.json"
     if record_path.is_symlink():
@@ -181,7 +184,7 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     archive = record.get("archive_sha256", "")
     if not HEX64_RE.match(str(archive)) or archive != digest:
         errors.append(f"the bundled Vellum's archive digest {archive!r} is not pulp.lock's {digest}")
-    lock_manifest = vellum.get("sdk_manifest_digest")
+    lock_manifest = sdk.get("manifest_digest")
     manifest = record.get("manifest_sha256", "")
     if not isinstance(lock_manifest, str) or not HEX64_RE.match(lock_manifest):
         errors.append("pulp.lock has no valid vellum.sdk_manifest_digest to anchor the record")
@@ -195,10 +198,14 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
 _tree = bundle_vellum_sdk.tree_entries
 
 
-def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[str]:
+def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None,
+                        platform: str = "darwin-arm64") -> list[str]:
     """How the bundled Vellum differs from pulp.lock's pinned archive, or nothing."""
-    vellum = json.loads(lock.read_text(encoding="utf-8"))["vellum"]
-    tag, digest = vellum["tag"], vellum["sdk_digest"]
+    try:
+        tag, sdk = bundle_vellum_sdk.locked_sdk(lock, platform)
+        digest = sdk["digest"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"cannot read the pinned Vellum SDK: {error}"]
     if archive is None:
         return [f"--archive is required: the bundled Vellum is compared with pulp.lock's "
                 f"pinned {tag} archive, not with the manifest staged beside it"]
@@ -238,8 +245,8 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
         # The lock's manifest anchor must be the manifest this archive stages
         # to, so a lock edited to match a forged manifest is caught here.
         manifest = hashlib.sha256(bundle_vellum_sdk.manifest_bytes(unpacked, digest)).hexdigest()
-        if manifest != vellum.get("sdk_manifest_digest"):
-            return [f"pulp.lock's vellum.sdk_manifest_digest {vellum.get('sdk_manifest_digest')!r} is not "
+        if manifest != sdk.get("manifest_digest"):
+            return [f"pulp.lock's vellum.sdk_manifest_digest {sdk.get('manifest_digest')!r} is not "
                     f"the staging manifest of its pinned {tag} archive ({manifest})"]
     try:
         present = _tree(installed)
@@ -331,6 +338,7 @@ def main() -> int:
                              "Vellum-mode SDK, whose bundled Vellum must match it file by file")
     parser.add_argument("--mode-only", action="store_true",
                         help="check only the installed PulpConfig UI mode (for non-Vellum SDK legs)")
+    parser.add_argument("--platform", default="darwin-arm64")
     args = parser.parse_args()
     errors = [] if args.mode_only else check(args.prefix)
     if args.mode_only and args.lock is not None:
@@ -355,8 +363,8 @@ def main() -> int:
             gate, problems = mode_errors(args.prefix, expected)
             errors += problems
             if gate:
-                errors += provenance_errors(args.prefix, args.lock)
-                errors += bundled_tree_errors(args.prefix, args.lock, args.archive)
+                errors += provenance_errors(args.prefix, args.lock, args.platform)
+                errors += bundled_tree_errors(args.prefix, args.lock, args.archive, args.platform)
     if errors:
         for error in errors:
             print(f"vellum-sdk-staging: ERROR: {error}")

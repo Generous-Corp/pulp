@@ -662,6 +662,7 @@ add_test(NAME format-core-public-headers-ui-free-closure
     COMMAND_EXPAND_LISTS)
 set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
     LABELS "format" TIMEOUT 120
+    RESOURCE_LOCK pulp_python_heavy_selftests
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 unset(_ui_free_header_args)
 unset(_ui_free_header_flags)
@@ -695,6 +696,10 @@ if(NOT WIN32 AND TARGET pulp-format-core)
         target_link_libraries(${target} PRIVATE pulp::format-core)
         target_compile_definitions(${target} PRIVATE
             PULP_RELOAD_FIXTURE_GEN=${generation} PULP_FORMAT_LEGACY_VIEW=${legacy_view})
+        # Build at -O0, as a Debug build is, so a fingerprint function with
+        # external linkage would be emitted as a weak symbol dyld coalesces
+        # with the shell's copy even in a Release lane.
+        target_compile_options(${target} PRIVATE -O0)
         if(NOT legacy_view)
             # Processor's mode-0 slots are defined by format.cpp built in that mode.
             target_sources(${target} PRIVATE "${CMAKE_SOURCE_DIR}/core/format/src/format.cpp")
@@ -721,6 +726,7 @@ if(NOT WIN32 AND TARGET pulp-format-core)
         pulp::format-core Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
     find_package(Threads REQUIRED)
     target_link_libraries(pulp-test-reloadable-editor-shell PRIVATE Threads::Threads)
+    target_compile_options(pulp-test-reloadable-editor-shell PRIVATE -O0)
     target_compile_definitions(pulp-test-reloadable-editor-shell PRIVATE
         PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1
         RELOAD_EDITOR_GEN1="$<TARGET_FILE:pulp-reload-logic-editor-gen1>"

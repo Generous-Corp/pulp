@@ -118,6 +118,20 @@ for gates_arg in "$@"; do
     esac
 done
 set -- ${gates_positional[@]+"${gates_positional[@]}"}
+if [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+    # shellcheck source=pick_yaml_python.sh
+    source "$ROOT/tools/scripts/pick_yaml_python.sh"
+    gates_python="$(pulp_pick_yaml_python)"
+    # Preserve the configured PYTHON until bootstrap has tried it as a venv base.
+    if [ "${gates_bootstrap_args[0]:-}" = "--bootstrap" ] && ! pulp_gate_python_has_deps "$gates_python"; then
+        pulp_bootstrap_gate_python || exit 1
+        gates_python="$(pulp_pick_yaml_python)"
+    fi
+    PYTHON="$gates_python"
+fi
+if [ -f "$ROOT/tools/scripts/gate_python_deps_check.py" ]; then
+    "$PYTHON" "$ROOT/tools/scripts/gate_python_deps_check.py" || exit $?
+fi
 gates_preflight_skipped=0
 if [ "${PULP_GATES_SKIP_PREFLIGHT:-}" = "1" ]; then
     gates_preflight_skipped=1
@@ -231,6 +245,7 @@ SEQ_EXPOSURE="$ROOT/tools/scripts/sequencer_exposure_check.py"
 NEG_CAPABILITY="$ROOT/tools/scripts/negative_capability_check.py"
 LABEL_EXCLUSION="$ROOT/tools/scripts/ctest_label_exclusion_guard.py"
 CLOCK_IN_TESTS="$ROOT/tools/scripts/clock_in_tests_lint.py"
+PYTHON_TEST_ENTRYPOINT_LINT="$ROOT/tools/scripts/python_test_entrypoint_lint.py"
 VELLUM_HINT="$ROOT/tools/scripts/vellum_watch_preflight.py"
 VELLUM_BOUNDARY="$ROOT/tools/scripts/vellum_boundary_lint.py"
 CLEAN_OUTPUT_LINT="$ROOT/tools/ui-build/lint/clean_output_lint.py"
@@ -274,6 +289,21 @@ if [ "$gate_host_builds_skipped" -eq 1 ]; then
     echo "[gate-host] NOT CHECKED: $gate_host_skipped_what — refused on this gate host (TARTCI_ROLE=${PULP_GATE_HOST_ROLE:-unknown}); run tools/scripts/gates.sh $BASE on a TARTCI_ROLE=light host (m1) or a disposable VM" >>"$not_checked_log"
 fi
 trap 'rm -f "$not_checked_log"' EXIT
+
+# yaml-guard begin
+# A gate whose checker imports PyYAML runs only when "$PYTHON" has it. Without
+# it the checker dies on ModuleNotFoundError, which reads as a red gate that is
+# not about the change. Say so by name and list the gate NOT CHECKED (CI runs
+# it); never pass it silently and never fail it. Returns 0 when it skipped.
+yaml_unavailable() {
+    if "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
+        return 1
+    fi
+    echo "  $1: NOT CHECKED (PyYAML is not installed for $PYTHON; CI enforces it)." >&2
+    echo "[$1] NOT CHECKED: PyYAML is not installed for $PYTHON (CI runs it); install it or set PYTHON to an interpreter that has it" >>"$not_checked_log"
+    return 0
+}
+# yaml-guard end
 
 echo "gates: base = $BASE" >&2
 
@@ -344,8 +374,10 @@ if [ -f "$VELLUM_HINT" ]; then
     "$PYTHON" "$VELLUM_HINT" --repo "$ROOT" --base "$BASE" --enforce --inventories
     vellum_rc=$?
     if [ "$vellum_rc" -eq 10 ] || [ "$vellum_rc" -eq 11 ] || [ "$vellum_rc" -eq 12 ] ||
-       [ "$vellum_rc" -eq 13 ] || [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
+       [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
         gate_fail "vellum watch-event coverage"
+    elif [ "$vellum_rc" -eq 13 ]; then
+        echo "[vellum-inventories] NOT CHECKED: a freeze-inventory verifier could not run under $PYTHON (exit 13, named above); CI runs it" >>"$not_checked_log"
     fi
 fi
 
@@ -907,8 +939,8 @@ fi
 if [ -f "$CODECOV_CFG_TEST" ] && [ -f "$CODECOV_COMP_TEST" ] && [ -f "$CODECOV_SURFACE_TEST" ]; then
     echo "" >&2
     echo "▸ codecov-config drift (flags/components mirror core/*; ignore mirrors diff_cover_excludes)" >&2
-    if ! "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
-        echo "  codecov-config: skipped (PyYAML not installed locally; CI enforces it)." >&2
+    if yaml_unavailable "codecov-config"; then
+        :
     elif ! "$PYTHON" "$CODECOV_SURFACE_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_CFG_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_COMP_TEST" >/dev/null 2>&1; then
@@ -1048,7 +1080,9 @@ fi
 if [ -f "$FORK_GUARD" ]; then
     echo "" >&2
     echo "▸ scheduled-workflow fork-guard check" >&2
-    if ! "$PYTHON" "$FORK_GUARD"; then
+    if yaml_unavailable "scheduled-workflow fork-guard check"; then
+        :
+    elif ! "$PYTHON" "$FORK_GUARD"; then
         gate_fail "scheduled-workflow fork-guard check"
     fi
 fi
@@ -1057,7 +1091,9 @@ fi
 if [ -f "$FORK_RUNNER_GUARD" ]; then
     echo "" >&2
     echo "▸ fork-runner guard check" >&2
-    if ! "$PYTHON" "$FORK_RUNNER_GUARD"; then
+    if yaml_unavailable "fork-runner guard check"; then
+        :
+    elif ! "$PYTHON" "$FORK_RUNNER_GUARD"; then
         gate_fail "fork-runner guard check"
     fi
 fi
@@ -1067,7 +1103,9 @@ fi
 if [ -f "$SCHEDULE_BACKSTOP" ]; then
     echo "" >&2
     echo "▸ schedule-backstop manifest check" >&2
-    if ! "$PYTHON" "$SCHEDULE_BACKSTOP" --root "$ROOT"; then
+    if yaml_unavailable "schedule-backstop manifest check"; then
+        :
+    elif ! "$PYTHON" "$SCHEDULE_BACKSTOP" --root "$ROOT"; then
         gate_fail "schedule-backstop manifest check"
     fi
 fi
@@ -1191,9 +1229,13 @@ fi
 if [ -f "$SEQ_EXPOSURE" ]; then
     echo "" >&2
     echo "▸ sequencer-exposure ledger (schema, evidence, append-only tombstones)" >&2
-    if ! "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"; then
-        gate_fail "sequencer-exposure ledger"
-    fi
+    "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"
+    seq_exposure_rc=$?
+    case "$seq_exposure_rc" in
+        0) ;;
+        3) echo "[sequencer-exposure] NOT CHECKED (timeout; CI runs it)" >>"$not_checked_log" ;;
+        *) gate_fail "sequencer-exposure ledger" ;;
+    esac
 fi
 
 # ── 18. negative-capability registry ───────────────────────────────────────
@@ -1245,6 +1287,14 @@ if [ -f "$CLOCK_IN_TESTS" ]; then
     echo "▸ clock-in-tests lint (a test must not read the real clock unmarked)" >&2
     if ! "$PYTHON" "$CLOCK_IN_TESTS" --base "$BASE"; then
         gate_fail "clock-in-tests lint"
+    fi
+fi
+
+if [ -f "$PYTHON_TEST_ENTRYPOINT_LINT" ]; then
+    echo "" >&2
+    echo "▸ Python test entrypoint lint (the __main__ block must be last)" >&2
+    if ! "$PYTHON" "$PYTHON_TEST_ENTRYPOINT_LINT" --root "$ROOT"; then
+        gate_fail "Python test entrypoint lint"
     fi
 fi
 

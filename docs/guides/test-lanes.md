@@ -10,20 +10,26 @@ single source of truth for that model.
 | Lane | Trigger | Gates the PR? | Builds examples? | What it runs |
 |------|---------|---------------|------------------|--------------|
 | **Required core gate** (`macos`) | every PR + every merge group | **yes** (blocking) | Actions: no; Shipyard opt-in `mac` lane (`--target mac`): yes | merge group: all core tests **except** the `validation`, `slow`, `performance`, `bench`, and `quality-lab` labels; PR head: the build plus only the `pr-fast` tier (see below), plus a non-gating full run on a head that is armed for auto-merge on the current `main` so it can issue a receipt; an unchanged exact PR merge tree may reuse that artifact-bound result after protected-base verification; a merge group whose own entry is `docs-only` skips the native build when the live queue rule is ALLGREEN and `PULP_DOCS_ENTRY_DELTA` is `enforce` (local CI guide, "Docs-only entry delta under ALLGREEN") |
-| **Source selftests** (`Enforce version & skill sync`, which needs the *Source-only selftests* step and the two *Exclusive source selftests* shards) | every PR + every merge group | **yes** (blocking) | no build at all | the ~140 Python registrations in `tools/ci/source_selftests.json` (label `source-selftest`), which the `macos` gate excludes on gate events; see [below](#the-source-selftest-lane) |
+| **Source selftests** (`Enforce version & skill sync`, which needs the *Source-only selftests* step and the two *Exclusive source selftests* shards) | every PR + every merge group | **yes** (blocking) | no build at all | the Python registrations listed in `tools/ci/source_selftests.json` (label `source-selftest`), which the `macos` gate excludes on gate events; see [below](#the-source-selftest-lane) |
 | **Example-validation** (`example-validation`) | PRs touching `examples/**`, state/format headers, core CMake, or shared dependency infrastructure | advisory pending promotion (see status below) | yes — Linux + macOS | Linux compiles every example artifact; hosted macOS runs auval + built-in CLAP dlopen checks; pluginval/clap-validator require an operator-dispatched advisory image |
 | **RmlUi native adapter** (`rmlui-native`) | PRs touching `integrations/rmlui-native/**`, `integrations/pulp-native/**`, `integrations/CMakeLists.txt`, the root `CMakeLists.txt`, `setup.sh`, `tools/ci/governed-build.sh`, `tools/ci/rmlui_native_lane.sh`, `tools/deps/manifest.json`, the adapter and native-surface tests, or the editor-host contract, session and AppKit key headers (the workflow's `paths:` list is the source of truth) | advisory (not required) | no | hosted `macos-15` (whether it provides a Metal device is unverified): builds Vellum's `rmlui/` project at the commit `vellum-rmlui-sdk` pins in `tools/deps/manifest.json` (cached by the pin and build options), then builds and runs `pulp-test-rmlui-native-surface` without the `[performance]` cases; fails if the program is absent, a case fails or skips (`PULP_REQUIRE_METAL` makes a missing device a failure), and a negative control proves it. The Metal renderer suite is not in it yet |
 | **API contracts** (`api-contracts`) | every PR + every merge group | advisory pending promotion (see below) | no | the Doxygen strict pass over the catalogued public headers, ~3 s of work |
 | **iOS compile gate** (inside `macos`'s Build step) | PRs + merge groups that touch an iOS-only surface (`ios_surface` in `classify_changes.py`: `apple/**`, iOS sources or sources branching on an iOS target, non-test CMake, dependency pins, the gate's own wiring); nightly on main; every release tag | yes when it runs on a PR or merge group; the nightly opens a tracking issue; the release publish requires it | iOS AUv3 GPU smoke example | the two-SDK iOS compile (`test/cmake/test_ios_compile_gate.sh`). Shared code is compiled for macOS by the same job, so it no longer runs the per-PR iOS gate |
-| **Nightly full build** | schedule (nightly) | no — **informational** | yes | everything, including all five excluded label groups; results eyeballed, build failures file an issue |
+| **Nightly full build** | schedule (nightly) | no — **informational** | yes | everything, including all five excluded label groups, run with a parallel, per-test-bounded ctest; build failures and an unfinished ctest file an issue, and `nightly-freshness-check.yml` files one when no run has succeeded for 36 hours (see [local-ci.md](local-ci.md#the-nightly-full-build-has-a-time-budget-and-a-freshness-alarm)) |
+| **Postsubmit** (`postsubmit.yml`) | `main`, every 20 merges or 6 hours (decided on each push and by a 6-hourly backstop), plus `workflow_dispatch` | no (it runs after merging and is never a required context) | yes | the full suite (`nightly-full-build.yml`, called as a reusable workflow) on one tip of `main`; one verdict per tested commit (see [below](#the-postsubmit-tier)) |
 | **cross-platform-check** | nightly (07:17 UTC) on `main`, plus `workflow_dispatch`; x86-64 Linux, arm64 Linux, x86-64 Linux and arm64 Linux on GitHub-hosted runners, x86-64 Windows on the self-hosted Windows x64 lane (GitHub-hosted only with `PULP_ALLOW_HOSTED_WINDOWS=1`) | advisory (failures on `main` file a per-platform tracking issue; dispatches from other branches run in parallel, one concurrency group per ref) | no | core tests, excludes `validation` + `slow` **only** — so the timing group does run here, off the reference platform. **The only lane that runs the Windows ctest suite** |
 | **Windows on a PR** (`windows` check) | every PR | advisory | no | **nothing on Windows.** On `pull_request` the `windows` check is an Ubuntu aggregate job that exits green with "Windows runs in nightly/explicit validation, not on the PR head": no Windows compile, zero tests. The `build.yml` `Windows (x64)` build + ctest leg is skipped on `pull_request` and `merge_group` (it runs on `workflow_dispatch` on the self-hosted Windows x64 lane, and hosted only when opted in: `allow_hosted_windows=true` or `PULP_ALLOW_HOSTED_WINDOWS=1`, which also adds it to a push to `main`), and the compile-only `Windows MSVC release-path gate`, `Windows MIDI Services SDK compile-gate` and `Windows BLE compile-gate` are skipped on `pull_request`, `merge_group` and push, running only on a `workflow_dispatch` that opts in to hosted Windows. The one PR-time Windows job is `Windows CLI compile (MSVC)` (`windows-cli-compile.yml`): compile-only, `pulp-cli` and `pulp-mcp` only, and only when `windows_cli_compile_scope.py` says the change can reach them. A green `windows` on a PR is not evidence that Windows compiles or passes tests |
 
 A fork pull request, including one whose fork was deleted, never takes a
 self-hosted runner from a variable: every lane above that a pull request can
-start, the sanitizer and coverage lanes included, routes it to the lane's
+start, the coverage lane included (the sanitizer workflow no longer starts on a
+pull request), routes it to the lane's
 GitHub-hosted fallback. See [local-ci.md](local-ci.md) for the rule and its
 lint.
+
+The nightly sanitizer lane reports through the off-gate reporter. Its reporting
+job needs `actions: read` (to quote the failing log) in addition to
+`issues: write`; this changes no trigger or cadence.
 
 The retired MacPro Linux pool is also excluded from workflow routing. If the
 legacy `PULP_LOCAL_LINUX_RUNS_ON_JSON` or `PULP_AUTO_LINUX_RUNS_ON_JSON`
@@ -516,6 +522,79 @@ The explicit restoration is limited to reduced PR, merge-group, and Shipyard
 dispatch corpora; unfiltered main/nightly runs already include the proof and do
 not run it a second time.
 
+## The postsubmit tier
+
+`postsubmit.yml` measures `main` after a change lands. It never blocks merging:
+it posts nothing on a pull request head or merge group, and none of its jobs
+carries a required context's name.
+
+- **Cadence: every 20 merges or 6 hours.** Every push to `main` starts a run,
+  and a cheap `select` job (`tools/ci/postsubmit.py select`) decides whether it
+  tests its commit: yes when the commit is not the last tested one and either 6
+  hours have passed since the last tested run started or at least 20 merges
+  (merge commits, those with two parents, on the first-parent chain) have landed since its commit. The thresholds live in
+  `tools/ci/postsubmit_tier.json`. The workflow's concurrency group keeps one
+  run executing and replaces any older pending run with the newest, so
+  `select` always sees the previous run finished and decides for the newest
+  tip.
+- **History** (`tools/ci/postsubmit.py last-run`) comes only from runs of
+  `postsubmit.yml` itself on this repository's `main` (not a fork's branch of
+  that name), started by a push, the schedule or a dispatch. It reads two
+  separate facts. The cadence baseline is the newest run that concluded
+  `success` and uploaded its own `postsubmit-verdict` artifact: the last
+  green test. The latest attempt is the newest completed run at this commit
+  that tested it: green, or red when it did not conclude `success`. A run
+  that decided not to test is passed over. `select` skips a commit whose
+  latest attempt is green and tests one whose latest attempt is red or
+  cancelled, even when an older run of it was green. Other commits follow
+  the cadence from the baseline. A same-named artifact from another workflow
+  or run is never read. These all mean `select` tests the commit: no
+  baseline among the newest 25 runs, two verdict artifacts on one run, or a
+  failed lookup.
+- **Backstop and dispatch.** The 6 hours make a tip eligible; a push or a
+  cron tick still has to start the run. A 6-hourly cron catches an idle `main`
+  whose last tip was covered by a push that decided not to run (this
+  repository's crons fire about every four hours whatever they say), so an
+  idle changed tip is tested at the first tick after it becomes eligible,
+  which can be a few hours past the 6. A manual dispatch always tests the tip
+  and reads no history, so a failed history lookup cannot stop it.
+- **Lanes.** `tools/ci/postsubmit_tier.json` lists them and says which gate
+  the verdict; at least one must. Each is a reusable workflow called with
+  `uses:`, so the tier never carries a copy. A called workflow inherits the
+  caller's event, and its concurrency group must include `github.workflow`
+  (the caller's name in a called workflow) so a postsubmit run never cancels
+  the lane's own scheduled run on `main`. The full suite is called with
+  `report_issue: false` and leaves the nightly's tracking issue alone.
+  Sanitizers, Linux and Windows join as lanes once they are green on `main`.
+- **Verdict.** The `Postsubmit verdict` job writes `postsubmit-verdict.json`
+  (uploaded as the `postsubmit-verdict` artifact): the tested SHA, the run, and
+  each lane's result. It is green only when every gating lane is `success`. A
+  lane that was skipped or cancelled did not run, so it is not green. The full
+  suite is judged by the result its own report job computed, because a called
+  workflow whose every job was skipped still reports success.
+- **What green means.** On hosted runners the nightly treats ctest failures as
+  informational, so a green full-suite lane means the build passed and ctest
+  finished, not that every test passed. Nothing may treat it as a stable
+  candidate until green is defined from the per-test results.
+- **Verdict is advisory.** Nothing reads the verdict artifact to promote or
+  release a commit yet.
+- **Budget.** The run must end before the stale-run reaper's 240-minute cutoff
+  or it is cancelled whole. The `select` job, a queue allowance, the longest
+  `needs` chain of each lane and the verdict job stay under it. Every job the
+  run can start counts at its timeout, whatever its condition, and each
+  matrix counts at full size. The full suite's chain, tracker included, ends
+  exactly at the cutoff, and the reaper cancels only runs older than it. A
+  new called job needs the budget raised or the run split.
+
+`tools/scripts/test_postsubmit_workflow.py` holds the structure and the
+`select`, `last-run` and verdict rules. It checks only contracts it can check
+exactly. The guard, lane and verdict conditions, the lane inputs and the
+verdict step are compared whole. Each concurrency group is rendered for the
+postsubmit run, each lane called from it and each lane run on its own, and
+the rendered names must differ. Every job declares its permissions, and only
+the tracker job of the nightly, along with the caller's call of it, holds
+`issues: write`.
+
 ## The fuzz lanes
 
 Two lanes, defined in `.github/workflows/timeline-fuzz.yml`, cover the parsers
@@ -571,15 +650,15 @@ one may be left behind after such a finding.
 Roughly a sixth of the ctest registrations the gate configures are Python
 scripts that read nothing but the checkout: CI-tooling selftests, source lints,
 drift checks. Measured on five merge-group `macos` jobs on 2026-09-24
-(107757339345, 107743043020, 107730781122, 107729256710, 107666303648), the 137
-now in the lane cost ~580 s of the ~2,700 serial test-seconds, and five of them
+(107757339345, 107743043020, 107730781122, 107729256710, 107666303648), the
+first 137 lane members cost ~580 s of the ~2,700 serial test-seconds, and five
 (`PROCESSORS 8`, e.g. `gpu-dpr-v2-evidence-selftest`) ran alone in the serial
 tail for ~100 s per run. None of that needs the build that
 dominates the gate.
 
-So they run in the required `Enforce version & skill sync` job instead, which
-has no build, reports on `merge_group`, and takes minutes. Three pieces share one
-manifest, `tools/ci/source_selftests.json`:
+The registrations in the manifest run without a build under the
+required `Enforce version & skill sync` check on pull requests and merge groups.
+Three pieces share the manifest in `tools/ci/source_selftests.json`.
 
 - `test/cmake/source_selftest_lane_tests.cmake` labels each listed registration
   `source-selftest` (included last in `test/CMakeLists.txt`).
@@ -1071,8 +1150,14 @@ do not start on every `pull_request` push. The `pulp pr` wrapper calls
 `tools/scripts/dispatch_advisory_lanes.sh` after its delegated Shipyard arm/ship
 path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
 so nightly main runs are the interim signal until the Shipyard arm hook lands.
-The sanitizer workflow keeps ASan and UBSan on non-draft PRs that touch
-`core/**`, while TSan is nightly or explicitly dispatched. Coverage is the only
+The sanitizer workflow runs ASan, TSan and UBSan from the nightly `schedule`
+and `workflow_dispatch`, RTSan from `workflow_dispatch` only, and nothing on a
+`pull_request`. A failed scheduled run opens (and a green one closes) the
+`off-gate red: sanitizers-nightly` issue through the shared off-gate report,
+which writes only to issues filed by `github-actions[bot]`. The lane is in
+`tools/ci/offgate-lanes.json`, so the heartbeat flags a nightly that stopped
+running, and a manual dispatch cannot cancel the scheduled run.
+Coverage is the only
 matrix with a `max-parallel: 2` cap; sanitizer legs are independent named jobs,
 not one matrix, so no aggregate cap is claimed. These lanes remain advisory and
 do not replace the required Vellum checks. The hosted Linux and macOS coverage
@@ -1086,6 +1171,15 @@ barrier fails, rather than skips, when a required native leg fails or is
 cancelled. A dispatch that sets `windows_runner_selector_json` also requires the
 Windows Cobertura report, so a Windows proof run cannot read green with its
 Windows leg broken.
+
+Four advisory lanes judge `main` once a night instead of after every merge,
+and each keeps `workflow_dispatch` for a run on demand: IWYU (`iwyu.yml`), the
+Perfetto tracing build (`tracing-build.yml`), the installed SDK consumer smoke
+(`install-consumer-smoke.yml`) and `sandbox-e2e.yml`. IWYU never fails a run,
+so its findings are in the uploaded report; a pull request starts it only when
+it changes IWYU's own workflow, mappings or annotator. The other three never
+ran on pull requests. `tools/scripts/test_ci_throughput_workflows.py` pins
+these triggers.
 
 The files under `docs/evidence/hosted-macos-advisory/` are labeled pre-change
 baselines. A post-merge follow-up must capture hosted-macOS running plus queued

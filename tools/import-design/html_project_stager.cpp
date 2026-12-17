@@ -124,6 +124,41 @@ std::vector<DependencyReference> referenced_paths(std::string_view content) {
                                      break;
                                  }
                              });
+    // Claude Design exports resolve <dc-import name="Foo"> and
+    // <dc-import component="Foo"> through sibling Foo.dc.html documents.
+    // Keep this dependency in the generic contained graph so the browser sees
+    // the same component tree as the authoring runtime.
+    for_each_reference_match(text, html_design_component_pattern(), [&](const std::smatch& match) {
+        if (!match[1].matched)
+            return;
+        // The Claude runtime fetches every design
+        // component from the project root, even when
+        // the importing document lives in a nested
+        // directory. Keep the component name opaque
+        // here so valid '?' and '#' filename bytes
+        // are not mistaken for URL delimiters.
+        auto name = match[1].str();
+        fs::path component = fs::path(name + ".dc.html").lexically_normal();
+        if (component.empty() || component.is_absolute() || *component.begin() == "..")
+            return;
+        auto existing = std::find_if(result.begin(), result.end(), [&](const auto& item) {
+            return item.path == component && item.root_relative;
+        });
+        if (existing != result.end()) {
+            existing->scan_as_text = true;
+            return;
+        }
+        result.push_back({std::move(component), true, true});
+    });
+    // x-import is a module import in Claude's runtime. Its `from` and
+    // `import` attributes are URL references relative to the current document
+    // and must enter the ordinary transitive graph. `src` is already covered
+    // by html_reference_pattern().
+    for_each_reference_match(text, html_external_component_pattern(),
+                             [&](const std::smatch& match) {
+                                 if (match[1].matched)
+                                     append(match[1].str(), true);
+                             });
     return result;
 }
 
@@ -173,6 +208,22 @@ const ReferencePattern& html_scannable_reference_pattern() {
 const ReferencePattern& html_srcset_pattern() {
     static const ReferencePattern pattern{
         std::regex{R"(\bsrcset\s*=\s*["']([^"']+)["'])", std::regex::icase}, {"srcset"}};
+    return pattern;
+}
+
+const ReferencePattern& html_design_component_pattern() {
+    static const ReferencePattern pattern{
+        std::regex{R"(<dc-import\b[^>]*\b(?:name|component)\s*=\s*["']([^"']+)["'])",
+                   std::regex::icase},
+        {"<dc-import"}};
+    return pattern;
+}
+
+const ReferencePattern& html_external_component_pattern() {
+    static const ReferencePattern pattern{
+        std::regex{R"(<x-import\b[^>]*\b(?:from|import)\s*=\s*["']([^"']+)["'])",
+                   std::regex::icase},
+        {"<x-import"}};
     return pattern;
 }
 

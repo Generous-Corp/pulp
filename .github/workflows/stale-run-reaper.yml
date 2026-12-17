@@ -33,9 +33,13 @@ name: Stale run reaper
 #     phantom (zero jobs; delete is refused too). It is listed separately and
 #     never counted as cancelled -- the old shell loop logged those as
 #     "likely already completed" every 30 minutes for weeks.
-#   - Thresholds are conservative: the slowest legit run (the cold
-#     nightly full build) executes ~2h, so the 4h in_progress cutoff
-#     is a 2x margin — nothing healthy is reaped.
+#   - The slowest legit run is the nightly full build: ctest shards on
+#     separate runners, each a ~1.5h build plus about an hour of its share of
+#     ctest, then a short report job. A shard's timeout-minutes plus the
+#     report job's stays below this 4h cutoff, so an overrun ends in a named
+#     step timeout and a filed tracking issue rather than a reap;
+#     tools/scripts/test_nightly_full_build_workflow.py fails if the two
+#     drift apart. Raise the cutoff only with that budget, never alone.
 #   - Never cancels its own run (skips `${{ github.run_id }}`).
 #   - A failed cancel on one run never aborts the rest of the sweep.
 #   - Writes a step summary: runs scanned plus a table of every run
@@ -75,9 +79,9 @@ jobs:
     env:
       # Defaults, overridable by workflow_dispatch inputs. in_progress
       # runs that have been EXECUTING (run_started_at) longer than 4h
-      # are hung; queued runs older than 8h are orphaned. The slowest
-      # legit run — the cold nightly full build — executes ~2h, so 4h
-      # is a safe 2x margin.
+      # are hung; queued runs older than 8h are orphaned. The nightly full
+      # build is the longest legit run and keeps its own budget under 4h
+      # (nightly-full-build.yml `timeout-minutes`).
       IN_PROGRESS_MAX_MINUTES: ${{ github.event.inputs.in_progress_max_minutes || '240' }}
       QUEUED_MAX_MINUTES: ${{ github.event.inputs.queued_max_minutes || '480' }}
       REPO: ${{ github.repository }}

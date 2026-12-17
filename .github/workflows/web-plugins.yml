@@ -286,6 +286,10 @@ jobs:
           node wam_rack_runner.mjs build/PulpPluckGainRack.wasm
           # Web-build report (UI strategy + parameter binding targets, both modes).
           node ../../../core/format/src/wasm/wam_build_report.test.mjs --wasm build/PulpGain.wasm
+          # The load-relative render-stall verdict that runner uses, on synthetic
+          # timings: ignores a busy runner and scheduler spikes, fails a blocking
+          # rebuild.
+          node render_stall_budget.test.mjs
           # SuperConvolver: the headless convolution reverb (GPU engine + file IR
           # loader + native editor compiled out). Asserts wet sound from the
           # built-in IR with zero file I/O, Size/Mix audibly changing the output,

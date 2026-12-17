@@ -4,6 +4,10 @@
   "entry": "tools/scripts/test_check_vellum_sdk_staging.py",
   "inputs": [
    ".github/workflows/release-cli.yml",
+   "integrations/pulp-vellum/cmake",
+   "integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake",
+   "integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake",
+   "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake",
    "tools/cmake/PulpConfig.cmake.in",
    "tools/cmake/PulpUtils.cmake",
    "tools/deps/vellum_release.py",

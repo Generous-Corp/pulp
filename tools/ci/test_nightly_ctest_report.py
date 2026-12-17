@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Tests for the nightly full build's verdict, ctest summary and freshness alarm."""
+from __future__ import annotations
+
+import datetime as dt
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import nightly_ctest_report as report  # noqa: E402
+import nightly_freshness as freshness  # noqa: E402
+
+PARTIAL_LOG = """\
+      Start   1: alpha
+      Start   2: beta
+      Start   3: gamma
+1/10 Test   #1: alpha ........................................................   Passed    0.10 sec
+2/10 Test   #2: beta .........................................................***Failed    0.20 sec
+      Start   4: delta
+3/10 Test   #4: delta with spaces ............................................***Timeout  120.01 sec
+      Start   5: hung-configure
+"""
+
+
+COMPLETE_LOG = """\
+      Start   1: alpha
+1/2 Test   #1: alpha ........................................................   Passed    0.10 sec
+      Start   2: beta
+2/2 Test   #2: beta .........................................................***Failed    0.20 sec
+
+50% tests passed, 1 tests failed out of 2
+"""
+CLEAN_LOG = COMPLETE_LOG.replace("***Failed    0.20", "   Passed    0.20").replace(
+    "50% tests passed, 1 tests failed", "100% tests passed, 0 tests failed")
+
+
+class ClassifyTests(unittest.TestCase):
+    def test_a_finished_clean_run_is_pass(self):
+        self.assertEqual(report.classify_ctest(CLEAN_LOG, 0), "pass")
+
+    def test_a_finished_run_with_failing_tests_is_informational_fail(self):
+        self.assertEqual(report.classify_ctest(COMPLETE_LOG, 8), "fail")
+
+    def test_an_empty_selection_is_incomplete_even_with_exit_zero(self):
+        self.assertEqual(report.classify_ctest("No tests were found!!!\n", 0), "incomplete")
+        self.assertEqual(report.classify_ctest("100% tests passed, 0 tests failed out of 0\n", 0), "incomplete")
+
+    def test_a_startup_error_is_incomplete_not_fail(self):
+        self.assertEqual(report.classify_ctest("Errors while running CTest\n", 8), "incomplete")
+        self.assertEqual(report.classify_ctest("", 1), "incomplete")
+
+    def test_a_run_cut_short_after_results_is_incomplete(self):
+        self.assertEqual(report.classify_ctest(PARTIAL_LOG, 8), "incomplete")
+        cut = COMPLETE_LOG.replace("2/2 Test   #2", "1/1 Test   #2").replace(
+            "***Failed    0.20 sec", "***Failed    0.20 sec")
+        self.assertEqual(report.classify_ctest(cut.replace("out of 2", "out of 3"), 8), "incomplete")
+
+    @staticmethod
+    def log(lines, failed, selected):
+        body = "\n".join(lines)
+        pct = 100 * (selected - failed) // selected if selected else 100
+        return f"{body}\n\n{pct}% tests passed, {failed} tests failed out of {selected}\n"
+
+    DUP = [
+        "1/3 Test   #1: alpha ........................................................   Passed    0.10 sec",
+        "2/3 Test   #2: beta .........................................................   Passed    0.20 sec",
+        "2/3 Test   #2: beta .........................................................   Passed    0.20 sec",
+    ]
+
+    def test_duplicate_ordinals_do_not_count_as_a_complete_selection(self):
+        # The old reader took the largest ordinal (3 of 3) and called this finished,
+        # although test #3 never reported: two results share ordinal 2.
+        self.assertEqual(report.classify_ctest(self.log(self.DUP, 0, 3), 0), "incomplete")
+        # Same count of lines, but one test number repeated with a different ordinal.
+        repeated = [self.DUP[0], self.DUP[1], self.DUP[1].replace("2/3", "3/3")]
+        self.assertEqual(report.classify_ctest(self.log(repeated, 0, 3), 0), "incomplete")
+
+    def test_a_bare_not_run_is_an_execution_failure_not_informational(self):
+        lines = [self.DUP[0], self.DUP[1],
+                 "3/3 Test   #3: gamma ........................................................***Not Run    0.00 sec"]
+        self.assertEqual(report.classify_ctest(self.log(lines, 1, 3), 8), "incomplete")
+        self.assertEqual(report.classify_ctest(self.log(lines, 1, 3), 0), "incomplete")
+
+    def test_an_intentional_skip_or_disabled_test_is_terminal_and_not_a_failure(self):
+        for status in ("***Skipped", "***Not Run (Disabled)"):
+            with self.subTest(status=status):
+                lines = [self.DUP[0], self.DUP[1],
+                         f"3/3 Test   #3: gamma ........................................................{status}    0.00 sec"]
+                self.assertEqual(report.classify_ctest(self.log(lines, 0, 3), 0), "pass")
+
+    def test_a_truncated_log_is_incomplete_even_with_a_totals_line_and_exit_zero(self):
+        # ctest died after one result; a stray totals line (or one from an earlier command) names 3.
+        lines = [self.DUP[0]]
+        self.assertEqual(report.classify_ctest(self.log(lines, 0, 3), 0), "incomplete")
+        self.assertEqual(report.classify_ctest("\n".join(lines) + "\n", 0), "incomplete")
+
+    def test_exit_code_must_agree_with_the_failing_results(self):
+        clean = [self.DUP[0], self.DUP[1],
+                 "3/3 Test   #3: gamma ........................................................   Passed    0.30 sec"]
+        self.assertEqual(report.classify_ctest(self.log(clean, 0, 3), 8), "incomplete")
+        failing = clean[:2] + ["3/3 Test   #3: gamma ........................................................***Failed    0.30 sec"]
+        self.assertEqual(report.classify_ctest(self.log(failing, 1, 3), 0), "incomplete")
+        self.assertEqual(report.classify_ctest(self.log(failing, 1, 3), 8), "fail")
+        # The totals line must count the failure the results show.
+        self.assertEqual(report.classify_ctest(self.log(failing, 0, 3), 8), "incomplete")
+
+    def test_exception_and_timeout_lines_count_as_failing_results(self):
+        lines = [self.DUP[0],
+                 "2/3 Test   #2: beta .........................................................***Exception: SegFault    0.20 sec",
+                 "3/3 Test   #3: gamma ........................................................***Timeout  120.00 sec"]
+        self.assertEqual(report.classify_ctest(self.log(lines, 2, 3), 8), "fail")
+        summary = report.parse_ctest_log(self.log(lines, 2, 3))
+        self.assertEqual((summary.finished, summary.failed, summary.timed_out), (3, ["beta"], ["gamma"]))
+
+    def test_the_summary_counts_distinct_tests_not_the_largest_ordinal(self):
+        summary = report.parse_ctest_log(self.log(self.DUP, 0, 3))
+        self.assertEqual(summary.finished, 2)
+
+    def test_cli_prints_the_classification(self):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "ctest.log"
+            log.write_text("No tests were found!!!\n", encoding="utf-8")
+            out = subprocess.run([sys.executable, str(pathlib.Path(report.__file__)), "classify", str(log),
+                                  "--exit-code", "0"], capture_output=True, text=True, encoding="utf-8", check=True)
+            self.assertEqual(out.stdout.strip(), "incomplete")
+
+
+class DecideTests(unittest.TestCase):
+    def test_green_build_and_ctest_is_success(self):
+        self.assertEqual(report.decide("pass", "pass")[0], "success")
+
+    def test_failing_tests_alone_stay_informational(self):
+        result, reason = report.decide("pass", "fail")
+        self.assertEqual(result, "success")
+        self.assertIn("informational", reason)
+
+    def test_ctest_killed_before_writing_status_is_a_failure(self):
+        # A step timeout or a cancel leaves the status output empty.
+        result, reason = report.decide("pass", "")
+        self.assertEqual(result, "failure")
+        self.assertIn("did not finish", reason)
+
+    def test_cancelled_marker_is_a_failure(self):
+        self.assertEqual(report.decide("pass", "cancelled")[0], "failure")
+
+    def test_failed_or_unfinished_build_is_a_failure(self):
+        self.assertEqual(report.decide("fail", "pass")[0], "failure")
+        self.assertEqual(report.decide("", "pass")[0], "failure")
+
+
+class DecideShardsTests(unittest.TestCase):
+    def test_all_shards_green_is_success(self):
+        self.assertEqual(report.decide_shards(["pass", "pass"], ["pass", "pass"]), ("success", "build and ctest passed"))
+
+    def test_one_unfinished_shard_fails_the_run_and_is_named(self):
+        result, reason = report.decide_shards(["pass", "pass"], ["pass", ""])
+        self.assertEqual(result, "failure")
+        self.assertIn("shard 2", reason)
+        self.assertNotIn("shard 1", reason)
+
+    def test_a_shard_that_failed_to_build_fails_the_run(self):
+        result, reason = report.decide_shards(["fail", "pass"], ["pass", "pass"])
+        self.assertEqual(result, "failure")
+        self.assertIn("shard 1: build fail", reason)
+
+    def test_failing_tests_in_a_finished_shard_stay_informational(self):
+        result, reason = report.decide_shards(["pass", "pass"], ["fail", "pass"])
+        self.assertEqual(result, "success")
+        self.assertIn("informational", reason)
+
+    def test_missing_or_unpaired_shard_records_are_a_failure(self):
+        self.assertEqual(report.decide_shards([], [])[0], "failure")
+        self.assertEqual(report.decide_shards(["pass", "pass"], ["pass"])[0], "failure")
+
+    def test_cli_reads_one_pair_per_shard(self):
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            report.main(["decide", "--build", "pass", "--test", "pass", "--build", "pass", "--test", ""])
+        lines = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+        self.assertEqual(lines["result"], "failure")
+        self.assertEqual(lines["test"], "pass, incomplete")
+
+
+class SummaryTests(unittest.TestCase):
+    def test_names_failed_timed_out_and_in_flight_tests(self):
+        summary = report.parse_ctest_log(PARTIAL_LOG)
+        self.assertEqual(summary.failed, ["beta"])
+        self.assertEqual(summary.timed_out, ["delta with spaces"])
+        # gamma and hung-configure started and never reported.
+        self.assertEqual(summary.in_flight, ["gamma", "hung-configure"])
+        self.assertEqual((summary.finished, summary.total), (3, 10))
+
+    def test_incomplete_render_lists_hang_suspects(self):
+        text = report.render_summary(report.parse_ctest_log(PARTIAL_LOG), incomplete=True)
+        self.assertIn("hang suspects", text)
+        self.assertIn("- hung-configure", text)
+        self.assertIn("finished 3 of 10", text)
+
+    def test_complete_render_has_no_hang_section(self):
+        text = report.render_summary(report.parse_ctest_log(PARTIAL_LOG), incomplete=False)
+        self.assertNotIn("hang suspects", text)
+
+    def test_empty_log_reports_no_results_instead_of_zero_failures(self):
+        text = report.render_summary(report.parse_ctest_log(""), incomplete=True)
+        self.assertIn("no test results", text)
+
+
+def _runs(*conclusions_with_age, now):
+    runs = []
+    for conclusion, hours in conclusions_with_age:
+        stamp = (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        runs.append({"conclusion": conclusion, "updated_at": stamp, "html_url": f"https://example.invalid/{hours}"})
+    return runs
+
+
+class FreshnessTests(unittest.TestCase):
+    NOW = dt.datetime(2026, 12, 13, 12, 0, tzinfo=dt.timezone.utc)
+
+    def test_recent_success_is_fresh(self):
+        verdict = freshness.evaluate(_runs(("cancelled", 3), ("success", 20), now=self.NOW), self.NOW)
+        self.assertFalse(verdict["stale"])
+        self.assertEqual(verdict["cancelled_recent"], 1)
+
+    def test_success_older_than_36h_is_stale(self):
+        verdict = freshness.evaluate(_runs(("cancelled", 3), ("success", 37), now=self.NOW), self.NOW)
+        self.assertTrue(verdict["stale"])
+
+    def test_the_observed_incident_reads_stale(self):
+        # Cancelled every night with the last success 8 days old.
+        verdict = freshness.evaluate(
+            _runs(*[("cancelled", 11 + 24 * n) for n in range(7)], ("success", 24 * 8), now=self.NOW), self.NOW
+        )
+        self.assertTrue(verdict["stale"])
+        self.assertEqual(verdict["cancelled_recent"], 7)
+
+    def test_no_success_listed_is_stale_not_fresh(self):
+        self.assertTrue(freshness.evaluate(_runs(("cancelled", 5), now=self.NOW), self.NOW)["stale"])
+        self.assertTrue(freshness.evaluate([], self.NOW)["stale"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import shutil
@@ -248,6 +249,70 @@ class ArchiveTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def test_main_packages_the_cli_cache_mode_in_tarballs_and_zips(self) -> None:
+        for platform, mode in (("darwin-arm64", "ON"), ("linux-x64", "OFF"),
+                               ("windows-arm64", "ON")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                root = pathlib.Path(td)
+                binary = root / "pulp-built"
+                binary.write_text("binary", encoding="utf-8")
+                build = root / "build"
+                build.mkdir()
+                (build / "CMakeCache.txt").write_text(
+                    f"PULP_UI_FROM_VELLUM_IN_TREE:BOOL={mode}\n", encoding="utf-8"
+                )
+                sdk_build = root / "build-sdk"
+                sdk_build.mkdir()
+                opposite_mode = "OFF" if mode == "ON" else "ON"
+                (sdk_build / "CMakeCache.txt").write_text(
+                    f"PULP_UI_FROM_VELLUM_IN_TREE:BOOL={opposite_mode}\n", encoding="utf-8"
+                )
+                runtime = root / {
+                    "darwin-arm64": "libwgpu_native.dylib",
+                    "linux-x64": "libwgpu_native.so",
+                    "windows-arm64": "wgpu_native.dll",
+                }[platform]
+                runtime.write_text("wgpu", encoding="utf-8")
+                out = root / ("pulp.zip" if platform.startswith("windows") else "pulp.tar.gz")
+                with mock.patch.object(pc, "find_wgpu_lib", return_value=runtime), \
+                     mock.patch.object(pc, "fix_rpath_macos"), \
+                     mock.patch.object(pc, "fix_rpath_linux"), argv([
+                         "package_cli.py", "--binary", str(binary),
+                         "--build-dir", str(build), "--platform", platform, "--out", str(out),
+                     ]):
+                    self.assertEqual(pc.main(), 0)
+                if platform.startswith("windows"):
+                    with zipfile.ZipFile(out) as archive:
+                        record = archive.read("pulp-cli-ui-mode.json")
+                else:
+                    with tarfile.open(out) as archive:
+                        record = archive.extractfile("pulp-cli-ui-mode.json").read()
+                payload = json.loads(record)
+                self.assertEqual(payload["schema"], "pulp.cli-ui-mode.v1")
+                self.assertIs(payload["ui_from_vellum"], mode == "ON")
+
+    def test_main_refuses_ambiguous_or_invalid_cache_modes(self) -> None:
+        key = "PULP_UI_FROM_VELLUM_IN_TREE"
+        for cache in (f"{key}:BOOL=maybe\n", f"{key}:STRING=ON\n",
+                      f"{key}:BOOL=ON\n{key}:BOOL=OFF\n"):
+            with self.subTest(cache=cache), tempfile.TemporaryDirectory() as td:
+                root = pathlib.Path(td)
+                binary = root / "pulp.exe"
+                binary.touch()
+                (root / "CMakeCache.txt").write_text(cache, encoding="utf-8")
+                out = root / "pulp.zip"
+                err = io.StringIO()
+                runtime = root / "wgpu_native.dll"
+                runtime.touch()
+                with mock.patch.object(pc, "find_wgpu_lib", return_value=runtime), \
+                     contextlib.redirect_stderr(err), argv([
+                    "package_cli.py", "--binary", str(binary),
+                    "--build-dir", str(root), "--platform", "windows-x64", "--out", str(out),
+                ]):
+                    self.assertEqual(pc.main(), 2)
+                self.assertIn(key, err.getvalue())
+                self.assertFalse(out.exists())
+
     def test_main_returns_missing_binary_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)

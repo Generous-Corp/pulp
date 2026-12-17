@@ -14,6 +14,7 @@ from __future__ import annotations
 import pathlib
 import re
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,48 @@ class StripMetaTests(unittest.TestCase):
 
 
 class GitHelperTests(unittest.TestCase):
+    def test_commit_batch_passes_exact_requests_on_a_regular_file(self) -> None:
+        payload = "portée\n".encode("utf-8")
+        oid = b"a" * 40
+        reply = (
+            b"HEAD:missing missing\n"
+            + oid + b" tree 3\nx\ny\n"
+            + oid + f" blob {len(payload)}\n".encode("utf-8") + payload + b"\n"
+        )
+
+        def run(command, *, stdin, **kwargs):
+            self.assertEqual(command, ["git", "cat-file", "--batch"])
+            self.assertTrue(stat.S_ISREG(os.fstat(stdin.fileno()).st_mode))
+            self.assertEqual(stdin.read(), b"HEAD:missing\nHEAD:tree\nHEAD:a b.py\n")
+            return subprocess.CompletedProcess(command, 0, stdout=reply)
+
+        with mock.patch.object(gc.subprocess, "run", side_effect=run):
+            self.assertEqual(
+                gc.commit_blobs("/repo", "HEAD", ["missing", "tree", "a b.py"]),
+                {"a b.py": "portée\n"},
+            )
+
+    def test_commit_batch_reports_a_short_spool_write_without_starting_git(self) -> None:
+        spool = mock.MagicMock()
+        spool.__enter__.return_value.write.return_value = 1
+        with (
+            mock.patch.object(tempfile, "TemporaryFile", return_value=spool),
+            mock.patch.object(gc.subprocess, "run") as run,
+        ):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                gc.commit_blobs("/repo", "HEAD", ["file"])
+        self.assertIn("wrote 1 of 10 bytes", str(raised.exception.stderr))
+        run.assert_not_called()
+        spool.__exit__.assert_called_once()
+
+    def test_commit_batch_refuses_a_truncated_blob(self) -> None:
+        reply = b"a" * 40 + b" blob 4\nx"
+        completed = subprocess.CompletedProcess([], 0, stdout=reply)
+        with mock.patch.object(gc.subprocess, "run", return_value=completed):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                gc.commit_blobs("/repo", "HEAD", ["file"])
+        self.assertIn("invalid git cat-file --batch response", str(raised.exception.stderr))
+
     def test_repo_root_delegates_to_git(self) -> None:
         completed = subprocess.CompletedProcess(
             [], 0, stdout="/repo/path\n",
@@ -600,7 +643,7 @@ class DependabotUsesOnlyDiffTests(unittest.TestCase):
         )
         return result.stdout.strip()
 
-    def _fixture_result(self, shape: str) -> int:
+    def _fixture_result(self, shape: str, verified_author: str | None = "dependabot[bot]") -> int:
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp)
             self._git(repo, "init", "-q", "-b", "main")
@@ -691,11 +734,47 @@ class DependabotUsesOnlyDiffTests(unittest.TestCase):
                  "--repo-root", str(repo), "--config", str(repo / "tools/scripts/versioning.json"),
                  "--mode=report"],
                 cwd=repo, capture_output=True, text=True, encoding="utf-8",
+                env={**{k: v for k, v in os.environ.items() if k != gc.VERIFIED_PR_AUTHOR_ENV},
+                     **({gc.VERIFIED_PR_AUTHOR_ENV: verified_author} if verified_author else {})},
             )
             return result.returncode
 
     def test_clean_update_branch_merge_passes(self) -> None:
         self.assertEqual(self._fixture_result("clean-merge"), 0)
+
+    def test_spoofed_bot_commit_fields_without_a_verified_pr_author_fail_closed(self) -> None:
+        # The fixture commits carry dependabot's name and email, which any
+        # committer can set; only the authenticated PR author may grant the exemption.
+        self.assertEqual(self._fixture_result("clean-merge", verified_author=None), 1)
+        self.assertEqual(self._fixture_result("clean-merge", verified_author="someone-else"), 1)
+
+    def test_a_mode_only_workflow_change_beside_a_uses_hunk_is_not_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp)
+            self._git(repo, "init", "-q", "-b", "main")
+            self._git(repo, "config", "user.name", "Gate Fixture")
+            self._git(repo, "config", "user.email", "gate-fixture@example.com")
+            (repo / ".github/workflows").mkdir(parents=True)
+            for name in ("a.yml", "b.yml"):
+                (repo / ".github/workflows" / name).write_text(
+                    "jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v5\n", encoding="utf-8")
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-qm", "base")
+            base = self._git(repo, "rev-parse", "HEAD")
+            self._git(repo, "checkout", "-qb", "change")
+            (repo / ".github/workflows/a.yml").write_text(
+                "jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v7\n", encoding="utf-8")
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-qm", "uses only")
+            self.assertTrue(gc.workflow_uses_only_diff(base, "HEAD", repo_root=repo))
+            (repo / ".github/workflows/b.yml").chmod(0o755)
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-qm", "mode only")
+            self.assertFalse(gc.workflow_uses_only_diff(base, "HEAD", repo_root=repo))
+
+    def test_the_sync_workflow_passes_the_authenticated_pr_author(self) -> None:
+        text = (pathlib.Path(gc.__file__).resolve().parents[2] / ".github/workflows/version-skill-check.yml").read_text(encoding="utf-8")
+        self.assertIn("PULP_VERIFIED_PR_AUTHOR: ${{ github.event.pull_request.user.login }}", text)
 
     def test_evil_merge_fails_closed(self) -> None:
         self.assertEqual(self._fixture_result("evil-merge"), 1)
@@ -713,6 +792,16 @@ class DependabotUsesOnlyDiffTests(unittest.TestCase):
         )
         with mock.patch.object(gc.subprocess, "run", return_value=names):
             self.assertFalse(gc.workflow_uses_only_diff("origin/main"))
+
+    def test_workflow_helpers_run_git_in_the_given_repo_not_the_process_cwd(self) -> None:
+        names = subprocess.CompletedProcess(args=["git"], returncode=1, stdout="", stderr="")
+        repo = pathlib.Path("/fixture/repo")
+        with mock.patch.object(gc.subprocess, "run", return_value=names) as run:
+            gc.workflow_uses_only_diff("base", repo_root=repo)
+            gc.dependabot_uses_only_diff("base", repo_root=repo)
+        self.assertTrue(run.call_args_list)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs.get("cwd"), repo)
 
 
 if __name__ == "__main__":

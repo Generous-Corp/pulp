@@ -215,6 +215,159 @@ class ScopeAndTouchTests(unittest.TestCase):
         self.assertIn(FLAKY, t)
 
 
+class BaseEvidenceTests(unittest.TestCase):
+    """main evidence is read from the merge group's own base, not main's current tip."""
+
+    def obs(self, sha: str, evidence: bool = True, run_id: str = "900", contexts=()):
+        return fx.bpd.SuiteObservation(run_id=run_id, lane="main",
+                                       conclusion="success" if evidence else "",
+                                       execution=fx.bpd.EXECUTED if evidence else fx.bpd.NOT_EXECUTED,
+                                       head_sha=sha, contexts=contexts)
+
+    def test_a_red_context_elsewhere_does_not_stop_the_walk(self) -> None:
+        # The base is "evidence" because a drift check failed, but its suite was
+        # skipped: the walk must go on to a commit whose suite ran.
+        ctx = (fx.bpd.ContextResult("drift", "failure", run_id="55"),
+               fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "skipped", execution=fx.bpd.NOT_EXECUTED,
+                                    run_id="56"))
+        red = self.obs("base1", run_id="55", contexts=ctx)
+        self.assertTrue(red.is_evidence, "control: the base reads as evidence")
+        self.assertFalse(fx.suite_executed(red))
+        walked = []
+        fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: red,
+                        walk_fn=lambda r, sha: walked.append(sha))
+        self.assertEqual(walked, ["base1"])
+
+    def test_a_pending_context_elsewhere_does_not_skip_a_base_whose_suite_ran(self) -> None:
+        ctx = (fx.bpd.ContextResult("drift", "", run_id=""),
+               fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.EXECUTED,
+                                    run_id="56"))
+        pending = self.obs("base1", run_id="56", contexts=ctx)
+        self.assertFalse(pending.is_evidence, "control: the observation as a whole is not evidence yet")
+        self.assertTrue(fx.suite_executed(pending))
+        walked = []
+        got = fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: pending,
+                              walk_fn=lambda r, sha: walked.append(sha))
+        self.assertEqual((walked, got[1:]), ([], ("base1", 0)), "the base itself is read, not an ancestor")
+
+    def test_the_suite_run_is_read_not_the_first_red_context(self) -> None:
+        ctx = (fx.bpd.ContextResult("drift", "failure", run_id="55"),
+               fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.EXECUTED,
+                                    run_id="56"))
+        seen: list = []
+        m = fx.main_passes("o/r", junit_fn=self.junit_fn(seen), base_sha="base1",
+                           base_fn=lambda r, sha: (self.obs(sha, run_id="55", contexts=ctx), sha, 0))
+        self.assertEqual((seen, m.run_id), (["56"], "56"))
+
+    def junit_fn(self, seen: list):
+        return lambda repo, rid: seen.append(rid) or junit(case(FLAKY), case("other")).encode()
+
+    SUITE = (fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.EXECUTED, run_id="777"),)
+
+    def test_a_base_without_a_suite_context_is_unread(self) -> None:
+        # An aggregate "executed" with no macOS suite context says nothing about
+        # the suite; its run_id could be another workflow's.
+        bare = self.obs("base1", run_id="55")
+        self.assertFalse(fx.suite_executed(bare))
+        self.assertTrue(fx.suite_executed(self.obs("base1", run_id="55", contexts=self.SUITE)),
+                        "control: the same observation with its suite context counts")
+        seen: list = []
+        m = fx.main_passes("o/r", junit_fn=self.junit_fn(seen), base_sha="base1",
+                           base_fn=lambda r, sha: (bare, sha, 0))
+        self.assertFalse(m.read)
+        self.assertIn("suite context", m.reason)
+        self.assertEqual(seen, [], "no JUnit is read from an unrelated run")
+        walked = []
+        fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: bare,
+                        walk_fn=lambda r, sha: walked.append(sha))
+        self.assertEqual(walked, ["base1"], "the walk goes on past it")
+
+    def test_the_base_gate_is_read_not_mains_tip(self) -> None:
+        seen: list = []
+        tip_read = []
+        m = fx.main_passes("o/r", observe_fn=lambda r: tip_read.append(r),
+                           junit_fn=self.junit_fn(seen), base_sha="base1",
+                           base_fn=lambda r, sha: (self.obs(sha, run_id="777", contexts=self.SUITE), sha, 0))
+        self.assertTrue(m.read, m.reason)
+        self.assertEqual((m.run_id, m.sha, m.distance), ("777", "base1", 0))
+        self.assertIn(FLAKY, m.passed)
+        self.assertEqual(tip_read, [], "the tip must not be consulted when a base is given")
+        self.assertEqual(seen, ["777"])
+
+    def test_a_base_that_ran_nothing_walks_first_parent(self) -> None:
+        heads = {"base1": self.obs("base1", evidence=False, run_id="1"), "p2": self.obs("p2", run_id="2")}
+        walked = []
+
+        def walk(repo, sha):
+            walked.append(sha)
+            return ("p2", 2, heads["p2"])
+        found = fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: heads.get(sha), walk_fn=walk)
+        self.assertEqual(walked, ["base1"])
+        self.assertEqual((found[1], found[2], found[0].run_id), ("p2", 2, "2"))
+
+    def test_the_walk_starts_at_the_base(self) -> None:
+        # The default walk is the shadow's first-parent walk rooted at the base.
+        calls = []
+        real = fx.fes._walk_first_parent
+        fx.fes._walk_first_parent = lambda *a, **k: calls.append(a) or None
+        try:
+            self.assertIsNone(fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: None))
+        finally:
+            fx.fes._walk_first_parent = real
+        repo, lookback, hours, tip_fn, _step, _head = calls[0]
+        self.assertEqual((repo, lookback, hours, tip_fn("o/r")), ("o/r", fx.fes.MAIN_LOOKBACK,
+                                                                   fx.WINDOW_HOURS, "base1"))
+
+    def test_the_walk_accepts_an_ancestor_by_its_suite_alone(self) -> None:
+        now = dt.datetime(2026, 12, 13, 12, 0, tzinfo=dt.timezone.utc)
+        parents = {"base1": ("p1", now), "p1": ("p2", now), "p2": ("p3", now)}
+        ran = (fx.bpd.ContextResult("drift", "", run_id=""),
+               fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.EXECUTED,
+                                    run_id="56"))
+        skipped = (fx.bpd.ContextResult(fx.bpd.SUITE_CONTEXT, "success", execution=fx.bpd.NOT_EXECUTED,
+                                        run_id="55"),)
+        heads = {"base1": self.obs("base1", run_id="55", contexts=skipped),
+                 "p1": self.obs("p1", run_id="56", contexts=ran),
+                 "p2": self.obs("p2", run_id="57", contexts=self.SUITE)}
+        self.assertFalse(heads["p1"].is_evidence, "control: p1 has a context still pending")
+        real = fx.fes.first_parent_step
+        fx.fes.first_parent_step = lambda repo, sha: parents.get(sha)
+        try:
+            found = fx.observe_base("o/r", "base1", head_obs_fn=lambda r, sha: heads.get(sha))
+        finally:
+            fx.fes.first_parent_step = real
+        self.assertEqual((found[1], found[2]), ("p1", 1), "the newest ancestor whose suite ran, not p2")
+
+    def test_negative_control_no_executed_gate_near_the_base_is_unread(self) -> None:
+        m = fx.main_passes("o/r", junit_fn=self.junit_fn([]), base_sha="base1",
+                           base_fn=lambda r, sha: None)
+        self.assertFalse(m.read)
+        self.assertIn("base1", m.reason)
+        rep = report(case(FLAKY, "fail"))
+        self.assertFalse(fx.verdict(evidence(rep, {FLAKY: {11001, 11002}}, main=m))["excused"])
+
+    def test_without_a_base_mains_tip_is_read_as_before(self) -> None:
+        m = fx.main_passes("o/r", observe_fn=lambda r: self.obs("tip", evidence=False),
+                           junit_fn=self.junit_fn([]))
+        self.assertFalse(m.read)
+        self.assertIn("did not execute", m.reason)
+
+    def test_base_sha_defaults_from_the_step_environment(self) -> None:
+        old = os.environ.get("TRUSTED_BASE_SHA")
+        os.environ["TRUSTED_BASE_SHA"] = "envbase"
+        try:
+            a = fx.build_parser().parse_args(["gate", "--repo", "o/r", "--merge-sha", "m", "--ctest-exit", "8",
+                                              "--build-dir", "b", "--source-root", "s", "--junit", "j",
+                                              "--selected-json", "x", "--label-exclude", "l",
+                                              "--record-out", "r"])
+        finally:
+            if old is None:
+                os.environ.pop("TRUSTED_BASE_SHA", None)
+            else:
+                os.environ["TRUSTED_BASE_SHA"] = old
+        self.assertEqual(a.base_sha, "envbase")
+
+
 class CorroborationTests(unittest.TestCase):
     def run_(self, rid: int, pr: int | None, base: str = "main", conclusion: str = "failure",
              hours_ago: float = 1) -> dict:
@@ -291,7 +444,8 @@ class GateTests(unittest.TestCase):
 
     def collect(self, by_pr):
         return lambda a, rep, sel: {"scope": SCOPE, "by_pr": by_pr,
-                                    "main": fx.MainPasses("900", frozenset({FLAKY, "other", "later-1", "later-2"})),
+                                    "main": fx.MainPasses("900", frozenset({FLAKY, "other", "later-1", "later-2"}),
+                                                          sha="base0", distance=1),
                                     "script_inputs": {}, "commands": {}}
 
     def remainder_run(self, cases: list[str], rc: int = 0, failed: str = ""):
@@ -317,6 +471,8 @@ class GateTests(unittest.TestCase):
         rec = json.loads((self.root / "rec/flake-excusal.json").read_text(encoding="utf-8"))
         self.assertEqual(rec["schema"], fx.SCHEMA)
         self.assertEqual(rec["run_id"], "42")
+        self.assertEqual((rec["main_run_id"], rec["main_sha"], rec["main_distance"]), ("900", "base0", 1),
+                         "the record names the commit whose gate supplied the passing evidence")
         self.assertEqual([t["name"] for t in rec["tests"]], [FLAKY])
         merged = fx.read_junit([self.junit])
         self.assertEqual(merged.ran, {"other", FLAKY, "later-1", "later-2"})

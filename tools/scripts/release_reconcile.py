@@ -26,9 +26,12 @@ from typing import Callable, Iterable, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from release_failure_diagnosis import (  # noqa: E402
+    DIGEST_MISMATCH,
+    MISSING_TOOL,
     Diagnosis,
     diagnose,
     failing_step_error,
+    missing_tool,
     release_asset_coordinates,
 )
 
@@ -119,6 +122,12 @@ TAG_IMMUTABLE_COMPILE_ERRORS = (
     re.compile(_SOURCE + r"\(\d+(?:,\d+)?\): error C[2-9]\d{3}: [^\r\n]*"),
     re.compile(_SOURCE + r":\d+:\d+: error: [^\r\n]*"),
 )
+# A shell's `<tool>: command not found` in the failing step is treated the same
+# way. The tag's scripts are frozen and the hosted image changes on its own
+# schedule, so re-dispatching rebuilds every leg to hit the same refusal:
+# v1.288.4 to v1.290.0 each spent three full matrices on Windows bootstrap's
+# `unzip: command not found`. Only the failing step counts, because earlier
+# steps may probe for an optional tool and carry on.
 # MSBuild appends the project file to every diagnostic; it says nothing a reader
 # needs and pushes the useful part out of a one-line summary.
 _MSBUILD_PROJECT_SUFFIX = re.compile(r"\s*\[[^\]]*\.vcxproj\]\s*$")
@@ -144,6 +153,9 @@ def tag_immutable_failure(log_text: str) -> str | None:
         if match:
             diagnostic = _MSBUILD_PROJECT_SUFFIX.sub("", match.group(0)).strip()
             return f"compile error: {diagnostic[:_SIGNATURE_LIMIT]}"
+    refusal = missing_tool(log_text)
+    if refusal:
+        return f"missing tool: {refusal[:_SIGNATURE_LIMIT]}"
     return None
 
 
@@ -252,6 +264,13 @@ def run_is_doomed(
         if signature:
             return signature
     return None
+
+
+# Why each tag-immutable diagnosis cannot be fixed by a re-run, for the incident.
+_IMMUTABLE_WHY = {
+    DIGEST_MISMATCH: "the upstream asset changed bytes",
+    MISSING_TOOL: "the tag's script calls a tool the runner image lacks",
+}
 
 
 INCOMPLETE = "incomplete"    # published, but missing assets — unfixable by us
@@ -882,11 +901,12 @@ def collect(
             repo, tag, flat_sign_runs, log_fetcher,
             manifest_text=manifest_text, upstream_digest=upstream_digest,
         )
-        # An upstream-confirmed pinned-asset digest mismatch is a fact about the
-        # tag's tree: re-dispatching it would rebuild the whole matrix to fail
-        # the same fetch. Open the circuit instead.
+        # An upstream-confirmed pinned-asset digest mismatch, or a tool the
+        # tag's script needs and the runner image lacks, is a fact about the
+        # tag: re-dispatching it would rebuild the whole matrix to fail the same
+        # way. Open the circuit instead.
         immutable = tuple(
-            f"{d.job}: {d.cause} (tag-immutable; the upstream asset changed bytes)"
+            f"{d.job}: {d.cause} (tag-immutable; {_IMMUTABLE_WHY.get(d.cause, 'a re-run cannot change it')})"
             for d in diagnoses if d.tag_immutable
         )
         rerun_run_id, timed_out_legs = timeout_rerun_candidate(

@@ -102,6 +102,11 @@ add_test(NAME embed-wgsl-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/cmake/scripts/test_embed_wgsl.py")
 set_tests_properties(embed-wgsl-selftest PROPERTIES TIMEOUT 60)
+# pulp_add_binary_data's encoder writes the same bytes on every host.
+add_test(NAME encode-newlines-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/cmake/scripts/test_encode_newlines.py")
+set_tests_properties(encode-newlines-selftest PROPERTIES TIMEOUT 60)
 add_test(NAME plugin-footprint-check-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_plugin_footprint_check.py")

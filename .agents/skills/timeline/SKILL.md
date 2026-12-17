@@ -76,6 +76,12 @@ suspect the missing tail before suspecting the DSP. The tail is charged against
 the same in-memory render budget as the sequence and is refused with its own
 message when it does not fit, so a tail is never silently truncated to make one.
 
+Timeline compilation and rendering resolve local asset locators and verify
+the encoded SHA-256 before decoding. Give FLAC, AIFF/AIFF-C, MP3, and Ogg
+Vorbis files their matching extensions. WAV assets can also use extensionless
+package paths. `pulp render` and `pulp_timeline_render` share this loader and
+write WAV.
+
 `command_apply` carries both halves of that sentence as optional arguments,
 and both are session-only — a stateless apply opens its own document and
 keeps no retry record, so it refuses them rather than accepting and ignoring
@@ -2643,6 +2649,10 @@ A `Track` owns a `TrackMixer` — a linear `gain_linear` and a stereo balance
 `pan` — and `AutomationTarget` has a `TrackMixerTarget` alternative naming one of
 those controls. Sends, mute, solo, and routing are deliberately absent.
 
+The generated schema describes the optional track `mixer` with the
+`pulp.timeline.track_mixer` type. Its `gain_linear_bits` and `pan_bits` fields
+are decimal strings that carry the authored floating-point bit patterns.
+
 Things that are easy to get wrong here:
 
 - **A default mixer is written as absence.** `write_track` emits the `mixer`
@@ -4167,3 +4177,7 @@ failure in some unrelated suite. Register a suite that enables it (as
 `pulp-test-timeline-graph-binding` and `pulp-test-timeline-offline-renderer`
 do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 `realtime-pool-resource-locks` ctest fails a registration that leaves it out.
+
+## Timeline tests use `std::thread`, never `std::jthread`
+
+Apple libc++ ships `std::jthread` and `std::stop_token` only behind `-fexperimental-library`, so a timeline test using them compiles on Linux and Windows and then breaks every macOS build, sanitizer lanes included. Use `std::thread` with a scope guard that joins on every path (an early `REQUIRE` failure must not destroy a joinable thread) and an `std::atomic<bool>` stop flag; `test_timeline_scale.cpp` has `StoppableThread` for the reader-until-stopped shape. `cxx-library-portability` rejects the banned spellings in tracked C++ sources.

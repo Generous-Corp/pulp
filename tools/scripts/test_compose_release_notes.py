@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,19 @@ import compose_release_notes as crn
 SCRIPT = Path(__file__).with_name("compose_release_notes.py")
 
 
+def fixture_env() -> dict[str, str]:
+    env = os.environ.copy()
+    local_git_env = subprocess.check_output(
+        ["git", "rev-parse", "--local-env-vars"],
+        text=True,
+        encoding="utf-8",
+        env=env,
+    ).splitlines()
+    for name in local_git_env:
+        env.pop(name, None)
+    return env
+
+
 def git(cwd: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", *args],
@@ -24,8 +38,13 @@ def git(cwd: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
+        env=fixture_env(),
     )
     return result.stdout.strip()
+
+
+def lightweight_tag(cwd: Path, name: str) -> None:
+    git(cwd, "-c", "tag.gpgSign=false", "tag", name)
 
 
 def commit(cwd: Path, subject: str, body: str = "") -> None:
@@ -62,7 +81,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
         (self.repo / "file.txt").write_text("initial\n")
         git(self.repo, "add", "file.txt")
         git(self.repo, "commit", "-q", "-m", "chore: initial")
-        git(self.repo, "tag", "v0.1.0")
+        lightweight_tag(self.repo, "v0.1.0")
 
     def tearDown(self) -> None:
         self.tmpdir.cleanup()
@@ -80,8 +99,31 @@ class ComposeReleaseNotesTests(unittest.TestCase):
             check=True,
             capture_output=True,
             text=True,
+            env=fixture_env(),
         )
         return result.stdout
+
+    def test_fixture_tag_scope_cleans_local_git_environment(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="", stderr=""
+        )
+        with (
+            mock.patch.object(
+                subprocess,
+                "check_output",
+                return_value="GIT_DIR\nGIT_WORK_TREE\n",
+            ),
+            mock.patch.object(subprocess, "run", return_value=completed) as run,
+        ):
+            lightweight_tag(self.repo, "synthetic")
+
+        self.assertEqual(
+            run.call_args.args[0],
+            ["git", "-c", "tag.gpgSign=false", "tag", "synthetic"],
+        )
+        fixture_process_env = run.call_args.kwargs["env"]
+        self.assertNotIn("GIT_DIR", fixture_process_env)
+        self.assertNotIn("GIT_WORK_TREE", fixture_process_env)
 
     def test_groups_pull_request_titles_and_uses_release_note_override(self) -> None:
         git(self.repo, "checkout", "-q", "-b", "feature")
@@ -91,7 +133,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
             'Release-Note: Add mixer controls to the editor.',
         )
         merge_pr(self.repo, "feature", 12, "feat(ui): add mixer")
-        git(self.repo, "tag", "v0.2.0")
+        lightweight_tag(self.repo, "v0.2.0")
 
         notes = self.compose("v0.2.0")
 
@@ -119,7 +161,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
             ),
         )
         merge_pr(self.repo, "breaking", 13, "fix!: remove legacy preset path")
-        git(self.repo, "tag", "v0.2.0")
+        lightweight_tag(self.repo, "v0.2.0")
 
         notes = self.compose("v0.2.0")
 
@@ -137,7 +179,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
         commit(self.repo, "ci: retry release upload")
         commit(self.repo, "chore: bump versions")
         merge_pr(self.repo, "ci", 14, "ci: retry release upload")
-        git(self.repo, "tag", "v0.2.0")
+        lightweight_tag(self.repo, "v0.2.0")
 
         notes = self.compose("v0.2.0")
 
@@ -151,7 +193,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
         git(self.repo, "checkout", "-q", "-b", "feature-after-regen")
         commit(self.repo, "fix(ui): keep toolbar visible")
         merge_pr(self.repo, "feature-after-regen", 15, "fix(ui): keep toolbar visible")
-        git(self.repo, "tag", "v0.2.0")
+        lightweight_tag(self.repo, "v0.2.0")
 
         notes = self.compose("v0.2.0")
 
@@ -162,7 +204,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
 
     def test_squash_style_subject_keeps_pr_link(self) -> None:
         commit(self.repo, "feat(api): expose transport sync (#16)")
-        git(self.repo, "tag", "v0.2.0")
+        lightweight_tag(self.repo, "v0.2.0")
 
         notes = self.compose("v0.2.0")
 
@@ -241,6 +283,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
             check=True,
             capture_output=True,
             text=True,
+            env=fixture_env(),
         )
         return result.stdout
 
@@ -250,7 +293,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
         git(self.repo, "checkout", "-q", "-b", "fixbranch")
         commit(self.repo, "fix(audio): correct gain ramp")
         merge_pr(self.repo, "fixbranch", 21, "fix(audio): correct gain ramp")
-        git(self.repo, "tag", "v0.1.1")
+        lightweight_tag(self.repo, "v0.1.1")
 
         notes = self.compose("v0.1.1")
 
@@ -264,7 +307,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
         git(self.repo, "checkout", "-q", "-b", "featbranch")
         commit(self.repo, "feat(view): add scope")
         merge_pr(self.repo, "featbranch", 22, "feat(view): add scope")
-        git(self.repo, "tag", "v0.2.0")
+        lightweight_tag(self.repo, "v0.2.0")
 
         notes = self.compose("v0.2.0")
 
@@ -280,7 +323,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
             "BREAKING CHANGE: legacy path removed.",
         )
         merge_pr(self.repo, "breakpatch", 23, "fix!: drop legacy path")
-        git(self.repo, "tag", "v0.1.1")
+        lightweight_tag(self.repo, "v0.1.1")
 
         notes = self.compose_tier("v0.1.1", "patch")
 
@@ -297,7 +340,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
         git(self.repo, "checkout", "-q", "-b", "ovr-chore")
         commit(self.repo, "ci: bump runner image")
         merge_pr(self.repo, "ovr-chore", 25, "ci: bump runner image")
-        git(self.repo, "tag", "v0.1.1")
+        lightweight_tag(self.repo, "v0.1.1")
 
         notes = self.compose_tier("v0.1.1", "minor")
 
@@ -311,7 +354,7 @@ class ComposeReleaseNotesTests(unittest.TestCase):
             git(self.repo, "checkout", "-q", "-b", f"reg{n}")
             commit(self.repo, f"refactor: split WidgetBridge registrar part {i}")
             merge_pr(self.repo, f"reg{n}", n, f"refactor: split WidgetBridge registrar part {i}")
-        git(self.repo, "tag", "v0.2.0")
+        lightweight_tag(self.repo, "v0.2.0")
 
         notes = self.compose("v0.2.0")
 

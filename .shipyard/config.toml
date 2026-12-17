@@ -833,6 +833,10 @@ reviewer_signers = ["pulp-review", "infra-review2"]
 # its ghapp session stamp matches one of these globs (a HOLD from any session
 # still counts).
 reviewer_stamp_sessions = ["fleet-pass-reviewer-*"]
+# The steward adopts Dependabot's own pull requests (it has no agent session to hand
+# off), but only at an exact head the standing reviewers approved with every required
+# check green. Never list a shared identity such as github-actions.
+adopt_bot_authors = ["dependabot"]
 # A PR changing a path that matches one of these never carries an APPROVE to a
 # new head: it needs a verdict naming its exact head. Setting the key REPLACES
 # Shipyard's DEFAULT_CARRY_EXCLUDED_PATHS rather than extending it, so this
@@ -929,6 +933,7 @@ hot_files = [
     "tools/agent-capabilities/**",
     "tools/scripts/agent_capability_manifest.py",
     ".shipyard/changed-surface-families.toml",
+    ".shipyard/changed-surface-families/**",
     "tools/scripts/text_encoding_baseline.json",
 ]
 require_counted_approval = true
@@ -937,7 +942,7 @@ require_counted_approval = true
 # artifact (read from the base branch's copy of this file, never the PR's).
 # A trailing `/` admits a directory; anything else is one exact file.
 [derived_files]
-paths = ["test/ctest_script_inputs/", ".shipyard/changed-surface-families.toml"]
+paths = ["test/ctest_script_inputs/", ".shipyard/changed-surface-families.toml", ".shipyard/changed-surface-families/"]
 drift_tests = ["script-test-inputs-drift", "changed-surface-script-families-drift"]
 carry_trailers = ["Version-Bump", "Skill-Update", "Release"]
 commit_trailers = []

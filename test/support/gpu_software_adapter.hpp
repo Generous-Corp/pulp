@@ -31,14 +31,15 @@ inline bool contains(const std::string& haystack, std::string_view needle) {
 
 /// True when `caps` describes a software rasterizer: Dawn's CPU adapter class,
 /// Windows WARP (which D3D12 reports as an integrated GPU, so the class alone
-/// does not identify it), llvmpipe, or SwiftShader.
+/// does not identify it), llvmpipe, lavapipe, or SwiftShader.
 inline bool is_software_adapter(const render::GpuCompute::CapabilityReport& caps) {
     if (caps.adapter_type == "cpu")
         return true;
     const auto identity = detail::lowered(caps.name + " " + caps.vendor + " " + caps.architecture +
                                           " " + caps.description);
     if (detail::contains(identity, "basic render driver") ||
-        detail::contains(identity, "llvmpipe") || detail::contains(identity, "swiftshader"))
+        detail::contains(identity, "llvmpipe") || detail::contains(identity, "lavapipe") ||
+        detail::contains(identity, "swiftshader"))
         return true;
     return detail::lowered(caps.vendor) == "microsoft" &&
            detail::lowered(caps.architecture) == "warp";

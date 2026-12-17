@@ -364,6 +364,30 @@ class VersionBumpSurfacesTests(GateFixtureTestCase):
             cfg["surfaces"]["sdk"]["trigger_paths"],
         )
 
+    def test_the_release_bootstrap_is_an_sdk_release_surface(self) -> None:
+        # release-cli.yml runs the TAG's setup.sh, and setup.sh runs these
+        # fetchers, to build every SDK leg. A fix to them can only reach a
+        # release through a new tag, so it must score at least patch for sdk;
+        # otherwise the fix lands and nothing republishes (v1.288.4 to v1.290.0
+        # sat unpublished behind a setup.sh-only Windows bootstrap fix).
+        vbc = self._import_gate_module("version_bump_check")
+        cfg_path = VBC.parents[2] / "tools/scripts/versioning.json"
+        surface = next(s for s in vbc.load_config(cfg_path).surfaces
+                       if s.name == "sdk")
+        with mock.patch.object(
+            vbc, "git_diff_ignore_whitespace_nonempty", return_value=True
+        ):
+            for path in (
+                "setup.sh",
+                "tools/scripts/fetch_skia_for_release.py",
+                "tools/scripts/bundle_vellum_sdk.py",
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        vbc.heuristic_for_surface(surface, [path], "base", "head"),
+                        "patch",
+                    )
+
     def test_sdk_provenance_contract_is_an_sdk_release_surface(self) -> None:
         # The CMake guard is installed in every SDK, while the Python helper
         # authors the release provenance marker. Changes to either must be
@@ -581,6 +605,7 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpToolchainCheck.cmake": "reports host tool version drift",
     "tools/cmake/PulpWam.cmake": "WAM WebAssembly helper, outside the native SDK",
     "tools/cmake/PulpWclap.cmake": "WebCLAP WebAssembly helper, outside the native SDK",
+    "tools/cmake/PulpWebGpuLinkGuard.cmake": "configure-time check of native link closures, not shipped",
     "tools/cmake/PulpWebUi.cmake": "browser UI WebAssembly helper, outside the native SDK",
 }
 

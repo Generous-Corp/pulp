@@ -145,8 +145,9 @@ A2T_SCOPE_MANIFEST_PATH = "tools/scripts/gpu_trace_overhead_scope.json"
 # equivalent protected SHA-256 anchors are pinned.
 A2T_SCOPE_BASE = "d694994433aec73396caffd8bb10bdc77e15379f"
 # Rolling diagnostic-history pin.  Re-pin on protected main when the 75%
-# headroom guard fires, retaining roughly 25% of the bounded window.
-A2T_SCOPE_HISTORY_BASE = "8568fad2b99b01d315cb3814ff6e4324018f8d68"
+# soft budget fires, retaining roughly 25% of the bounded window. Do not raise
+# A2T_SCOPE_HISTORY_LIMIT.
+A2T_SCOPE_HISTORY_BASE = "204ca355fe60fc1dbcde3c3a41496d090e5ccf59"
 A2T_INTEGRATED_PATCH_EQUIVALENT = "bc1cfaa0aacc881da4c3753ca9d3862f55b571c9"
 
 # How many scope-touching revisions the rolling-base-to-source window may carry.
@@ -3645,6 +3646,65 @@ def a2t_scope_history_headroom(
         "headroom": A2T_SCOPE_HISTORY_LIMIT - count,
         "budget": int(A2T_SCOPE_HISTORY_LIMIT * A2T_SCOPE_HEADROOM_RATIO),
     }
+
+
+_OBJECT_ID_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_A2T_EVENTS_WITH_BOUND_BASE = frozenset({"pull_request", "merge_group", "workflow_dispatch"})
+
+
+def a2t_scope_touched_by_event(
+    repository: Path, source_revision: str, scope_paths: set[str]
+) -> bool:
+    """Return whether the current event may change an A2T scope path.
+
+    The soft history budget is waived only for a run that is proven not to touch
+    the scope. The proof needs a base the workflow took from the event (a pull
+    request's merge ref, a merge group, or a verified ``pr_number`` dispatch's
+    merge commit) and that is also the first parent of the checked-out merge
+    tree. A value that is not an exact commit ID, is not that first parent, or
+    is absent keeps the budget enforced, so a wrong or missing base never waives
+    it. Push and other history checks always enforce.
+    """
+    if os.environ.get("GITHUB_EVENT_NAME") not in _A2T_EVENTS_WITH_BOUND_BASE:
+        return True
+    base = os.environ.get("PULP_A2T_SCOPE_DIFF_BASE", "")
+    if not _OBJECT_ID_PATTERN.fullmatch(base):
+        return True
+    try:
+        first_parent = _git_text(repository, "rev-parse", "--verify", f"{source_revision}^1^{{commit}}")
+        base_commit = _git_text(repository, "rev-parse", "--verify", f"{base}^{{commit}}")
+    except ValueError:
+        return True
+    if first_parent != base_commit or base_commit != base:
+        return True
+    completed = subprocess.run(
+        ["git", "diff", "--quiet", base, source_revision, "--", *sorted(scope_paths)],
+        cwd=repository,
+        check=False,
+        capture_output=True,
+    )
+    if completed.returncode not in (0, 1):
+        raise ValueError("cannot determine whether the event changes an A2T scope path")
+    return completed.returncode == 1
+
+
+def a2t_history_budget_failure(headroom: dict[str, Any], scope_touched: bool) -> str | None:
+    """Return why the scope-history count fails, or None when it passes.
+
+    Past the hard limit every run fails. Between the soft budget and the limit
+    only a run that may touch an A2T scope path fails, so unrelated changes keep
+    landing while the re-pin is scheduled.
+    """
+    count, limit, budget = headroom["count"], headroom["limit"], headroom["budget"]
+    if count > limit:
+        return f"A2T scope-touching history is at {count} revisions, past its {limit} hard limit"
+    if count > budget and scope_touched:
+        return (
+            f"A2T scope-touching history is at {count} revisions of a {limit} limit, "
+            f"past the {A2T_SCOPE_HEADROOM_RATIO:.0%} soft budget, and this run may "
+            "change an A2T scope path"
+        )
+    return None
 
 
 def a2t_scope_path_headroom(

@@ -117,6 +117,8 @@
     },
     "audio-headless-debug": {
       "paths": [
+        "tools/probe-guard/**",
+        "tools/scripts/probe_guard_lint.py",
         "tools/audio/analysis/**",
         "core/format/include/pulp/format/headless.hpp",
         ".agents/skills/audio-headless-debug/**"
@@ -538,6 +540,13 @@
     "playback": {
       "paths": [
         "core/playback/**",
+        "core/audio/include/pulp/audio/format_registry.hpp",
+        "core/audio/src/codecs.c",
+        "core/audio/src/format_registry.cpp",
+        "core/audio/src/ogg_reader.cpp",
+        "core/audio/src/stb_vorbis_impl.c",
+        "tools/timeline/src/timeline_project_loader.cpp",
+        "examples/timeline-phase1/*audio_player*",
         "core/format/include/pulp/format/playback_context_projection.hpp",
         "test/test_playback_*.cpp",
         "test/test_timeline_replay_golden.cpp",

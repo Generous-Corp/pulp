@@ -645,8 +645,12 @@ before a downstream re-export.
 When aligning an attested re-cut within the same milestone, compare each
 platform's release URL and archive digest with Vellum's renderer lock.
 The Linux x64 asset's release tag also feeds the visual-harness Dockerfile.
-Android closure exports use the manifest's prebuilt selectors for both ABIs;
-normal Android builds can still use the source builder.
+Android closure exports use the manifest's prebuilt selectors for both ABIs.
+For x64, the fetcher accepts `android-x86_64` and reads the identically named
+`release_assets` key. With `android-x64`, the plain fetch warns and exits 0
+without fetching. Keyed-cache mode returns an error. Normal Android builds
+can use the source builder.
+The fetcher keeps each selector's archive layout in one table (`_PLATFORM_LAYOUT`), and `test_fetch_skia_for_release.py` pins both Android layouts and manifest keys. A new selector needs a row in the layout table and in `MATRIX_TO_MANIFEST`, or the fetch exits on an unknown selector.
 
 The Skia and V8 fetchers download through the shared `tools/scripts/download_retry.py`
 policy (6 attempts, 5-60s jittered backoff, 5xx/timeouts only; 4xx and sha256
@@ -804,3 +808,23 @@ lacks the field. Rules that keep the anchor honest:
 ## Commit IDs are 40 or 64 hex
 
 `pulp_lock_update.py`, `validate_hosts.py`, `validate_render_update.py`, `build-skia.sh` and `verify_skia_m153_capabilities.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pin.
+
+## The release dispatch guard is covered by a behavioural test
+
+`test_release_workflow_test_step.py` now executes the `release-cli.yml` tag guard against a fake `gh` instead of only matching its text. Keep that test when changing the guard; it is the only place the exact-tag-ref rule is proven to refuse.
+
+## A matched V8 fetch in CI needs a GitHub token before any request
+
+`fetch_v8_for_release.py` exits before any network request for a
+`chromium-milestone` pair when `GITHUB_ACTIONS` is set and neither `GH_TOKEN`
+nor `GITHUB_TOKEN` is, so a release job fails early instead of hitting a 403
+late. Outside CI it prints a one-line warning and fetches anonymously within
+GitHub's rate limit, so local and external-cloner use is unchanged.
+
+## The release-path darwin leg runs nightly, not per PR
+
+`release-path-pr-gate.yml` builds darwin-arm64 only on its daily schedule and on `workflow_dispatch`; a PR or merge-queue batch builds linux-x64 alone. After a Skia, Dawn or V8 pin change, dispatch the workflow to prove the darwin leg before the tag, rather than expecting the PR run to cover it.
+
+## iOS archives come from the attested release
+
+The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.

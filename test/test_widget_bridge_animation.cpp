@@ -4,6 +4,7 @@
 // pulp-motion-bench harness output.
 
 #include "../core/view/src/widget_bridge/bridge_dispatch.hpp"
+#include "support/address_sanitizer_build.hpp"
 #include "support/unique_temp_dir.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1041,6 +1042,31 @@ TEST_CASE("WidgetBridge runs the after-dispatch hook once the outermost batch re
     CHECK(engine.evaluate("batches").getWithDefault<int>(-1) == 1);
 }
 
+// Checks why a self-recursive dispatch stopped. The bridge's own depth cap must
+// have ended it with runs == cap. The engine's stack check may end it sooner
+// only under AddressSanitizer, whose larger frames can exhaust the stack before
+// the cap, and only when the engine reports a stack overflow. A bridge cap that
+// fires early is a bug and must still fail, whatever the build.
+static void check_depth_cap_stop(ScriptEngine& engine, int runs, int cap) {
+    const bool bridge_capped =
+        engine.evaluate("__pulpLastDispatchError__.indexOf('dispatch nested more than') >= 0")
+            .getWithDefault<bool>(false);
+    const bool stack_overflow =
+        engine.evaluate("__pulpLastDispatchError__.indexOf('stack overflow') >= 0")
+            .getWithDefault<bool>(false);
+    CHECK((bridge_capped || stack_overflow));
+#if !defined(_WIN32)
+    // The stack holds the whole cap here, so the cap is what ended it.
+    if (bridge_capped || !pulp::test::kAddressSanitizerBuild)
+        CHECK(runs == cap);
+    else
+        CHECK(runs < cap);
+#else
+    (void)runs;
+    (void)cap;
+#endif
+}
+
 TEST_CASE("WidgetBridge refuses a dispatch nested past the depth cap and reports it",
           "[view][bridge][event-batch]") {
     ScriptEngine engine;
@@ -1070,16 +1096,9 @@ TEST_CASE("WidgetBridge refuses a dispatch nested past the depth cap and reports
     const int cap = engine.evaluate("__pulpMaxDispatchDepth__").getWithDefault<int>(-2);
     CHECK(runs >= 8);
     CHECK(runs <= cap);
-#if !defined(_WIN32)
-    // The stack holds the whole cap here, so the cap is what ended it.
-    CHECK(runs == cap);
-#endif
+    check_depth_cap_stop(engine, runs, cap);
     CHECK(engine.evaluate("__pulpDispatchErrorCount__ - errors_before").getWithDefault<int>(-1) >=
           1);
-    CHECK(engine
-              .evaluate("__pulpLastDispatchError__.indexOf('dispatch nested more than') >= 0 || "
-                        "__pulpLastDispatchError__.indexOf('stack overflow') >= 0")
-              .getWithDefault<bool>(false));
     CHECK(engine.evaluate("__pulpDispatchDepth__").getWithDefault<int>(-1) == 0);
 }
 
@@ -1109,9 +1128,7 @@ TEST_CASE("WidgetBridge refuses a callback-only dispatch nested past the depth c
     const int cap = engine.evaluate("__pulpMaxDispatchDepth__").getWithDefault<int>(-2);
     CHECK(runs >= 8);
     CHECK(runs <= cap);
-#if !defined(_WIN32)
-    CHECK(runs == cap);
-#endif
+    check_depth_cap_stop(engine, runs, cap);
     CHECK(engine.evaluate("__pulpDispatchErrorCount__ - errors_before").getWithDefault<int>(-1) >=
           1);
     CHECK(engine

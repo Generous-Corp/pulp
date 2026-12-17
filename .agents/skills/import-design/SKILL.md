@@ -1889,6 +1889,10 @@ so the trap is self-documenting — but the note is a signpost, not a fix: still
 build-gpu/tools/import-design/pulp-svg-probe faithful.svg out.png 1356 781
 python3 tools/figma-import/verify_region.py source.png out.png 80 9.0   # → ~1.08/255 = 1:1
 ```
+`pulp-svg-probe` calls the shared probe launch guard, so run it from a cmux shell
+(not under lldb or over ssh), or it exits 77 rather than risk a Removable
+Volumes prompt for a file under `/Volumes/*`; see the audio-headless-debug
+skill's launch-guard section for the alternatives.
 This is how Musical Typing was proven 1:1 (1.08/255 vs the design). Pulp's
 SkSVGDOM **does** render Figma's effects-heavy SVG (67 filters, 61 masks)
 faithfully — the export and the SkSVGDOM render are both fine; only the
@@ -6996,6 +7000,10 @@ Note that a pack may still SHIP `.ring` / `.pointer` components while the brief
 tells generated panels not to use them — hand-authored panels and other lanes
 consume the same pack. A component existing in the stylesheet is not permission
 for the generated lane to use it.
+
+## Browser-capture integration width
+
+`tools/import-design/browser_capture/run_integration.mjs` sizes how many real-Chrome integration files run at once: one per `CORES_PER_BROWSER` (3) guest cores, further bounded by the declared memory lease. Four browsers on the 8-core merge-group runner starved a resize-sensitive capture past its deadline, so do not raise the width to "use idle cores"; a capture timeout on a wide runner is a width problem before it is a code problem.
 
 ## Native-import gotchas
 
