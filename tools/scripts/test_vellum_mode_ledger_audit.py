@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static controls for the Windows Vellum test retirement audit."""
+"""Static controls for the platform Vellum test retirement audit."""
 from collections import Counter
 from pathlib import Path
 import re
@@ -333,6 +333,55 @@ cmake_language(EVAL CODE "
 
         repository = minimum((ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertLessEqual(minimum(vellum_mode_ledger_audit.HARNESS), repository)
+
+
+class LinuxLedgerAuditTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rows = audit(ROOT, "linux")
+        cls.by_name = {name: status for name, status, _, _ in cls.rows}
+
+    def test_linux_inventory_has_host_classifications(self):
+        self.assertEqual(self.by_name["pulp-test-linux-backends"], "needs-porting")
+        self.assertEqual(self.by_name["pulp-test-native-gl-surface-x11"], "needs-porting")
+        self.assertEqual(self.by_name["pulp-test-plugin-view-host-factory"], "needs-porting")
+        self.assertEqual(self.by_name["pulp-test-text-accessibility-linux"], "needs-porting")
+        self.assertEqual(self.by_name["pulp-test-x11-resize-echo"], "needs-porting")
+        self.assertEqual(self.by_name["pulp-test-native-x11-translate"], "runs-fine")
+
+    def test_linux_cli_prints_inventory_and_check_is_clean(self):
+        tool = str(ROOT / "tools/scripts/vellum_mode_ledger_audit.py")
+        listing = subprocess.run(
+            [sys.executable, tool, "--platform", "linux"],
+            capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertEqual(listing.stdout, render(self.rows))
+        checked = subprocess.run(
+            [sys.executable, tool, "--platform", "linux", "--check"],
+            capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_platform_branch_is_seen_only_by_linux_profile(self):
+        fixture = """
+if(LINUX OR CMAKE_SYSTEM_NAME STREQUAL \"Linux\")
+    add_test(NAME linux-only COMMAND python)
+endif()
+if(WIN32)
+    add_test(NAME windows-only COMMAND python)
+endif()
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = checkout_with(directory, fixture)
+            linux = {name for name, *_ in audit(root, "linux")}
+            windows = {name for name, *_ in audit(root, "windows")}
+            self.assertIn("linux-only", linux)
+            self.assertNotIn("linux-only", windows)
+            self.assertIn("windows-only", windows)
+            self.assertNotIn("windows-only", linux)
+
+    def test_unknown_platform_is_refused(self):
+        with self.assertRaises(ValueError):
+            audit(ROOT, "freebsd")
 
 
 if __name__ == "__main__":

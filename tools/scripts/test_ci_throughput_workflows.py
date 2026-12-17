@@ -1006,5 +1006,138 @@ else:
         )
 
 
+class HostedAdvisoryTriggerPolicyTests(unittest.TestCase):
+    """Non-required, zero-catch hosted jobs stay off pull_request and merge_group.
+
+    A job here ran hundreds of hosted minutes a week and never failed (or never
+    passed), and none is a required check. They run on push to main, the
+    schedule and manual dispatch.
+    """
+
+    NO_PR_WORKFLOWS = {
+        "sanitizers": SANITIZERS,
+        "codeql": ROOT / ".github" / "workflows" / "codeql-advanced.yml",
+    }
+    FORBIDDEN = ("pull_request", "pull_request_target", "merge_group")
+
+    @staticmethod
+    def forbidden_triggers(workflow: dict) -> list[str]:
+        # PyYAML reads the bare `on:` key as boolean True.
+        triggers = workflow.get(True, workflow.get("on")) or {}
+        return [t for t in HostedAdvisoryTriggerPolicyTests.FORBIDDEN if t in triggers]
+
+    def test_advisory_workflows_do_not_run_on_pull_requests(self) -> None:
+        for name, path in self.NO_PR_WORKFLOWS.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(self.forbidden_triggers(load_workflow(path)), [])
+
+    def test_negative_control_detects_a_pull_request_trigger(self) -> None:
+        self.assertEqual(
+            self.forbidden_triggers({True: {"push": {}, "pull_request": {}}}),
+            ["pull_request"],
+        )
+
+    def test_iwyu_pull_requests_only_for_its_own_machinery(self) -> None:
+        triggers = load_workflow(ROOT / ".github" / "workflows" / "iwyu.yml")[True]
+        self.assertNotIn("merge_group", triggers)
+        self.assertEqual(
+            sorted(triggers["pull_request"]["paths"]),
+            sorted(
+                [
+                    ".github/workflows/iwyu.yml",
+                    ".iwyu-mappings.imp",
+                    "tools/scripts/iwyu_annotate.py",
+                    "tools/scripts/test_iwyu_annotate.py",
+                ]
+            ),
+        )
+
+    def test_release_path_gate_builds_darwin_only_off_the_pr_path(self) -> None:
+        path = ROOT / ".github" / "workflows" / "release-path-pr-gate.yml"
+        workflow = load_workflow(path)
+        self.assertIn("schedule", workflow[True])
+        include = workflow["jobs"]["release-build"]["strategy"]["matrix"]["include"]
+        # The expression picks linux-only for pull_request and merge_group.
+        self.assertIn(
+            "(github.event_name == 'pull_request' || github.event_name == 'merge_group') &&",
+            include,
+        )
+        linux_only, both = include.split(" || '[", 1)
+        self.assertNotIn("darwin-arm64", linux_only)
+        self.assertIn("darwin-arm64", both)
+
+    # -- release-path gate: concurrency, reporting and schedule eligibility --
+
+    RELEASE_PATH = ROOT / ".github" / "workflows" / "release-path-pr-gate.yml"
+
+    @staticmethod
+    def _expr(text: str, event: str, repo: str = "Generous-Corp/pulp",
+              primary: str = "Generous-Corp/pulp", ref: str = "refs/heads/main") -> object:
+        """Evaluate the small ${{ }} subset the gate uses (no calls, no !)."""
+        text = text.strip()
+        if text.startswith("${{") and text.endswith("}}"):
+            text = text[3:-2].strip()
+        for src, val in (
+            ("github.event_name", repr(event)),
+            ("github.repository", repr(repo)),
+            ("vars.PULP_PRIMARY_REPO", repr(primary)),
+            ("github.workflow", repr("wf")),
+            ("github.ref", repr(ref)),
+        ):
+            text = text.replace(src, val)
+        text = text.replace("&&", " and ").replace("||", " or ").replace("!=", " != ")
+        return eval(text, {"__builtins__": {}}, {"true": True, "false": False})  # noqa: S307 - fixed workflow text
+
+    @staticmethod
+    def _group(group: str, event: str, ref: str = "refs/heads/main") -> str:
+        return (group.replace("${{ github.workflow }}", "wf")
+                .replace("${{ github.event_name }}", event)
+                .replace("${{ github.ref }}", ref))
+
+    def test_release_path_schedule_and_dispatch_never_share_a_cancelling_group(self) -> None:
+        conc = load_workflow(self.RELEASE_PATH)["concurrency"]
+        sched = self._group(conc["group"], "schedule")
+        disp = self._group(conc["group"], "workflow_dispatch")
+        self.assertNotEqual(sched, disp)
+        for event, cancels in (("pull_request", True), ("merge_group", True),
+                               ("schedule", False), ("workflow_dispatch", False)):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    bool(self._expr(str(conc["cancel-in-progress"]), event)), cancels)
+        # Negative control: the earlier key puts both on one group.
+        old = "release-path-pr-gate-${{ github.workflow }}-${{ github.ref }}"
+        self.assertEqual(self._group(old, "schedule"), self._group(old, "workflow_dispatch"))
+
+    def test_release_path_nightly_reports_through_the_offgate_reporter(self) -> None:
+        job = load_workflow(self.RELEASE_PATH)["jobs"]["offgate-report"]
+        self.assertEqual(job["uses"], "./.github/workflows/offgate-report.yml")
+        self.assertEqual(job["with"]["lane"], "release-path-nightly")
+        self.assertEqual(job["if"], "always()")
+        report = job["with"]["report_issue"]
+        self.assertFalse(self._expr(report, "pull_request"))
+        self.assertTrue(self._expr(report, "schedule"))
+        self.assertFalse(self._expr(report, "workflow_dispatch"))
+        self.assertFalse(self._expr(report, "schedule", repo="someone/fork"))
+        lanes = json.loads((ROOT / "tools" / "ci" / "offgate-lanes.json").read_text(encoding="utf-8"))["lanes"]
+        lane = next(l for l in lanes if l["lane"] == "release-path-nightly")
+        self.assertEqual((lane["workflow"], lane["job"], lane["event"]),
+                         ("release-path-pr-gate.yml", "offgate-report", "schedule"))
+
+    def test_release_path_schedule_runs_in_the_primary_repo_not_a_fork(self) -> None:
+        guard = load_workflow(self.RELEASE_PATH)["jobs"]["classify"]["if"]
+        self.assertTrue(self._expr(guard, "schedule"))
+        self.assertFalse(self._expr(guard, "schedule", repo="someone/fork"))
+        self.assertTrue(self._expr(guard, "workflow_dispatch", repo="someone/fork"))
+        self.assertTrue(self._expr(guard, "pull_request", repo="someone/fork"))
+        # Negative control: with the guard removed a fork's schedule builds, so
+        # the assertion above would fail.
+        self.assertTrue(self._expr("true", "schedule", repo="someone/fork"))
+
+
+    def test_build_merge_group_omits_the_advisory_linux_leg(self) -> None:
+        text = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+        self.assertIn('if macos_only or EVENT_NAME == "merge_group":', text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,16 @@
       "area": "ci",
       "max_hours": 48,
       "event": "schedule"
+    },
+    {
+      "lane": "release-path-nightly",
+      "workflow": "release-path-pr-gate.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "macos",
+      "area": "ci",
+      "max_hours": 36,
+      "event": "schedule"
     }
   ]
 }

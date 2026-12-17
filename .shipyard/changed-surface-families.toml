@@ -10848,6 +10848,7 @@ tests = [
   "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
+  "vellum-mode-ledger-linux-audit",
   "vellum-mode-ledger-windows-audit",
   "vellum-watch-preflight-selftest",
   "wide-non-native-selftest",
