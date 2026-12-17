@@ -2,6 +2,7 @@
 #include "timeline_command_test_helpers.hpp"
 
 #include <pulp/timeline/schema_registry.hpp>
+#include <pulp/timeline/schema_json.hpp>
 #include <pulp/timeline/serialize.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -243,7 +244,7 @@ TEST_CASE("A decoded mixer outside the authored range is refused", "[timeline][m
 
 TEST_CASE("Set track mixer command reduces, inverts, and replays", "[timeline][mixer][command]") {
     const auto original = mixer_project(TrackMixer{});
-    const TrackMixer replacement{0.5f, 0.25f};
+    const TrackMixer replacement{0.5f, 0.25f, true, true, true, true};
     REQUIRE(equivalent(Command{SetTrackMixer{{3}, {4}, {}, replacement}},
                        Command{SetTrackMixer{{3}, {4}, {}, replacement}}));
     REQUIRE_FALSE(equivalent(Command{SetTrackMixer{{3}, {4}, {}, replacement}},
@@ -404,4 +405,34 @@ TEST_CASE("Remapping a track carries the tuning it overrides the project's with"
     const auto untuned = take_result(Track::create(TrackInput{.id = {7}, .name = "untuned track"}));
     REQUIRE_FALSE(untuned.tuning().has_value());
     REQUIRE_FALSE(take_result(remap_ids(untuned, allocator)).track.tuning().has_value());
+}
+
+TEST_CASE("Track mixer flags persist and individually refuse downgrade",
+          "[timeline][mixer][migration]") {
+    constexpr std::uint32_t previous = 9;
+    REQUIRE(current_track_version() == previous + 1);
+    const auto schemas = registry();
+    const auto migrate = [&](std::uint32_t from, std::uint32_t to, std::string_view bytes) {
+        return schemas.migrate(SchemaDomain::Document, "pulp.timeline.track", from, to, bytes, {});
+    };
+    const auto plain = track_envelope(serialized(mixer_project({.gain_linear = 0.5f})));
+    const auto old = take_result(migrate(previous + 1, previous, plain));
+    REQUIRE(take_result(migrate(previous, previous + 1, old)) == plain);
+    auto explicit_false = plain;
+    const auto pan = explicit_false.find(R"("pan_bits")");
+    REQUIRE(pan != std::string::npos);
+    explicit_false.insert(pan, R"("muted":false,)");
+    REQUIRE(take_result(migrate(previous + 1, previous, explicit_false)) == old);
+    for (const auto mixer : {TrackMixer{.muted = true}, TrackMixer{.soloed = true},
+                             TrackMixer{.solo_safe = true}, TrackMixer{.phase_inverted = true}}) {
+        auto document = serialized(mixer_project(mixer));
+        REQUIRE(track_of(take_result(deserialize_project(document, schemas))).mixer() == mixer);
+        REQUIRE_FALSE(migrate(previous + 1, previous, track_envelope(document)));
+        const std::string stamp = R"("type_name":"pulp.timeline.track","version":10)";
+        const auto offset = document.find(stamp);
+        REQUIRE(offset != std::string::npos);
+        document.replace(offset, stamp.size(), R"("type_name":"pulp.timeline.track","version":9)");
+        REQUIRE_FALSE(deserialize_project(document, schemas));
+        REQUIRE_FALSE(peek_project_summary(document, schemas));
+    }
 }

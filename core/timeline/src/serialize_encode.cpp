@@ -801,12 +801,18 @@ bool write_track(EncodeContext& context, const Track& track) {
             }
             // A default mixer is written as absence, so a document that never
             // touched a fader stays byte-identical to its pre-mixer form.
-            if (track.mixer() != TrackMixer{}) {
+            const auto mixer = track.mixer();
+            if (mixer != TrackMixer{}) {
                 if (!context.writer.append(",\"mixer\":{\"gain_linear_bits\":") ||
-                    !context.writer.u64(std::bit_cast<std::uint32_t>(track.mixer().gain_linear),
-                                        true) ||
+                    !context.writer.u64(std::bit_cast<std::uint32_t>(mixer.gain_linear), true))
+                    return false;
+                if ((mixer.muted && !context.writer.append(",\"muted\":true")) ||
                     !context.writer.append(",\"pan_bits\":") ||
-                    !context.writer.u64(std::bit_cast<std::uint32_t>(track.mixer().pan), true) ||
+                    !context.writer.u64(std::bit_cast<std::uint32_t>(mixer.pan), true) ||
+                    (mixer.phase_inverted &&
+                     !context.writer.append(",\"phase_inverted\":true")) ||
+                    (mixer.solo_safe && !context.writer.append(",\"solo_safe\":true")) ||
+                    (mixer.soloed && !context.writer.append(",\"soloed\":true")) ||
                     !context.writer.character('}'))
                     return false;
             }

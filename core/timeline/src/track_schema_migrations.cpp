@@ -1,6 +1,7 @@
 #include "track_schema_migrations.hpp"
 
 #include "track_schema_policy.hpp"
+#include "track_mixer_fields.hpp"
 
 #include <algorithm>
 #include <array>
@@ -569,6 +570,71 @@ migrate_track_v9_to_v8(std::string_view source, BoundedJsonSink& output, const v
         return migration_fail<SchemaWriteSuccess>();
     apply_raw_edits(source, edits, output);
     return runtime::Ok(SchemaWriteSuccess{});
+}
+
+namespace {
+
+runtime::Result<SchemaWriteSuccess, PersistenceError>
+migrate_mixer_flags(std::string_view source, BoundedJsonSink& output, bool upgrading) noexcept {
+    const auto parsed = parse_json(source);
+    if (!parsed)
+        return migration_fail<SchemaWriteSuccess>();
+    auto root = parsed.value()->root();
+    auto* data = mutable_member(root, "data");
+    const auto* version = member(root, "version");
+    const auto from = upgrading ? track_schema_policy.modulation_introduced_version
+                                : track_schema_policy.mixer_flags_introduced_version;
+    if (!data || !version || !valid_version(*version, from) ||
+        !valid_track_data_shape(*data, from))
+        return migration_fail<SchemaWriteSuccess>();
+
+    const auto* mixer = member(*data, "mixer");
+    std::size_t default_fields = 0;
+    if (mixer) {
+        for (const auto& field : track_mixer_flags) {
+            const auto* value = member(*mixer, field.first);
+            if (!value)
+                continue;
+            if (upgrading || value->kind != JsonValue::Kind::Boolean || value->boolean)
+                return migration_fail<SchemaWriteSuccess>();
+            ++default_fields;
+        }
+    }
+    const std::string_view to = upgrading ? "10" : "9";
+    if (default_fields == 0) {
+        std::array edits{RawEdit{version->begin, version->end, to}};
+        if (!valid_raw_edits(source, edits))
+            return migration_fail<SchemaWriteSuccess>();
+        apply_raw_edits(source, edits, output);
+    } else {
+        const auto* gain = member(*mixer, "gain_linear_bits");
+        const auto* pan = member(*mixer, "pan_bits");
+        if (!gain || !pan || mixer->object.size() != default_fields + 2)
+            return migration_fail<SchemaWriteSuccess>();
+        std::string older_mixer = "{\"gain_linear_bits\":";
+        older_mixer.append(source.substr(gain->begin, gain->end - gain->begin));
+        older_mixer.append(",\"pan_bits\":");
+        older_mixer.append(source.substr(pan->begin, pan->end - pan->begin));
+        older_mixer.append("}");
+        std::array edits{RawEdit{mixer->begin, mixer->end, older_mixer},
+                         RawEdit{version->begin, version->end, to}};
+        if (!valid_raw_edits(source, edits))
+            return migration_fail<SchemaWriteSuccess>();
+        apply_raw_edits(source, edits, output);
+    }
+    return runtime::Ok(SchemaWriteSuccess{});
+}
+
+} // namespace
+
+runtime::Result<SchemaWriteSuccess, PersistenceError>
+migrate_track_v9_to_v10(std::string_view source, BoundedJsonSink& output, const void*) noexcept {
+    return migrate_mixer_flags(source, output, true);
+}
+
+runtime::Result<SchemaWriteSuccess, PersistenceError>
+migrate_track_v10_to_v9(std::string_view source, BoundedJsonSink& output, const void*) noexcept {
+    return migrate_mixer_flags(source, output, false);
 }
 
 } // namespace pulp::timeline::detail
