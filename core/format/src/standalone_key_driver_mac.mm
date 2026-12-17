@@ -164,11 +164,15 @@ bool deliver_synthetic_key(void* native_content_view, const KeySequenceStep& ste
         // event is silently discarded when the window is not key, which is the
         // normal state for an unattended/headless run. The methods invoked are
         // the same ones AppKit calls, so the host's real path still executes.
-        if (![view performKeyEquivalent:down])
-            [view keyDown:down];
+        if (![view performKeyEquivalent:down]) {
+            NSResponder* responder = view.window.firstResponder ?: view;
+            [responder keyDown:down];
+        }
 
-        if (NSEvent* up = make_key_event(view, step, NSEventTypeKeyUp))
-            [view keyUp:up];
+        if (NSEvent* up = make_key_event(view, step, NSEventTypeKeyUp)) {
+            NSResponder* responder = view.window.firstResponder ?: view;
+            [responder keyUp:up];
+        }
     }
     return true;
 }

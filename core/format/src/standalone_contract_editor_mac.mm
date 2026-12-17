@@ -767,6 +767,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
     window.contentView = content;
     [content release];
+    // Give contract-only editors a default before allowing the attached
+    // native editor to choose a responder of its own.
+    [window makeFirstResponder:content];
     PulpStandaloneContractWindowDelegate* delegate =
         [[PulpStandaloneContractWindowDelegate alloc] init];
     delegate->session = session.get();
@@ -786,7 +789,6 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     for (auto* panel : options.panels)
         panel->set_primary_window((__bridge void*)window);
     session->set_scale(window.backingScaleFactor);
-    [window makeFirstResponder:content];
     menu_late->window = window;
     if (options.on_window_ready)
         options.on_window_ready((__bridge void*)window);
