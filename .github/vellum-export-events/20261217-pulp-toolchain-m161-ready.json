@@ -7,9 +7,11 @@
   "paths": [
     "core/render/src/graphite_image_provider.hpp"
   ],
-  "vellum_inherits": true,
-  "rationale": "Preserves the full 64-bit SkImage ID in the shared Graphite image-provider cache key so Chromium 161 image identities cannot collide. The next Vellum re-export should carry this compatibility fix.",
+  "vellum_inherits": false,
+  "rationale": "Preserves the full 64-bit SkImage ID in Pulp Graphite cache keys for Chromium 161 compatibility. Vellum owns its transferred framework copy, so this Pulp-only edit does not inherit; Vellum can re-port the equivalent fix in framework/ if needed.",
   "covers_commits": [
     "ae3adb06e7218c4e085594068c556124d0f9ff79"
-  ]
+  ],
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum owns its framework copy and this Pulp readiness change transfers no authority."
 }
