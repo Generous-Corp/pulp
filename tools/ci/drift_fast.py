@@ -259,7 +259,7 @@ def _fragment_entry(name: str, repo: pathlib.Path) -> dict[str, Any] | None:
     files = ["{repo}/" + s for s in sources if isinstance(s, str) and s]
     if not files:
         return None
-    return {"name": name, "raw": True, "argv": ["python3", *files]}
+    return {"name": name, "raw": True, "argv": [sys.executable, *files]}
 
 
 def is_prose(path: str) -> bool:
