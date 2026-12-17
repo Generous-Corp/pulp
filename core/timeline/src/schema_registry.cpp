@@ -382,6 +382,9 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                                {"follow", SchemaValueKind::Object},
                                {"id", SchemaValueKind::U64String},
                                {"launch_quantize", SchemaValueKind::Object}}));
+    schemas.push_back(builtin("pulp.timeline.track_mixer", SchemaDomain::Document,
+                              {{"gain_linear_bits", SchemaValueKind::U64String},
+                               {"pan_bits", SchemaValueKind::U64String}}));
     auto track = builtin(std::string(detail::track_schema_policy.type_name), SchemaDomain::Document,
                          {{"active_take_lane_id", SchemaValueKind::U64String},
                           {"automation_lanes", SchemaValueKind::Array},
@@ -390,7 +393,7 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
                           {"freeze", SchemaValueKind::Object, false},
                           {"id", SchemaValueKind::U64String},
                           {"macros", SchemaValueKind::Array, false},
-                          {"mixer", SchemaValueKind::Object, false},
+                          {"mixer", SchemaValueKind::Object, false, "pulp.timeline.track_mixer"},
                           {"modulation_routes", SchemaValueKind::Array, false},
                           {"modulators", SchemaValueKind::Array, false},
                           {"name", SchemaValueKind::String},

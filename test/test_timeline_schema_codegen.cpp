@@ -94,6 +94,40 @@ TEST_CASE("schema manifest carries migration edges", "[timeline][codegen]") {
     REQUIRE(contains(manifest, "\"from\":2,\"to\":3"));
 }
 
+TEST_CASE("schema manifest describes track mixer gain and pan", "[timeline][codegen]") {
+    const std::string manifest = emit();
+    auto parsed = parse_json(manifest);
+    REQUIRE(parsed.has_value());
+    const auto* defs = parsed.value()->root().find("$defs");
+    REQUIRE(defs != nullptr);
+    const auto* track = defs->find("pulp.timeline.track");
+    REQUIRE(track != nullptr);
+    const auto* track_properties = track->find("properties");
+    REQUIRE(track_properties != nullptr);
+    const auto* mixer = track_properties->find("mixer");
+    REQUIRE(mixer != nullptr);
+    const auto* mixer_ref = mixer->find("$ref");
+    REQUIRE(mixer_ref != nullptr);
+    REQUIRE(mixer_ref->scalar == "#/$defs/pulp.timeline.track_mixer");
+
+    const auto* definition = defs->find("pulp.timeline.track_mixer");
+    REQUIRE(definition != nullptr);
+    const auto* properties = definition->find("properties");
+    REQUIRE(properties != nullptr);
+    const auto* required = definition->find("required");
+    REQUIRE(required != nullptr);
+    REQUIRE(required->array.size() == 2);
+    REQUIRE(required->array[0].scalar == "gain_linear_bits");
+    REQUIRE(required->array[1].scalar == "pan_bits");
+    for (const auto* name : {"gain_linear_bits", "pan_bits"}) {
+        const auto* field = properties->find(name);
+        REQUIRE(field != nullptr);
+        const auto* kind = field->find("x-pulp-kind");
+        REQUIRE(kind != nullptr);
+        REQUIRE(kind->scalar == "U64String");
+    }
+}
+
 TEST_CASE("schema manifest is self-identifying", "[timeline][codegen]") {
     const std::string manifest = emit();
     REQUIRE(contains(manifest, "pulp-timeline-schema-emit"));
