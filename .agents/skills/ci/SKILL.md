@@ -14449,6 +14449,10 @@ commit that is not on Pulp main.
 
 - The defaults are linux-x64. Another platform passes `platform`,
   `runs_on_json`, `toolchain_command`, `skia_platform` and `renderer_asset`.
+- Android closure exports use the pinned NDK at API 26 and fetch Skia for
+  the selected ABI. If the hosted image defaults to a different NDK, use
+  `toolchain_command` to install the pinned revision and write its
+  `ANDROID_NDK_ROOT` to `GITHUB_ENV` for the configure step.
 - The configure is the plain Release GPU Skia one the Darwin closures came
   from. Adding options changes the closure and the record's options digest.
 - The artifact is the input to Vellum's `tools/mirror/write_platform_record.py`;
