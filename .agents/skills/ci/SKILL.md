@@ -1465,6 +1465,9 @@ Run `tools/scripts/gates.sh --bootstrap origin/main` to install the declared
 dependencies in `~/.local/share/pulp/gates-python`. Set
 `PULP_GATES_PYTHON_VENV` to use another venv location. Keep source-only
 selftests on the standard library so they can run in CI without this venv.
+Bootstrap also tries the original `PYTHON` command or path as its venv base:
+an override can meet the version floor while still needing the declared modules.
+Do not replace that override with the picker's fallback before bootstrap runs.
 
 ## Every test file must run somewhere
 

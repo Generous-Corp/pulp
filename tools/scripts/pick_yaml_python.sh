@@ -16,12 +16,20 @@ pulp_gate_python_has_deps() {
     "$cand" -c "import sys; import ${imports}; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1
 }
 
+pulp_gate_python_override() {
+    if [[ "${PYTHON:-}" == */* ]]; then
+        printf '%s\n' "$PYTHON"
+    elif [ -n "${PYTHON:-}" ]; then
+        command -v "$PYTHON" 2>/dev/null || true
+    fi
+}
+
 pulp_pick_yaml_python() {
     local first="" cand imports
     local list="${PULP_PYTHON_CANDIDATES:-}"
     imports="$(pulp_gate_python_imports)"
     if [ -n "${PYTHON:-}" ]; then
-        if [[ "$PYTHON" == */* ]]; then cand="$PYTHON"; else cand="$(command -v "$PYTHON" 2>/dev/null || true)"; fi
+        cand="$(pulp_gate_python_override)"
         if pulp_gate_python_has_deps "$cand"; then printf '%s\n' "$cand"; return 0; fi
         echo "gate Python warning: PYTHON=$PYTHON lacks declared gate dependencies (${imports}); selecting another interpreter" >&2
     fi
@@ -43,7 +51,9 @@ pulp_bootstrap_gate_python() {
     local target="${PULP_GATES_PYTHON_VENV:-$HOME/.local/share/pulp/gates-python}" base="" cand
     local list="${PULP_PYTHON_CANDIDATES:-}"
     [ -z "$list" ] && list="$(command -v python3 2>/dev/null || true) /opt/homebrew/bin/python3 /usr/local/bin/python3 $(ls /opt/homebrew/bin/python3.* 2>/dev/null | sort -rV | tr '\n' ' ')"
-    for cand in $list; do
+    # The override may need dependencies installed, but can still create the
+    # venv. Keep its resolved path as one argument, including spaces.
+    for cand in "$(pulp_gate_python_override)" $list; do
         if [ -x "$cand" ] && "$cand" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' >/dev/null 2>&1; then base="$cand"; break; fi
     done
     if [ -z "$base" ]; then echo "gate Python bootstrap: no Python 3.11+ interpreter is available" >&2; return 1; fi

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -32,6 +33,7 @@ def fake(directory: Path, name: str, has_yaml: bool, old: bool = False, has_json
 
 def pick(candidates: list[str], **extra: str) -> tuple[str, str]:
     env = dict(os.environ)
+    env.pop("PYTHON", None)
     env.update(
         PULP_PYTHON_CANDIDATES=" ".join(candidates),
         PULP_GATES_PYTHON_VENV="/nonexistent/pulp-gates-python",
@@ -113,12 +115,70 @@ class PickYamlPython(unittest.TestCase):
             proc = subprocess.run(
                 ["/bin/bash", "-c", f'source "{SCRIPT}"; pulp_bootstrap_gate_python'],
                 capture_output=True, text=True, encoding="utf-8", check=False,
-                env=dict(os.environ, PULP_PYTHON_CANDIDATES=str(base),
+                env=dict(os.environ, PYTHON="", PULP_PYTHON_CANDIDATES=str(base),
                           PULP_GATES_PYTHON_VENV=str(target),
                           PULP_GATE_PYTHON_REQUIREMENTS=str(manifest)),
             )
             self.assertNotEqual(proc.returncode, 0)
             self.assertEqual(log.read_text(encoding="utf-8").strip(), str(target / "bin/python3"))
+
+    def test_bootstrap_uses_the_only_modern_interpreter_from_python(self):
+        for entrypoint in ("helper", "gates"):
+            for command_name in (False, True):
+                with self.subTest(entrypoint=entrypoint, command_name=command_name):
+                    with tempfile.TemporaryDirectory(prefix="gate python ") as tmp:
+                        root = Path(tmp)
+                        base = root / "configured-python"
+                        target = root / "venv"
+                        log = root / "calls.log"
+                        base.write_text(
+                            '#!/bin/sh\n'
+                            'printf "%s\\t%s\\n" "$0" "$*" >> "$BOOTSTRAP_LOG"\n'
+                            'case "$1" in\n'
+                            '  -c) case "$2" in *"import yaml"*) test -f "$0.ready"; exit $?;; esac; exit 0;;\n'
+                            '  -m) case "$2" in\n'
+                            '    venv) mkdir -p "$3/bin"; cp "$0" "$3/bin/python3"; exit $?;;\n'
+                            '    pip) touch "$0.ready"; exit $?;;\n'
+                            '  esac;;\n'
+                            '  *gate_python_deps_check.py) test -f "$0.ready"; exit $?;;\n'
+                            '  *gates_preflight.py) exit 73;;\n'
+                            'esac\nexit 1\n', encoding="utf-8",
+                        )
+                        base.chmod(0o755)
+                        old = fake(root, "old", False, old=True)
+                        manifest = root / "requirements.txt"
+                        manifest.write_text("PyYAML==6.0.5\n", encoding="utf-8")
+                        env = dict(
+                            os.environ, PYTHON=base.name if command_name else str(base),
+                            PATH=str(root) + os.pathsep + os.environ["PATH"],
+                            PULP_PYTHON_CANDIDATES=old,
+                            PULP_GATES_PYTHON_VENV=str(target),
+                            PULP_GATE_PYTHON_REQUIREMENTS=str(manifest),
+                            PULP_GATES_SKIP_PREFLIGHT="0", BOOTSTRAP_LOG=str(log),
+                        )
+                        if entrypoint == "helper":
+                            command = ["/bin/bash", "-c", f'source "{SCRIPT}"; pulp_bootstrap_gate_python']
+                            expected = 0
+                        else:
+                            # Run the actual entrypoint through its dependency probe. The
+                            # stand-in stops at preflight before unrelated gates or fetches.
+                            scripts = root / "tools" / "scripts"
+                            scripts.mkdir(parents=True)
+                            for name in ("gates.sh", "pick_yaml_python.sh", "gate_python_deps_check.py"):
+                                shutil.copyfile(HERE / name, scripts / name)
+                            (scripts / "gates_preflight.py").touch()
+                            subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+                            command = ["/bin/bash", str(scripts / "gates.sh"), "--bootstrap"]
+                            expected = 73
+                        proc = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8")
+                        self.assertEqual(proc.returncode, expected, proc.stderr)
+                        calls = log.read_text(encoding="utf-8").splitlines()
+                        self.assertIn(f"{base}\t-m venv {target}", calls)
+                        self.assertIn(f"{target}/bin/python3\t-m pip install -r {manifest}", calls)
+                        self.assertTrue(Path(str(target / "bin/python3") + ".ready").exists())
+                        if entrypoint == "gates":
+                            self.assertTrue(any(c.startswith(f"{target}/bin/python3\t") and
+                                                "gates_preflight.py" in c for c in calls))
 
     def test_gates_and_the_hook_use_it_only_when_python_is_unset(self):
         gates = (HERE / "gates.sh").read_text(encoding="utf-8")
