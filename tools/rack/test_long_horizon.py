@@ -133,7 +133,11 @@ def check_long_horizon_contract() -> tuple[int, int]:
             P.generation_attempt_count(
                 saved_response=True, claimed_gating=True,
                 module_contract=False, retries=1,
-                quality_contract=direct) != 1:
+                quality_contract=direct) != 1 or \
+            P.generation_attempt_count(
+                saved_response=False, claimed_gating=True,
+                module_contract=False, retries=1,
+                quality_contract=constant) != 2:
         bad += 1
         print("  WRONG  no-duration measured intent lost its bounded redesign retry")
     else:

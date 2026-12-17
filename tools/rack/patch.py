@@ -4655,9 +4655,12 @@ def generation_attempt_count(*, saved_response: bool, claimed_gating: bool,
                              module_contract: bool, retries: int,
                              quality_contract: RuntimeQualityContract) -> int:
     """Retain an explicit redesign retry for measured long-form intent."""
-    measured_quality = runtime_quality_seconds(quality_contract) is not None
-    if (saved_response or module_contract or
-            (claimed_gating and not (measured_quality and retries > 0))):
+    # A saved response and a module-owned contract are immutable replay paths.
+    # Every live generation with a retry budget gets at least one correction
+    # attempt, including basic technical failures such as an unavailable
+    # plugin, bad module identity, silence, or invalid wiring. Musical-quality
+    # retries remain bounded by the same caller-provided budget.
+    if saved_response or module_contract:
         return 1
     return retries + 1
 
