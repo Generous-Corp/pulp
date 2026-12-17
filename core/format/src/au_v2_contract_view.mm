@@ -55,6 +55,7 @@
 #include <pulp/format/detail/au_resize_trace.hpp>
 #include <pulp/format/detail/au_v2_resize_accept.hpp>
 #include <pulp/format/detail/editor_environment.hpp>
+#include <pulp/format/detail/editor_size_constraint.hpp>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/host_version.hpp>
 #include <pulp/format/processor.hpp>
@@ -329,8 +330,6 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
 
 - (NSView*)uiViewForAudioUnit:(AudioUnit)inAU withSize:(NSSize)inPreferredSize {
     using namespace pulp;
-    // The editor states its own size; the host's proposal is only traced.
-
     format::au::PulpEditorContext ctx{};
     UInt32 size = sizeof(ctx);
     const OSStatus status = AudioUnitGetProperty(inAU, format::au::kPulpEditorContextProperty,
@@ -376,6 +375,26 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
     }
     // Shared: the instance's registry may hold the session past this view
     // while it closes the editor on the main thread.
+    // Hosts can propose the size of an empty FX panel (REAPER proposes
+    // 486x290). Keep the preferred size for the initial mount, unless a fixed
+    // design that supports resizing would overflow the available display.
+    const auto hints = session->size_hints();
+    if (hints.viewport_policy == format::ViewportPolicy::FixedDesign) {
+        const NSRect visible = [NSScreen mainScreen].visibleFrame;
+        const NSRect chrome = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
+            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskUnifiedTitleAndToolbar];
+        const double width = visible.size.width - (chrome.size.width - 100.0);
+        const double height = visible.size.height - (chrome.size.height - 100.0);
+        if (width >= 1.0 && height >= 1.0) {
+            const auto preferred = session->size();
+            auto fitted = preferred;
+            format::detail::fit_size_to_area(hints, fitted.width, fitted.height,
+                                             static_cast<std::uint32_t>(width),
+                                             static_cast<std::uint32_t>(height));
+            if (fitted.width != preferred.width || fitted.height != preferred.height)
+                session->set_size(fitted.width, fitted.height);
+        }
+    }
     [view adoptSession:std::shared_ptr<format::ContractEditorSession>(std::move(session))];
     [view applyEditorSize];
     format::NativeParent parent;
