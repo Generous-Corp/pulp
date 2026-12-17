@@ -1208,6 +1208,34 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                                      architectures)
                     self.assertEqual(args[args.index("-G") + 1], "Ninja")
 
+    def test_closure_passes_the_android_ndk_target_to_cmake(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmake = root / "cmake"
+            cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            cmake.chmod(0o755)
+            ndk = root / "ndk" / "30.0.14904198"
+            toolchain = ndk / "build/cmake/android.toolchain.cmake"
+            toolchain.parent.mkdir(parents=True)
+            toolchain.touch()
+            env_file = root / "github-env"
+            result = subprocess.run(
+                ["bash", "-c", step["run"]], cwd=root, capture_output=True,
+                text=True, encoding="utf-8", timeout=30,
+                env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                     "PLATFORM": "android-arm64-v8a", "CONFIGURE_ARGS": "-G\nNinja",
+                     "SKIA_DIR": str(root / "Skia generation"), "GITHUB_ENV": str(env_file),
+                     "ANDROID_NDK_ROOT": str(ndk), "ANDROID_NDK_LATEST_HOME": ""},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = result.stdout.splitlines()
+            self.assertIn(f"-DCMAKE_TOOLCHAIN_FILE:FILEPATH={toolchain}", args)
+            self.assertIn("-DANDROID_ABI:STRING=arm64-v8a", args)
+            self.assertIn("-DANDROID_PLATFORM:STRING=android-26", args)
+            self.assertEqual(env_file.read_text(encoding="utf-8").splitlines(),
+                             ["ANDROID_NDK_REVISION=30.0.14904198", "ANDROID_API_LEVEL=26"])
+
     def test_export_uses_the_platform_pin_for_fetch_and_metadata(self) -> None:
         from fetch_skia_for_release import manifest_asset
 
@@ -1270,7 +1298,9 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         text=True, encoding="utf-8", timeout=30,
                         env={**os.environ, "PLATFORM": platform, "RENDERER_ASSET": resolved["renderer_asset"],
                              "IMAGE_NAME_INPUT": "fixture", "ImageVersion": "20261208.1",
-                             "GITHUB_SHA": "a" * 40, "RUNNER_TEMP": tmp},
+                             "GITHUB_SHA": "a" * 40, "RUNNER_TEMP": tmp,
+                             "ANDROID_NDK_REVISION": "30.0.14904198" if platform.startswith("android-") else "",
+                             "ANDROID_API_LEVEL": "26" if platform.startswith("android-") else ""},
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     metadata = json.loads((closure / "export.json").read_text(encoding="utf-8"))

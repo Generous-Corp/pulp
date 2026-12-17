@@ -1681,6 +1681,30 @@ dependency has no target to reach, so it stays unmapped on purpose. Check a
 pin-file change with `dependency_pins.attribute` over the base and head copies
 before assuming what it rekeys.
 
+## Calling a lane from the postsubmit tier
+
+`postsubmit.yml` runs lanes on a tip of `main` by calling their workflows with
+`uses:`. A called workflow's `github` context is the caller's, which breaks a
+lane silently rather than loudly:
+
+- **Concurrency.** A workflow-level group built only from `github.ref` is the
+  same string for the postsubmit call and the lane's own scheduled run on
+  `main`, so one cancels the other, or replaces the other's pending run. Put
+  `github.workflow` in the group; in a called workflow it is the caller's name.
+- **Event.** The called jobs see the caller's event (`push`, `schedule` or
+  `workflow_dispatch`), never their own. Read every `event_name` condition
+  before adding a lane, and pass an input to switch off side effects such as
+  tracking issues.
+- **Skipped looks green.** A called workflow whose every job was skipped
+  reports `success` to the caller. Judge a gating lane by an output its own
+  job computed (the full suite's `result`), not by the call's result alone.
+
+A caller job must also grant every permission the called workflow declares at
+workflow or job level, or the run fails at startup. And the stale-run reaper
+cancels the whole run at 240 minutes, so every called job needs
+`timeout-minutes`. `tools/scripts/test_postsubmit_workflow.py` checks all of
+these for every lane in `tools/ci/postsubmit_tier.json`.
+
 ## Performance lanes report; they never gate
 
 `dsp-throughput-bench.yml` (weekly + `workflow_dispatch`) is the model for any
@@ -14449,6 +14473,10 @@ commit that is not on Pulp main.
 
 - The defaults are linux-x64. Another platform passes `platform`,
   `runs_on_json`, `toolchain_command`, `skia_platform` and `renderer_asset`.
+- Android closure exports use the pinned NDK at API 26 and fetch Skia for
+  the selected ABI. If the hosted image defaults to a different NDK, use
+  `toolchain_command` to install the pinned revision and write its
+  `ANDROID_NDK_ROOT` to `GITHUB_ENV` for the configure step.
 - The configure is the plain Release GPU Skia one the Darwin closures came
   from. Adding options changes the closure and the record's options digest.
 - The artifact is the input to Vellum's `tools/mirror/write_platform_record.py`;

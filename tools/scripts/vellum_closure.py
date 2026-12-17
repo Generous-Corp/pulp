@@ -697,10 +697,32 @@ class ExternalResolver:
                                                                "replay": patch_replay(self.source / source_of_patch["pulp_path"], source_of_patch["pulp_blob"])}}}
             else:
                 base = self._git_state(root, pin)
-                # A modified checkout has no recorded patch set to rebuild it
-                # from, so it cannot be identified.
                 if base and not base["modification"]:
                     state = {"commit": base["commit"], "tracked": base["tracked"], "root": root, "patch": ""}
+                elif base and base["modification"]:
+                    actual = {
+                        path.relative_to(root).as_posix(): sha256(path)
+                        for path in root.rglob("*")
+                        if path.is_file() and not path.is_symlink() and ".git" not in path.relative_to(root).parts
+                    }
+                    for patch_file in sorted((self.source / "tools/cmake").glob("PulpPatch*.cmake")):
+                        expected = replay_patch_set(root, pin, patch_file, self.cmake)
+                        if not expected or actual != expected["files"]:
+                            continue
+                        key = hashlib.sha256(patch_file.read_bytes()).hexdigest()
+                        patch_set = patch_set_source(self.source, key)
+                        if patch_set:
+                            state = {"commit": expected["commit"], "tracked": None,
+                                     "expected": expected["files"],
+                                     "patch": patch_id(key, base["modification"], expected["tree"]),
+                                     "patch_fields": {"patch_set": patch_set,
+                                                      "base_modification": base["modification"],
+                                                      "copy_tree": expected["tree"],
+                                                      "patch_recipe": {"id": PATCH_RECIPE_ID,
+                                                                       "formula": PATCH_RECIPE_FORMULA,
+                                                                       "replay": patch_replay(patch_file, patch_set["pulp_blob"])}},
+                                     }
+                        break
         self._states[root] = state
         return state
 
@@ -1545,6 +1567,9 @@ def web_define_options(build: Path) -> dict[str, str]:
 
 IOS_SDK_NAME = re.compile(r"(iphoneos|iphonesimulator)(?:[0-9]+(?:\.[0-9]+)*)?")
 IOS_PLATFORM_SDK = {"ios-device-arm64": "iphoneos", "ios-simulator-arm64": "iphonesimulator"}
+ANDROID_PLATFORM_ABI = {"android-arm64-v8a": "arm64-v8a", "android-x86_64": "x86_64"}
+ANDROID_NDK_REVISION = "30.0.14904198"
+ANDROID_API_LEVEL = "26"
 
 
 def ios_sdk_family(value: str) -> str | None:
@@ -1858,13 +1883,46 @@ def ios_platform_violations(platform: str, configure: dict) -> list[str]:
     return violations
 
 
+def android_platform_violations(platform: str, manifest: dict) -> list[str]:
+    expected_abi = ANDROID_PLATFORM_ABI.get(platform)
+    if expected_abi is None:
+        return []
+    configure = manifest.get("configure") or {}
+    options = configure.get("options") or {}
+    identity = configure.get("identity") or {}
+    violations = []
+    if identity.get("system") != "Android" or options.get("CMAKE_SYSTEM_NAME") != "Android":
+        violations.append(f"{platform} requires an Android configure identity")
+    toolchain = options.get("CMAKE_TOOLCHAIN_FILE", "")
+    if toolchain not in {"android.toolchain.cmake", "/build/cmake/android.toolchain.cmake"} \
+            and not toolchain.endswith("/build/cmake/android.toolchain.cmake"):
+        violations.append("Android closure requires the NDK android.toolchain.cmake")
+    if options.get("ANDROID_ABI") != expected_abi:
+        violations.append(f"ANDROID_ABI {options.get('ANDROID_ABI')!r} must be {expected_abi!r} for {platform}")
+    if options.get("ANDROID_PLATFORM") not in {f"android-{ANDROID_API_LEVEL}", ANDROID_API_LEVEL}:
+        violations.append(f"ANDROID_PLATFORM must be android-{ANDROID_API_LEVEL} for {platform}")
+    if options.get("CMAKE_ANDROID_NDK_VERSION") != ANDROID_NDK_REVISION:
+        violations.append(f"Android closure requires NDK {ANDROID_NDK_REVISION}")
+    expected_dir = "android-gpu" if expected_abi == "arm64-v8a" else "android-gpu-x86_64"
+    links = [link for target in manifest.get("targets", []) for link in target.get("external_link_inputs", [])
+             if isinstance(link, dict) and link.get("dependency") == "skia"]
+    if not links:
+        violations.append("Android closure records no Skia link input")
+    for link in links:
+        path = str((link.get("archive") or {}).get("path", ""))
+        if f"/{expected_dir}/" not in f"/{path}":
+            violations.append(f"Android Skia link input does not use the {expected_dir} archive")
+    return violations
+
+
 def configure_record(build: Path) -> dict:
     """The configure a closure came from: its Pulp options and identity.
 
     Every ``PULP_*`` option (BOOL or STRING) is recorded, with the derived
     ``PULP_HAS_*`` results, the build type and the target system and
     processor. iOS also records the SDK name and requested architectures.
-    An iOS SDK path becomes its SDK name. Other host locations become
+    An iOS SDK path becomes its SDK name. An Android toolchain path remains
+    its canonical path suffix. Other host locations become
     ``@host-path``.
     """
     cache = _cmake_cache_typed(build)
@@ -1880,7 +1938,8 @@ def configure_record(build: Path) -> dict:
             except (OSError, ValueError):
                 options[key] = "@host-path"
         elif (key.startswith("PULP_") and kind in {"BOOL", "STRING"}) or (key.startswith("PULP_HAS_") and kind == "INTERNAL") \
-                or key == "CMAKE_BUILD_TYPE":
+                or key == "CMAKE_BUILD_TYPE" or key in {"ANDROID_ABI", "ANDROID_PLATFORM",
+                                                         "CMAKE_ANDROID_NDK_VERSION", "CMAKE_TOOLCHAIN_FILE"}:
             options[key] = "@host-path" if host_path(value) else value
     system = {}
     for candidate in sorted((build / "CMakeFiles").glob("*/CMakeSystem.cmake")):
@@ -1905,6 +1964,10 @@ def configure_record(build: Path) -> dict:
             # CMake's iOS Ninja configure can leave the target processor empty.
             if value == "arm64" and not system.get("CMAKE_SYSTEM_PROCESSOR"):
                 system["CMAKE_SYSTEM_PROCESSOR"] = value
+    if system.get("CMAKE_SYSTEM_NAME") == "Android" and "CMAKE_TOOLCHAIN_FILE" in cache:
+        toolchain = cache["CMAKE_TOOLCHAIN_FILE"][1].replace("\\", "/")
+        options["CMAKE_TOOLCHAIN_FILE"] = "android.toolchain.cmake" \
+            if toolchain.endswith("/build/cmake/android.toolchain.cmake") else "@host-path"
     options.update(system)
     options.update(cxx_compiler_options(build))
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":
@@ -2751,6 +2814,12 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
     }
     if image_os:
         document["image_os"] = image_os
+    if platform in ANDROID_PLATFORM_ABI:
+        ndk = folded.get("ANDROID_NDK_REVISION", "").strip()
+        api = folded.get("ANDROID_API_LEVEL", "").strip()
+        if ndk != ANDROID_NDK_REVISION or api != ANDROID_API_LEVEL:
+            raise SystemExit("Android export metadata must record the pinned NDK revision and API level")
+        document["android"] = {"ndk_revision": ndk, "api_level": api}
     return document
 
 

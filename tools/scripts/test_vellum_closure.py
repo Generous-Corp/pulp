@@ -529,6 +529,22 @@ class ResolverTests(unittest.TestCase):
             self.assertEqual(row["pin"], "unresolved")
             self.assertNotIn("patched", row)
 
+    def test_direct_fetch_checkout_with_pulp_patch_is_portable(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            checkout, build, head = self.make_checkout(root)
+            patch_file = root / "tools/cmake/PulpPatchDep.cmake"
+            patch_file.parent.mkdir(parents=True, exist_ok=True)
+            patch_file.write_text(
+                'function(pulp_patch_dep dir)\n'
+                '    file(WRITE "${dir}/include/a.h" "int patched;\\n")\n'
+                'endfunction()\n', encoding="utf-8")
+            (checkout / "include/a.h").write_text("int patched;\n", encoding="utf-8")
+            row = self.resolver(root, build, head).identify(str(checkout / "include/a.h"))
+            self.assertTrue(row["path"].startswith(f"@external/dep/{head}+patch-"))
+            self.assertEqual(row["sha256"], hashlib.sha256(b"int patched;\n").hexdigest())
+            self.assertEqual(row["patch_set"]["pulp_path"], "tools/cmake/PulpPatchDep.cmake")
+
     def test_untracked_file_in_clean_checkout_is_unresolved(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -1327,6 +1343,7 @@ class IosBuildTargetTests(unittest.TestCase):
                     with self.subTest(deployment=version), unittest.mock.patch(
                             "vellum_closure.subprocess.check_output", return_value=json.dumps(project)):
                         self.assertTrue(ios_build_violations("ios-simulator-arm64", build, {"demo"}))
+
                 project["objects"]["demo-release"]["buildSettings"]["IPHONEOS_DEPLOYMENT_TARGET"] = "16.0"
                 with unittest.mock.patch("vellum_closure.subprocess.check_output",
                                          return_value=json.dumps(project)) as reader:
@@ -1341,6 +1358,54 @@ class IosBuildTargetTests(unittest.TestCase):
                             self.assertTrue(ios_build_violations("ios-simulator-arm64", build, {"demo"}))
 
 
+
+class AndroidPlatformClosureTests(unittest.TestCase):
+    def manifest(self, *, abi="arm64-v8a", toolchain=True, archive_dir="android-gpu"):
+        toolchain_file = "/opt/android-sdk/ndk/30.0.14904198/build/cmake/android.toolchain.cmake" if toolchain else ""
+        return {
+            "configure": {
+                "options": {"CMAKE_SYSTEM_NAME": "Android", "CMAKE_TOOLCHAIN_FILE": toolchain_file,
+                            "ANDROID_ABI": abi, "ANDROID_PLATFORM": "android-26",
+                            "CMAKE_ANDROID_NDK_VERSION": "30.0.14904198"},
+                "identity": {"system": "Android"},
+            },
+            "targets": [{"name": "pulp-canvas", "external_link_inputs": [{
+                "dependency": "skia", "archive": {"path": f"@external/skia/{'a' * 40}/build/{archive_dir}/lib/Release/libskia.a"},
+            }]}],
+        }
+
+    def test_android_export_accepts_matching_toolchain_abi_and_archive(self):
+        from vellum_closure import android_platform_violations
+        self.assertEqual(android_platform_violations("android-arm64-v8a", self.manifest()), [])
+        self.assertEqual(android_platform_violations(
+            "android-x86_64", self.manifest(abi="x86_64", archive_dir="android-gpu-x86_64")), [])
+
+    def test_android_export_refuses_wrong_abi(self):
+        from vellum_closure import android_platform_violations
+        self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(abi="x86_64")))
+
+    def test_android_export_refuses_host_configure_without_ndk_toolchain(self):
+        from vellum_closure import android_platform_violations
+        self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(toolchain=False)))
+
+    def test_android_export_refuses_wrong_skia_archive(self):
+        from vellum_closure import android_platform_violations
+        self.assertTrue(android_platform_violations("android-arm64-v8a", self.manifest(archive_dir="linux-gpu")))
+
+    def test_android_configure_record_keeps_toolchain_identity_portable(self):
+        from vellum_closure import configure_record
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "CMakeCache.txt").write_text(
+                "CMAKE_SYSTEM_NAME:INTERNAL=Android\n"
+                "CMAKE_TOOLCHAIN_FILE:FILEPATH=/opt/android-sdk/ndk/30.0.14904198/build/cmake/android.toolchain.cmake\n"
+                "ANDROID_ABI:STRING=arm64-v8a\nANDROID_PLATFORM:STRING=android-26\n"
+                "CMAKE_ANDROID_NDK_VERSION:INTERNAL=30.0.14904198\n", encoding="utf-8")
+            system = build / "CMakeFiles/fixture/CMakeSystem.cmake"
+            system.parent.mkdir(parents=True)
+            system.write_text('set(CMAKE_SYSTEM_NAME "Android")\nset(CMAKE_SYSTEM_PROCESSOR "aarch64")\n', encoding="utf-8")
+            record = configure_record(build)
+        self.assertEqual(record["options"]["CMAKE_TOOLCHAIN_FILE"], "android.toolchain.cmake")
 
 class ProducerAttributionTests(unittest.TestCase):
     SDL_REVISION = "@build/_deps/sdl3-build/include-revision/SDL3/SDL_revision.h"
@@ -3546,6 +3611,14 @@ class ExportMetadataTests(unittest.TestCase):
     def test_os_release_names_the_image(self):
         self.assertEqual(os_release_image_name(self.OS_RELEASE), "ubuntu-26.04")
         self.assertEqual(os_release_image_name("ID=ubuntu\n"), "")
+
+    def test_android_metadata_records_the_pinned_ndk_and_api(self):
+        env = {**self.ENV, "ANDROID_NDK_REVISION": "30.0.14904198", "ANDROID_API_LEVEL": "26"}
+        document = export_metadata(env, "android-arm64-v8a", "skia-build-android-arm64-v8a-gpu-release.zip",
+                                   os_release=self.OS_RELEASE)
+        self.assertEqual(document["android"], {"ndk_revision": "30.0.14904198", "api_level": "26"})
+        with self.assertRaisesRegex(SystemExit, "metadata"):
+            export_metadata(self.ENV, "android-arm64-v8a", "asset.zip", os_release=self.OS_RELEASE)
 
 
 def _git_sha256_blob(data: bytes) -> str:
