@@ -9,6 +9,21 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12980"></a>
+## [1.298.0] - 2026-12-16
+
+- release/version bump ([#13844](https://github.com/Generous-Corp/pulp/pull/13844))
+- perf/sanitizer script selftests notes ([#13819](https://github.com/Generous-Corp/pulp/pull/13819))
+- ci/offgate report pickup ([#13724](https://github.com/Generous-Corp/pulp/pull/13724))
+- chore/release batch window ([#13843](https://github.com/Generous-Corp/pulp/pull/13843))
+- fix/main thread shared source ([#13760](https://github.com/Generous-Corp/pulp/pull/13760))
+- fix/interaction router terminal delivery ([#13758](https://github.com/Generous-Corp/pulp/pull/13758))
+- fix/installer payload locations 20261216 ([#13825](https://github.com/Generous-Corp/pulp/pull/13825))
+- fix/regen ui deletion script inputs ([#13839](https://github.com/Generous-Corp/pulp/pull/13839))
+- lane/pulp ios skia pins ([#13840](https://github.com/Generous-Corp/pulp/pull/13840))
+- lane/pulp selftest serial ([#13831](https://github.com/Generous-Corp/pulp/pull/13831))
+- ci/linux nightly quarantine ([#13793](https://github.com/Generous-Corp/pulp/pull/13793))
+
 <a id="v12970"></a>
 ## [1.297.0] - 2026-12-16
 
@@ -14858,6 +14873,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.298.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.298.0
 [1.297.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.297.0
 [1.296.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.296.1
 [1.296.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.296.0
