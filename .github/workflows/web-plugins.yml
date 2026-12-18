@@ -42,6 +42,7 @@ on:
       - "tools/cmake/PulpPortableWav.cmake"
       - "tools/scripts/*web_timeline_source_closure_check.py"
       - "tools/cmake/PulpWebUi.cmake"
+      - "core/render/src/skia_surface_ganesh.cpp"
       # The browser window host PulpWebUi.cmake compiles.
       - "integrations/legacy-platform-hosts/web/**"
       - "tools/cmake/PulpGpuWasm.cmake"
@@ -413,6 +414,7 @@ jobs:
           emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
             -DCMAKE_BUILD_TYPE=Release \
             -DSKIA_DIR="$SKIA_DIR" \
+            -DPULP_WEBUI_GANESH_TEST=ON \
             -DPULP_WEBUI_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           tools/ci/governed-build.sh cmake --build build-webui
 
@@ -424,7 +426,7 @@ jobs:
           ln -sfn "$GITHUB_WORKSPACE/node_modules" examples/web-demos/super-convolver-ui/browser-test/node_modules
           node --test examples/web-demos/super-convolver-ui/browser-test/fixture-assets.test.mjs
           node examples/web-demos/super-convolver-ui/browser-test/validate.mjs \
-            --build "$GITHUB_WORKSPACE/build-webui" \
+            --build "$GITHUB_WORKSPACE/build-webui" --require-ganesh-test \
             --artifact /tmp/pulp-ui-browser.png
 
       # ── The GPU-audio SAB ring ────────────────────────────────────────────
