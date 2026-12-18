@@ -625,6 +625,66 @@ TEST_CASE("open_settings_window uses the registered opener and reports its resul
     REQUIRE(calls == 2);
 }
 
+namespace pulp::format::detail {
+void restore_standalone_settings_focus(NSApplication* application, NSInteger window_number);
+}
+
+@interface PulpSettingsFocusTestWindow : NSObject
+@property(nonatomic, getter=isVisible) BOOL visible;
+@property(nonatomic) NSInteger receivedFocus;
+@end
+
+@implementation PulpSettingsFocusTestWindow
+- (void)makeKeyWindow {
+    ++self.receivedFocus;
+}
+@end
+
+@interface PulpSettingsFocusTestApplication : NSObject
+@property(nonatomic, getter=isActive) BOOL active;
+@property(nonatomic, assign) id keyWindow;
+@property(nonatomic, assign) PulpSettingsFocusTestWindow* previousWindow;
+@end
+
+@implementation PulpSettingsFocusTestApplication
+- (id)windowWithWindowNumber:(NSInteger)windowNumber {
+    return windowNumber == 42 ? self.previousWindow : nil;
+}
+@end
+
+TEST_CASE("closing native Audio/MIDI settings restores focus when the app has no key window",
+          "[standalone][settings]") {
+    using pulp::format::detail::restore_standalone_settings_focus;
+    @autoreleasepool {
+        auto* application = [[[PulpSettingsFocusTestApplication alloc] init] autorelease];
+        auto* editor = [[[PulpSettingsFocusTestWindow alloc] init] autorelease];
+        application.previousWindow = editor;
+        editor.visible = YES;
+        SECTION("the visible editor regains focus") {
+            application.active = YES;
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            CHECK(editor.receivedFocus == 1);
+        }
+        SECTION("another key window keeps focus") {
+            application.active = YES;
+            application.keyWindow = editor;
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            CHECK(editor.receivedFocus == 0);
+        }
+        SECTION("an inactive app leaves the desktop focus alone") {
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            CHECK(editor.receivedFocus == 0);
+        }
+        SECTION("a hidden or closed editor does not take focus") {
+            application.active = YES;
+            editor.visible = NO;
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            restore_standalone_settings_focus((NSApplication*)application, 43);
+            CHECK(editor.receivedFocus == 0);
+        }
+    }
+}
+
 TEST_CASE("native Audio/MIDI settings align values and inset the footer",
           "[standalone][settings]") {
     [NSApplication sharedApplication];
