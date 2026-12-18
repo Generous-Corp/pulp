@@ -253,8 +253,58 @@ def cache_lock(dest_root: str, timeout_secs: float):
             print(f"WARNING: could not release Skia cache lock {lock_dir}: {error}", file=sys.stderr)
 
 
-def manifest_asset(matrix_platform: str, source_root: Path = Path(".")) -> tuple[str, dict[str, str] | None]:
+CANDIDATE_RELEASE = "chrome/m161-attested.1"
+CANDIDATE_RECORD = "tools/deps/render-toolchain-candidate.json"
+CANDIDATE_ARCHIVES = {
+    "darwin-arm64": "mac-universal",
+    "linux-x64": "linux-x64",
+    "windows-x64": "win-x64",
+}
+
+
+def _unique_candidate_fields(pairs: list[tuple[str, object]]) -> dict:
+    fields = {}
+    for name, value in pairs:
+        if name in fields:
+            raise ValueError(f"duplicate candidate field {name!r}")
+        fields[name] = value
+    return fields
+
+
+def candidate_renderer(matrix_platform: str, source_root: Path = Path(".")) -> dict:
+    """Resolve one platform in the checked-in M161 candidate record."""
+    key = MATRIX_TO_MANIFEST.get(matrix_platform)
+    archive = CANDIDATE_ARCHIVES.get(matrix_platform)
+    if archive is None:
+        raise ValueError(f"M161 candidate closures do not support {matrix_platform!r}")
+    try:
+        record = json.loads((source_root / CANDIDATE_RECORD).read_text(encoding="utf-8"),
+                            object_pairs_hook=_unique_candidate_fields)
+        skia = record["skia"]
+        asset = skia["release_assets"][key]
+        if type(record["schema"]) is not int or record["schema"] != 1:
+            raise ValueError("expected schema 1")
+        if skia["release_tag"] != CANDIDATE_RELEASE:
+            raise ValueError(f"expected release {CANDIDATE_RELEASE}")
+        for field in ("skia_commit", "built_dawn"):
+            if not re.fullmatch(r"[0-9a-f]{40}", skia[field]):
+                raise ValueError(f"invalid {field}")
+        name = f"skia-build-{archive}-gpu-release.zip"
+        url = f"https://github.com/danielraffel/skia-builder/releases/download/{CANDIDATE_RELEASE}/{name}"
+        if asset["url"] != url or not re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]):
+            raise ValueError(f"invalid M161 archive pin for {key}")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"{CANDIDATE_RECORD}: {error}") from error
+    return {"release_tag": CANDIDATE_RELEASE, "skia_commit": skia["skia_commit"],
+            "built_dawn": skia["built_dawn"], "asset": asset}
+
+
+def manifest_asset(matrix_platform: str, source_root: Path = Path("."),
+                   *, candidate_m161: bool = False) -> tuple[str, dict[str, str] | None]:
     """Return the manifest key and exact release asset for one matrix platform."""
+    if candidate_m161:
+        renderer = candidate_renderer(matrix_platform, source_root)
+        return MATRIX_TO_MANIFEST[matrix_platform], renderer["asset"]
     manifest_key = MATRIX_TO_MANIFEST[matrix_platform]
     manifest_path = source_root / "tools/deps/manifest.json"
     if not manifest_path.is_file():
@@ -509,7 +559,7 @@ def _archive_member_target(dest: Path, member_name: str) -> Path:
 
 
 def publish_keyed_cache(matrix_platform: str, cache_root: str,
-                        timeout_secs: float, expected_sha: str) -> int:
+                        timeout_secs: float, expected_sha: str, *, candidate_m161: bool = False) -> int:
     """Build privately, validate, then atomically publish one immutable generation."""
     dest = keyed_cache_dest(cache_root, matrix_platform, expected_sha)
     # Immutable warm generations can be deep-verified concurrently. Only a
@@ -537,7 +587,8 @@ def publish_keyed_cache(matrix_platform: str, cache_root: str,
                 baked = os.environ.pop("PULP_USE_BAKED_SKIA", None)
                 inherited_skia = os.environ.pop("SKIA_DIR", None)
                 try:
-                    rc = main([sys.argv[0], matrix_platform, "--dest", str(stage)])
+                    rc = main([sys.argv[0], matrix_platform, "--dest", str(stage)],
+                              candidate_m161=candidate_m161)
                 finally:
                     if baked is not None:
                         os.environ["PULP_USE_BAKED_SKIA"] = baked
@@ -804,9 +855,13 @@ def obtain_release_asset(url: str, zip_path: Path, expected_sha: str) -> str:
     return _file_sha256(zip_path)
 
 
-def _main(argv: list[str]) -> int:
+def _main(argv: list[str], *, candidate_m161: bool = False) -> int:
     dest_root = "external/skia-build"
     args = argv[1:]
+    candidate_flag = "--candidate-m161" in args
+    if candidate_flag:
+        args.remove("--candidate-m161")
+    candidate_m161 = candidate_m161 or candidate_flag
     cache_root = None
     print_cache_dest = False
     validate_only = False
@@ -853,6 +908,13 @@ def _main(argv: list[str]) -> int:
         return 2
     matrix_platform = args[0]
 
+    if candidate_flag and cache_root is None:
+        print("ERROR: --candidate-m161 requires --cache-root", file=sys.stderr)
+        return 2
+    if candidate_m161 and matrix_platform not in CANDIDATE_ARCHIVES:
+        print(f"ERROR: M161 candidate closures do not support {matrix_platform!r}", file=sys.stderr)
+        return 2
+
     if validate_only and cache_root is not None:
         print("ERROR: --validate-only requires an explicit --dest", file=sys.stderr)
         return 2
@@ -862,7 +924,7 @@ def _main(argv: list[str]) -> int:
             print(f"ERROR: keyed cache requires a known platform: {matrix_platform}", file=sys.stderr)
             return 2
         try:
-            _, keyed_asset = manifest_asset(matrix_platform)
+            _, keyed_asset = manifest_asset(matrix_platform, candidate_m161=candidate_m161)
         except (OSError, ValueError, json.JSONDecodeError) as error:
             print(f"ERROR: {error}", file=sys.stderr)
             return 1
@@ -878,7 +940,8 @@ def _main(argv: list[str]) -> int:
             print(resolved)
             return 0
         return publish_keyed_cache(
-            matrix_platform, cache_root, lock_timeout or 300.0, keyed_asset["sha256"]
+            matrix_platform, cache_root, lock_timeout or 300.0, keyed_asset["sha256"],
+            candidate_m161=candidate_m161,
         )
 
     if lock_timeout is not None:
@@ -887,7 +950,8 @@ def _main(argv: list[str]) -> int:
                 # Re-enter without the lock option. The current cache is
                 # rechecked only after ownership is acquired, so a waiter sees
                 # the first publisher's exact stamp/library and skips download.
-                return main([argv[0], matrix_platform, "--dest", dest_root])
+                return main([argv[0], matrix_platform, "--dest", dest_root],
+                            candidate_m161=candidate_m161)
         except TimeoutError as error:
             print(f"ERROR: {error}", file=sys.stderr)
             return 1
@@ -901,7 +965,7 @@ def _main(argv: list[str]) -> int:
         return 0
 
     try:
-        manifest_key, asset = manifest_asset(matrix_platform)
+        manifest_key, asset = manifest_asset(matrix_platform, candidate_m161=candidate_m161)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
@@ -1173,12 +1237,12 @@ def _main(argv: list[str]) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, candidate_m161: bool = False) -> int:
     """Run one fetch and unlink only its exact private archives on every exit."""
     archives: list[Path] = []
     token = _ACTIVE_ARCHIVES.set(archives)
     try:
-        return _main(argv)
+        return _main(argv, candidate_m161=candidate_m161)
     finally:
         for archive in archives:
             archive.unlink(missing_ok=True)

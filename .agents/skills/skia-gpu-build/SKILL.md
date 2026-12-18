@@ -64,6 +64,10 @@ ls external/skia-build/build/*/lib/Release/libskia.a 2>/dev/null || echo "header
 
 ## Fastest fix: materialize the pinned immutable cache generation
 
+For a Vellum M161 candidate export, pass `--candidate-m161` to both cache
+destination lookup and fetch. The Darwin arm64 candidate uses the universal
+archive and configures only the arm64 slice.
+
 Do not rebuild Skia and do not borrow mutable bytes from another checkout.
 Populate the manifest-selected, platform-plus-asset-SHA generation through the
 release fetcher, then point `SKIA_DIR` at that exact stamped generation:

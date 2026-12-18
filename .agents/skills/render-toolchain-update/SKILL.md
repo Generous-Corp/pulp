@@ -702,6 +702,10 @@ scratch tree must copy `download_retry.py` beside it.
 
 ## The Vellum release lives in `pulp.lock`
 
+For M161 closure proof before repinning, dispatch `vellum-platform-closure.yml`
+with `candidate_m161: true` after the candidate record and exporter land.
+Keep the active renderer pins in force while verifying the candidate receipt.
+
 `pulp.lock` names the Vellum release Pulp builds against: tag, resolved commit,
 and the sha256 of the SDK and gpu-runtime archives. `PulpVellumLock.cmake` reads
 it and fails closed on a malformed field or a digest mismatch, and
