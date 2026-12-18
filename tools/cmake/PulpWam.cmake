@@ -20,6 +20,8 @@
 
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_LIST_DIR}/PulpWebOptions.cmake")
+
 if(NOT EMSCRIPTEN)
     message(STATUS "PulpWam: WAM targets skipped (not an Emscripten build).")
     return()
