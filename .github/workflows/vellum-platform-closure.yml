@@ -49,6 +49,10 @@ on:
         required: false
         type: string
         default: 'python3 tools/ci/install_linux_build_deps.py --profile native --extra-packages "libx11-dev libdbus-1-dev ccache" && ./setup.sh --ci --deps-only'
+      candidate_m161:
+        description: 'Export with the recorded M161 candidate on Darwin arm64, Linux x64 or Windows x64'
+        type: boolean
+        default: false
       skia_platform:
         description: 'Optional Skia fetch selector. Must match the platform pin if supplied'
         required: false
@@ -83,6 +87,9 @@ on:
       toolchain_command:
         type: string
         default: ''
+      candidate_m161:
+        type: boolean
+        default: false
       skia_platform:
         description: 'Optional Skia fetch selector. Must match the platform pin if supplied'
         type: string
@@ -116,6 +123,8 @@ jobs:
     name: export ${{ inputs.platform }} closure
     runs-on: ${{ fromJSON(inputs.runs_on_json) }}
     timeout-minutes: 120
+    env:
+      CANDIDATE_M161: ${{ inputs.candidate_m161 }}
     outputs:
       artifact: ${{ steps.inputs.outputs.artifact }}
     steps:
@@ -150,7 +159,7 @@ jobs:
           from urllib.parse import urlsplit
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from fetch_skia_for_release import manifest_asset
+          from fetch_skia_for_release import CANDIDATE_ARCHIVES, manifest_asset
 
           platforms = {
               "linux-x64", "linux-arm64", "windows-x64", "windows-arm64",
@@ -158,12 +167,13 @@ jobs:
               "android-arm64-v8a", "android-x86_64", "wasm32",
           }
           platform = os.environ["PLATFORM"]
-          if platform not in platforms:
+          candidate = os.environ.get("CANDIDATE_M161") == "true"
+          if platform not in (CANDIDATE_ARCHIVES if candidate else platforms):
               raise SystemExit(f"{platform!r} is not a platform a closure is exported for")
           selector = {"ios-simulator-arm64": "ios-simulator-arm64-x86_64", "wasm32": "wasm"}.get(platform, platform)
           if os.environ["SKIA_PLATFORM"] not in {"", selector}:
               raise SystemExit(f"skia_platform must be {selector!r} for {platform}")
-          _, pin = manifest_asset(selector)
+          _, pin = manifest_asset(selector, candidate_m161=candidate)
           if not pin:
               raise SystemExit(f"no Skia asset is pinned for {selector}")
           name = urlsplit(pin["url"]).path.rsplit("/", 1)[-1]
@@ -180,7 +190,8 @@ jobs:
           if unknown:
               raise SystemExit(f"units not in tools/scripts/vellum_d3_units.json: {unknown}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print(f"artifact=vellum-closure-{platform}", file=output)
+              suffix = "-candidate-m161" if candidate else ""
+              print(f"artifact=vellum-closure-{platform}{suffix}", file=output)
               print(f"skia_platform={selector}", file=output)
               print(f"renderer_asset={name}", file=output)
               print(f"renderer_sha256={digest}", file=output)
@@ -201,15 +212,19 @@ jobs:
           SKIA_PLATFORM: ${{ steps.inputs.outputs.skia_platform }}
         run: |
           set -euo pipefail
+          candidate=()
+          if [[ "${CANDIDATE_M161:-false}" == true ]]; then
+            candidate+=(--candidate-m161)
+          fi
           cache_root="$RUNNER_TEMP/skia"
           if [[ "$RUNNER_OS" == Windows ]]; then
             cache_root="$(cygpath -am "$cache_root")"
           fi
           # The closure resolver identifies Skia from the keyed generation's receipt.
           skia_dir="$(python3 tools/scripts/fetch_skia_for_release.py "$SKIA_PLATFORM" \
-            --cache-root "$cache_root" --print-cache-dest)"
+            --cache-root "$cache_root" --print-cache-dest ${candidate[@]+"${candidate[@]}"})"
           python3 tools/scripts/fetch_skia_for_release.py "$SKIA_PLATFORM" \
-            --cache-root "$cache_root" --cache-lock-timeout 300
+            --cache-root "$cache_root" --cache-lock-timeout 300 ${candidate[@]+"${candidate[@]}"}
           if [[ "$RUNNER_OS" == Windows ]]; then
             skia_dir="${skia_dir//\\//}"
           fi
@@ -253,6 +268,13 @@ jobs:
           while IFS= read -r line; do
             if [ -n "$line" ]; then args+=("$line"); fi
           done <<< "$CONFIGURE_ARGS"
+          if [[ "${CANDIDATE_M161:-false}" == true ]]; then
+            args+=("-DPULP_SKIA_AUTOFETCH=OFF")
+            if [[ "$PLATFORM" == darwin-arm64 ]]; then
+              # The pinned Vellum GPU runtime accepts only its active renderer.
+              args+=("-DCMAKE_OSX_ARCHITECTURES:STRING=arm64" "-DPULP_USE_GPU_RUNTIME=OFF")
+            fi
+          fi
           # CMake reads file-api query files before processing CMakeLists.txt.
           mkdir -p build-closure/.cmake/api/v1/query
           touch build-closure/.cmake/api/v1/query/codemodel-v2
@@ -272,12 +294,16 @@ jobs:
           SKIA_ASSET_SHA256: ${{ steps.inputs.outputs.renderer_sha256 }}
         run: |
           set -euo pipefail
+          candidate=()
+          if [[ "${CANDIDATE_M161:-false}" == true ]]; then
+            candidate+=(--candidate-platform "$PLATFORM")
+          fi
           mkdir -p "$RUNNER_TEMP/closure"
           for unit in $UNITS; do
             python3 tools/scripts/vellum_closure.py manifest --portable \
               --source-root . --build-dir build-closure \
               --unit-manifest tools/scripts/vellum_d3_units.json --unit "$unit" \
-              --output "$RUNNER_TEMP/closure/$unit.json"
+              --output "$RUNNER_TEMP/closure/$unit.json" ${candidate[@]+"${candidate[@]}"}
             python3 -I - "$RUNNER_TEMP/closure/$unit.json" <<'PY'
           import json, os, sys
           from pathlib import Path
@@ -285,7 +311,7 @@ jobs:
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
           from vellum_closure import (
               ANDROID_PLATFORM_ABI, IOS_PLATFORM_SDK, android_platform_violations,
-              configure_violations, external_link_violations, gpu_skia_configure,
+              candidate_configure_violations, configure_violations, external_link_violations, gpu_skia_configure,
               ios_build_violations, ios_platform_violations,
           )
 
@@ -295,8 +321,13 @@ jobs:
               raise SystemExit(f"{path.name}: expected Release codemodel, got {manifest['configuration']!r}")
           if missing := manifest["missing_targets"]:
               raise SystemExit(f"{path.name}: missing required targets: {', '.join(missing)}")
-          violations = external_link_violations(manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"])
           platform = os.environ["PLATFORM"]
+          candidate = platform if os.environ.get("CANDIDATE_M161") == "true" else None
+          violations = external_link_violations(
+              manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"], candidate_platform=candidate,
+          )
+          if candidate:
+              violations.extend(candidate_configure_violations(platform, manifest, Path("build-closure")))
           names = {target["name"] for target in manifest["targets"]}
           if platform in IOS_PLATFORM_SDK:
               violations.extend(ios_platform_violations(platform, manifest["configure"]))
@@ -323,13 +354,17 @@ jobs:
           IMAGE_NAME_INPUT: ${{ inputs.runner_image_name }}
         run: |
           set -euo pipefail
+          candidate=()
+          if [[ "${CANDIDATE_M161:-false}" == true ]]; then
+            candidate+=(--candidate-m161)
+          fi
           # Fails when the runner image is not fully named: a self-hosted
           # runner or VM sets no ImageVersion, and a record must not carry a
           # blank or placeholder image.
           python3 tools/scripts/vellum_closure.py export-meta \
             --platform "$PLATFORM" --renderer-asset "$RENDERER_ASSET" \
             --image-name "$IMAGE_NAME_INPUT" \
-            --output "$RUNNER_TEMP/closure/export.json"
+            --output "$RUNNER_TEMP/closure/export.json" ${candidate[@]+"${candidate[@]}"}
 
       - name: Upload the manifests
         uses: actions/upload-artifact@v7.0.2

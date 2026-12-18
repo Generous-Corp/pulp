@@ -2320,6 +2320,50 @@ class SkiaLinkInputTests(unittest.TestCase):
         self.assertTrue(external_link_violations({"targets": [{**canvas, "external_link_inputs": [{**link, "pin": "0" * 40}]}], "external_inputs": inputs}))
         self.assertTrue(external_link_violations({"targets": [{"name": "pulp-runtime", "compile_definitions": [], "external_link_inputs": [link]}], "external_inputs": inputs}))
 
+    def test_candidate_link_requires_the_candidate_tuple_and_receipt(self):
+        from vellum_closure import external_link_violations
+
+        platform = "linux-x64"
+        renderer = {"skia_commit": "1" * 40, "asset": {"sha256": "2" * 64}}
+        active = fetchcontent_pins(REPO_ROOT)["skia"]
+        with unittest.mock.patch("fetch_skia_for_release.candidate_renderer", return_value=renderer) as resolve:
+            candidate = fetchcontent_pins(REPO_ROOT, candidate_platform=platform)["skia"]
+            self.assertEqual(candidate, {**active, "pin": "1" * 40, "assets": ["2" * 64]})
+            resolve.assert_called_once_with(platform, REPO_ROOT)
+
+            def document(skia):
+                return {"targets": [{"name": "pulp-canvas", "compile_definitions": ["PULP_HAS_SKIA=1"],
+                                     "external_link_inputs": [skia_link(skia)]}],
+                        "external_inputs": [skia_input(skia)]}
+
+            good = document(candidate)
+            self.assertEqual(external_link_violations(good, candidate_platform=platform), [])
+            self.assertTrue(external_link_violations(good))
+            for stale in (active, {**candidate, "pin": active["pin"]}, {**candidate, "assets": active["assets"]}):
+                self.assertTrue(external_link_violations(document(stale), candidate_platform=platform))
+            self.assertTrue(external_link_violations(good | {"external_inputs": []}, candidate_platform=platform))
+
+    def test_candidate_configure_rejects_a_different_target_or_missing_gpu(self):
+        from vellum_closure import candidate_configure_violations
+
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            for platform, system, processor in (
+                ("darwin-arm64", "Darwin", "arm64"),
+                ("linux-x64", "Linux", "x86_64"),
+                ("windows-x64", "Windows", "AMD64"),
+            ):
+                with self.subTest(platform=platform):
+                    (build / "CMakeCache.txt").write_text(
+                        "CMAKE_OSX_ARCHITECTURES:STRING=arm64\nCMAKE_GENERATOR_PLATFORM:INTERNAL=x64\n",
+                        encoding="utf-8")
+                    good = gpu_configure(system=system, processor=processor)
+                    self.assertEqual(candidate_configure_violations(platform, {"configure": good}, build), [])
+                    bad = gpu_configure(system=system, processor="armv7")
+                    self.assertTrue(candidate_configure_violations(platform, {"configure": bad}, build))
+                    bad = gpu_configure(system=system, processor=processor, skia=False)
+                    self.assertTrue(candidate_configure_violations(platform, {"configure": bad}, build))
+
     def test_link_input_must_name_the_archive_by_path_and_digest(self):
         from vellum_closure import external_link_violations, fetchcontent_pins
         skia = fetchcontent_pins(REPO_ROOT)["skia"]
@@ -3470,7 +3514,7 @@ class HostAbsolutePathTests(unittest.TestCase):
 
 
 class PlatformManifestTests(unittest.TestCase):
-    def manifest(self, source, build, sources, includes=(), portable=True):
+    def manifest(self, source, build, sources, includes=(), portable=True, *, raw=False):
         from vellum_closure import cmd_manifest
 
         target = {"name": "unit", "type": "STATIC_LIBRARY",
@@ -3479,13 +3523,22 @@ class PlatformManifestTests(unittest.TestCase):
                   "compileGroups": [{"includes": [{"path": path} for path in includes]}]}
         output = build / "unit.json"
         args = Namespace(source_root=str(source), build_dir=str(build), target=["unit"],
-                         unit_manifest=None, unit=None, output=str(output), portable=portable)
+                         unit_manifest=None, unit=None, output=str(output), portable=portable, candidate_platform=None)
         with unittest.mock.patch("vellum_closure.ensure_codemodel_reply"), \
              unittest.mock.patch("vellum_closure.unit_header_manifests", return_value={}), \
              unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, {"id": target})), \
              contextlib.redirect_stdout(io.StringIO()):
             cmd_manifest(args)
-        return json.loads(output.read_text(encoding="utf-8"))
+        return output.read_bytes() if raw else json.loads(output.read_text(encoding="utf-8"))
+
+    def test_default_platform_manifest_matches_active_bytes(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td).resolve()
+            build = source / "build"
+            build.mkdir()
+            (source / "unit.cpp").write_text("int unit;\n", encoding="utf-8")
+            payload = self.manifest(source, build, ["unit.cpp"], raw=True).replace(b"\r\n", b"\n")
+            self.assertEqual(hashlib.sha256(payload).hexdigest(), "943ce30479126ff6850701eb9be8b31b806ee93a589749b4e1db6b4a77ebb41b")
 
     def test_platform_export_refuses_unproven_windows_cache_source(self):
         with tempfile.TemporaryDirectory() as td:
@@ -3636,6 +3689,18 @@ class ExportMetadataTests(unittest.TestCase):
         return export_metadata(self.ENV if env is None else env, "linux-x64",
                                "skia-build-linux-x64-gpu-release.zip",
                                os_release=kwargs.pop("os_release", self.OS_RELEASE), **kwargs)
+
+    def test_default_export_metadata_matches_active_bytes(self):
+        with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "export.json"
+            subprocess.run(
+                [os.sys.executable, str(REPO_ROOT / "tools/scripts/vellum_closure.py"), "export-meta",
+                 "--platform", "linux-x64", "--renderer-asset", "skia-build-linux-x64-gpu-release.zip",
+                 "--image-name", "ubuntu-26.04", "--output", str(output)],
+                env={**os.environ, **self.ENV}, check=True, capture_output=True,
+            )
+            self.assertEqual(hashlib.sha256(output.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
+                             "aef8ac53793b59f2ace9c7103e049a92832d162dcb213432a97d0cfc994486ac")
 
     def test_a_hosted_image_is_recorded_with_its_os_and_version(self):
         document = self.meta()

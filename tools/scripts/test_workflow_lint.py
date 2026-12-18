@@ -1188,18 +1188,22 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             cmake = root / "cmake"
             cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
             cmake.chmod(0o755)
-            for platform, architectures in [
-                ("ios-device-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
-                ("ios-simulator-arm64", ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
-                ("linux-x64", []),
-                ("wasm32", []),
+            for platform, candidate, architectures in [
+                ("ios-device-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("ios-simulator-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("linux-x64", False, []),
+                ("wasm32", False, []),
+                ("darwin-arm64", True, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
+                ("linux-x64", True, []),
+                ("windows-x64", True, []),
             ]:
-                with self.subTest(platform=platform):
+                with self.subTest(platform=platform, candidate=candidate):
                     result = subprocess.run(
                         ["bash", "-c", step["run"]], cwd=root, capture_output=True,
                         text=True, encoding="utf-8", timeout=30,
                         env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
                              "PLATFORM": platform, "CONFIGURE_ARGS": "-G\nNinja",
+                             "CANDIDATE_M161": str(candidate).lower(),
                              "SKIA_DIR": str(root / "Skia generation")},
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -1207,6 +1211,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual([arg for arg in args if arg.startswith("-DCMAKE_OSX_ARCHITECTURES")],
                                      architectures)
                     self.assertEqual(args[args.index("-G") + 1], "Ninja")
+                    self.assertEqual("-DPULP_SKIA_AUTOFETCH=OFF" in args, candidate)
+                    self.assertEqual("-DPULP_USE_GPU_RUNTIME=OFF" in args, platform == "darwin-arm64")
 
     def test_closure_passes_the_android_ndk_target_to_cmake(self) -> None:
         step = next(step for step in self.steps if step.get("name") == "Configure")
@@ -1235,6 +1241,44 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             self.assertIn("-DANDROID_PLATFORM:STRING=android-26", args)
             self.assertEqual(env_file.read_text(encoding="utf-8").splitlines(),
                              ["ANDROID_NDK_REVISION=30.0.14904198", "ANDROID_API_LEVEL=26"])
+
+    def test_candidate_inputs_accept_only_the_recorded_platform_asset(self) -> None:
+        from fetch_skia_for_release import CANDIDATE_RECORD
+
+        check = next(step for step in self.steps if step.get("id") == "inputs")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = root / CANDIDATE_RECORD
+            record.parent.mkdir(parents=True)
+            (root / "tools/scripts").symlink_to(REPO_ROOT / "tools/scripts", target_is_directory=True)
+            prefix = "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/"
+            assets = {key: {"url": prefix + f"skia-build-{archive}-gpu-release.zip", "sha256": sha * 64}
+                      for key, archive, sha in (("mac-arm64", "mac-universal", "a"),
+                                                ("linux-x64", "linux-x64", "b"),
+                                                ("win-x64", "win-x64", "c"))}
+            record.write_text(json.dumps({"schema": 1, "skia": {
+                "release_tag": "chrome/m161-attested.1", "skia_commit": "1" * 40, "built_dawn": "2" * 40,
+                "release_assets": assets,
+            }}), encoding="utf-8")
+            output = root / "outputs"
+
+            def check_inputs(platform, asset=""):
+                return subprocess.run(["bash", "-c", check["run"]], cwd=root, capture_output=True, text=True,
+                                      encoding="utf-8", env={**os.environ, "CANDIDATE_M161": "true", "PLATFORM": platform,
+                                           "SKIA_PLATFORM": "", "RENDERER_ASSET": asset,
+                                           "UNITS": "foundation", "GITHUB_OUTPUT": str(output)}, timeout=30)
+
+            for platform, key in (("darwin-arm64", "mac-arm64"), ("linux-x64", "linux-x64"), ("windows-x64", "win-x64")):
+                with self.subTest(platform=platform):
+                    result = check_inputs(platform)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    sha = assets[key]["sha256"]
+                    self.assertIn(f"artifact=vellum-closure-{platform}-candidate-m161", output.read_text(encoding="utf-8"))
+                    self.assertIn(f"renderer_sha256={sha}", output.read_text(encoding="utf-8"))
+            self.assertNotEqual(check_inputs("linux-arm64").returncode, 0)
+            self.assertNotEqual(check_inputs("linux-x64", "other-release.zip").returncode, 0)
+            record.unlink()
+            self.assertNotEqual(check_inputs("linux-x64").returncode, 0)
 
     def test_export_uses_the_platform_pin_for_fetch_and_metadata(self) -> None:
         from fetch_skia_for_release import manifest_asset
