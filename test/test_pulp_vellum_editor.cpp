@@ -930,9 +930,11 @@ TEST_CASE("Vellum native messages are scoped to the editor attachment that regis
     // Keep an independent scripted root alive so a delivery can be attempted
     // even after the editor that supplied its handler is destroyed.
     ::vellum::view::View script_root;
-    ::vellum::view::ScriptedUiSession session(
-        script_root, *f.fixture.model,
-        {.script_source = R"JS(createLabel('response', editorMessage('{"type":"ping"}'), '');)JS"});
+    ::vellum::view::ScriptedUiSession session(script_root, *f.fixture.model, {.script_source = R"JS(
+            function pingEditor() {
+                createLabel('response', editorMessage('{"type":"ping"}'), '');
+            }
+        )JS"});
     int calls = 0;
     auto register_handler = [&](const pulp::vellum::EditorEnv& env) {
         session.attach_native_message_handler(
@@ -944,10 +946,13 @@ TEST_CASE("Vellum native messages are scoped to the editor attachment that regis
     };
     auto response = [&] {
         std::string error;
+        const int calls_before_load = calls;
         const bool loaded = session.load(&error);
         INFO(error);
         REQUIRE(loaded);
+        CHECK(calls == calls_before_load);
         REQUIRE(session.bridge() != nullptr);
+        session.bridge()->load_script("pingEditor();");
         auto* label = dynamic_cast<::vellum::view::Label*>(session.bridge()->widget("response"));
         REQUIRE(label != nullptr);
         return std::string(label->text());

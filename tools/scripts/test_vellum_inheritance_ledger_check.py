@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("vellum_inheritance_ledger_check.py")
 SPEC = importlib.util.spec_from_file_location("vellum_inheritance_ledger_check", SCRIPT)
@@ -164,36 +165,30 @@ class Tests(unittest.TestCase):
         self.assertTrue(any("is frozen" in error for error in errors), errors)
 
     def test_existing_entry_cannot_be_edited(self) -> None:
-        def git(*args: str) -> None:
-            subprocess.run(["git", "-C", str(self.root), *args], check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        git("init", "-q")
-        git("config", "user.email", "t@example.com")
-        git("config", "user.name", "t")
+        self.git(self.root, "init", "-q")
+        self.git(self.root, "config", "user.email", "t@example.com")
+        self.git(self.root, "config", "user.name", "t")
         self.write_event()
         path = self.write_entry()
-        git("add", "-A")
-        git("commit", "-qm", "base")
+        self.git(self.root, "add", "-A")
+        self.git(self.root, "commit", "-qm", "base")
         self.assertEqual(checker.check(self.root, "HEAD"), [])
         path.write_text(path.read_text(encoding="utf-8").replace("Absorb", "Ignore"),
                         encoding="utf-8")
-        git("commit", "-qam", "edit")
+        self.git(self.root, "commit", "-qam", "edit")
         errors = checker.check(self.root, "HEAD~1")
         self.assertTrue(any("append-only" in error for error in errors), errors)
 
     def test_existing_entry_cannot_be_deleted(self) -> None:
-        def git(*args: str) -> None:
-            subprocess.run(["git", "-C", str(self.root), *args], check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        git("init", "-q")
-        git("config", "user.email", "t@example.com")
-        git("config", "user.name", "t")
+        self.git(self.root, "init", "-q")
+        self.git(self.root, "config", "user.email", "t@example.com")
+        self.git(self.root, "config", "user.name", "t")
         self.write_event()
         path = self.write_entry()
-        git("add", "-A")
-        git("commit", "-qm", "base")
+        self.git(self.root, "add", "-A")
+        self.git(self.root, "commit", "-qm", "base")
         path.unlink()
-        git("commit", "-qam", "delete")
+        self.git(self.root, "commit", "-qam", "delete")
         errors = checker.check(self.root, "HEAD~1")
         self.assertTrue(any("append-only" in error for error in errors), errors)
 
@@ -209,6 +204,20 @@ class Tests(unittest.TestCase):
              *args], check=True, text=True, encoding="utf-8",
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ).stdout.strip()
+
+    def test_git_helper_disables_auto_maintenance(self) -> None:
+        def require_auto_maintenance_flags(argv: list[str], **kwargs):
+            self.assertIn(["-c", "maintenance.auto=false"],
+                          [argv[index:index + 2] for index in range(len(argv) - 1)])
+            self.assertIn(["-c", "gc.auto=0"],
+                          [argv[index:index + 2] for index in range(len(argv) - 1)])
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with mock.patch.object(subprocess, "run", side_effect=require_auto_maintenance_flags):
+            self.git(self.root, "status", "--short")
+            unsafe_argv = ["git", "-C", str(self.root), "status", "--short"]
+            with self.assertRaises(AssertionError):
+                subprocess.run(unsafe_argv, check=True)
 
     def commit_all(self, root: Path, message: str) -> str:
         self.git(root, "add", "-A")
