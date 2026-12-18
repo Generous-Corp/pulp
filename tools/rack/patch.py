@@ -4699,6 +4699,15 @@ def runtime_quality_seconds(contract: RuntimeQualityContract) -> float | None:
     return None
 
 
+def measured_acid_verdict_stops_retry(*, gating: bool, topology, diagnosis,
+                                      verdict: str) -> bool:
+    """True when the only open defect is a measured acid musical verdict."""
+    return bool(gating and diagnosis.behaviour and not topology and
+                not diagnosis.modifiers and verdict != SILENT and
+                any("acid behavior FAIL:" in item
+                    for item in diagnosis.behaviour))
+
+
 def generation_attempt_count(*, saved_response: bool, claimed_gating: bool,
                              module_contract: bool, retries: int,
                              quality_contract: RuntimeQualityContract) -> int:
@@ -8383,10 +8392,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         # not a technical defect the same unconstrained model retry can repair.
         # Keep the patch and its report for handoff. Technical failures remain
         # retryable through the topology, modifier, silence, and crash paths.
-        if (effective_claimed.gating and diagnosis.behaviour and
-                not topology and not diagnosis.modifiers and
-                verdict != SILENT and
-                any("acid behavior FAIL:" in item for item in diagnosis.behaviour)):
+        if measured_acid_verdict_stops_retry(
+                gating=effective_claimed.gating, topology=topology,
+                diagnosis=diagnosis, verdict=verdict):
             print("  no automatic retry: measured acid behavior is a "
                   "musical verdict, not a technical patch failure.", flush=True)
             break

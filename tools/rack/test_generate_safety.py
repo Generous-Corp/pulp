@@ -303,6 +303,46 @@ class ToolchainHeaderClosureSafety(SdkIsolatedTestCase):
                     [], generate.missing_public_header_dependencies(str(root)))
 
 
+class DocumentOpenColdLaunch(unittest.TestCase):
+    def test_cold_launch_runs_the_executable_with_the_patch(self):
+        with tempfile.TemporaryDirectory() as root:
+            app = pathlib.Path(root) / "Rack.app"
+            exe = app / "Contents" / "MacOS" / "Rack"
+            exe.parent.mkdir(parents=True)
+            exe.write_text("#!/bin/sh\n")
+            with mock.patch.object(rack_open, "rack_running",
+                                   return_value=False), \
+                    mock.patch.object(rack_open.subprocess, "Popen") as popen, \
+                    mock.patch.object(rack_open.subprocess, "run") as run:
+                rack_open._document_open(str(app), "/p/a.vcv")
+            popen.assert_called_once()
+            self.assertEqual(popen.call_args.args[0], [str(exe), "/p/a.vcv"])
+            run.assert_not_called()
+
+    def test_warm_handoff_still_uses_launchservices(self):
+        with tempfile.TemporaryDirectory() as root:
+            app = pathlib.Path(root) / "Rack.app"
+            exe = app / "Contents" / "MacOS" / "Rack"
+            exe.parent.mkdir(parents=True)
+            exe.write_text("#!/bin/sh\n")
+            with mock.patch.object(rack_open, "rack_running",
+                                   return_value=True), \
+                    mock.patch.object(rack_open.subprocess, "Popen") as popen, \
+                    mock.patch.object(rack_open.subprocess, "run") as run:
+                rack_open._document_open(str(app), "/p/a.vcv")
+            popen.assert_not_called()
+            run.assert_called_once_with(
+                ["/usr/bin/open", "-a", str(app), "/p/a.vcv"], check=True)
+
+    def test_missing_executable_falls_back_to_launchservices(self):
+        with mock.patch.object(rack_open, "rack_running", return_value=False), \
+                mock.patch.object(rack_open.subprocess, "Popen") as popen, \
+                mock.patch.object(rack_open.subprocess, "run") as run:
+            rack_open._document_open("/nonexistent/Rack.app", "/p/a.vcv")
+        popen.assert_not_called()
+        run.assert_called_once()
+
+
 class RackLaunchSafety(SdkIsolatedTestCase):
     # Synthetic equivalents of the exact macOS copyfile(3) members found in
     # M5 patch 1787949832935-001 (archive SHA-256

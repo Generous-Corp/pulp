@@ -339,6 +339,73 @@ def test_scratch_mirrors_archive_only_plugins() -> int:
                 os.environ["FORGE_RACK_PLATFORM"] = real_platform
 
 
+def test_scratch_isolates_unpacked_plugins_to_the_patch() -> int:
+    """Only unpacked plugin dirs the patch names are mirrored; archives stay."""
+    real_user = F.mr.RACK_USER_DIR
+    real_platform = os.environ.get("FORGE_RACK_PLATFORM")
+    with tempfile.TemporaryDirectory() as root:
+        user = os.path.join(root, "Rack2")
+        plugins = os.path.join(user, "plugins-mac-arm64")
+        probe = os.path.join(root, "ForgeProbe")
+        os.makedirs(plugins)
+        os.makedirs(probe)
+        with open(os.path.join(plugins, "Fresh-1.0.0-mac-arm64.vcvplugin"),
+                  "w") as f:
+            f.write("fixture\n")
+        os.makedirs(os.path.join(plugins, "Needed"))
+        os.makedirs(os.path.join(plugins, "BrokenUnrelated"))
+        bad = 0
+        try:
+            F.mr.RACK_USER_DIR = user
+            os.environ["FORGE_RACK_PLATFORM"] = "mac-arm64"
+            scratch = F.make_scratch(probe, "/fake/Rack", {"Needed"})
+            try:
+                mirrored = os.path.join(scratch, "plugins-mac-arm64")
+                bad += check(
+                    os.path.islink(os.path.join(mirrored, "Needed")) and
+                    os.path.islink(os.path.join(
+                        mirrored, "Fresh-1.0.0-mac-arm64.vcvplugin")) and
+                    not os.path.lexists(os.path.join(mirrored,
+                                                     "BrokenUnrelated")),
+                    "unrelated unpacked plugin is not mirrored")
+            finally:
+                F.drop_scratch(scratch)
+
+            # launch_once derives the set from the saved patch; a malformed
+            # patch falls back to mirroring everything (None).
+            seen = []
+            real_make = F.make_scratch
+            real_popen = F.subprocess.Popen
+
+            def fake_make(probe_dir, rack, required=None):
+                seen.append(required)
+                raise RuntimeError("stop")
+            F.make_scratch = fake_make
+            try:
+                for body in ('{"modules": [{"plugin": "Needed"}, '
+                             '{"plugin": "Core"}, {"model": "x"}]}',
+                             "not json"):
+                    path = os.path.join(root, "p.vcv")
+                    with open(path, "w") as f:
+                        f.write(body)
+                    try:
+                        F.launch_once("/fake/Rack", path, probe, 1)
+                    except RuntimeError:
+                        pass
+            finally:
+                F.make_scratch = real_make
+                F.subprocess.Popen = real_popen
+            bad += check(seen == [{"Needed"}, None],
+                         "launch_once derives required plugins from the patch")
+        finally:
+            F.mr.RACK_USER_DIR = real_user
+            if real_platform is None:
+                os.environ.pop("FORGE_RACK_PLATFORM", None)
+            else:
+                os.environ["FORGE_RACK_PLATFORM"] = real_platform
+        return bad
+
+
 # ── Hearing ──────────────────────────────────────────────────────────────────
 
 def _tone(hz: float, seconds: float, rate: float) -> list[float]:
@@ -702,6 +769,7 @@ def main(argv: list[str]) -> int:
                test_a_value_outside_a_knobs_range_is_named_before_launching,
                test_probe_architecture_comes_from_rack_not_user_plugins,
                test_scratch_mirrors_archive_only_plugins,
+               test_scratch_isolates_unpacked_plugins_to_the_patch,
                test_a_known_tone_reads_as_its_own_pitch,
                test_the_reader_is_accurate_across_the_range_it_claims,
                test_nothing_periodic_is_not_a_pitch,

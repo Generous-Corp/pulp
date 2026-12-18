@@ -143,6 +143,28 @@ def check_long_horizon_contract() -> tuple[int, int]:
     else:
         print("  ok     no-duration named quality retains one redesign retry")
 
+    class _Dx:
+        def __init__(self, behaviour, modifiers=()):
+            self.behaviour = list(behaviour)
+            self.modifiers = list(modifiers)
+
+    fail = _Dx(["acid behavior FAIL: no accent"])
+    stops = P.measured_acid_verdict_stops_retry
+    if not stops(gating=True, topology=[], diagnosis=fail, verdict="ran") or \
+            stops(gating=True, topology=["bad wire"], diagnosis=fail,
+                  verdict="ran") or \
+            stops(gating=True, topology=[], diagnosis=fail,
+                  verdict=P.SILENT) or \
+            stops(gating=True, topology=[], diagnosis=_Dx(
+                ["acid behavior FAIL: x"], ["modifier"]), verdict="ran") or \
+            stops(gating=True, topology=[], diagnosis=_Dx(["other"]),
+                  verdict="ran") or \
+            stops(gating=False, topology=[], diagnosis=fail, verdict="ran"):
+        bad += 1
+        print("  WRONG  measured acid verdict retry stop is not bounded to musical verdicts")
+    else:
+        print("  ok     only a lone measured acid FAIL stops the retry loop")
+
     negated = [P.compile_runtime_quality_contract(text) for text in (
         "Not a drone; make a stereo melody",
         "Not a drone but a stereo melody",
