@@ -108,7 +108,7 @@ void emit_gpu_diagnostic(GpuDiagnosticSeverity severity, const char* source,
     // low-cardinality annotations, so `GROUP BY` on the slice name still works
     // and the variable text rides along as debug.message.
     GPU_TRACE_INSTANT_ARGS("gpu", "gpu.diagnostic", "severity", severity_label, "source", tag,
-                            "message", static_cast<const char*>(buffer.data()));
+                           "message", static_cast<const char*>(buffer.data()));
 
     if constexpr (runtime::kTracingEnabled) {
         g_traced.fetch_add(1, std::memory_order_relaxed);

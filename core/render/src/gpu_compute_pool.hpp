@@ -237,4 +237,4 @@ private:
 
 }  // namespace pulp::render::detail
 
-#endif  // GPU_HAS_DAWN
+#endif // GPU_HAS_DAWN
