@@ -1596,7 +1596,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/tempo_sync.hpp",
-        "fingerprint": "sha256:7c5c6607b7bbbc26622b3f6ab2400c7b9727362ccea6b81a69da3184bbbeae8b",
+        "fingerprint": "sha256:1f51942f2d21970869eaf44dba1543f2f5a583a25a8450d9aec38abff4a652c1",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1654,7 +1654,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/transport.hpp",
-        "fingerprint": "sha256:fd25dfd0e69c3355cce4802bc9bb40771218d35cb4d7c2fd529749b25fceb993",
+        "fingerprint": "sha256:482eca0bee5e4d234b272f9826a7e91ee995f5afc53d4ab24739aff157f78e8c",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
