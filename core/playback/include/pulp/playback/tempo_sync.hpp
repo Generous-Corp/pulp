@@ -110,6 +110,8 @@ class TempoSyncSource {
 
     virtual ~TempoSyncSource() = default;
 
+    /// Return None after applying the requested commands and producing a valid
+    /// state. Validate the proposed state before committing backend commands.
     virtual TempoSyncError capture_audio_block(const TempoSyncBlockRequest& request,
                                                TempoSyncBlockState& state) noexcept = 0;
 
