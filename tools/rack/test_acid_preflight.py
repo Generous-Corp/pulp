@@ -1427,6 +1427,32 @@ def test_generation_defaults_to_one_model_call() -> int:
         "patch generation defaults to one call unless retries are explicit")
 
 
+def test_refinement_preserves_internal_source_contract() -> int:
+    base = {"modules": [
+        {"id": 1, "plugin": "Fixture", "model": "VCO"},
+        {"id": 2, "plugin": "Core", "model": "AudioInterface2"},
+    ], "cables": [
+        {"outputModuleId": 1, "outputId": 0,
+         "inputModuleId": 2, "inputId": 0},
+    ]}
+    candidate = copy.deepcopy(base)
+    candidate["cables"].append({
+        "outputModuleId": 2, "outputId": 0,
+        "inputModuleId": 1, "inputId": 0,
+    })
+    errors = P.refinement_errors(
+        base, candidate, "make the internal drone evolve", inventory())
+    bad = check(
+        any("introduced external audio input" in error for error in errors),
+        "refinement cannot replace an internal source with device input")
+    allowed = P.refinement_errors(
+        base, candidate, "process external audio through the filter", inventory())
+    bad += check(
+        not any("introduced external audio input" in error for error in allowed),
+        "an explicit external-audio request may change the source contract")
+    return bad
+
+
 def test_stereo_runtime_requires_two_live_lanes() -> int:
     idiom = {"slug": "stereo-spread", "runtime_contract": {
         "kind": "live_output_lanes", "requirements": ["left", "right"],
@@ -1481,6 +1507,7 @@ def main() -> int:
         test_cartog_parameter_contract_fails_closed,
         test_twinslide_runtime_contract,
         test_generation_defaults_to_one_model_call,
+        test_refinement_preserves_internal_source_contract,
         test_stereo_runtime_requires_two_live_lanes,
         test_broken_override_registry_fails_closed,
         test_rack_integer_identity_types_fail_closed,

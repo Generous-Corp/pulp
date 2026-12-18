@@ -7644,7 +7644,44 @@ def refinement_errors(base: dict, candidate: dict, prompt: str,
     if had_output and not has_output:
         errors.append("the refinement removed the working audio interface")
 
+    # A refinement that turns an internally generated patch into an external
+    # input processor can still lint and produce audible audio when the Rack
+    # device is active. That is a semantic replacement, not an improvement to
+    # the validated patch. Preserve the source contract unless the user
+    # explicitly asks to process external audio.
     lower = prompt.casefold()
+    base_audio_ids = {
+        module.get("id") for module in base.get("modules") or []
+        if is_audio_interface(module)
+    }
+    candidate_audio_ids = {
+        module.get("id") for module in candidate.get("modules") or []
+        if is_audio_interface(module)
+    }
+
+    def external_input_edges(document: dict, audio_ids: set) -> set[tuple]:
+        return {
+            (cable.get("outputModuleId"), cable.get("outputId"),
+             cable.get("inputModuleId"), cable.get("inputId"))
+            for cable in document.get("cables") or []
+            if cable.get("outputModuleId") in audio_ids
+        }
+
+    base_external_edges = external_input_edges(base, base_audio_ids)
+    candidate_external_edges = external_input_edges(candidate,
+                                                    candidate_audio_ids)
+    external_request = re.search(
+        r"\b(external audio|audio input|record|microphone|line[- ]in|"
+        r"process(?:ing)? external audio)\b", lower)
+    external_negation = re.search(
+        r"\b(?:no|without|don't|do not|avoid|never)\b[^.]{0,40}\b"
+        r"(?:external|input|record|microphone|line[- ]in)\b", lower)
+    if (not base_external_edges and candidate_external_edges and
+            not (external_request and not external_negation)):
+        errors.append(
+            "the refinement introduced external audio input into an internally "
+            "generated patch")
+
     named = (exact_named_module_selection(prompt, inv)
              if named is None else named)
     named_intent = (named_module_intent(prompt, named)
