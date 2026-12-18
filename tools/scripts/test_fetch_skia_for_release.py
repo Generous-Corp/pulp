@@ -314,6 +314,47 @@ class ImmutableKeyedCache(unittest.TestCase):
         _write_manifest(root, f"file://{source.as_posix()}", sha, "mac-arm64")
         return source, sha
 
+    def test_candidate_fetch_uses_only_its_keyed_generation(self):
+        with _in_tempdir() as td:
+            candidate_zip, candidate_sha = self._asset(td, b"candidate")
+            _, active_sha = self._asset(td, b"active")
+            record_path = td / fetch_skia.CANDIDATE_RECORD
+            candidate_url = (
+                "https://github.com/danielraffel/skia-builder/releases/download/"
+                "chrome/m161-attested.1/skia-build-mac-universal-gpu-release.zip"
+            )
+            record = {"schema": 1, "skia": {
+                "release_tag": "chrome/m161-attested.1", "skia_commit": "1" * 40, "built_dawn": "2" * 40,
+                "release_assets": {"mac-arm64": {"url": candidate_url, "sha256": candidate_sha}},
+            }}
+            root = td / "cache"
+            argv = ["fetch", "darwin-arm64", "--cache-root", str(root)]
+            candidate_argv = argv + ["--candidate-m161"]
+            self.assertEqual(fetch_skia.main(candidate_argv + ["--print-cache-dest"]), 1)
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+            self.assertEqual(fetch_skia.main(argv), 0)
+
+            def download(url, path, expected):
+                self.assertEqual((url, expected), (candidate_url, candidate_sha))
+                path.write_bytes(candidate_zip.read_bytes())
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+
+            with mock.patch.object(fetch_skia, "obtain_release_asset", side_effect=download) as obtain:
+                self.assertEqual(fetch_skia.main(candidate_argv), 0)
+                obtain.assert_called_once()
+            for sha, payload in ((active_sha, b"active"), (candidate_sha, b"candidate")):
+                dest = fetch_skia.keyed_cache_dest(str(root), "darwin-arm64", sha)
+                self.assertTrue(fetch_skia.cache_generation_valid(dest, "darwin-arm64", sha))
+                self.assertEqual(fetch_skia.expected_library_path("darwin-arm64", str(dest)).read_bytes(), payload)
+            record["skia"]["release_assets"]["mac-arm64"]["sha256"] = active_sha
+            record["skia"]["release_tag"] = "chrome/m158"
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+            self.assertEqual(fetch_skia.main(candidate_argv), 1)
+            self.assertEqual(fetch_skia.main(["fetch", "darwin-arm64", "--candidate-m161"]), 2)
+            record_path.write_text('{"schema": 0, ' + json.dumps(record)[1:], encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate candidate field"):
+                fetch_skia.candidate_renderer("darwin-arm64", td)
+
     def test_platform_and_asset_sha_select_immutable_generation(self):
         a = fetch_skia.keyed_cache_dest("/cache", "darwin-arm64", "a" * 64)
         b = fetch_skia.keyed_cache_dest("/cache", "darwin-arm64", "b" * 64)

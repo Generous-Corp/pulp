@@ -18,6 +18,8 @@ Use this when you are:
 
 Scope is AU v2 only. AU v3 (AUAudioUnit-based app extensions) has different rules and lives behind the `ios` skill + `core/format/src/au_adapter.mm`.
 
+On macOS, the AUv2 Cocoa view starts with the editor’s preferred size. If a resizable fixed-design editor would exceed the primary display’s visible frame, the adapter fits it to that frame before attachment while honoring the editor’s size hints.
+
 ## AU v2 Component Types — Pick the Right 4cc
 
 Hosts route MIDI based on the bundle's `type` field. Getting this wrong produces a silent-failure: the plug-in scans, loads, renders audio, and never sees a MIDI event.

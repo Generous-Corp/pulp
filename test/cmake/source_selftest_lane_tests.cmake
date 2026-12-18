@@ -15,6 +15,16 @@ if(NOT Python3_Interpreter_FOUND)
     return()
 endif()
 
+# This rule test reads only the checkout. Keep it registered for the
+# source-selftest contract even when the GPU target suite is disabled.
+if(NOT PULP_ENABLE_GPU)
+    add_test(NAME gpu-device-link-closure-rules
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_device_link_closure_check.py")
+    set_tests_properties(gpu-device-link-closure-rules PROPERTIES
+        LABELS "source-selftest" TIMEOUT 60)
+endif()
+
 # The advisory hosted drift-fast lane (.github/workflows/drift-fast.yml) runs
 # tools/ci/drift_fast.json's selection against a configured, unbuilt tree. Its
 # selftest covers the driver and holds that manifest and the workflow to each

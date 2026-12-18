@@ -9,6 +9,22 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13002"></a>
+## [1.300.2] - 2026-12-18
+
+- release/version bump ([#13885](https://github.com/Generous-Corp/pulp/pull/13885))
+- fix/gpu audio vendored render paths ([#13883](https://github.com/Generous-Corp/pulp/pull/13883))
+- lane/pulp skia skill approval ([#13881](https://github.com/Generous-Corp/pulp/pull/13881))
+- fix/native audio settings layout ([#13879](https://github.com/Generous-Corp/pulp/pull/13879))
+- lane/pulp imagekey 64 ([#13878](https://github.com/Generous-Corp/pulp/pull/13878))
+
+<a id="v13001"></a>
+## [1.300.1] - 2026-12-18
+
+- release/version bump ([#13876](https://github.com/Generous-Corp/pulp/pull/13876))
+- fix/installer productbuild references ([#13875](https://github.com/Generous-Corp/pulp/pull/13875))
+- fix/forge rack recovery ([#13870](https://github.com/Generous-Corp/pulp/pull/13870))
+
 <a id="v13000"></a>
 ## [1.300.0] - 2026-12-17
 
@@ -14904,6 +14920,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.300.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.2
+[1.300.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.1
 [1.300.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.0
 [1.299.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.299.1
 [1.299.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.299.0

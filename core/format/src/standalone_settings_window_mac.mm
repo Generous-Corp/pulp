@@ -18,11 +18,24 @@
 #include <string>
 #include <vector>
 
+namespace pulp::format::detail {
+
+void restore_standalone_settings_focus(NSApplication* application, NSInteger window_number) {
+    if (!application.isActive || application.keyWindow != nil || window_number <= 0)
+        return;
+    NSWindow* previous_window = [application windowWithWindowNumber:window_number];
+    if (previous_window.isVisible)
+        [previous_window makeKeyWindow];
+}
+
+} // namespace pulp::format::detail
+
 @interface PulpSettingsWindowController : NSObject <NSWindowDelegate> {
   @public
     pulp::format::StandaloneApp* app;
     pulp::format::StandaloneSettingsModel* model;
     NSWindow* window;
+    NSInteger returnWindowNumber;
     NSPopUpButton* outputPopup;
     NSPopUpButton* inputPopup;
     NSPopUpButton* ratePopup;
@@ -191,6 +204,9 @@ int selected_model_index(NSPopUpButton* popup) {
 }
 
 - (void)show {
+    NSWindow* keyWindow = NSApp.keyWindow;
+    if (keyWindow != nil && keyWindow != window)
+        returnWindowNumber = keyWindow.windowNumber;
     [window center];
     pulp::platform::order_in_window(window);
     pulp::platform::activate_app_for_window();
@@ -238,6 +254,9 @@ int selected_model_index(NSPopUpButton* popup) {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (g_controller == self_) {
           g_controller = nil;
+          // Closing Settings can leave the active app without a key window.
+          // Restore keyboard input to the editor after AppKit finishes closing.
+          pulp::format::detail::restore_standalone_settings_focus(NSApp, self_->returnWindowNumber);
           [self_ release];
       }
     });
