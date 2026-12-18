@@ -116,6 +116,19 @@ Several releases can share a milestone prefix, and their order cannot establish 
 The collection is a provenance and compatibility convenience, not one combined archive:
 Skia/Dawn, V8, or both may be consumed independently.
 
+## Record a candidate
+
+Use `render_toolchain_candidates["chrome/mNNN"]` in `tools/deps/manifest.json`
+when Vellum needs a new provider recorded before Pulp can switch its active
+pins. Use nested `skia` and `v8` entries with the same `version`,
+`determinism` and `release_assets` fields as the active entries. Record the
+actual attested Skia tag, builder runs, archive SHA-256 values and bundles.
+Keep the built source commits separate from Chromium's DEPS commits.
+
+Run the strict audit and its self-tests against the current Vellum lock.
+Promotion requires a matching Vellum release and Pulp's combined
+provider-identity and ODR check.
+
 ## Realtime FFT backend boundary
 
 The optional muFFT FetchContent dependency is separate from the Apple render
