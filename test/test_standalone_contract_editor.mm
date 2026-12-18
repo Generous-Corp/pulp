@@ -183,7 +183,9 @@ TEST_CASE("a headless standalone asks its contract editors to render offscreen",
 @end
 
 @implementation PulpTestEditorInputView
-- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
 - (void)keyDown:(NSEvent*)event {
     if ([event.characters isEqualToString:@"a"])
         ++presses;
@@ -214,8 +216,8 @@ TEST_CASE("a standalone contract window preserves the editor's initial keyboard 
     bool host_preserved_focus = false;
     contract_config().on_attach = [&](pulp::format::EditorRole) {
         auto* parent = static_cast<NSView*>(contract_log().parent_handle);
-        editor_input = [[[PulpTestEditorInputView alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)]
-            autorelease];
+        editor_input =
+            [[[PulpTestEditorInputView alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)] autorelease];
         [parent addSubview:editor_input];
         editor_took_focus = [parent.window makeFirstResponder:editor_input];
     };
