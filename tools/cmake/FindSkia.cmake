@@ -154,7 +154,13 @@ endif()
 # under Release/ (device-arm64 / simulator-arm64 / simulator-x86_64) so
 # the device and simulator zips can be unpacked into the same tree
 # without colliding; FindSkia descends into that arch dir when set.
-if(EXISTS "${SKIA_DIR}/build/${_skia_platform}-gpu/lib/Release")
+if(EMSCRIPTEN AND PULP_WEBUI_SKIA_SIMD)
+    set(_skia_lib_dir "${SKIA_DIR}/build/wasm-gpu-simd/lib/Release")
+    set(_skia_include_dir "${SKIA_DIR}/build/include")
+    if(NOT EXISTS "${_skia_lib_dir}/libskia.a")
+        message(FATAL_ERROR "Skia: set SKIA_DIR to the unpacked wasm-gpu-simd archive.")
+    endif()
+elseif(EXISTS "${SKIA_DIR}/build/${_skia_platform}-gpu/lib/Release")
     set(_skia_lib_dir "${SKIA_DIR}/build/${_skia_platform}-gpu/lib/Release")
     set(_skia_include_dir "${SKIA_DIR}/build/include")
     if(_skia_ios_arch AND EXISTS "${_skia_lib_dir}/${_skia_ios_arch}")

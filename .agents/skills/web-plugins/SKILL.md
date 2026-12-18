@@ -1022,6 +1022,14 @@ The unpacked slice lives at `$SKIA_WASM_ROOT` (under `$RUNNER_TEMP`), never
 `~/skia-wasm`. A build step that needs it reads that variable, after the
 "Fetch and verify the Skia wasm slice" step has run in the same job.
 
+### Browser raster comparison
+
+The [raster benchmark](../../../examples/web-demos/wasm-build/browser-test/README.md)
+compares matching scalar and SIMD Skia builds on text and blurred panels.
+When serving both Web UI variants, give the loader a scalar module URL and
+a SIMD module URL. The loader validates a SIMD Wasm probe before fetching
+the SIMD assets.
+
 ### A native/WASM semantic oracle must share the production object closure
 
 When an existing native executable already owns the fixture and semantic hash,
