@@ -1,20 +1,20 @@
 #pragma once
 
-#if defined(PULP_GPU_RUNTIME)
-// This build's device layer is gpu-runtime's (tools/cmake/PulpGpuRuntime.cmake):
-// these are its types and functions under their Pulp names, so a Pulp object
+#if defined(GPU_RUNTIME)
+// This build's device layer is the shared GPU runtime:
+// these are its types and functions under their shared names, so a shared object
 // and a gpu-runtime object are one and the same.
 #include <gpu_runtime/gpu_compute.hpp>
-// The Pulp names of the types it uses, as the header always provided.
+// The shared names of the types it uses, as the header always provided.
 #include <pulp/render/gpu_surface.hpp>
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
 #include <pulp/render/bench/perf_counters.hpp>
 #endif
 
 namespace pulp::render {
 using gpu_runtime::GpuCompute;
 } // namespace pulp::render
-#else // !PULP_GPU_RUNTIME
+#else // !GPU_RUNTIME
 
 #include <pulp/render/gpu_surface.hpp>
 
@@ -27,7 +27,7 @@ using gpu_runtime::GpuCompute;
 #include <string>
 #include <vector>
 
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
 #include <pulp/render/bench/perf_counters.hpp>
 #endif
 
@@ -798,11 +798,11 @@ public:
 
     static std::unique_ptr<GpuCompute> create();
 
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
     /// Install (or clear) the zero-copy benchmark perf-counter sink.
     /// The implementation accumulates upload/readback/dispatch times
     /// around Dawn `WriteBuffer`, `Submit`, and `MapAsync`+memcpy calls.
-    /// Tooling-only; compiled out unless PULP_BENCHMARK is defined.
+    /// Tooling-only; compiled out unless GPU_BENCHMARK is defined.
     virtual void set_bench_counters(bench::PerfCounters* counters) = 0;
 #endif
 
@@ -812,4 +812,4 @@ public:
 
 } // namespace pulp::render
 
-#endif // PULP_GPU_RUNTIME
+#endif // GPU_RUNTIME

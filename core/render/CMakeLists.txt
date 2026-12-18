@@ -1,3 +1,25 @@
+set(_gpu_neutral_sources
+    src/gpu_compute.cpp
+    include/pulp/render/gpu_compute.hpp
+    src/gpu_proc_installer.cpp
+    include/pulp/render/gpu_proc_installer.hpp
+    src/gpu_proc_installer_native.cpp
+    src/gpu_compute_pool.hpp
+    src/gpu_diagnostics.cpp
+    src/gpu_pass.cpp
+    src/gpu_pass_internal.hpp
+    src/gpu_surface_dawn.cpp
+)
+foreach(_gpu_neutral_source IN LISTS _gpu_neutral_sources)
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/${_gpu_neutral_source}" _gpu_neutral_contents)
+    if(_gpu_neutral_contents MATCHES "PULP_[A-Z0-9_]+|pulp-[A-Za-z0-9_-]+")
+        message(FATAL_ERROR "GPU source retains a package or target spelling: ${_gpu_neutral_source}")
+    endif()
+endforeach()
+unset(_gpu_neutral_source)
+unset(_gpu_neutral_contents)
+unset(_gpu_neutral_sources)
+
 # The GPU device layer sits below the 2D renderer as two targets.
 #
 #   pulp-gpu-device-api  INTERFACE. The seven device headers (gpu_surface,
@@ -31,6 +53,9 @@ target_compile_features(pulp-gpu-device-api INTERFACE cxx_std_20)
 
 add_library(pulp-gpu-device)
 add_library(pulp::gpu-device ALIAS pulp-gpu-device)
+target_compile_definitions(pulp-gpu-device PRIVATE
+    GPU_SOFTWARE_ADAPTER_ENV="PULP_GPU_SOFTWARE_ADAPTER"
+    GPU_LOG_BRIDGE_ENV="PULP_GPU_LOG_BRIDGE")
 if(PULP_HAS_GPU_RUNTIME)
     # ELF uses the C symbol directly; Darwin decorates it with an underscore.
     set(_pulp_gpu_anchor_prefix "_")
@@ -45,7 +70,7 @@ if(PULP_HAS_GPU_RUNTIME)
     # Skia log bridge into Pulp; its anchor is named on the link line so every
     # consumer loads them.
     target_link_libraries(pulp-gpu-device-api INTERFACE VellumGpuRuntime::DeviceApi)
-    target_compile_definitions(pulp-gpu-device-api INTERFACE PULP_GPU_RUNTIME=1)
+    target_compile_definitions(pulp-gpu-device-api INTERFACE PULP_GPU_RUNTIME=1 GPU_RUNTIME=1)
     # render_observer.cpp is the development-only observer design_ir_observe uses.
     target_sources(pulp-gpu-device PRIVATE src/render_observer.cpp)
     if(PULP_UI_FROM_VELLUM_IN_TREE)
@@ -105,7 +130,8 @@ endif()
 option(PULP_DAWN_PROCS_HOST_OWNED
     "An embedding host owns Dawn's proc table; Pulp never installs it" OFF)
 if(PULP_DAWN_PROCS_HOST_OWNED)
-    target_compile_definitions(pulp-gpu-device PRIVATE PULP_DAWN_PROCS_HOST_OWNED=1)
+    target_compile_definitions(pulp-gpu-device PRIVATE
+        PULP_DAWN_PROCS_HOST_OWNED=1 GPU_DAWN_PROCS_HOST_OWNED=1)
 endif()
 
 # Apple Metal surface helpers for Dawn rendering (gpu-runtime carries its own)
@@ -316,7 +342,8 @@ foreach(_pulp_gpu_target IN LISTS _pulp_gpu_provider_targets)
         target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} webgpu)
     endif()
     if(PULP_HAS_WEBGPU)
-        target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope} PULP_HAS_WEBGPU=1)
+        target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope}
+            PULP_HAS_WEBGPU=1 GPU_HAS_WEBGPU=1)
     endif()
 endforeach()
 
@@ -340,13 +367,17 @@ if(PULP_HAS_SKIA)
             target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::dawn)
         endif()
     endif()
-    target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope} PULP_HAS_SKIA=1)
+    target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope}
+        PULP_HAS_SKIA=1 GPU_HAS_SKIA=1)
     # The GPU-compute layer (gpu_compute.cpp / gpu_compute_pool.hpp) contains no
     # Skia — it needs Dawn. On native, Dawn arrives inside the Skia prebuilt
     # slice (skia::dawn + ${SKIA_INCLUDE_DIRS}/dawn below), so the two travel
     # together here; a browser build gets Dawn from Emscripten's emdawnwebgpu
     # port with no Skia at all and defines PULP_HAS_DAWN on its own.
-    target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope} PULP_HAS_DAWN=1)
+    target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope}
+        PULP_HAS_DAWN=1 GPU_HAS_DAWN=1
+        GPU_SOFTWARE_ADAPTER_ENV="PULP_GPU_SOFTWARE_ADAPTER"
+        GPU_LOG_BRIDGE_ENV="PULP_GPU_LOG_BRIDGE")
     if(_pulp_gpu_target_on_provider)
         continue()
     endif()
@@ -382,7 +413,7 @@ if(_pulp_gpu_links_wgpu AND NOT _pulp_gpu_device_on_provider)
     target_link_libraries(pulp-gpu-compute INTERFACE webgpu)
 endif()
 if(PULP_HAS_WEBGPU)
-    target_compile_definitions(pulp-gpu-compute INTERFACE PULP_HAS_WEBGPU=1)
+    target_compile_definitions(pulp-gpu-compute INTERFACE PULP_HAS_WEBGPU=1 GPU_HAS_WEBGPU=1)
 endif()
 if(PULP_HAS_SKIA)
     if(NOT _pulp_gpu_device_on_provider)
@@ -391,7 +422,10 @@ if(PULP_HAS_SKIA)
             target_link_libraries(pulp-gpu-compute INTERFACE skia::dawn)
         endif()
     endif()
-    target_compile_definitions(pulp-gpu-compute INTERFACE PULP_HAS_SKIA=1 PULP_HAS_DAWN=1)
+    target_compile_definitions(pulp-gpu-compute INTERFACE
+        PULP_HAS_SKIA=1 GPU_HAS_SKIA=1 PULP_HAS_DAWN=1 GPU_HAS_DAWN=1
+        GPU_SOFTWARE_ADAPTER_ENV="PULP_GPU_SOFTWARE_ADAPTER"
+        GPU_LOG_BRIDGE_ENV="PULP_GPU_LOG_BRIDGE")
 endif()
 if(TARGET pulp-render)
     target_link_libraries(pulp-render PUBLIC pulp::gpu-compute)

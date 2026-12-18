@@ -11,7 +11,7 @@
 #include <TargetConditionals.h>
 #endif
 
-#ifdef PULP_HAS_SKIA
+#ifdef GPU_HAS_SKIA
 // When Skia is available, we use Dawn's C++ API (which Skia requires).
 // This ensures a single Dawn device can be shared with SkiaSurface.
 
@@ -122,7 +122,7 @@ public:
         timings_ = {};
         auto stage_start = std::chrono::steady_clock::now();
 
-        // Dawn's proc table is process-global; the process's installer (Pulp's
+        // Dawn's proc table is process-global; the process's installer (the
         // native default unless a host registered its own) owns it.
         std::string proc_error;
         if (!ensure_dawn_procs(&proc_error)) {
@@ -455,7 +455,7 @@ public:
     void end_frame() override {
         // Present the acquired surface texture — the GPU-present stage of the
         // frame pipeline.
-        PULP_TRACE_SCOPE_NAMED("gpu", "gpu_present");
+        GPU_TRACE_SCOPE_NAMED("gpu", "gpu_present");
         if (surface_ && current_texture_) {
             surface_.Present();
             current_texture_ = nullptr;  // texture invalid after present
@@ -720,7 +720,7 @@ std::unique_ptr<GpuSurface> GpuSurface::create_dawn() {
 
 } // namespace pulp::render
 
-#elif defined(PULP_HAS_WEBGPU)
+#elif defined(GPU_HAS_WEBGPU)
 // Fallback: wgpu-native C API (offscreen only, no Skia integration)
 
 #include <webgpu/webgpu.h>
