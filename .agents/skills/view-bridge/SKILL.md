@@ -17,6 +17,8 @@ scripted Vellum editor), the frame, focus, open-time and cache rules, and the
 A/B-against-Pulp-UI measurement discipline, live in the
 `vellum-editor-performance` skill.
 
+On macOS, closing the native Audio/MIDI Settings window can leave an active standalone without a key window. The host returns focus to the previously focused window if it is still visible and no other window has taken focus.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
