@@ -6239,8 +6239,11 @@ bisectable.
   hostile-state rejection (overflow/CRC/truncation) folded into
   `wam_feature_runner.mjs` — so a regression in the state codec or chain runtime
   fails here rather than only in a browser.
-  The SuperConvolver UI fixture configures `PULP_WEBUI_GANESH_TEST=ON` and runs
-  with `--require-ganesh-test` so CI fails if the test export is missing.
+  The WAM and WebCLAP fixtures run with `PULP_WEB_UI` on and off. The off job
+  checks the compile databases for editor sources. Only the on job fetches
+  Skia and runs the editor and GPU-worker browser fixtures. The SuperConvolver
+  UI fixture configures `PULP_WEBUI_GANESH_TEST=ON` and runs with
+  `--require-ganesh-test` so CI fails if the test export is missing.
 - **`web-plugins.yml` also hosts a non-browser job: `Timeline fixture corpus
   (WASM)`.** It builds `pulp-fixture-runner` through the Emscripten-only root
   `core/interchange/wasm` and runs the timeline conformance corpus under node

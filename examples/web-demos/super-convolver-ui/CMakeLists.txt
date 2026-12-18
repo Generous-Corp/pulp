@@ -34,6 +34,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(PULP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 include(${PULP_ROOT}/tools/cmake/PulpWebUi.cmake)
+if(NOT PULP_WEB_UI)
+    return()
+endif()
 
 pulp_add_web_ui(PulpSuperConvolverUi
     ENTRY    ${CMAKE_CURRENT_SOURCE_DIR}/ui_entry.cpp
