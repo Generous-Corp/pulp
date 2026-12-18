@@ -4699,13 +4699,25 @@ def runtime_quality_seconds(contract: RuntimeQualityContract) -> float | None:
     return None
 
 
+def measured_acid_verdict_stops_retry(*, gating: bool, topology, diagnosis,
+                                      verdict: str) -> bool:
+    """True when the only open defect is a measured acid musical verdict."""
+    return bool(gating and diagnosis.behaviour and not topology and
+                not diagnosis.modifiers and verdict != SILENT and
+                any("acid behavior FAIL:" in item
+                    for item in diagnosis.behaviour))
+
+
 def generation_attempt_count(*, saved_response: bool, claimed_gating: bool,
                              module_contract: bool, retries: int,
                              quality_contract: RuntimeQualityContract) -> int:
     """Retain an explicit redesign retry for measured long-form intent."""
-    measured_quality = runtime_quality_seconds(quality_contract) is not None
-    if (saved_response or module_contract or
-            (claimed_gating and not (measured_quality and retries > 0))):
+    # A saved response and a module-owned contract are immutable replay paths.
+    # Every live generation with a retry budget gets at least one correction
+    # attempt, including basic technical failures such as an unavailable
+    # plugin, bad module identity, silence, or invalid wiring. Musical-quality
+    # retries remain bounded by the same caller-provided budget.
+    if saved_response or module_contract:
         return 1
     return retries + 1
 
@@ -8376,6 +8388,16 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             misses=len(topology) + len(diagnosis.behaviour) +
                    len(diagnosis.modifiers) + len(diagnosis.deferred) +
                    (1 if verdict == SILENT else 0)))
+        # A measured musical verdict is evidence about the rendered result,
+        # not a technical defect the same unconstrained model retry can repair.
+        # Keep the patch and its report for handoff. Technical failures remain
+        # retryable through the topology, modifier, silence, and crash paths.
+        if measured_acid_verdict_stops_retry(
+                gating=effective_claimed.gating, topology=topology,
+                diagnosis=diagnosis, verdict=verdict):
+            print("  no automatic retry: measured acid behavior is a "
+                  "musical verdict, not a technical patch failure.", flush=True)
+            break
         model_actionable = bool(topology or diagnosis.behaviour or
                                 diagnosis.modifiers or verdict == SILENT)
         # UNMEASURED evidence blocks a full-success claim but is not an edit

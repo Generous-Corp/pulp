@@ -153,7 +153,7 @@ def rack_plugin_dir_name(rack: str) -> str:
     raise SystemExit(f"could not determine the Rack architecture from {rack}")
 
 
-def make_scratch(probe_dir: str, rack: str) -> str:
+def make_scratch(probe_dir: str, rack: str, required_plugins: set[str] | None = None) -> str:
     """A throwaway Rack user directory with the probe added to the library.
 
     The plugins are symlinked ONE BY ONE rather than as a whole directory, so
@@ -170,8 +170,15 @@ def make_scratch(probe_dir: str, rack: str) -> str:
         os.makedirs(mirror)
         for name in os.listdir(real):
             src = os.path.join(real, name)
-            if os.path.isdir(src) or (os.path.isfile(src) and
-                                      name.endswith(".vcvplugin")):
+            # Archives are retained for Rack's normal install discovery.
+            # Unpacked plugin directories are restricted to modules in the
+            # patch, so an unrelated broken plugin cannot crash Rack during
+            # the fidelity run.
+            if os.path.isdir(src):
+                if required_plugins is not None and name not in required_plugins:
+                    continue
+                os.symlink(src, os.path.join(mirror, name))
+            elif os.path.isfile(src) and name.endswith(".vcvplugin"):
                 os.symlink(src, os.path.join(mirror, name))
     # The probe goes into whichever arch directory this Rack will read.
     arch = rack_plugin_dir_name(rack)
@@ -512,7 +519,15 @@ def launch_once(rack: str, patch_path: str, probe_dir: str,
     the module destructor -- only runs on a clean shutdown. Holding stdin open
     is what keeps Rack alive at all; it exits as soon as a line arrives.
     """
-    scratch = make_scratch(probe_dir, rack)
+    try:
+        with open(patch_path, encoding="utf-8") as source:
+            saved_patch = json.load(source)
+        required_plugins = {
+            str(module.get("plugin")) for module in saved_patch.get("modules", [])
+            if module.get("plugin") and module.get("plugin") != "Core"}
+    except (OSError, ValueError, AttributeError):
+        required_plugins = None
+    scratch = make_scratch(probe_dir, rack, required_plugins)
     env = dict(os.environ, FORGE_PROBE_OUT=scratch,
                FORGE_PROBE_SECONDS=str(seconds))
     proc = subprocess.Popen(
