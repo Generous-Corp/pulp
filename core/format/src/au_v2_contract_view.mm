@@ -381,8 +381,10 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
     const auto hints = session->size_hints();
     if (hints.viewport_policy == format::ViewportPolicy::FixedDesign) {
         const NSRect visible = [NSScreen mainScreen].visibleFrame;
-        const NSRect chrome = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
-            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskUnifiedTitleAndToolbar];
+        const NSRect chrome =
+            [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
+                                    styleMask:NSWindowStyleMaskTitled |
+                                              NSWindowStyleMaskUnifiedTitleAndToolbar];
         const double width = visible.size.width - (chrome.size.width - 100.0);
         const double height = visible.size.height - (chrome.size.height - 100.0);
         if (width >= 1.0 && height >= 1.0) {
