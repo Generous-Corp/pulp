@@ -389,6 +389,29 @@ try {
         Math.abs(roundTrip.after - roundTrip.target) < 1e-3 && roundTrip.diff > 50,
         `value ${roundTrip.before} -> ${roundTrip.after} (target ${roundTrip.target}), ${roundTrip.diff} px changed`);
 
+  const ganeshRecovery = await page.evaluate(() => {
+    const test = window.__ui.module._pulp_ui_test_ganesh_recovery;
+    if (!test) return null;
+    const canvas = document.createElement("canvas");
+    canvas.id = "ganesh-test";
+    document.body.appendChild(canvas);
+    try {
+      return test();
+    } finally {
+      canvas.remove();
+    }
+  });
+  if (ganeshRecovery !== null || process.argv.includes("--require-ganesh-test")) {
+    const failures = [
+      "", "initialize the test surface", "draw on a healthy context without replacing it",
+      "begin the frame to abandon", "report Ganesh unavailable while WebGL is usable",
+      "record the abandonment reason", "reject readback", "reject presentation",
+      "rebuild the context and retained layers and draw fresh pixels",
+    ];
+    check("Ganesh recovers without a WebGL loss event", ganeshRecovery === 0,
+          ganeshRecovery === null ? "test export missing" : failures[ganeshRecovery]);
+  }
+
   // 5 — WebGL context LOSS and RESTORE. The browser can take the context away at
   // any time (a page over Chrome's live-context cap, a GPU-process crash, a
   // backgrounded mobile tab). Nothing in the GL API reports it, so without the
