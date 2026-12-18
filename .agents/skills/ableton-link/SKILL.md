@@ -69,6 +69,9 @@ CMake cache value is easier to audit.
   overload. The ordinary overload returns `TempoSyncHostTimeRequired`.
 - The session mapping is authoritative. Disabled, failed, or invalid sources
   fail the block; they never fall back to the document tempo clock.
+- Apply requests to a captured Link session and validate the projected block
+  before committing that session. A rejected projection leaves the backend
+  commands available for a transport retry.
 - Joining does not send the config's initial tempo, position, or play state.
   Only explicit `set_tempo_sync_tempo`, `seek`, and `set_playing` calls publish
   session commands, which avoids hijacking an existing jam on attach.

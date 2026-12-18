@@ -2822,6 +2822,9 @@ the commands, transactions, journal, and undo suites, plus
 All but the journal suite (an RT-probe binary of its own) share the grouped
 `pulp-test-group-timeline` executable (their CTest names are unchanged), so build that target and run them through
 `ctest -R`, or run one suite with `-# "[#<source stem>]"`.
+The host clock and callback continuity suites each build a dedicated executable.
+Register both in the script-input inventory with
+`python3 tools/scripts/script_inputs_offline.py --base origin/main --write`.
 Keep the 10k-clip edit test proving bounded node creation, subtree sharing, and
 reclamation; a vector rebuild is not an acceptable persistent-index substitute.
 Keep the 4k-scene/16k-slot launcher test proving bounded node creation, high
