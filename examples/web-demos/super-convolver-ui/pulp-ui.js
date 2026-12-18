@@ -38,11 +38,21 @@ const DEFAULT_MODULE_URL = "./PulpSuperConvolverUi.js";
 const SPECTRUM_FFT_SIZE = 512;
 const SPECTRUM_HZ = 30;
 
+export function selectPulpUiModule(scalarUrl, simdUrl) {
+    if (!simdUrl) return scalarUrl;
+    // A minimal module returning i8x16.splat(0), validated before any SIMD fetch.
+    const probe = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123,
+        3, 2, 1, 0, 10, 8, 1, 6, 0, 65, 0, 253, 15, 11);
+    return WebAssembly.validate(probe) ? simdUrl : scalarUrl;
+}
+
 export async function mountPulpUi(canvasEl, adapter, opts = {}) {
     if (!canvasEl || !canvasEl.id) {
         throw new Error("mountPulpUi: the canvas element needs an id (the module binds by selector)");
     }
-    const moduleUrl = opts.moduleUrl || DEFAULT_MODULE_URL;
+    const moduleUrl = new URL(
+        selectPulpUiModule(opts.moduleUrl || DEFAULT_MODULE_URL, opts.simdModuleUrl), import.meta.url,
+    );
     // { parseContainer, buildContainer } from the player's plugin-state module. The
     // page passes it rather than this file importing it, because the two demo pages
     // sit at different depths under the site root and there is exactly one copy of
@@ -53,7 +63,10 @@ export async function mountPulpUi(canvasEl, adapter, opts = {}) {
 
     const params = (await adapter.getParameterInfo()) || [];
 
-    const Module = await createModule({ canvas: canvasEl });
+    const Module = await createModule({
+        canvas: canvasEl,
+        locateFile: (name) => new URL(name, moduleUrl).href,
+    });
 
     const cstr = (s) => Module.stringToNewUTF8(s || "");
     const slotOf = new Map(); // adapter param id -> slot index
