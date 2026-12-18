@@ -1,5 +1,6 @@
 """Tests for the Skia release notes command."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,8 @@ def run_notes(old, target, path=FIXTURE):
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--from", str(old), "--to", str(target),
          "--file", str(path)],
-        capture_output=True, text=True, check=False,
+        capture_output=True, encoding="utf-8", check=False,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
 
 
@@ -31,6 +33,15 @@ class SkiaReleaseNotesTest(unittest.TestCase):
         self.assertIn("Milestone 158", result.stdout)
         self.assertNotIn("Milestone 157", result.stdout)
         self.assertNotIn("Milestone 156", result.stdout)
+
+    def test_preserves_unicode_notes(self):
+        content = "Milestone 158\n-------------\n  * Support Δ in labels.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory) / "notes.md"
+            notes.write_text(content, encoding="utf-8")
+            result = run_notes(157, 158, notes)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, content)
 
     def test_rejects_missing_milestone_without_partial_output(self):
         result = run_notes(154, 158)
