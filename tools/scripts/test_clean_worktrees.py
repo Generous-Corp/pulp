@@ -36,10 +36,11 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shlex
 import subprocess
 import tempfile
-import time
 import unittest
+from unittest import mock
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -59,8 +60,19 @@ def git(cwd: pathlib.Path, *args: str) -> str:
 class CleanWorktreesTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = pathlib.Path(self._tmp.name)
+        self.root = pathlib.Path(self._tmp.name).resolve()
         self.addCleanup(self._tmp.cleanup)
+
+        git_env = {key: value for key, value in os.environ.items()
+                   if not key.startswith("GIT_")}
+        git_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        env = mock.patch.dict(os.environ, git_env, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+        self.bin_dir = self.root / "bin"
+        self.bin_dir.mkdir()
+        self.process_snapshot()
 
         # A bare "remote" so origin/main is a real remote-tracking ref rather
         # than a local alias — the script's containment baseline must be the
@@ -78,6 +90,8 @@ class CleanWorktreesTest(unittest.TestCase):
         )
         git(self.primary, "config", "user.email", "t@example.com")
         git(self.primary, "config", "user.name", "t")
+        # Git still reads its default global ignore file without a global config.
+        git(self.primary, "config", "core.excludesFile", os.devnull)
 
         (self.primary / "seed.txt").write_text("seed\n")
         git(self.primary, "add", "seed.txt")
@@ -107,29 +121,16 @@ class CleanWorktreesTest(unittest.TestCase):
         git(self.primary, "worktree", "add", "-q", "-b", name, str(path), base)
         return path
 
-    def stage_busy_process(self) -> subprocess.Popen:
-        """Stage a live process that names the busy worktree on its argv.
-
-        A padded-argv Python sleeper, not `sh -c '...' <path>`: a shell given a
-        single command may exec-replace itself and drop the argv[0] marker, so
-        the fixture would silently stage nothing and the gate would look broken
-        when it was the instrument. The settle wait matters for the same reason
-        — a just-spawned process is not instantly visible to ps.
-        """
-        proc = subprocess.Popen(
-            ["python3", "-c", "import time; time.sleep(30)", "cmake", "-B", str(self.busy)]
-        )
-        self.addCleanup(proc.kill)
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            listing = subprocess.run(
-                ["ps", "-e", "-ww", "-o", "args="], capture_output=True, text=True
-            ).stdout
-            if any(str(self.busy) in line and "ps -e" not in line for line in listing.splitlines()):
-                return proc
-            time.sleep(0.1)
-        proc.kill()
-        self.fail("could not stage a live process naming the busy worktree")
+    def process_snapshot(self, *, argv="/bin/sh", cwd="/", ps_status=0) -> None:
+        # Supply the process views the classifier reads, even when ps is denied.
+        commands = {
+            "ps": f"printf '%s\\n' {shlex.quote(argv)}\nexit {ps_status}",
+            "lsof": f"printf '%s\\n' p4242 fcwd {shlex.quote('n' + str(cwd))}",
+        }
+        for name, command in commands.items():
+            probe = self.bin_dir / name
+            probe.write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8")
+            probe.chmod(0o700)
 
     def run_script(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -137,7 +138,8 @@ class CleanWorktreesTest(unittest.TestCase):
             cwd=str(self.root),
             capture_output=True,
             text=True,
-            env=dict(os.environ, GIT_CONFIG_NOSYSTEM="1"),
+            env=dict(os.environ, PATH=f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}",
+                     PULP_REAP_SKIP_RECONCILE="1"),
         )
 
     def assert_survivors(self) -> None:
@@ -187,15 +189,21 @@ class CleanWorktreesTest(unittest.TestCase):
         self.assertIn(str(self.unmerged), result.stdout)
 
     def test_live_process_vetoes_removal(self) -> None:
-        proc = self.stage_busy_process()
-        try:
-            result = self.run_script("--yes")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(self.busy.is_dir(), "a busy worktree must be kept")
-            self.assertIn("BUSY", result.stdout)
-        finally:
-            proc.kill()
-            proc.wait()
+        self.process_snapshot(argv=f"cmake -B {self.busy}/build")
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.busy.is_dir(), "a busy worktree must be kept")
+        self.assertFalse(self.merged.exists(), "an idle worktree must be removed")
+        self.assertIn("BUSY", result.stdout)
+
+    def test_process_list_failure_refuses_removal(self) -> None:
+        self.process_snapshot(argv="", ps_status=1)
+        result = self.run_script("--yes")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("could not read process command lines", result.stderr)
+        self.assertTrue(self.merged.is_dir())
+        self.assertTrue(self.busy.is_dir())
+        self.assert_survivors()
 
     def test_lineage_active_vetoes_removal(self) -> None:
         result = self.run_script("--yes")
@@ -203,14 +211,10 @@ class CleanWorktreesTest(unittest.TestCase):
         self.assertIn("ACTIVE", result.stdout)
 
     def test_json_counts_are_consistent_with_the_classification(self) -> None:
-        proc = self.stage_busy_process()
-        try:
-            result = self.run_script("--json")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            report = json.loads(result.stdout)
-        finally:
-            proc.kill()
-            proc.wait()
+        self.process_snapshot(argv=f"cmake -B {self.busy}/build")
+        result = self.run_script("--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
         self.assertEqual(report["baseline"], self.main_sha)
         self.assertEqual(report["removable"], 1)
         self.assertEqual(report["dirty"], 1)
@@ -340,16 +344,10 @@ class CleanWorktreesTest(unittest.TestCase):
     def test_ds_store_worktree_that_is_live_is_not_touched(self) -> None:
         wt = self._worktree("wt-ds-live", self.main_sha)
         (wt / ".DS_Store").write_bytes(b"x")
-        proc = subprocess.Popen(
-            ["python3", "-c", "import time; time.sleep(30)", "cmake", "-B", str(wt)]
-        )
-        self.addCleanup(proc.kill)
-        time.sleep(0.5)
+        self.process_snapshot(cwd=wt)
         result = self.run_script("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((wt / ".DS_Store").is_file(), "a busy tree is never modified")
-        proc.kill()
-        proc.wait()
 
     def test_argument_handling(self) -> None:
         bad = self.run_script("--wat")
