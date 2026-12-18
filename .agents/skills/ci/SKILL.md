@@ -14473,6 +14473,9 @@ commit that is not on Pulp main.
 
 - The defaults are linux-x64. Another platform passes `platform`,
   `runs_on_json`, `toolchain_command`, `skia_platform` and `renderer_asset`.
+- Set `candidate_m161: true` only for Darwin arm64, Linux x64 or Windows x64.
+  Use the `-candidate-m161` artifact and its `export.json` to verify the
+  candidate closure. The default continues to export the active renderer.
 - Android closure exports use the pinned NDK at API 26 and fetch Skia for
   the selected ABI. If the hosted image defaults to a different NDK, use
   `toolchain_command` to install the pinned revision and write its

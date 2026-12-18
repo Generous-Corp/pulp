@@ -90,6 +90,8 @@ tools/cmake/scripts/test_check_bundle_relocatable.py :: wgpu-macos-aarch64
 tools/scripts/fetch_skia_for_release.py :: "darwin-arm64": "mac-arm64"
 tools/scripts/fetch_skia_for_release.py :: darwin-arm64, darwin-x64, darwin-universal
 tools/scripts/fetch_skia_for_release.py :: "darwin-arm64": ("mac-gpu", "libskia.a", "")
+# Explicit Darwin arm64 candidate target uses a universal archive.
+tools/scripts/fetch_skia_for_release.py :: "darwin-arm64": "mac-universal",
 tools/scripts/fetch_v8_for_release.py :: "darwin-arm64": "mac-arm64"
 tools/scripts/fetch_v8_for_release.py :: darwin-arm64, darwin-x64, linux-x64
 tools/scripts/fetch_v8_for_release.py :: "mac-arm64": {"platform": "mac", "arch": "arm64"
