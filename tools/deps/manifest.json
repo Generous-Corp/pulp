@@ -1,4 +1,272 @@
 {
+  "render_toolchain_candidates": {
+    "chrome/m161": {
+      "skia": {
+        "name": "Skia",
+        "version": "chrome/m161",
+        "determinism": {
+          "skia_branch": "chrome/m161",
+          "skia_commit": "140960a2cd66c39054175e602f777a818bc24432",
+          "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
+          "skia_builder_ref": "db517d590d9bbdc26aa74d86518186030a58b19f",
+          "skia_builder_fork": "https://github.com/danielraffel/skia-builder",
+          "release_tag": "chrome/m161-attested.1",
+          "builder_run": "https://github.com/danielraffel/skia-builder/actions/runs/50226375436",
+          "release_lock": {
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-release-lock.json",
+            "sha256": "2805f790773e4c8e80ab2cb6ce11c232facc3778a43f1af559e68ea5c7f7c2dd"
+          },
+          "release_assets": {
+            "android-arm64-v8a": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-android-arm64-v8a-gpu-release.zip",
+              "sha256": "d5bbe591fd10d11e72d15499899d72271db427d83df7616d0b3ba1de0e23930d",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-android-arm64-v8a-gpu-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            },
+            "android-x86_64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-android-x86_64-gpu-release.zip",
+              "sha256": "1929eabf23ee6f84dd0441f3aeba36cbbb3c454b93d7e1768df975bbe739ddfd",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-android-x86_64-gpu-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            },
+            "ios-device-arm64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-ios-device-arm64-gpu-release.zip",
+              "sha256": "b11e0c3501915f56707c006512a33cce9f8f26390312d49ef209533b7f7869ff",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-ios-device-arm64-gpu-release.provenance-attestation.sha256-b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3.sigstore.json",
+                "sha256": "b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3"
+              }
+            },
+            "ios-simulator-arm64-x86_64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
+              "sha256": "4005f6837f5c31f27be1b263c9e0b55a8aa8b682878561955a7f7c2af0ad406e",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-ios-simulator-arm64-x86_64-gpu-release.provenance-attestation.sha256-b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3.sigstore.json",
+                "sha256": "b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3"
+              }
+            },
+            "linux-arm64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-linux-arm64-gpu-release.zip",
+              "sha256": "cdea28d54e09ac0244aeaba3b21f99e16812551fb7b875b567684e1ebb4166a6",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-linux-arm64-gpu-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            },
+            "linux-x64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-linux-x64-gpu-release.zip",
+              "sha256": "1e40cb40c328410d8f06334cf558980ef573f918775b059d5c35192c0af096d4",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-linux-x64-gpu-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            },
+            "mac-arm64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.zip",
+              "sha256": "69bcb3d326d7bbeacb9d342ef842dced3c1ed99e4b944a605a6ddd25663631cd",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.provenance-attestation.sha256-b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3.sigstore.json",
+                "sha256": "b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3"
+              }
+            },
+            "mac-universal": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.zip",
+              "sha256": "69bcb3d326d7bbeacb9d342ef842dced3c1ed99e4b944a605a6ddd25663631cd",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.provenance-attestation.sha256-b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3.sigstore.json",
+                "sha256": "b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3"
+              }
+            },
+            "mac-x86_64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.zip",
+              "sha256": "69bcb3d326d7bbeacb9d342ef842dced3c1ed99e4b944a605a6ddd25663631cd",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.provenance-attestation.sha256-b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3.sigstore.json",
+                "sha256": "b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3"
+              }
+            },
+            "visionos-device-arm64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-visionos-device-arm64-gpu-release.zip",
+              "sha256": "6c93c854719f8b3da0efbcddf3543cb428d6768f8154a2b20c7ad4172e05239b",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-visionos-device-arm64-gpu-release.provenance-attestation.sha256-b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3.sigstore.json",
+                "sha256": "b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3"
+              }
+            },
+            "visionos-simulator-arm64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-visionos-simulator-arm64-gpu-release.zip",
+              "sha256": "67fac6a5f0282f865ffa22199f98fca1666d4e8f8416c77a879a96715fcabe78",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-visionos-simulator-arm64-gpu-release.provenance-attestation.sha256-b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3.sigstore.json",
+                "sha256": "b5b0b82dc15cb9769a6d82cbf752bca13b3da550d86c39c17fa2399eb3edabb3"
+              }
+            },
+            "wasm-wasm32": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-wasm-wasm32-gpu-release.zip",
+              "sha256": "8ea29dfe39150e5201f67d3865b99ab8e32b052b734459da39a6b1dce46ed1ba",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-wasm-wasm32-gpu-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            },
+            "wasm-wasm32-simd": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-wasm-wasm32-gpu-simd-release.zip",
+              "sha256": "033d86daaeb8ab6e04ebee3b44fb057004652bf7e310c21c3295734e1dd8eab9",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-wasm-wasm32-gpu-simd-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            },
+            "win-arm64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-win-arm64-gpu-release.zip",
+              "sha256": "38a9e65c9cbbce02198faeeb34a7d846af44e7f91777cb39c49caa3c9ad4c9a9",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-win-arm64-gpu-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            },
+            "win-x64": {
+              "release_tag": "chrome/m161-attested.1",
+              "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-win-x64-gpu-release.zip",
+              "sha256": "269b81b046e456619ba7905fa75a793fc8753fad3e3d6c39b3266203603d88df",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-win-x64-gpu-release.provenance-attestation.sha256-4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57.sigstore.json",
+                "sha256": "4fe1cfcbe6d058297b54e52d147d8468500ebc80ce05e504e3a7cca92524ce57"
+              }
+            }
+          },
+          "xcframework_release_asset": {
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/Skia.xcframework.zip",
+            "sha256": "50210737d12f44be7dffb19263314554a5b10f64f907aa3ff1fed63ea694a7c5",
+            "provenance": "release-digest-only"
+          }
+        },
+        "vellum_mirror_renderer": {
+          "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.zip",
+          "sha256": "69bcb3d326d7bbeacb9d342ef842dced3c1ed99e4b944a605a6ddd25663631cd",
+          "libdawn_combined_sha256": "fa2847aeadb0d23a029ded3b6a081f6df19927e02fc658086a0b8b384ecef763",
+          "skia_builder_ref": "db517d590d9bbdc26aa74d86518186030a58b19f",
+          "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
+          "legal_manifest": {
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/skia-build-mac-universal-gpu-release.legal-manifest.sha256-5e146de49943457628e70899a4e93f695f55ab2b777feba25eef3662290c5604.json",
+            "sha256": "5e146de49943457628e70899a4e93f695f55ab2b777feba25eef3662290c5604"
+          }
+        }
+      },
+      "v8": {
+        "name": "V8",
+        "version": "v8-m161-16.1.169.2-5c08698e9a53",
+        "determinism": {
+          "v8_builder_fork": "https://github.com/danielraffel/v8-builder",
+          "v8_builder_ref": "17b560892f1635067bdd7c2bf365f7ab50906b93",
+          "v8_builder_tag_ref_url": "https://api.github.com/repos/danielraffel/v8-builder/git/ref/tags/v8-m161-16.1.169.2-5c08698e9a53",
+          "builder_run": "https://github.com/danielraffel/v8-builder/actions/runs/50131336416",
+          "pair_kind": "chromium-milestone",
+          "milestone": 161,
+          "built_revision": "5c08698e9a53c4eb8817c2567ec1685316084e3c",
+          "chromium_revision": "42804a2a5aca5f9b6d198f8331f9819179555a0d",
+          "chromium_deps_blob": "361afc75c54fb47605849599ac01028bb2d0cd08",
+          "chromium_branch": "8219",
+          "chromium_skia": "140960a2cd66c39054175e602f777a818bc24432",
+          "paired_skia": "140960a2cd66c39054175e602f777a818bc24432",
+          "skia_matches_chromium": true,
+          "paired_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
+          "chromium_dawn": "48844d8a3b785f3d5128e2743580c7b24142a8b2",
+          "dawn_matches_chromium": false,
+          "skia_release_tag": "chrome/m161",
+          "release_metadata_url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/release-metadata.json",
+          "release_metadata_sha256": "8d10846e0e661dd1668e85ee9f736f8a3bc4571ed4d8979167848789ada492da",
+          "release_immutable": false,
+          "pair_manifest_sha256": "d30ec4833eb6a970e4f38d407e365a02ab9cea52ddda4e59719bcbb6ef1d9276",
+          "release_assets": {
+            "mac-arm64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-mac-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "fd80ed7c08c7f1f6fcc1eeafc712073d2bba3b35d057b5093cdbfab1c70ed93c",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-mac-arm64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              }
+            },
+            "mac-x86_64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-mac-x86_64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "174218f21dfbbd080c36934ad56114ab3d5bb566f01e301719744476703bbdff",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-mac-x86_64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              }
+            },
+            "linux-x64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-linux-x64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "e1d205e6892bb8e3a36b72b618761a40a8e6bb08f35fadce0ea20915f8ff3fda",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-linux-x64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              }
+            },
+            "linux-arm64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-linux-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "12f27542c364acec8a4da55003405e416bea4b5a179646ff11fa02ab1673f30c",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-linux-arm64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              }
+            },
+            "win-x64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-win-x64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "8237a6a76ed747bbf5cb2c1ba775e6ac594c3d1294fc3de430916a7200c27d51",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-win-x64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              }
+            },
+            "win-arm64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-win-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "805ea5907c885b5726eb8aa00a11a808dfeb664716089405df7f23d960f59dc4",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-win-arm64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              }
+            },
+            "android-arm64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-android-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "5c1cdfb3851da12ef7d5f86386b805b6b0b0e9892372be0d974fbfae8622dc63",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-android-arm64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              }
+            },
+            "ios-simulator-arm64": {
+              "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-ios-simulator-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+              "sha256": "9256520b9a3d20f3ad455d59865543be7ab797d97a0363f09a58361c430dcb98",
+              "provenance_attestation": {
+                "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-ios-simulator-arm64-m161-16.1.169.2-5c08698e9a53.provenance-attestation.sha256-da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce.sigstore.json",
+                "sha256": "da2cd6577c512dee2abff76a42310e4c076bb41621fcf7b6168198aa70cbf6ce"
+              },
+              "library": false
+            }
+          }
+        }
+      }
+    }
+  },
   "dependencies": [
     {
       "name": "AAX SDK",

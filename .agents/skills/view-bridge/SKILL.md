@@ -17,6 +17,8 @@ scripted Vellum editor), the frame, focus, open-time and cache rules, and the
 A/B-against-Pulp-UI measurement discipline, live in the
 `vellum-editor-performance` skill.
 
+On macOS, closing the native Audio/MIDI Settings window can leave an active standalone without a key window. The host returns focus to the previously focused window if it is still visible and no other window has taken focus.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
@@ -945,6 +947,8 @@ re-prepares the Processor in place rather than recreating it. See the `aax`
 skill.
 
 ### Host keyboard routing can bypass the NSView key path entirely — the DAW-spacebar trap
+
+For macOS standalone editors, the contract host sets its fallback responder before the editor attaches. An editor that takes focus on attachment keeps it. Use the headless standalone key driver to test the focused view's key-down and key-up handling.
 
 **Searchable keywords**: spacebar dropped in plugin, space not typed in text field,
 REAPER eats spacebar, transport key stolen, letters type but spaces don't,

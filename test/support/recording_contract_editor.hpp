@@ -94,6 +94,7 @@ struct ContractEditorConfig {
     bool refuse_set_size = false;
     /// The size a new editor starts at (inside the 200x150 to 800x600 hints).
     format::EditorSize initial_size{400, 300, 1.0};
+    std::optional<format::ViewSize> size_hints_override;
 };
 
 inline ContractEditorLog& contract_log() {
@@ -249,6 +250,8 @@ class RecordingContractEditor final : public format::Editor {
         return true;
     }
     format::ViewSize size_hints() const override {
+        if (const auto& hints = contract_config().size_hints_override)
+            return *hints;
         format::ViewSize hints;
         hints.preferred_width = 400;
         hints.preferred_height = 300;
